@@ -1,6 +1,4 @@
-<p align="center">
-  <img src=".github/assets/simplego_banner.png" alt="SimpleGo" width="1500" height="230">
-</p>
+<p align="center"><img src=".github/assets/simplego_esp32_banner.png" alt="SimpleGo hardware client" width="100%"></p>
 
 <h1 align="center">SimpleGo</h1>
 

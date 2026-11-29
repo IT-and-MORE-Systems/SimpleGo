@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/assets/simplego_esp32_banner.png" alt="SimpleGo hardware client" width="100%"></p>
+<p align="center"><img src=".github/assets/simplego_hardware_banner.png" alt="SimpleGo Hardware" width="100%"></p>
 
 <h1 align="center">SimpleGo</h1>
 

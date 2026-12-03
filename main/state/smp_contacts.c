@@ -227,29 +227,6 @@ bool save_contact_single(int idx) {
     return false;
 }
 
-void clear_all_contacts(void) {
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        // Session 33: Erase per-contact keys
-        for (int i = 0; i < MAX_CONTACTS; i++) {
-            char key[16];
-            snprintf(key, sizeof(key), "cnt_%02x", i);
-            nvs_erase_key(handle, key);
-        }
-        // Also erase legacy blob key
-        nvs_erase_key(handle, "contacts");
-        nvs_commit(handle);
-        nvs_close(handle);
-    }
-
-    if (contacts_db.contacts) {
-        memset(contacts_db.contacts, 0, MAX_CONTACTS * sizeof(contact_t));
-    }
-    contacts_db.num_contacts = 0;
-    ESP_LOGI(TAG, "NVS: All contacts cleared!");
-}
-
 // Phone 02a: the one place that removes every local trace of a contact
 // slot. NVS key formats must match their writers: the ratchet uses
 // "rat_%02u" (decimal, smp_ratchet.c), all other keys use "%02x". The

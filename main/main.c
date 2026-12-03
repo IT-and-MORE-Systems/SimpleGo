@@ -687,12 +687,14 @@ static void smp_connect(void) {
     ui_splash_set_progress(85);
     ESP_LOGI(TAG, "[4/5] Loading contacts...");
 
-    if (!session_restored) {
-        // Fresh start for testing - comment out in production!
-        ESP_LOGW(TAG, "      Clearing old contacts for fresh test...");
-        clear_all_contacts();
-    } else {
+    /* Phone 02a: contacts are never deleted here. A failed session restore
+     * used to call clear_all_contacts(), a leftover test path that erased
+     * every contact on the device when, for example, the network was down
+     * at boot. */
+    if (session_restored) {
         ESP_LOGI(TAG, "      Session restored - keeping persisted contacts");
+    } else {
+        ESP_LOGW(TAG, "      Session not restored - keeping persisted contacts");
     }
 
     load_contacts_from_nvs();

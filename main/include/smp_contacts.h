@@ -22,7 +22,6 @@ extern contacts_db_t contacts_db;
 // NVS operations
 bool load_contacts_from_nvs(void);
 bool save_contacts_to_nvs(void);
-void clear_all_contacts(void);
 
 /** Remove every local trace of a contact slot: NVS keys, ratchet and reply
  *  queue in PSRAM, SD history and history salt. Internal-RAM stack only. */

@@ -7,7 +7,6 @@ sdkconfig
 
 # Dependencies
 managed_components/
-dependencies.lock
 
 # VS Code
 .vscode/

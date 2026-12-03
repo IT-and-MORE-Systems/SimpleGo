@@ -7,13 +7,19 @@
 # CRITICAL: libsodium is required for Ed25519 signature compatibility
 # with SimpleX servers. DO NOT substitute with Monocypher or other
 # Ed25519 implementations - they produce incompatible signatures!
+#
+# The exact resolved versions are pinned in dependencies.lock in the
+# project root, which is committed. Update it on purpose with
+# `idf.py update-dependencies` and review the diff.
 
 dependencies:
   # libsodium - Cryptographic library (Ed25519, X25519)
-  espressif/libsodium: ^1.0.20
+  # 1.0.22 or newer: 1.0.20 and older are affected by CVE-2025-69277.
+  espressif/libsodium: ">=1.0.22,<1.1.0"
 
   # wolfSSL - Used for X448 key exchange (WOLFCRYPT_ONLY mode)
-  wolfssl/wolfssl: ^5.8.0
+  # 5.8.2 is the newest version in the component registry.
+  wolfssl/wolfssl: ">=5.8.2,<6.0.0"
 
   # LVGL - UI framework for T-Deck Plus display
   # lv_conf.h is in main/ with LV_CONF_PATH set in CMakeLists.txt

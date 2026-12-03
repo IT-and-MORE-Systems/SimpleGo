@@ -379,9 +379,20 @@ void pq_crypto_task_deinit(void) {
  * result 0 within the timeout; the caller may then read req's outputs
  * and must call req_release(). On any other return the request has
  * already been released here and must not be touched again.
+ *
+ * timeout_ms covers the whole call: waiting for a free queue slot and
+ * waiting for the result. (A fixed 100 ms for the slot made a call with
+ * a long timeout fail while the worker ran one 1.3 s keygen and the
+ * queue held abandoned requests.)
  */
 static esp_err_t submit_request(pq_request_t *req, uint32_t timeout_ms) {
-    if (xQueueSend(s_request_queue, &req, pdMS_TO_TICKS(100)) != pdTRUE) {
+    TickType_t wait = (timeout_ms == 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    if (wait == 0) {
+        wait = 1;
+    }
+    TickType_t start = xTaskGetTickCount();
+
+    if (xQueueSend(s_request_queue, &req, wait) != pdTRUE) {
         /* Never queued: the worker will never see it, drop both refs. */
         ESP_LOGE(TAG, "request queue full");
         req_release(req);
@@ -389,9 +400,9 @@ static esp_err_t submit_request(pq_request_t *req, uint32_t timeout_ms) {
         return ESP_ERR_TIMEOUT;
     }
 
-    TickType_t wait = (timeout_ms == 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
-    if (wait == 0) {
-        wait = 1;
+    if (wait != portMAX_DELAY) {
+        TickType_t used = xTaskGetTickCount() - start;
+        wait = (used < wait) ? wait - used : 0;
     }
     if (xSemaphoreTake(req->done_sem, wait) != pdTRUE) {
         ESP_LOGE(TAG, "operation timed out after %lu ms", (unsigned long)timeout_ms);

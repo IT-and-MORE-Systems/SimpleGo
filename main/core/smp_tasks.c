@@ -610,7 +610,8 @@ static void network_task(void *arg)
                 drain_pending_frames(s_ssl, block, 10);
 
                 // SMP PING: [sigLen=0][corrIdLen=24][24B random corrId][entityIdLen=0]["PING"]
-                uint8_t ping_trans[30];
+                // 1 + 1 + 24 + 1 + 4 = 31 bytes
+                uint8_t ping_trans[31];
                 int pp = 0;
                 ping_trans[pp++] = 0;     // no signature
                 ping_trans[pp++] = 24;    // corrId length = 0x18

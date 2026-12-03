@@ -816,13 +816,12 @@ void app_main(void) {
      *   3. Derives XTS encryption keys via HMAC peripheral
      *   4. Initializes NVS with transparent encryption
      *
-     * When CONFIG_NVS_ENCRYPTION is disabled (Open build), nvs_flash_init()
-     * performs standard unencrypted initialization. No eFuse is touched.
-     *
-     * The CONFIG_SIMPLEGO_AUTO_PROVISION_EFUSE flag is a SimpleGo-level
-     * guard that mirrors the NVS encryption setting for logging purposes. */
+     * When CONFIG_NVS_ENCRYPTION is disabled (Open build, the default),
+     * nvs_flash_init() performs standard unencrypted initialization. No
+     * eFuse is touched. The key burning is done by ESP-IDF's
+     * nvs_sec_provider (HMAC scheme), not by SimpleGo code. */
 
-#if defined(CONFIG_SIMPLEGO_AUTO_PROVISION_EFUSE) && defined(CONFIG_NVS_ENCRYPTION)
+#if defined(CONFIG_NVS_ENCRYPTION)
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "SEC-02: Security Mode = VAULT (HMAC NVS Encryption)");
     ESP_LOGI(TAG, "SEC-02: eFuse BLOCK_KEY1 will be auto-provisioned on first boot");
@@ -843,7 +842,7 @@ void app_main(void) {
         while (1) { vTaskDelay(pdMS_TO_TICKS(10000)); }
     }
 
-#if defined(CONFIG_SIMPLEGO_AUTO_PROVISION_EFUSE) && defined(CONFIG_NVS_ENCRYPTION)
+#if defined(CONFIG_NVS_ENCRYPTION)
     /* Log eFuse status after init (key should now be provisioned) */
     ESP_LOGI(TAG, "SEC-02: NVS encrypted init OK. Verify with:");
     ESP_LOGI(TAG, "  espefuse.py -c esp32s3 -p COM6 summary");

@@ -112,14 +112,21 @@ static TickType_t get_tick_ms(void) {
     return xTaskGetTickCount() * portTICK_PERIOD_MS;
 }
 
+/* Once the first byte of a block has arrived, the rest must follow within
+ * this time. A block cut short leaves the TLS stream out of sync, so it is
+ * an error (-4) and the caller reconnects; it is never returned as data. */
+#define SMP_BLOCK_COMPLETE_MS  15000
+
 int read_exact(mbedtls_ssl_context *ssl, uint8_t *buf, size_t len, int timeout_ms) {
     size_t received = 0;
     TickType_t start = get_tick_ms();
+    TickType_t first_byte = 0;
     
     while (received < len) {
         int ret = mbedtls_ssl_read(ssl, buf + received, len - received);
         
         if (ret > 0) {
+            if (received == 0) first_byte = get_tick_ms();
             received += ret;
         } else if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -131,20 +138,25 @@ int read_exact(mbedtls_ssl_context *ssl, uint8_t *buf, size_t len, int timeout_m
             return -1;
         }
         
-        if ((get_tick_ms() - start) > (TickType_t)timeout_ms) {
-            if (received > 0) {
-                ESP_LOGW(TAG, "read_exact: timeout with partial data: %d/%d bytes", (int)received, (int)len);
-                return received;
+        if (received >= len) break;
+        TickType_t now = get_tick_ms();
+        if (received == 0) {
+            if ((now - start) > (TickType_t)timeout_ms) {
+                return -2;  // Timeout (don't log, too frequent)
             }
-            return -2;  // Timeout (don't log, too frequent)
+        } else if ((now - first_byte) > (TickType_t)SMP_BLOCK_COMPLETE_MS) {
+            ESP_LOGE(TAG, "read_exact: incomplete block %d/%d bytes, stream out of sync",
+                     (int)received, (int)len);
+            return -4;
         }
     }
-    return received;
+    return (int)received;
 }
 
 int smp_read_block(mbedtls_ssl_context *ssl, uint8_t *block, int timeout_ms) {
     int ret = read_exact(ssl, block, SMP_BLOCK_SIZE, timeout_ms);
     if (ret < 0) return ret;
+    if (ret != SMP_BLOCK_SIZE) return -4;   // never parse a partial block
     
     uint16_t content_len = (block[0] << 8) | block[1];
     if (content_len > SMP_BLOCK_SIZE - 2) {

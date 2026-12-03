@@ -21,6 +21,11 @@ int my_send_cb(void *ctx, const unsigned char *buf, size_t len);
 int my_recv_cb(void *ctx, unsigned char *buf, size_t len);
 
 // Block I/O
+/**
+ * Read exactly len bytes. Returns len, -2 on timeout before the first
+ * byte, -4 if a started block does not complete (stream out of sync),
+ * or -1 on a connection error. A partial read is never returned as data.
+ */
 int read_exact(mbedtls_ssl_context *ssl, uint8_t *buf, size_t len, int timeout_ms);
 int smp_read_block(mbedtls_ssl_context *ssl, uint8_t *block, int timeout_ms);
 int smp_write_handshake_block(mbedtls_ssl_context *ssl, uint8_t *block,

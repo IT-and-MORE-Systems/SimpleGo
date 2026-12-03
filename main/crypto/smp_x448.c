@@ -188,6 +188,15 @@ bool x448_dh(const uint8_t *their_public,
     
     if (ret != 0) {
         ESP_LOGE(TAG, "shared_secret failed: %d", ret);
+        sodium_memzero(secret_tmp, sizeof(secret_tmp));
+        return false;
+    }
+
+    // Reject the all-zero result of a low-order public key (RFC 7748,
+    // section 6.2). sodium_is_zero() runs in constant time.
+    if (sodium_is_zero(secret_tmp, sizeof(secret_tmp))) {
+        ESP_LOGE(TAG, "shared_secret is all zero: peer key rejected");
+        sodium_memzero(secret_tmp, sizeof(secret_tmp));
         return false;
     }
     

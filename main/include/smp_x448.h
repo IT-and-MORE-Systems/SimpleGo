@@ -48,7 +48,8 @@ bool x448_generate_keypair(x448_keypair_t *keypair);
 /**
  * Perform X448 Diffie-Hellman
  * shared_secret must be X448_KEY_SIZE bytes
- * Returns true on success
+ * Returns true on success, false on error or an all-zero shared secret
+ * (low-order peer key)
  */
 bool x448_dh(const uint8_t *their_public, 
              const uint8_t *my_private,

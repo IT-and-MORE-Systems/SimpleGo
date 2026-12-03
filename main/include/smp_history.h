@@ -3,7 +3,8 @@
  * Encrypted Chat History on SD Card
  *
  * Per-contact AES-256-GCM encrypted, append-only message files.
- * Master key in NVS, per-contact keys derived via HKDF-SHA256.
+ * Master key in NVS, per-contact keys derived via HKDF-SHA256 from the
+ * master key and a random 16-byte salt per contact (record format v3).
  *
  * Session 37 — Auftrag von Prinzessin Mausi
  * SPDX-License-Identifier: AGPL-3.0
@@ -30,6 +31,12 @@
 #define HISTORY_GCM_TAG_LEN   16
 #define HISTORY_MASTER_KEY_LEN 32
 #define HISTORY_NVS_KEY       "hist_mk"
+#define HISTORY_SALT_LEN      16      /* contact salt, NVS key "hs_XX" */
+#define HISTORY_MAX_SLOTS     128
+
+// Record formats (header.rec_format and the byte after record_len)
+#define HISTORY_REC_FMT_LEGACY 0x00   /* read only: slot key, derived nonce */
+#define HISTORY_REC_FMT_V3     0x03   /* contact key, random nonce */
 
 // Directions
 #define HISTORY_DIR_SENT      0x00
@@ -48,17 +55,27 @@
  * Delivery status tracking:
  *   last_delivered_idx = highest msg_index with confirmed delivery receipt.
  *   On load, all SENT messages with index <= last_delivered_idx get
- *   delivery_status = 1 (vv). This avoids GCM nonce-reuse from in-place
- *   record updates -- only the unencrypted header is modified.
+ *   delivery_status = 1 (vv). Records are never rewritten; only the
+ *   unencrypted header is modified.
+ *
+ * rec_format and salt use bytes that older firmware wrote as zero:
+ *   rec_format 0x00: file holds legacy records only (older firmware).
+ *   rec_format 0x03: salt holds the owning contact's salt; records
+ *                    appended from now on are v3. Older records in the
+ *                    same file stay legacy and stay readable.
+ * A v3 file whose salt differs from the contact's salt belongs to a
+ * former contact of the slot and is never shown or appended to.
  */
 typedef struct __attribute__((packed)) {
     uint8_t   magic[4];              // "SGH\x01"
-    uint8_t   version;               // 0x01
+    uint8_t   version;               // legacy payload layout: 0x01 or 0x02
     uint8_t   slot_index;            // 0-127
     uint16_t  msg_count;             // total messages in file
     uint16_t  unread_count;          // unread messages (updated on append + mark_read)
     uint16_t  last_delivered_idx;    // highest msg_index with delivery receipt (vv)
-    uint8_t   reserved[20];         // future use, zero-filled
+    uint8_t   rec_format;            // HISTORY_REC_FMT_LEGACY or HISTORY_REC_FMT_V3
+    uint8_t   salt[HISTORY_SALT_LEN];// contact salt (v3), not secret
+    uint8_t   reserved[3];           // future use, zero-filled
 } history_header_t;                  // exactly 32 bytes
 
 /**
@@ -79,22 +96,28 @@ typedef struct {
 } history_message_t;
 
 /**
- * On-disk record layout (variable length):
- *   uint16_t  record_len     -- total bytes of this record (for seeking)
- *   uint8_t   iv[12]         -- GCM nonce
- *   uint8_t   ciphertext[N]  -- encrypted payload
+ * On-disk record layout, v3 (all records written since Phone 02a):
+ *   uint16_t  record_len     -- total bytes of this record (big-endian)
+ *   uint8_t   format         -- HISTORY_REC_FMT_V3
+ *   uint8_t   iv[12]         -- random GCM nonce (smp_entropy_fill)
+ *   uint8_t   ciphertext[N]  -- encrypted payload, v2 layout
  *   uint8_t   tag[16]        -- GCM auth tag
+ *   record_len = 2 + 1 + 12 + N + 16
+ *   key  = HKDF-SHA256(ikm = hist_mk, salt = contact salt,
+ *                      info = "simplego-hist-v3-" + chip MAC)
+ *   AAD  = format(1) + record index (uint32, big-endian)
  *
- * record_len = 2 + 12 + N + 16
+ * Legacy record layout (read only, never written again):
+ *   uint16_t  record_len, uint8_t iv[12], ciphertext[N], tag[16]
+ *   record_len = 2 + 12 + N + 16
+ *   iv   = 00 slot 00 00 00 00 00 00 + record index (uint32 BE), so the
+ *          byte after record_len is always 0x00
+ *   key  = HKDF-SHA256(ikm = hist_mk, salt = "simplego-history",
+ *                      info = "simplego-slot-XX-" + chip MAC)
  *
- * Plaintext payload (v1): direction(1) + timestamp(8) + text_len(2) + text(N)
- *   N = 1 + 8 + 2 + text_len = 11 + text_len
- *
- * Plaintext payload (v2): direction(1) + delivery_status(1) + timestamp(8) + text_len(2) + text(N)
- *   N = 1 + 1 + 8 + 2 + text_len = 12 + text_len
- *
- * Old v1 files keep v1 format forever (no migration).
- * New files created after this version use v2 format.
+ * Plaintext payload (v1 files, legacy only): direction(1) + timestamp(8) + text_len(2) + text(N)
+ * Plaintext payload (v2 files and all v3 records):
+ *   direction(1) + delivery_status(1) + timestamp(8) + text_len(2) + text(N)
  */
 
 // --- Public API (all called from App Task ONLY) ---
@@ -132,7 +155,17 @@ esp_err_t smp_history_mark_read(uint8_t slot);
  */
 esp_err_t smp_history_update_delivered(uint8_t slot, uint16_t msg_index);
 
-/** Delete the entire history file for a slot. Called during contact delete. */
+/** Delete the history file and the contact salt of a slot. Called during contact delete. */
 esp_err_t smp_history_delete(uint8_t slot);
+
+/**
+ * A contact was created in this slot. Safe from any task (no I/O): the
+ * App Task then gives the contact a fresh salt and retires any history
+ * file a former contact left in the slot.
+ */
+void smp_history_contact_created(uint8_t slot);
+
+/** Handle pending smp_history_contact_created() calls. App Task only. */
+void smp_history_process_pending(void);
 
 #endif // SMP_HISTORY_H

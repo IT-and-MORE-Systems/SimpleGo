@@ -1943,6 +1943,9 @@ static void app_process_deferred_work(void)
         save_contacts_to_nvs();
     }
 
+    /* Phone 02a: history salt for contacts created by the Network Task */
+    smp_history_process_pending();
+
     /* Session 48: NVS cleanup for aborted pending contact.
      * Memory deactivation already happened in smp_abort_pending_contact().
      * This just cleans up the NVS keys (requires Internal SRAM stack). */

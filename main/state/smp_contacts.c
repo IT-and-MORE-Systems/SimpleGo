@@ -522,6 +522,8 @@ int add_contact(mbedtls_ssl_context *ssl, uint8_t *block,
             
             c->active = 1;
             contacts_db.num_contacts++;
+            // Phone 02a: fresh history salt for the new contact (App Task)
+            smp_history_contact_created((uint8_t)slot);
             if (!contacts_nvs_deferred) {
                 save_contacts_to_nvs();
             } else {

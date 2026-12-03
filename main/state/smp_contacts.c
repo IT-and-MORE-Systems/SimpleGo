@@ -250,6 +250,44 @@ void clear_all_contacts(void) {
     ESP_LOGI(TAG, "NVS: All contacts cleared!");
 }
 
+// Phone 02a: the one place that removes every local trace of a contact
+// slot. NVS key formats must match their writers: the ratchet uses
+// "rat_%02u" (decimal, smp_ratchet.c), all other keys use "%02x". The
+// delete paths used "rat_%02x", which for slots 10-127 left the ratchet
+// secrets in NVS and could erase another contact's ratchet (slot 0x10
+// erased "rat_10", the key of slot 10). Needs an internal-RAM stack
+// (App Task or LVGL task) for the NVS writes.
+void contact_delete_local_state(int idx)
+{
+    if (idx < 0 || idx >= MAX_CONTACTS) return;
+
+    char nkey[16];
+    snprintf(nkey, sizeof(nkey), "rat_%02u", (unsigned)idx);
+    smp_storage_delete(nkey);
+
+    static const char *const hex_prefixes[] = {"peer_", "hand_", "rq_"};
+    for (size_t k = 0; k < sizeof(hex_prefixes) / sizeof(hex_prefixes[0]); k++) {
+        snprintf(nkey, sizeof(nkey), "%s%02x", hex_prefixes[k], idx);
+        smp_storage_delete(nkey);
+    }
+
+    // PQ keys as written by pq_nvs_save() (up to 5.2 KB per contact)
+    static const char *const pq_suffixes[] = {
+        "_act", "_ud", "_st", "_opk", "_osk", "_ppk", "_ct", "_ss"};
+    for (size_t k = 0; k < sizeof(pq_suffixes) / sizeof(pq_suffixes[0]); k++) {
+        snprintf(nkey, sizeof(nkey), "pq_%02x%s", idx, pq_suffixes[k]);
+        smp_storage_delete(nkey);
+    }
+
+    ratchet_wipe_slot((uint8_t)idx);
+    if (reply_queue_db) {
+        sodium_memzero(&reply_queue_db->queues[idx], sizeof(reply_queue_t));
+    }
+    smp_history_delete((uint8_t)idx);   // SD file and history salt
+    smp_clear_42d(idx);                 // allow 42d re-handshake in this slot
+    ESP_LOGI(TAG, "Slot [%d]: NVS keys, ratchet, reply queue and history deleted", idx);
+}
+
 // ============== Contact Lookup ==============
 
 int find_contact_by_recipient_id(const uint8_t *recipient_id, uint8_t len) {
@@ -608,34 +646,8 @@ bool remove_contact(mbedtls_ssl_context *ssl, uint8_t *block,
             
             if (rp + 1 < content_len && resp[rp] == 'O' && resp[rp+1] == 'K') {
                 c->active = 0;
-                memset(c, 0, sizeof(contact_t));
-                // 36a+36b+Bug #26: Clean up ALL NVS keys for this contact
-                {
-                    // Classical keys (36a)
-                    const char *prefixes[] = {"rat_", "peer_", "hand_", "rq_"};
-                    char nkey[16];
-                    for (int k = 0; k < 4; k++) {
-                        snprintf(nkey, sizeof(nkey), "%s%02x", prefixes[k], index);
-                        smp_storage_delete(nkey);
-                    }
-                    // Bug #26: PQ NVS keys (Session 46, up to 5.2 KB per contact)
-                    const char *pq_suffixes[] = {"_act", "_st", "_opk", "_osk", "_ppk", "_ct", "_ss"};
-                    for (int k = 0; k < 7; k++) {
-                        snprintf(nkey, sizeof(nkey), "pq_%02x%s", index, pq_suffixes[k]);
-                        smp_storage_delete(nkey);
-                    }
-                    ESP_LOGI(TAG, "      NVS keys cleaned: rat/peer/hand/rq/pq_%02x", index);
-                }
-                // Bug #26: Wipe ratchet PSRAM slot (+ working copy if active)
-                ratchet_wipe_slot((uint8_t)index);
-                // Bug #26: Wipe reply queue PSRAM slot
-                if (reply_queue_db) {
-                    sodium_memzero(&reply_queue_db->queues[index], sizeof(reply_queue_t));
-                    ESP_LOGI(TAG, "      Reply queue PSRAM slot [%d] wiped", index);
-                }
-                // Bug #26: Delete SD card history file
-                smp_history_delete((uint8_t)index);
-                smp_clear_42d(index);  // 36b: allow 42d re-handshake in this slot
+                sodium_memzero(c, sizeof(contact_t));
+                contact_delete_local_state(index);
                 contacts_db.num_contacts--;
                 save_contacts_to_nvs();
                 ESP_LOGI(TAG, "      [OK] Contact removed!");

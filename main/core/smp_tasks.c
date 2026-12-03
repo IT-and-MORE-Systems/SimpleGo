@@ -1956,20 +1956,11 @@ static void app_process_deferred_work(void)
         if (slot >= 0 && slot < MAX_CONTACTS) {
             ESP_LOGI(TAG_APP, "APP: NVS cleanup for aborted contact [%d]", slot);
 
-            /* Clean NVS keys for this slot */
-            uint8_t s = (uint8_t)slot;
-            char key[20];
-            snprintf(key, sizeof(key), "ratchet_%02u", s);
-            smp_storage_delete(key);
-            snprintf(key, sizeof(key), "queue_rcv_%02u", s);
-            smp_storage_delete(key);
-            snprintf(key, sizeof(key), "queue_snd_%02u", s);
-            smp_storage_delete(key);
-            snprintf(key, sizeof(key), "rq_%02u", s);
-            smp_storage_delete(key);
-
-            /* Clear 42d + scanned bitmaps */
-            smp_clear_42d(slot);
+            /* Phone 02a: this path deleted "ratchet_", "queue_rcv_",
+             * "queue_snd_" and "rq_%02u", names no code writes, so the
+             * pending contact's keys stayed in NVS. Use the shared
+             * helper with the real key names (also clears 42d). */
+            contact_delete_local_state(slot);
 
             /* Persist contact list (slot now inactive) */
             save_contacts_to_nvs();

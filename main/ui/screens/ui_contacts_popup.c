@@ -276,37 +276,11 @@ static void on_popup_delete(lv_event_t *e)
     contact_t *c = &contacts_db.contacts[idx];
     ESP_LOGW(TAG, "DELETE [%d]", idx);
 
-    memset(c, 0, sizeof(contact_t));
+    sodium_memzero(c, sizeof(contact_t));
 
-    // 36a+Bug #26: Clean up ALL NVS keys for this contact
-    {
-        // Classical keys (36a)
-        const char *prefixes[] = {"rat_", "peer_", "hand_", "rq_"};
-        char nkey[16];
-        for (int k = 0; k < 4; k++) {
-            snprintf(nkey, sizeof(nkey), "%s%02x", prefixes[k], idx);
-            smp_storage_delete(nkey);
-        }
-        // Bug #26: PQ NVS keys (Session 46, up to 5.2 KB per contact)
-        const char *pq_suffixes[] = {"_act", "_st", "_opk", "_osk", "_ppk", "_ct", "_ss"};
-        for (int k = 0; k < 7; k++) {
-            snprintf(nkey, sizeof(nkey), "pq_%02x%s", idx, pq_suffixes[k]);
-            smp_storage_delete(nkey);
-        }
-        ESP_LOGI(TAG, "NVS keys cleaned: rat/peer/hand/rq/pq_%02x", idx);
-    }
+    // NVS keys, ratchet, reply queue, SD history, history salt, 42d state
+    contact_delete_local_state(idx);
 
-    // Bug #26: Wipe ratchet PSRAM slot (+ working copy if active)
-    ratchet_wipe_slot((uint8_t)idx);
-    // Bug #26: Wipe reply queue PSRAM slot
-    if (reply_queue_db) {
-        sodium_memzero(&reply_queue_db->queues[idx], sizeof(reply_queue_t));
-        ESP_LOGI(TAG, "Reply queue PSRAM slot [%d] wiped", idx);
-    }
-    // Bug #26: Delete SD card history file
-    smp_history_delete((uint8_t)idx);
-
-    smp_clear_42d(idx);
     ui_chat_clear_contact(idx);
     ui_connect_reset();
 

@@ -24,6 +24,10 @@ bool load_contacts_from_nvs(void);
 bool save_contacts_to_nvs(void);
 void clear_all_contacts(void);
 
+/** Remove every local trace of a contact slot: NVS keys, ratchet and reply
+ *  queue in PSRAM, SD history and history salt. Internal-RAM stack only. */
+void contact_delete_local_state(int idx);
+
 /** Set true before calling add_contact from PSRAM-stack tasks.
  *  NVS write will be skipped; caller must save from Internal SRAM task. */
 extern volatile bool contacts_nvs_deferred;

@@ -157,7 +157,8 @@ idf.py build
 simplex_client/
 ├── CMakeLists.txt              # Minimal! Nur project setup
 ├── Kconfig                     # Device-Auswahl + Optionen
-├── sdkconfig.defaults          # Default Konfiguration
+├── sdkconfig.defaults          # Default Konfiguration (Sicherheitsmodus Open)
+├── sdkconfig.defaults.vault    # Overlay für Vault (brennt eFuse, siehe unten)
 │
 ├── main/
 │   ├── CMakeLists.txt          # Component registration
@@ -179,15 +180,33 @@ simplex_client/
 │       └── hal_impl/
 │
 └── components/                 # Externe Libraries
-    ├── kem/
-    ├── common/
-    └── wolfssl/
+    ├── sntrup761/              # Post-Quantum KEM (sntrup761)
+    ├── wolfssl_config/         # wolfSSL user_settings.h (X448)
+    └── zstd/
 ```
+
+## Sicherheitsmodus: Open (Standard) und Vault
+
+Ein normales `idf.py build` baut **Open**: NVS ist nicht verschlüsselt, keine eFuse wird verändert. **Vault** wird nur mit dem Overlay gebaut:
+
+```bash
+# Open (Standard)
+idf.py build
+
+# Vault: NVS-Verschlüsselung mit HMAC-Schlüssel in eFuse BLOCK_KEY1
+idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
+```
+
+> **Warnung:** Beim ersten Start einer Vault-Firmware brennt ESP-IDF einen zufälligen HMAC-Schlüssel in eFuse `BLOCK_KEY1`. Das ist **nicht umkehrbar**: Der Schlüsselblock kann nie wieder geändert oder gelöscht werden, und die verschlüsselten NVS-Daten sind nur mit ihm lesbar. Vault nur auf einem Gerät flashen, das in Vault bleiben soll.
+
+> **Moduswechsel:** `sdkconfig.defaults` setzt nur Optionen, die noch nicht in `sdkconfig` stehen. Vor dem Bau des anderen Modus `sdkconfig` im Build-Verzeichnis löschen (oder `idf.py fullclean`).
+
+`sdkconfig.defaults.open` bleibt erhalten, damit bestehende Build-Befehle weiter funktionieren; es setzt dasselbe wie der Standard.
 
 ## Build Commands
 
 ```bash
-# Standard Build (Default Device aus Kconfig)
+# Standard Build (Default Device aus Kconfig, Sicherheitsmodus Open)
 idf.py build
 
 # Menuconfig für Device-Auswahl

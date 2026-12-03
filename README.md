@@ -131,18 +131,19 @@ SimpleX relay servers use ED25519 certificates which ESP-IDF's mbedTLS does not 
 
 **4. Build**
 
-The default build includes NVS encryption and eFuse auto-provisioning. For development, use the Open overlay:
+A plain `idf.py build` builds **Open Mode**: NVS is not encrypted and no eFuse is touched. **Vault Mode** must be selected explicitly:
 
 ```powershell
-# Default build (production-ready, NVS encryption enabled)
+# Default build: Open Mode (no NVS encryption, no eFuse change, unlimited reflash)
 idf.py build
 
-# Open Mode (development, no NVS encryption, unlimited reflash)
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.open" build
-
-# Vault Mode (hardware-secured, HMAC eFuse protection)
+# Vault Mode (NVS encryption, burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE)
 idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
 ```
+
+> **Warning:** The first boot of a Vault build burns a random HMAC key into eFuse `BLOCK_KEY1` of the ESP32-S3. This is irreversible: the key block can never be changed or erased, and the encrypted NVS data can only be read with it. Use Vault only on a device you intend to keep in Vault mode.
+
+> **Switching modes:** `sdkconfig.defaults` only fills options that are not yet in `sdkconfig`. Delete `sdkconfig` in your build directory (or run `idf.py fullclean`) before you build the other mode.
 
 **5. Flash**
 
@@ -193,15 +194,14 @@ chmod +x patches/apply_patches.sh
 **4. Build**
 
 ```bash
-# Default build (production-ready)
+# Default build: Open Mode (no NVS encryption, no eFuse change)
 idf.py build
 
-# Open Mode (development)
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.open" build
-
-# Vault Mode (hardware-secured)
+# Vault Mode (burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE)
 idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
 ```
+
+See the warnings in the Windows section before building Vault Mode.
 
 **5. Set serial port permissions**
 
@@ -253,25 +253,24 @@ The app offset is `0x110000` (not `0x10000`). This is determined by the custom p
 
 ## Security Modes
 
-SimpleGo supports three security configurations using ESP32-S3 hardware security features. The base configuration (`sdkconfig.defaults`) already includes NVS encryption and eFuse auto-provisioning. The Open and Vault configs are overlays that modify these settings.
+SimpleGo supports two security configurations using ESP32-S3 hardware security features. The base configuration (`sdkconfig.defaults`) is Open; `sdkconfig.defaults.vault` is the overlay for Vault.
 
 | Mode | What it does |
 |:-----|:-------------|
-| **Default** | Full build with NVS encryption and eFuse auto-provisioning enabled. Production-ready security out of the box. |
-| **Open** | Disables NVS encryption and eFuse auto-provisioning. For development and debugging where you need unlimited reflash and NVS access. |
-| **Vault** | NVS encryption with HMAC-based eFuse key protection (BLOCK_KEY1). The strongest hardware-backed configuration. |
+| **Open** (default) | NVS is not encrypted, no eFuse is touched. For development and debugging where you need unlimited reflash and NVS access. |
+| **Vault** | NVS encryption with HMAC-based eFuse key protection (`BLOCK_KEY1`). The strongest hardware-backed configuration. Must be selected explicitly. |
 
-| Feature | Default | Open | Vault |
-|:--------|:-------:|:----:|:-----:|
-| Encrypted messaging (5 layers) | Yes | Yes | Yes |
-| SD card encryption (AES-256-GCM) | Yes | Yes | Yes |
-| Post-quantum key exchange (sntrup761) | Yes | Yes | Yes |
-| NVS encryption | Yes | No | Yes (HMAC) |
-| eFuse auto-provisioning | Yes | No | Yes |
-| Reflash | Unlimited | Unlimited | Limited |
-| Estimated physical attack cost | ~$15 | ~$15 | ~$30,000+ |
+| Feature | Open | Vault |
+|:--------|:----:|:-----:|
+| Encrypted messaging (5 layers) | Yes | Yes |
+| SD card encryption (AES-256-GCM) | Yes | Yes |
+| Post-quantum key exchange (sntrup761) | Yes | Yes |
+| NVS encryption | No | Yes (HMAC) |
+| eFuse key burned on first boot | No | Yes (`BLOCK_KEY1`) |
+| Reflash | Unlimited | Limited |
+| Estimated physical attack cost | ~$15 | ~$30,000+ |
 
-> **Warning:** Vault mode permanently burns eFuse fuses on the ESP32-S3. This is irreversible. A wrong configuration will brick the device. Read the full documentation at [wiki.simplego.dev/security](https://wiki.simplego.dev/security) before using Vault mode.
+> **Warning:** The first boot of a Vault build permanently burns a random HMAC key into eFuse `BLOCK_KEY1` on the ESP32-S3. This is irreversible. A wrong configuration will brick the device. Read the full documentation at [wiki.simplego.dev/security](https://wiki.simplego.dev/security) before using Vault mode.
 
 ---
 

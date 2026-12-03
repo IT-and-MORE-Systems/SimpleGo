@@ -1,2 +1,3 @@
-CONFIG_NVS_ENCRYPTION=n
-CONFIG_SIMPLEGO_AUTO_PROVISION_EFUSE=n
+# Open build (the default since Phone 02a): NVS unencrypted, no eFuse is
+# touched. Kept so existing build commands keep working.
+# CONFIG_NVS_ENCRYPTION is not set

@@ -3107,10 +3107,11 @@ CONFIG_SUPPRESS_SELECT_DEBUG_OUTPUT=y
 CONFIG_SUPPORT_TERMIOS=y
 CONFIG_SEMIHOSTFS_MAX_MOUNT_POINTS=1
 # End of deprecated options
-CONFIG_NVS_ENCRYPTION=y
-CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
-CONFIG_SIMPLEGO_AUTO_PROVISION_EFUSE=y
-CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=1
+
+# Default build is Open: NVS unencrypted, no eFuse is touched.
+# Vault (NVS encrypted, burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE):
+#   idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
+# CONFIG_NVS_ENCRYPTION is not set
 
 # Critical mbedTLS settings for cross-platform TLS compatibility
 CONFIG_MBEDTLS_SHA1_C=y

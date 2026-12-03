@@ -256,14 +256,18 @@ def scan_sources():
 
 # ---- Log mode ----
 
+# Key words are whole words ("iv" must not match inside "driver"). Up to
+# 8 hex digits are a prefix of at most 4 bytes, the same limit as rule D
+# in source mode; more digits are reported.
 LOG_PATTERNS = [
-    (re.compile(r"(?i)(priv|secret|shared|root|chain|header key|hk|nhk|msg key|message key|"
-                r"mk|kem_ss|pending_ss|nonce|iv|dh)[^\n]{0,24}[:=]\s*(?:0x)?[0-9a-f]{8,}"),
+    (re.compile(r"(?i)\b(priv\w*|secret|shared|root|chain|header key|hk\w*|nhk\w*|msg key|message key|"
+                r"mk|kem_ss|pending_ss|nonce|iv|dh)\b[^\n]{0,24}[:=]\s*(?:0x)?[0-9a-f]{9,}"),
      "key word followed by hex"),
-    (re.compile(r"(?i)(?:[0-9a-f]{2}[ :]){16,}"), "long hex dump"),
+    (re.compile(r"(?i)\b(?:[0-9a-f]{2}[ :]){15,}[0-9a-f]{2}\b"), "long hex dump"),
     (re.compile(r"simplex:/|smp://[^\s]*#|https://simplex\.chat/(?:contact|invitation)"),
      "invitation link"),
-    (re.compile(r"(?i)\b(plaintext|decrypted text|msg text|message text)\b\s*[:=]"),
+    # "Plaintext: 309 bytes" is a length, not the text.
+    (re.compile(r"(?i)\b(plaintext|decrypted text|msg text|message text)\b\s*[:=](?!\s*\d+\s*bytes\b)"),
      "plaintext marker"),
 ]
 

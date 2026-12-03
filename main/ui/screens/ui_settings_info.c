@@ -265,7 +265,7 @@ static void on_name_save(lv_event_t *e)
     if (!text || strlen(text) == 0) return;
     esp_err_t ret = storage_set_display_name(text);
     if (ret == ESP_OK) {
-        ESP_LOGI("UI_INFO", "Display name saved: %s", text);
+        ESP_LOGI("UI_INFO", "Display name saved");
     }
     close_name_overlay();
     refresh_values();

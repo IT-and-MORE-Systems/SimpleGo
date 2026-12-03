@@ -663,6 +663,7 @@ void ui_contacts_set_connect_status(int idx, uint8_t state, const char *text)
     } else {
         s_connect[idx].text[0] = '\0';
     }
+    // log-ok: fixed status strings ("SCANNED", "EXCHANGING KEYS")
     ESP_LOGI("CONN_ST", "Contact [%d] state=%d text='%s'", idx, state,
              s_connect[idx].text);
 }

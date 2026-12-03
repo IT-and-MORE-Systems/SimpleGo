@@ -390,9 +390,8 @@ void ui_manager_unlock(void)
         && contacts_db.contacts
         && contacts_db.contacts[s_locked_contact_idx].active) {
 
-        ESP_LOGI(TAG, "SEC-04: Unlocking -> restoring chat [%d] '%s'",
-                 s_locked_contact_idx,
-                 contacts_db.contacts[s_locked_contact_idx].name);
+        ESP_LOGI(TAG, "SEC-04: Unlocking -> restoring chat [%d]",
+                 s_locked_contact_idx);
 
         smp_set_active_contact(s_locked_contact_idx);
         ui_chat_set_contact(contacts_db.contacts[s_locked_contact_idx].name);

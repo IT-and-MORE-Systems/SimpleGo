@@ -274,7 +274,7 @@ static void on_popup_delete(lv_event_t *e)
 
     int idx = popup_contact_idx;
     contact_t *c = &contacts_db.contacts[idx];
-    ESP_LOGW(TAG, "DELETE [%d] '%s'", idx, c->name);
+    ESP_LOGW(TAG, "DELETE [%d]", idx);
 
     memset(c, 0, sizeof(contact_t));
 

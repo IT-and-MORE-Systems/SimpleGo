@@ -431,10 +431,9 @@ static void create_bubble_internal(lv_obj_t *container, const char *text,
         lv_refr_now(NULL);
     }
 
-    ESP_LOGD(TAG, "%s %s: \"%.*s%s\"",
+    ESP_LOGD(TAG, "%s %s bubble added",
              delivery_status < 0 ? "Live" : "History",
-             is_outgoing ? "OUT" : "IN",
-             20, text, strlen(text) > 20 ? "..." : "");
+             is_outgoing ? "OUT" : "IN");
 }
 
 /* ============== Public API ============== */

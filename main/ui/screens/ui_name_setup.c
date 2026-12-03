@@ -33,7 +33,7 @@ static void on_save(lv_event_t *e)
 
     esp_err_t ret = storage_set_display_name(text);
     if (ret == ESP_OK) {
-        ESP_LOGI(TAG, "First-boot name saved: %s", text);
+        ESP_LOGI(TAG, "First-boot name saved");
     } else {
         ESP_LOGW(TAG, "Name rejected (invalid chars or length)");
         return;

@@ -458,7 +458,8 @@ static void do_send_message(void)
         }
     }
 
-    ESP_LOGI(TAG, "Send: \"%s\"", text);
+    int send_len = (int)strlen(text);
+    ESP_LOGI(TAG, "Send: %d bytes", send_len);
 
     uint32_t seq = chat_bubble_next_seq();
     (void)seq;
@@ -638,8 +639,8 @@ void ui_chat_switch_contact(int contact_idx, const char *name)
         chat_bubble_reset_count();
     }
 
-    ESP_LOGI(TAG, "42e: Switched to contact [%d] '%s' (pool cleared, scroll guard ON)",
-             contact_idx, name ? name : "?");
+    ESP_LOGI(TAG, "42e: Switched to contact [%d] (pool cleared, scroll guard ON)",
+             contact_idx);
 
     /* SEC-01: Wipe old contact's decrypted messages from PSRAM.
      * New data arrives via cache_history after SD load completes. */

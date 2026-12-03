@@ -81,7 +81,8 @@ lv_obj_t *ui_connect_create(void)
 void ui_connect_set_invite_link(const char *link) {
     if (!link || !qr_code) return;
 
-    ESP_LOGI(TAG, "Setting QR code for link (%d chars)", strlen(link));
+    size_t link_chars = strlen(link);
+    ESP_LOGI(TAG, "Setting QR code for link (%d chars)", (int)link_chars);
 
     lv_result_t res = lv_qrcode_update(qr_code, link, strlen(link));
     

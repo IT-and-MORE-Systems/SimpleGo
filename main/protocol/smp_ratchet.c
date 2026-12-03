@@ -664,13 +664,52 @@ void ratchet_set_recv_pq(const parsed_msg_header_t *hdr) {
     }
 }
 
+/* Scratch space for one pq_recv_process() call. Every result is computed
+ * here first and copied into the ratchet state only when the whole step
+ * succeeded, so a failure (including a crypto task timeout) leaves
+ * ratchet_state.pq and the caller's kem_ss unchanged. */
+typedef struct {
+    uint8_t own_pk[SNTRUP761_PUBLICKEYBYTES];
+    uint8_t own_sk[SNTRUP761_SECRETKEYBYTES];
+    uint8_t ct[SNTRUP761_CIPHERTEXTBYTES];
+    uint8_t enc_ss[SNTRUP761_BYTES];
+    uint8_t dec_ss[SNTRUP761_BYTES];
+} pq_recv_scratch_t;
+
+static pq_recv_scratch_t *pq_scratch_alloc(void) {
+    pq_recv_scratch_t *s = heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s == NULL) {
+        s = heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    return s;
+}
+
+static void pq_scratch_free(pq_recv_scratch_t *s) {
+    if (s != NULL) {
+        sodium_memzero(s, sizeof(*s));
+        heap_caps_free(s);
+    }
+}
+
+/* New own KEM keypair into scratch: precomputed if available, else blocking. */
+static bool pq_scratch_new_keypair(pq_recv_scratch_t *s) {
+    if (pq_crypto_get_precomputed(s->own_pk, s->own_sk)) {
+        return true;
+    }
+    ESP_LOGW(TAG, "PQ-SM: No precomputed keypair, blocking keygen...");
+    return pq_crypto_keygen(s->own_pk, s->own_sk, 5000) == ESP_OK;
+}
+
 /**
  * PQ receive state machine. Processes KEM params from incoming header.
  * Returns 0 on success. If *kem_ss_valid is true, kem_ss contains 32 bytes
  * that must be fed into kdf_root alongside the DH shared secret.
  *
- * Uses pq_crypto_task for keygen (too heavy for main task stack).
- * Uses sntrup761_enc/dec directly (small enough, ~5-10 KB stack).
+ * On any non-zero return, *pq and kem_ss are unchanged and *kem_ss_valid
+ * is false: the caller continues with DH only for this step, and the
+ * same header can be processed again later.
+ *
+ * Uses pq_crypto_task for keygen, encapsulation and decapsulation.
  */
 static int pq_recv_process(pq_kem_state_t *pq,
                            uint8_t kem_tag,
@@ -680,24 +719,31 @@ static int pq_recv_process(pq_kem_state_t *pq,
                            bool *kem_ss_valid) {
     *kem_ss_valid = false;
     bool pq_enabled = smp_settings_get_pq_enabled();
+    int ret = 0;
 
     /* ---- Fall 1: Nothing received ---- */
     if (kem_tag == PQ_KEM_NOTHING) {
         if (pq_enabled && pq->pq_kem_state == 0) {
             /* Want PQ, no state yet: generate keypair and propose */
             ESP_LOGI(TAG, "PQ-SM: Nothing received, generating keypair to propose...");
-            if (!pq_crypto_get_precomputed(pq->own_kem_pk, pq->own_kem_sk)) {
-                ESP_LOGW(TAG, "PQ-SM: No precomputed keypair, blocking keygen (~1.8s)...");
-                if (pq_crypto_keygen(pq->own_kem_pk, pq->own_kem_sk, 5000) != ESP_OK) {
-                    ESP_LOGE(TAG, "PQ-SM: keygen FAILED");
-                    return -1;
-                }
+            pq_recv_scratch_t *s = pq_scratch_alloc();
+            if (s == NULL) {
+                ESP_LOGE(TAG, "PQ-SM: no memory for scratch");
+                return -11;
             }
+            if (!pq_scratch_new_keypair(s)) {
+                ESP_LOGE(TAG, "PQ-SM: keygen FAILED");
+                pq_scratch_free(s);
+                return -1;
+            }
+            memcpy(pq->own_kem_pk, s->own_pk, SNTRUP761_PUBLICKEYBYTES);
+            memcpy(pq->own_kem_sk, s->own_sk, SNTRUP761_SECRETKEYBYTES);
+            pq_scratch_free(s);
             pq->own_kem_valid = 1;
             pq->pq_kem_state = 1;  /* proposed */
             if (!pq->pq_user_disabled)
                 pq->pq_active = 1;
-            ESP_LOGI(TAG, "PQ-SM: State -> proposed (pk[0]=%02x)", pq->own_kem_pk[0]);
+            ESP_LOGI(TAG, "PQ-SM: State -> proposed");
             pq_nvs_save(ratchet_get_active());  /* Write-Before-Send */
             pq_crypto_precompute_keypair();
         }
@@ -708,30 +754,43 @@ static int pq_recv_process(pq_kem_state_t *pq,
     /* ---- Fall 2: Proposed(peer_key) received ---- */
     if (kem_tag == PQ_KEM_PROPOSED) {
         ESP_LOGI(TAG, "PQ-SM: Proposed received, accepting...");
+        if (kem_pk == NULL) {
+            ESP_LOGE(TAG, "PQ-SM: Proposed without peer key");
+            return -12;
+        }
 
-        /* Store peer's PQ public key */
-        memcpy(pq->peer_kem_pk, kem_pk, SNTRUP761_PUBLICKEYBYTES);
-        pq->peer_kem_valid = 1;
+        pq_recv_scratch_t *s = pq_scratch_alloc();
+        if (s == NULL) {
+            ESP_LOGE(TAG, "PQ-SM: no memory for scratch");
+            return -11;
+        }
 
         /* Generate own keypair */
-        if (!pq_crypto_get_precomputed(pq->own_kem_pk, pq->own_kem_sk)) {
-            ESP_LOGW(TAG, "PQ-SM: No precomputed keypair, blocking keygen (~1.8s)...");
-            if (pq_crypto_keygen(pq->own_kem_pk, pq->own_kem_sk, 5000) != ESP_OK) {
-                ESP_LOGE(TAG, "PQ-SM: keygen FAILED in Proposed");
-                return -2;
-            }
+        if (!pq_scratch_new_keypair(s)) {
+            ESP_LOGE(TAG, "PQ-SM: keygen FAILED in Proposed");
+            ret = -2;
+            goto out2;
         }
-        pq->own_kem_valid = 1;
 
         /* Encapsulate to peer's key -> shared_secret + ciphertext.
          * The secret goes into pending_ss, NOT into kem_ss.
          * Reason: The sender used DH-only for this message's kdf_root.
          * Our encap secret will be sent as Accepted(ct) and fed into
          * our SEND kdf_root on the next outgoing ratchet step. */
-        if (pq_crypto_enc(pq->pending_ct, pq->pending_ss, pq->peer_kem_pk, 3000) != ESP_OK) {
+        if (pq_crypto_enc(s->ct, s->enc_ss, kem_pk, 3000) != ESP_OK) {
             ESP_LOGE(TAG, "PQ-SM: encap FAILED");
-            return -3;
+            ret = -3;
+            goto out2;
         }
+
+        /* Commit */
+        memcpy(pq->peer_kem_pk, kem_pk, SNTRUP761_PUBLICKEYBYTES);
+        pq->peer_kem_valid = 1;
+        memcpy(pq->own_kem_pk, s->own_pk, SNTRUP761_PUBLICKEYBYTES);
+        memcpy(pq->own_kem_sk, s->own_sk, SNTRUP761_SECRETKEYBYTES);
+        pq->own_kem_valid = 1;
+        memcpy(pq->pending_ct, s->ct, SNTRUP761_CIPHERTEXTBYTES);
+        memcpy(pq->pending_ss, s->enc_ss, SNTRUP761_BYTES);
         pq->pending_ct_valid = 1;
         pq->pending_ss_valid = 1;
         *kem_ss_valid = false;  /* NOT in current recv kdf_root */
@@ -741,10 +800,11 @@ static int pq_recv_process(pq_kem_state_t *pq,
             pq->pq_active = 1;
 
         pq_crypto_precompute_keypair();
-        ESP_LOGI(TAG, "PQ-SM: State -> accepted (pending_ss[0]=%02x, ct[0]=%02x, kem_ss=DEFERRED)",
-                 pq->pending_ss[0], pq->pending_ct[0]);
+        ESP_LOGI(TAG, "PQ-SM: State -> accepted (kem_ss=DEFERRED)");
         pq_nvs_save(ratchet_get_active());  /* Write-Before-Send */
-        return 0;
+out2:
+        pq_scratch_free(s);
+        return ret;
     }
 
     /* ---- Fall 3: Accepted(ciphertext, peer_key) received ---- */
@@ -757,41 +817,52 @@ static int pq_recv_process(pq_kem_state_t *pq,
             ESP_LOGW(TAG, "PQ-SM: Continuing without PQ for this round");
             return 0;  /* Not fatal, just no KEM secret */
         }
+        if (kem_ct == NULL || kem_pk == NULL) {
+            ESP_LOGE(TAG, "PQ-SM: Accepted without ciphertext or peer key");
+            return -13;
+        }
+
+        pq_recv_scratch_t *s = pq_scratch_alloc();
+        if (s == NULL) {
+            ESP_LOGE(TAG, "PQ-SM: no memory for scratch");
+            return -11;
+        }
 
         /* Decapsulate -> shared_secret (ss1).
          * This goes into the current recv kdf_root because the SENDER
          * used this same secret in their send kdf_root. */
-        if (pq_crypto_dec(kem_ss, kem_ct, pq->own_kem_sk, 3000) != ESP_OK) {
+        if (pq_crypto_dec(s->dec_ss, kem_ct, pq->own_kem_sk, 3000) != ESP_OK) {
             ESP_LOGE(TAG, "PQ-SM: decap FAILED");
-            return -4;
+            ret = -4;
+            goto out3;
         }
-        *kem_ss_valid = true;  /* ss1 goes into current recv kdf_root */
-
-        /* Wipe consumed secret key immediately */
-        sodium_memzero(pq->own_kem_sk, SNTRUP761_SECRETKEYBYTES);
-
-        /* Store new peer key */
-        memcpy(pq->peer_kem_pk, kem_pk, SNTRUP761_PUBLICKEYBYTES);
-        pq->peer_kem_valid = 1;
 
         /* Generate new own keypair */
-        if (!pq_crypto_get_precomputed(pq->own_kem_pk, pq->own_kem_sk)) {
-            ESP_LOGW(TAG, "PQ-SM: No precomputed keypair, blocking keygen (~1.8s)...");
-            if (pq_crypto_keygen(pq->own_kem_pk, pq->own_kem_sk, 5000) != ESP_OK) {
-                ESP_LOGE(TAG, "PQ-SM: keygen FAILED after decap");
-                pq->own_kem_valid = 0;
-                return -5;
-            }
+        if (!pq_scratch_new_keypair(s)) {
+            ESP_LOGE(TAG, "PQ-SM: keygen FAILED after decap");
+            ret = -5;
+            goto out3;
         }
-        pq->own_kem_valid = 1;
 
         /* Encapsulate with new peer key -> ss2 + ct2.
          * ss2 goes into pending_ss (for next SEND kdf_root).
          * ct2 goes into pending_ct (for next outgoing header). */
-        if (pq_crypto_enc(pq->pending_ct, pq->pending_ss, pq->peer_kem_pk, 3000) != ESP_OK) {
+        if (pq_crypto_enc(s->ct, s->enc_ss, kem_pk, 3000) != ESP_OK) {
             ESP_LOGE(TAG, "PQ-SM: encap with new peer key FAILED");
-            return -6;
+            ret = -6;
+            goto out3;
         }
+
+        /* Commit. The consumed own secret key is overwritten by the new one. */
+        memcpy(kem_ss, s->dec_ss, SNTRUP761_BYTES);
+        *kem_ss_valid = true;  /* ss1 goes into current recv kdf_root */
+        memcpy(pq->peer_kem_pk, kem_pk, SNTRUP761_PUBLICKEYBYTES);
+        pq->peer_kem_valid = 1;
+        memcpy(pq->own_kem_pk, s->own_pk, SNTRUP761_PUBLICKEYBYTES);
+        memcpy(pq->own_kem_sk, s->own_sk, SNTRUP761_SECRETKEYBYTES);
+        pq->own_kem_valid = 1;
+        memcpy(pq->pending_ct, s->ct, SNTRUP761_CIPHERTEXTBYTES);
+        memcpy(pq->pending_ss, s->enc_ss, SNTRUP761_BYTES);
         pq->pending_ct_valid = 1;
         pq->pending_ss_valid = 1;
 
@@ -800,10 +871,11 @@ static int pq_recv_process(pq_kem_state_t *pq,
             pq->pq_active = 1;
 
         pq_crypto_precompute_keypair();
-        ESP_LOGI(TAG, "PQ-SM: State -> accepted (decap ss[0]=%02x, new pending_ss[0]=%02x, ct[0]=%02x)",
-                 kem_ss[0], pq->pending_ss[0], pq->pending_ct[0]);
+        ESP_LOGI(TAG, "PQ-SM: State -> accepted (decap ok, new pending ciphertext)");
         pq_nvs_save(ratchet_get_active());  /* Write-Before-Send */
-        return 0;
+out3:
+        pq_scratch_free(s);
+        return ret;
     }
 
     ESP_LOGE(TAG, "PQ-SM: Unknown KEM tag 0x%02x", kem_tag);

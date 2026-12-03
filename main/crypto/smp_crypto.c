@@ -39,7 +39,9 @@ bool decrypt_smp_message(contact_t *c, const uint8_t *encrypted, int enc_len,
     memcpy(full_nonce, nonce, copy_len);
     
     // Decrypt using crypto_box_open_easy_afternm
-    if (crypto_box_open_easy_afternm(plain, encrypted, enc_len, full_nonce, shared) != 0) {
+    int open_ret = crypto_box_open_easy_afternm(plain, encrypted, enc_len, full_nonce, shared);
+    sodium_memzero(shared, sizeof(shared));
+    if (open_ret != 0) {
         ESP_LOGE(TAG, "Decryption failed");
         return false;
     }

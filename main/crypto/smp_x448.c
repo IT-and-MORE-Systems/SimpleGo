@@ -121,12 +121,14 @@ bool x448_generate_keypair(x448_keypair_t *keypair) {
     ret = wc_curve448_export_private_raw_ex(&key, priv_tmp, &priv_len, EC448_BIG_ENDIAN);
     if (ret != 0) {
         ESP_LOGE(TAG, "export_private failed: %d", ret);
+        sodium_memzero(priv_tmp, sizeof(priv_tmp));
         wc_curve448_free(&key);
         return false;
     }
     reverse_bytes(priv_tmp, keypair->private_key, 56);
+    sodium_memzero(priv_tmp, sizeof(priv_tmp));
     
-    wc_curve448_free(&key);
+    wc_curve448_free(&key);   // wolfSSL zeroes the key object
     
     ESP_LOGI(TAG, "[KEY] X448 keypair generated!");
     ESP_LOGI(TAG, "   Public: %02x%02x%02x%02x...", 
@@ -156,6 +158,7 @@ bool x448_dh(const uint8_t *their_public,
     }
     
     ret = wc_curve448_import_private_ex(my_private_rev, X448_KEY_SIZE, &my_key, EC448_BIG_ENDIAN);
+    sodium_memzero(my_private_rev, sizeof(my_private_rev));
     if (ret != 0) {
         ESP_LOGE(TAG, "import_private failed: %d", ret);
         wc_curve448_free(&my_key);
@@ -202,6 +205,7 @@ bool x448_dh(const uint8_t *their_public,
     
     // REVERSE output to standard format (cryptonite compatibility)
     reverse_bytes(secret_tmp, shared_secret, 56);
+    sodium_memzero(secret_tmp, sizeof(secret_tmp));
     return true;
 }
 

@@ -39,9 +39,6 @@ static ratchet_state_t *ratchet_states = NULL;  // PSRAM array[MAX_RATCHETS]
 static uint8_t active_ratchet_idx = 0;
 
 // Saved X3DH keys (before ratchet_init_sender modifies them)
-static uint8_t saved_x3dh_hk[32] = {0};
-static uint8_t saved_x3dh_nhk[32] = {0};
-static bool saved_x3dh_valid = false;
 
 // Session 46 Teil E: Received PQ params (set by header parser before decrypt_body)
 static parsed_msg_header_t s_recv_pq_hdr;
@@ -221,6 +218,7 @@ static void kdf_chain(const uint8_t *chain_key,
     memcpy(message_key, kdf_output + 32, 32);
     memcpy(msg_iv, kdf_output + 64, 16);
     memcpy(header_iv, kdf_output + 80, 16);
+    sodium_memzero(kdf_output, sizeof(kdf_output));
 }
 
 // ============== X3DH Key Agreement ==============
@@ -233,19 +231,28 @@ bool ratchet_x3dh_sender(const uint8_t *peer_key1,
     ESP_LOGI(TAG, "   Note: We are RESPONDER, peer is INITIATOR");
 
     uint8_t dh1[56], dh2[56], dh3[56];
-    if (!x448_dh(peer_key1, our_key2->private_key, dh1)) return false;
-    if (!x448_dh(peer_key2, our_key1->private_key, dh2)) return false;
-    if (!x448_dh(peer_key2, our_key2->private_key, dh3)) return false;
+    if (!x448_dh(peer_key1, our_key2->private_key, dh1) ||
+        !x448_dh(peer_key2, our_key1->private_key, dh2) ||
+        !x448_dh(peer_key2, our_key2->private_key, dh3)) {
+        sodium_memzero(dh1, sizeof(dh1));
+        sodium_memzero(dh2, sizeof(dh2));
+        sodium_memzero(dh3, sizeof(dh3));
+        return false;
+    }
 
     uint8_t dh_combined[168];
     memcpy(dh_combined, dh1, 56);
     memcpy(dh_combined + 56, dh2, 56);
     memcpy(dh_combined + 112, dh3, 56);
+    sodium_memzero(dh1, sizeof(dh1));
+    sodium_memzero(dh2, sizeof(dh2));
+    sodium_memzero(dh3, sizeof(dh3));
 
     uint8_t salt[64] = {0};
     uint8_t kdf_output[96];
     hkdf_sha512(salt, 64, dh_combined, 168,
                 (const uint8_t *)"SimpleXX3DH", 11, kdf_output, 96);
+    sodium_memzero(dh_combined, sizeof(dh_combined));
 
     // ================================================================
     // FIX 1: X3DH Output Assignment per Signal spec RatchetInitAliceHE()
@@ -260,6 +267,7 @@ bool ratchet_x3dh_sender(const uint8_t *peer_key1,
     memcpy(ratchet_state.next_header_key_recv, kdf_output + 32, 32); // NHKr = nhk (FIX 1!)
     // header_key_recv stays 0x00 - no active HKr before first AdvanceRatchet
     memcpy(ratchet_state.root_key, kdf_output + 64, 32);
+    sodium_memzero(kdf_output, sizeof(kdf_output));
 
     ESP_LOGI(TAG, "X3DH: HKs, NHKr and RK derived");
 
@@ -267,12 +275,6 @@ bool ratchet_x3dh_sender(const uint8_t *peer_key1,
     memcpy(ratchet_state.assoc_data + 56, peer_key1, 56);
 
     ESP_LOGI(TAG, "[OK] X3DH complete");
-    
-    memcpy(saved_x3dh_hk, ratchet_state.header_key_send, 32);
-    memcpy(saved_x3dh_nhk, ratchet_state.next_header_key_recv, 32);
-    saved_x3dh_valid = true;
-    ESP_LOGI(TAG, "[PIN] Saved X3DH header keys");
-    
     return true;
 }
 
@@ -293,7 +295,9 @@ bool ratchet_init_sender(const uint8_t *peer_dh_public, const x448_keypair_t *ou
     uint8_t next_header_key[32];
     kdf_root(ratchet_state.root_key, dh_out, NULL, 0,
              new_root_key, ratchet_state.chain_key_send, next_header_key);
+    sodium_memzero(dh_out, sizeof(dh_out));
     memcpy(ratchet_state.root_key, new_root_key, 32);
+    sodium_memzero(new_root_key, sizeof(new_root_key));
     
     // ================================================================
     // FIX 2: Save NHKs per Signal spec RatchetInitAliceHE()
@@ -301,6 +305,7 @@ bool ratchet_init_sender(const uint8_t *peer_dh_public, const x448_keypair_t *ou
     // NHKs will be promoted to HKs on first AdvanceRatchet
     // ================================================================
     memcpy(ratchet_state.next_header_key_send, next_header_key, 32);  // FIX 2!
+    sodium_memzero(next_header_key, sizeof(next_header_key));
 
     ESP_LOGI(TAG, "Ratchet init: RK, CKs and NHKs derived");
 
@@ -1145,6 +1150,12 @@ int ratchet_self_decrypt_test(const uint8_t *ciphertext, size_t ct_len,
 
 int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
                     uint8_t *plaintext, size_t *pt_len) {
+    // Phone 02a (D.4): secrets live here so every exit wipes them
+    uint8_t dh_out[56], new_root_key[32], new_chain_key[32], new_header_key[32];
+    uint8_t message_key[32], next_chain_key[32], msg_iv[16], unused_iv[16];
+    uint8_t temp_ck[32];
+    int rc;
+
     ESP_LOGW(TAG, "[WARN] DEPRECATED: ratchet_decrypt() called - use ratchet_decrypt_body() instead");
     ESP_LOGI(TAG, "🔓 Decrypting message (%zu bytes)...", ct_len);
     
@@ -1215,7 +1226,7 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
                             encrypted_header, eh_body_len,
                             header_tag, decrypted_header) != 0) {
             ESP_LOGE(TAG, "   [FAIL] Header decryption also failed with header_key_send!");
-            return -1;
+            { rc = -1; goto wipe; }
         }
         ESP_LOGI(TAG, "   [OK] Header decrypted with header_key_send");
     } else {
@@ -1231,7 +1242,7 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     
     if (key_len != 68) {
         ESP_LOGE(TAG, "   [FAIL] Unexpected key length: %d", key_len);
-        return -1;
+        { rc = -1; goto wipe; }
     }
     
     uint8_t peer_new_dh[56];
@@ -1246,7 +1257,7 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
             mhp += 1;
         } else if (kem_tag == 0x31) {
             ESP_LOGW(TAG, "   [WARN] KEM = Just (PQ mode) - not implemented!");
-            return -1;
+            { rc = -1; goto wipe; }
         }
     }
     
@@ -1265,13 +1276,11 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     if (dh_changed) {
         ESP_LOGI(TAG, "   [SYNC] New DH key detected - doing ratchet step...");
         
-        uint8_t dh_out[56];
         if (!x448_dh(peer_new_dh, ratchet_state.dh_self.private_key, dh_out)) {
             ESP_LOGE(TAG, "   [FAIL] DH failed!");
-            return -1;
+            { rc = -1; goto wipe; }
         }
         
-        uint8_t new_root_key[32], new_chain_key[32], new_header_key[32];
         kdf_root(ratchet_state.root_key, dh_out, NULL, 0, new_root_key, new_chain_key, new_header_key);
         
         memcpy(ratchet_state.root_key, new_root_key, 32);
@@ -1282,8 +1291,6 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
 
     }
     
-    uint8_t message_key[32], next_chain_key[32], msg_iv[16], unused_iv[16];
-    uint8_t temp_ck[32];
     memcpy(temp_ck, ratchet_state.chain_key_recv, 32);
     
     for (uint32_t i = ratchet_state.msg_num_recv; i < msg_ns; i++) {
@@ -1299,7 +1306,7 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     uint8_t *payload_aad = malloc(112 + em_header_len);
     if (!payload_aad) {
         ESP_LOGE(TAG, "   [FAIL] malloc failed");
-        return -1;
+        { rc = -1; goto wipe; }
     }
     memcpy(payload_aad, ratchet_state.assoc_data, 112);
     memcpy(payload_aad + 112, em_header, em_header_len);
@@ -1310,7 +1317,7 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
                         payload_tag, plaintext) != 0) {
         ESP_LOGE(TAG, "   [FAIL] Payload decryption failed!");
         free(payload_aad);
-        return -1;
+        { rc = -1; goto wipe; }
     }
     
     free(payload_aad);
@@ -1323,7 +1330,19 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     
     ESP_LOGI(TAG, "   [OK] Decrypted message: %zu bytes", *pt_len);
     
-    return 0;
+    { rc = 0; goto wipe; }
+
+wipe:
+    sodium_memzero(dh_out, sizeof(dh_out));
+    sodium_memzero(new_root_key, sizeof(new_root_key));
+    sodium_memzero(new_chain_key, sizeof(new_chain_key));
+    sodium_memzero(new_header_key, sizeof(new_header_key));
+    sodium_memzero(message_key, sizeof(message_key));
+    sodium_memzero(next_chain_key, sizeof(next_chain_key));
+    sodium_memzero(msg_iv, sizeof(msg_iv));
+    sodium_memzero(unused_iv, sizeof(unused_iv));
+    sodium_memzero(temp_ck, sizeof(temp_ck));
+    return rc;
 }
 
 // ============== Decrypt Incoming Message ==============
@@ -1343,6 +1362,13 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
                          const uint8_t *em_auth_tag,
                          const uint8_t *em_body, size_t em_body_len,
                          uint8_t *plaintext, size_t *pt_len) {
+    // Phone 02a (D.4): secrets live here so every exit wipes them
+    uint8_t dh_secret_recv[56], dh_secret_send[56];
+    uint8_t kem_ss[SNTRUP761_BYTES];
+    uint8_t new_root_key_1[32], temp_ck[32];
+    uint8_t message_key[32], next_chain_key[32], iv_body[16], iv_header[16];
+    int rc;
+
 
     ESP_LOGI(TAG, "Decrypt body: mode=%s pn=%" PRIu32 " ns=%" PRIu32 " hdr=%zu body=%zu",
              mode == RATCHET_MODE_SAME ? "same" : "advance",
@@ -1358,16 +1384,14 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
 
     if (mode == RATCHET_MODE_ADVANCE) {
     // DH Ratchet Step 1: Receiving Chain
-    uint8_t dh_secret_recv[56];
     if (!x448_dh(peer_new_pub, ratchet_state.dh_self.private_key, dh_secret_recv)) {
         ESP_LOGE(TAG, "X448 DH (recv) failed!");
-        return -1;
+        { rc = -1; goto wipe; }
     }
 
     // PQ State Machine: process KEM params from received header.
     // Fall 2 (Proposed): kem_ss_valid = false (secret deferred to send side)
     // Fall 3 (Accepted): kem_ss_valid = true (sender used this secret)
-    uint8_t kem_ss[SNTRUP761_BYTES];
     bool kem_ss_valid = false;
     if (s_recv_pq_valid && smp_settings_get_pq_enabled()) {
         int pq_ret = pq_recv_process(&ratchet_state.pq,
@@ -1382,7 +1406,6 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
         s_recv_pq_valid = false;
     }
 
-    uint8_t new_root_key_1[32];
     kdf_root(ratchet_state.root_key, dh_secret_recv,
              kem_ss_valid ? kem_ss : NULL, kem_ss_valid ? SNTRUP761_BYTES : 0,
              new_root_key_1, recv_chain_key, new_nhk_recv);
@@ -1396,13 +1419,12 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     // DH Ratchet Step 2: Sending Chain
     if (!x448_generate_keypair(&new_dh_self)) {
         ESP_LOGE(TAG, "X448 keygen failed!");
-        return -2;
+        { rc = -2; goto wipe; }
     }
 
-    uint8_t dh_secret_send[56];
     if (!x448_dh(peer_new_pub, new_dh_self.private_key, dh_secret_send)) {
         ESP_LOGE(TAG, "X448 DH (send) failed!");
-        return -3;
+        { rc = -3; goto wipe; }
     }
 
     // Feed pending_ss into send kdf_root if available AND PQ sending is active.
@@ -1438,14 +1460,12 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     if (mode == RATCHET_MODE_SAME && msg_ns < ratchet_state.msg_num_recv) {
         ESP_LOGW(TAG, "Re-delivery: msg_ns=%" PRIu32 " < recv=%" PRIu32 ", skipping",
                  msg_ns, ratchet_state.msg_num_recv);
-        return -10;  // RE_DELIVERY
+        { rc = -10; goto wipe; }  // RE_DELIVERY
     }
 
     // Chain KDF
-    uint8_t temp_ck[32];
     memcpy(temp_ck, recv_chain_key, 32);
 
-    uint8_t message_key[32], next_chain_key[32], iv_body[16], iv_header[16];
 
     uint32_t skip_from = (mode == RATCHET_MODE_ADVANCE) ? 0 : ratchet_state.msg_num_recv;
     ESP_LOGD(TAG, "Chain KDF: from=%" PRIu32 " to=%" PRIu32 ", skip=%" PRIu32 "",
@@ -1463,7 +1483,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     uint8_t *aad = malloc(aad_len);
     if (!aad) {
         ESP_LOGE(TAG, "malloc AAD failed!");
-        return -4;
+        { rc = -4; goto wipe; }
     }
     memcpy(aad, ratchet_state.assoc_data, 112);
     memcpy(aad + 112, em_header_raw, em_header_len);
@@ -1478,7 +1498,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
 
     if (ret != 0) {
         ESP_LOGE(TAG, "AES-GCM body decrypt failed (ret=%d)", ret);
-        return -5;
+        { rc = -5; goto wipe; }
     }
 
     // unPad
@@ -1486,7 +1506,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
 
     if (actual_len > em_body_len - 2) {
         ESP_LOGE(TAG, "unPad length invalid! %u > %zu", actual_len, em_body_len - 2);
-        return -6;
+        { rc = -6; goto wipe; }
     }
 
     memmove(plaintext, plaintext + 2, actual_len);
@@ -1527,7 +1547,25 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
 
     ESP_LOGI(TAG, "Decrypt body OK (%zu bytes)", *pt_len);
 
-    return 0;
+    { rc = 0; goto wipe; }
+
+wipe:
+    sodium_memzero(dh_secret_recv, sizeof(dh_secret_recv));
+    sodium_memzero(dh_secret_send, sizeof(dh_secret_send));
+    sodium_memzero(kem_ss, sizeof(kem_ss));
+    sodium_memzero(new_root_key_1, sizeof(new_root_key_1));
+    sodium_memzero(temp_ck, sizeof(temp_ck));
+    sodium_memzero(message_key, sizeof(message_key));
+    sodium_memzero(next_chain_key, sizeof(next_chain_key));
+    sodium_memzero(iv_body, sizeof(iv_body));
+    sodium_memzero(iv_header, sizeof(iv_header));
+    sodium_memzero(recv_chain_key, sizeof(recv_chain_key));
+    sodium_memzero(new_root_key_2, sizeof(new_root_key_2));
+    sodium_memzero(send_chain_key, sizeof(send_chain_key));
+    sodium_memzero(new_nhk_recv, sizeof(new_nhk_recv));
+    sodium_memzero(new_nhk_send, sizeof(new_nhk_send));
+    sodium_memzero(&new_dh_self, sizeof(new_dh_self));
+    return rc;
 }
 
 // ============== Persistence (Auftrag 50b) ==============
@@ -1794,5 +1832,3 @@ void smp_settings_set_pq_enabled(uint8_t val) {
 ratchet_state_t *ratchet_get_state(void) { return &ratchet_state; }
 bool ratchet_is_initialized(void) { return ratchet_state.initialized; }
 
-const uint8_t *ratchet_get_saved_hk(void) { return saved_x3dh_valid ? saved_x3dh_hk : NULL; }
-const uint8_t *ratchet_get_saved_nhk(void) { return saved_x3dh_valid ? saved_x3dh_nhk : NULL; }

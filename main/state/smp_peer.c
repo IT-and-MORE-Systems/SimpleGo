@@ -31,6 +31,14 @@
 #include "smp_contacts.h"  // contact index resolution
 #include "smp_tasks.h"    // Session 47: smp_notify_ui_status for connect progress
 
+// Phone 02a (D.4): e2e_params holds two X448 private keys
+static void e2e_params_free(e2e_params_t *p) {
+    if (p) {
+        sodium_memzero(p, sizeof(*p));
+        free(p);
+    }
+}
+
 static const char *TAG = "SMP_PEER";
 
 // ============== Global Definitions ==============
@@ -398,7 +406,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
 
     if (!e2e_generate_params(e2e_params)) {
         ESP_LOGE(TAG, "[FAIL] Failed to generate E2E params!");
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -419,7 +427,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
 
     if (!pending_peer.has_e2e) {
         ESP_LOGE(TAG, "[FAIL] No E2E keys from peer!");
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -428,7 +436,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     smp_notify_ui_status("X3DH key agreement...");
     if (!ratchet_x3dh_sender(pending_peer.e2e_key1, pending_peer.e2e_key2, &e2e_params->key1, &e2e_params->key2)) {
         ESP_LOGE(TAG, "[FAIL] X3DH failed!");
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -436,7 +444,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     // Ratchet init (global state)
     if (!ratchet_init_sender(pending_peer.e2e_key2, &e2e_params->key2)) {
         ESP_LOGE(TAG, "[FAIL] Ratchet init failed!");
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -446,7 +454,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     uint8_t *enc_conn_info = malloc(ENC_CONN_INFO_SIZE);
     if (!enc_conn_info) {
         ESP_LOGE(TAG, "[FAIL] Failed to allocate enc_conn_info!");
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -455,7 +463,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     if (ratchet_encrypt(agent_conn_info, (size_t)aci_len, enc_conn_info, &enc_conn_info_len, 14832) != 0) {
         ESP_LOGE(TAG, "[FAIL] Ratchet encrypt failed!");
         free(enc_conn_info);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -475,7 +483,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     if (!agent_msg) {
         ESP_LOGE(TAG, "[FAIL] Failed to allocate agent_msg!");
         free(enc_conn_info);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
 }
@@ -508,7 +516,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
         ESP_LOGE(TAG, "[FAIL] Failed to allocate plaintext!");
         free(agent_msg);
         free(enc_conn_info);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -559,7 +567,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     uint8_t *padded = malloc(E2E_ENC_CONFIRMATION_LENGTH);
     if (!padded) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate padding buffer!");
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -583,7 +591,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     if (!encrypted) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate encrypted buffer!");
         free(padded);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -593,7 +601,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
         ESP_LOGE(TAG, "   [FAIL] Encryption failed!");
         free(padded);
         free(encrypted);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -611,7 +619,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     if (!client_msg) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate client_msg buffer!");
         free(encrypted);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -650,7 +658,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate send_body!");
         free(client_msg);
         free(encrypted);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -689,7 +697,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
         free(send_body);
         free(client_msg);
         free(encrypted);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -717,7 +725,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
         free(send_body);
         free(client_msg);
         free(encrypted);
-        free(e2e_params);
+        e2e_params_free(e2e_params);
         free(block);
         return false;
     }
@@ -776,6 +784,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
                         ratchet_get_state(),
                         sender_auth_private  // per-contact key
                     );
+                    sodium_memzero(our_dh_private, sizeof(our_dh_private));
 
                     if (hello_ok) {
                         ESP_LOGI(TAG, "   [OK] HELLO handshake complete!");
@@ -793,7 +802,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
                 free(send_body);
                 free(client_msg);
                 free(encrypted);
-                free(e2e_params);
+                e2e_params_free(e2e_params);
                 free(block);
                 return true;
 
@@ -809,7 +818,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     free(send_body);
     free(client_msg);
     free(encrypted);
-    free(e2e_params);
+    e2e_params_free(e2e_params);
     free(block);
     return false;
 }
@@ -887,6 +896,7 @@ bool peer_send_hello(contact_t *contact) {
         hello_auth_private  // per-contact key
     );
 
+    sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
 }
@@ -992,6 +1002,7 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
         }
     }
 
+    sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
 }
@@ -1094,6 +1105,7 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
         }
     }
 
+    sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
 }
@@ -1197,6 +1209,7 @@ bool peer_send_raw_agent_msg(contact_t *contact,
         }
     }
 
+    sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
 }

@@ -18,6 +18,7 @@ set(PLATFORM_SRCS
     "sntrup761.c"
     "pq_crypto_task.c"
     "test/test_sntrup761.c"
+    "test/test_pq_crypto_task.c"
 )
 
 idf_component_register(

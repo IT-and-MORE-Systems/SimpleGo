@@ -1,0 +1,21 @@
+menu "SimpleGo tests"
+
+    config SIMPLEGO_TEST_PQ_TASK
+        bool "PQ crypto task self-test at boot (timings and forced timeouts)"
+        default n
+        help
+            Test build only. Right after the PQ crypto task starts, app_main
+            runs a self-test before it continues booting:
+
+            1. Timing: 20 runs each of keygen, encapsulation and
+               decapsulation through the crypto task API, logged as median
+               and maximum in microseconds.
+            2. Forced timeouts: 200 rounds of keygen, enc and dec with a
+               1 ms timeout from a task on the other core, with
+               heap_caps_check_integrity_all(true) after every round and a
+               check that no request object leaks.
+
+            The result is logged with the tag "pq_selftest". Never enable
+            this in a release build.
+
+endmenu

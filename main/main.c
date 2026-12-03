@@ -991,6 +991,9 @@ void app_main(void) {
     if (pq_crypto_task_init() != ESP_OK) {
         ESP_LOGE(TAG, "PQ crypto task init failed! PQ operations will block.");
     } else {
+#if CONFIG_SIMPLEGO_TEST_PQ_TASK
+        pq_crypto_selftest_run();  // Test builds only (menu "SimpleGo tests")
+#endif
         pq_crypto_precompute_keypair();  // Pre-generate first keypair in background
     }
 

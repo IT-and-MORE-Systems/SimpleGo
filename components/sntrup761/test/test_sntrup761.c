@@ -102,8 +102,6 @@ static void test_task(void *arg) {
     /* ---- Verify shared secrets match ---- */
     if (memcmp(ss_enc, ss_dec, SNTRUP761_BYTES) != 0) {
         ESP_LOGE(TAG, "FAIL: shared secrets do NOT match!");
-        ESP_LOG_BUFFER_HEX_LEVEL(TAG, ss_enc, SNTRUP761_BYTES, ESP_LOG_ERROR);
-        ESP_LOG_BUFFER_HEX_LEVEL(TAG, ss_dec, SNTRUP761_BYTES, ESP_LOG_ERROR);
         s_test_result = 4;
         s_test_done = true;
         vTaskDelete(NULL);
@@ -111,7 +109,6 @@ static void test_task(void *arg) {
     }
 
     ESP_LOGI(TAG, "PASS: shared secrets match (32 bytes)");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ss_enc, SNTRUP761_BYTES, ESP_LOG_INFO);
 
     /* ---- Summary ---- */
     ESP_LOGI(TAG, "=== Timing Summary ===");

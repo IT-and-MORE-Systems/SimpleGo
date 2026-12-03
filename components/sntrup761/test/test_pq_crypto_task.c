@@ -72,11 +72,11 @@ static int cmp_i64(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-static void report(const char *name, int64_t *d, int n) {
+static void report(const char *label, int64_t *d, int n) {
     qsort(d, n, sizeof(d[0]), cmp_i64);
     int64_t median = (n % 2) ? d[n / 2] : (d[n / 2 - 1] + d[n / 2]) / 2;
     ESP_LOGI(TAG, "TIMING %-6s n=%d min=%lld us median=%lld us max=%lld us",
-             name, n, (long long)d[0], (long long)median, (long long)d[n - 1]);
+             label, n, (long long)d[0], (long long)median, (long long)d[n - 1]);
 }
 
 static bool all_canary(const uint8_t *p, size_t n) {

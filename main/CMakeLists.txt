@@ -37,8 +37,6 @@ idf_component_register(
         "ui/themes"
         "${DEVICE_DIR}/config"
         "${DEVICE_DIR}/hal_impl"
-        "../components/kem"
-        "../components/common"
     REQUIRES
         nvs_flash
         esp_wifi

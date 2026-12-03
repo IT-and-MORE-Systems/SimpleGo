@@ -7,7 +7,6 @@
  */
 
 #include "smp_x448.h"
-#include "kem.h"  // Kyber KEM
 #include "smp_utils.h"
 #include <string.h>
 #include "esp_log.h"
@@ -214,7 +213,6 @@ int x448_encode_base64url(const uint8_t *public_key, char *output) {
 bool e2e_generate_params(e2e_params_t *params) {
     params->version_min = 3;  // v3: App uses this for encodeLarge() prefix size
     params->version_max = 3;
-    params->has_kem = false;
 
     if (!x448_generate_keypair(&params->key1)) {
         ESP_LOGE(TAG, "Failed to generate key1");
@@ -226,16 +224,11 @@ bool e2e_generate_params(e2e_params_t *params) {
         return false;
     }
 
-    // Generate Kyber1024 keypair for PQ
-    if (crypto_kem_keypair(params->kem_public_key, params->kem_secret_key) != 0) {
-        ESP_LOGE(TAG, "Failed to generate Kyber keypair");
-        return false;
-    }
-    params->has_kem = false;
-    ESP_LOGI(TAG, "[LOCK] Kyber1024 keypair generated!");
+    // No KEM in the confirmation params: e2e_encode_params() always sends
+    // "no KEM"; PQ runs through sntrup761 in the ratchet (smp_ratchet.c).
 
-    ESP_LOGI(TAG, "[OK] E2E params generated (v%d-%d, PQ=%d)",
-             params->version_min, params->version_max, params->has_kem);
+    ESP_LOGI(TAG, "[OK] E2E params generated (v%d-%d, no KEM)",
+             params->version_min, params->version_max);
     return true;
 }
 

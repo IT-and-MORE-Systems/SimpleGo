@@ -31,10 +31,6 @@ typedef struct {
     uint8_t version_max;        // E2E version range max (2, not 3 to avoid PQ)
     x448_keypair_t key1;        // First X448 keypair (identity key)
     x448_keypair_t key2;        // Second X448 keypair (ratchet key)
-    // Kyber1024 KEM keys (Post-Quantum)
-    uint8_t kem_public_key[1568];   // KYBER_PUBLICKEYBYTES for K=4
-    uint8_t kem_secret_key[3168];   // KYBER_SECRETKEYBYTES for K=4
-    bool has_kem;                    // true if KEM keys generated
 } e2e_params_t;
 
 /**

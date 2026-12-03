@@ -8,8 +8,12 @@
 
 #include "smp_x448.h"
 #include "smp_utils.h"
+#include "smp_entropy.h"
 #include <string.h>
 #include "esp_log.h"
+#include "sodium.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 // wolfSSL headers
 #include <wolfssl/wolfcrypt/settings.h>
@@ -39,25 +43,41 @@ static void reverse_bytes(const uint8_t *src, uint8_t *dst, size_t len) {
     }
 }
 
+/* wolfSSL DRBG seed source (CUSTOM_RAND_GENERATE_SEED in user_settings.h).
+ * wolfSSL's ESP-IDF default reads esp_random() at any time, also before
+ * Wi-Fi starts when the hardware RNG is only pseudo-random. */
+int smp_wolfssl_seed(unsigned char *output, unsigned int sz) {
+    smp_entropy_fill(output, sz);
+    return 0;
+}
+
 #ifdef HAVE_CURVE448
 
-// Global RNG for wolfSSL
+// Global RNG for wolfSSL. wolfSSL is built with SINGLE_THREADED, so it
+// has no internal locking: every use of rng holds s_rng_lock.
 static WC_RNG rng;
 static bool rng_initialized = false;
+static StaticSemaphore_t s_rng_lock_buf;
+static SemaphoreHandle_t s_rng_lock = NULL;
 
 bool x448_init(void) {
     if (rng_initialized) {
         return true;
     }
-    
-    int ret = wc_InitRng(&rng);
+
+    if (!s_rng_lock) {
+        s_rng_lock = xSemaphoreCreateMutexStatic(&s_rng_lock_buf);
+    }
+
+    int ret = wc_InitRng(&rng);   // seeded via smp_wolfssl_seed()
     if (ret != 0) {
         ESP_LOGE(TAG, "Failed to init RNG: %d", ret);
         return false;
     }
     
     rng_initialized = true;
-    ESP_LOGI(TAG, "[OK] X448 crypto initialized (wolfSSL)");
+    ESP_LOGI(TAG, "[OK] X448 crypto initialized (wolfSSL, DRBG seeded from %s)",
+             smp_entropy_rf_active() ? "RF entropy" : "SAR ADC entropy");
     return true;
 }
 
@@ -75,7 +95,9 @@ bool x448_generate_keypair(x448_keypair_t *keypair) {
         return false;
     }
     
+    xSemaphoreTake(s_rng_lock, portMAX_DELAY);
     ret = wc_curve448_make_key(&rng, CURVE448_KEY_SIZE, &key);
+    xSemaphoreGive(s_rng_lock);
     if (ret != 0) {
         ESP_LOGE(TAG, "curve448_make_key failed: %d", ret);
         wc_curve448_free(&key);

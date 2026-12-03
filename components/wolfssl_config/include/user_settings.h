@@ -37,6 +37,10 @@
 
 /* Random */
 #define HAVE_HASHDRBG
+/* Seed the DRBG only from an active entropy source (main/crypto/smp_x448.c,
+ * smp_entropy.c), not from esp_random() before Wi-Fi starts. */
+extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
+#define CUSTOM_RAND_GENERATE_SEED smp_wolfssl_seed
 #define WC_NO_HARDEN
 
 /* Memory optimization for ESP32 */

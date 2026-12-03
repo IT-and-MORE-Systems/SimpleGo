@@ -826,7 +826,8 @@ void app_main(void) {
 #if defined(CONFIG_NVS_ENCRYPTION)
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "SEC-02: Security Mode = VAULT (HMAC NVS Encryption)");
-    ESP_LOGI(TAG, "SEC-02: eFuse BLOCK_KEY1 will be auto-provisioned on first boot");
+    ESP_LOGI(TAG, "SEC-02: NVS key protected by the HMAC key in eFuse BLOCK_KEY1");
+    ESP_LOGI(TAG, "SEC-02: (ESP-IDF burns it on the first Vault boot if it is empty)");
     ESP_LOGI(TAG, "");
 #else
     ESP_LOGI(TAG, "SEC-02: Security Mode = OPEN (NVS unencrypted)");

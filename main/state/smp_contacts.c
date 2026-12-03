@@ -101,8 +101,8 @@ bool load_contacts_from_nvs(void) {
             contacts_db.contacts[i].active) {
             contacts_db.num_contacts++;
             found_any = true;
-            ESP_LOGI(TAG, "NVS: Loaded [%d] %s (rcvId: %02x%02x%02x%02x...)",
-                     i, contacts_db.contacts[i].name,
+            ESP_LOGI(TAG, "NVS: Loaded [%d] (rcvId prefix: %02x%02x%02x%02x)",
+                     i,
                      contacts_db.contacts[i].recipient_id[0],
                      contacts_db.contacts[i].recipient_id[1],
                      contacts_db.contacts[i].recipient_id[2],
@@ -221,8 +221,7 @@ bool save_contact_single(int idx) {
     nvs_close(handle);
 
     if (err == ESP_OK && commit_err == ESP_OK) {
-        ESP_LOGI(TAG, "NVS: Contact [%d] '%s' saved (%zu bytes)",
-                 idx, contacts_db.contacts[idx].name, sizeof(contact_t));
+        ESP_LOGI(TAG, "NVS: Contact [%d] saved (%zu bytes)", idx, sizeof(contact_t));
         return true;
     }
     return false;
@@ -273,11 +272,10 @@ void list_contacts(void) {
     for (int i = 0; i < MAX_CONTACTS; i++) {
         if (contacts_db.contacts[i].active) {
             contact_t *c = &contacts_db.contacts[i];
-            ESP_LOGI(TAG, "  [%d] %s", i, c->name);
-            ESP_LOGI(TAG, "      rcvId: %02x%02x%02x%02x%02x%02x...", 
-                     c->recipient_id[0], c->recipient_id[1], 
-                     c->recipient_id[2], c->recipient_id[3],
-                     c->recipient_id[4], c->recipient_id[5]);
+            ESP_LOGI(TAG, "  [%d]", i);
+            ESP_LOGI(TAG, "      rcvId prefix: %02x%02x%02x%02x",
+                     c->recipient_id[0], c->recipient_id[1],
+                     c->recipient_id[2], c->recipient_id[3]);
             ESP_LOGI(TAG, "      srvDH: %s", c->have_srv_dh ? "[OK]" : "[FAIL]");
         }
     }
@@ -292,10 +290,17 @@ void print_invitation_links(const uint8_t *ca_hash, const char *host, int port) 
     char smp_uri[512];
     char smp_uri_encoded[2048];
     
+#if !CONFIG_SIMPLEGO_TEST_LOG_INVITE
+    /* Links are capabilities: never logged in a normal build. */
+    (void)ca_hash; (void)host; (void)port;
+    (void)hash_b64; (void)snd_b64; (void)dh_b64; (void)smp_uri; (void)smp_uri_encoded;
+    ESP_LOGI(TAG, "[LINK] %d contact link(s), not logged", contacts_db.num_contacts);
+    return;
+#else
     base64url_encode(ca_hash, 32, hash_b64, sizeof(hash_b64));
     
     ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "[LINK] SIMPLEX CONTACT LINKS");
+    ESP_LOGI(TAG, "[LINK] SIMPLEX CONTACT LINKS (TEST BUILD)");
     ESP_LOGI(TAG, "------------------------------------");
     ESP_LOGI(TAG, "Server keyHash: %s", hash_b64);
     ESP_LOGI(TAG, "");
@@ -358,22 +363,23 @@ void print_invitation_links(const uint8_t *ca_hash, const char *host, int port) 
         
         url_encode(smp_uri, smp_uri_encoded, sizeof(smp_uri_encoded));
         
-        ESP_LOGI(TAG, "[DEV] [%d] %s", i, c->name);
+        ESP_LOGI(TAG, "[DEV] [%d]", i);
         ESP_LOGI(TAG, "------------------------------------");
         
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "   [WEB] SimpleX Contact Link (COPY THIS!):");
-        printf("   https://simplex.chat/contact#/?v=2-7&smp=%s\n", smp_uri_encoded);
+        printf("   https://simplex.chat/contact#/?v=2-7&smp=%s\n", smp_uri_encoded);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
         
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "   [APP] Direct App Link:");
-        printf("   simplex:/contact#/?v=2-7&smp=%s\n", smp_uri_encoded);
+        printf("   simplex:/contact#/?v=2-7&smp=%s\n", smp_uri_encoded);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
         
         ESP_LOGI(TAG, "");
     }
     
     ESP_LOGI(TAG, "------------------------------------");
     ESP_LOGI(TAG, "");
+#endif
 }
 
 // ============== Contact Operations ==============
@@ -397,7 +403,7 @@ int add_contact(mbedtls_ssl_context *ssl, uint8_t *block,
     memset(c, 0, sizeof(contact_t));
     strncpy(c->name, name, sizeof(c->name) - 1);
     
-    ESP_LOGI(TAG, "[NEW] Creating contact '%s' in slot %d...", name, slot);
+    ESP_LOGI(TAG, "[NEW] Creating contact in slot %d...", slot);
     
     // Generate Ed25519 keypair
     uint8_t seed[32];
@@ -522,7 +528,7 @@ int add_contact(mbedtls_ssl_context *ssl, uint8_t *block,
                 ESP_LOGI(TAG, "NVS save deferred (PSRAM task)");
             }
             
-            ESP_LOGI(TAG, "      [OK] Contact '%s' created!", name);
+            ESP_LOGI(TAG, "      [OK] Contact [%d] created!", slot);
             return slot;
         }
         
@@ -544,7 +550,7 @@ bool remove_contact(mbedtls_ssl_context *ssl, uint8_t *block,
     }
     
     contact_t *c = &contacts_db.contacts[index];
-    ESP_LOGI(TAG, "[DEL] Removing contact '%s' [%d]...", c->name, index);
+    ESP_LOGI(TAG, "[DEL] Removing contact [%d]...", index);
     
     uint8_t del_body[64];
     int dp = 0;
@@ -653,7 +659,7 @@ void subscribe_all_contacts(mbedtls_ssl_context *ssl, uint8_t *block,
         if (!contacts_db.contacts[i].active) continue;
         
         contact_t *c = &contacts_db.contacts[i];
-        ESP_LOGI(TAG, "   [%d] %s...", i, c->name);
+        ESP_LOGI(TAG, "   [%d]...", i);
         
         uint8_t sub_body[128];
         int pos = 0;
@@ -695,19 +701,7 @@ void subscribe_all_contacts(mbedtls_ssl_context *ssl, uint8_t *block,
         memcpy(&sub_trans[sub_tpos], sub_body, sub_body_len);
         sub_tpos += sub_body_len;
         
-        // T6-Diag3b: Hex dump of SUB transmission
-        ESP_LOGW(TAG, "SUB transmission (%d bytes):", sub_tpos);
-        for (int d = 0; d < sub_tpos && d < 128; d += 16) {
-            char hex[64] = {0}; int hx = 0;
-            char asc[20] = {0}; int ax = 0;
-            for (int j = 0; j < 16 && (d+j) < sub_tpos; j++) {
-                hx += sprintf(&hex[hx], "%02x ", sub_trans[d+j]);
-                asc[ax++] = (sub_trans[d+j] >= 0x20 && sub_trans[d+j] < 0x7F) 
-                             ? sub_trans[d+j] : '.';
-            }
-            asc[ax] = '\0';
-            ESP_LOGW(TAG, "  +%04d: %-48s %s", d, hex, asc);
-        }
+        ESP_LOGD(TAG, "SUB transmission (%d bytes)", sub_tpos);
         
         int ret = smp_write_command_block(ssl, block, sub_trans, sub_tpos);
         if (ret != 0) {
@@ -812,7 +806,8 @@ void subscribe_all_contacts(mbedtls_ssl_context *ssl, uint8_t *block,
                     // Session 34: FORWARD to App Task instead of discarding!
                     ESP_LOGW("FWD", "Non-matching frame FORWARDED (Contact SUB, attempt %d)", attempt);
                     if (rentLen >= 4) {
-                        ESP_LOGW("FWD", "Entity: %02x%02x%02x%02x (expected %02x%02x%02x%02x)",
+                        // log-ok: 4-byte entity ID prefixes only
+                        ESP_LOGW("FWD", "Entity prefix: %02x%02x%02x%02x (expected %02x%02x%02x%02x)",
                                  resp[rp - rentLen], resp[rp - rentLen + 1],
                                  resp[rp - rentLen + 2], resp[rp - rentLen + 3],
                                  c->recipient_id[0], c->recipient_id[1],
@@ -1159,6 +1154,6 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
     url_encode(smp_uri, smp_uri_encoded, sizeof(smp_uri_encoded));
     snprintf(out_link, out_len, "simplex:/contact#/?v=2-7&smp=%s", smp_uri_encoded);
 
-    ESP_LOGI(TAG, "Invite link for [%d] '%s': %d chars", slot, c->name, strlen(out_link));
+    ESP_LOGI(TAG, "Invite link for [%d] built", slot);
     return true;
 }

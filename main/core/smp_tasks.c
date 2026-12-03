@@ -414,7 +414,7 @@ static void network_task(void *arg)
                         break;
 
                     case NET_CMD_ADD_CONTACT: {
-                        ESP_LOGI(TAG, "NET: Creating contact '%s'", cmd->contact_name);
+                        ESP_LOGI(TAG, "NET: Creating contact");
                         contacts_nvs_deferred = true;
                         int slot = add_contact(s_ssl, block, s_session_id,
                                                cmd->contact_name);
@@ -424,8 +424,7 @@ static void network_task(void *arg)
                             s_handshake_contact_idx = slot;  // Track for 42d
                             // Session 47 2d: Reset scanned notification for this slot
                             s_scanned_notified[slot / 8] &= ~(1 << (slot % 8));
-                            ESP_LOGI(TAG, "NET: Contact '%s' created in slot [%d]",
-                                     cmd->contact_name, slot);
+                            ESP_LOGI(TAG, "NET: Contact created in slot [%d]", slot);
                             // Session 49 Bug #32: Restored subscribe_all after contact creation
                             subscribe_all_contacts(s_ssl, block, s_session_id);
 
@@ -449,17 +448,16 @@ static void network_task(void *arg)
                                     invite, sizeof(invite))) {
                                 smp_notify_ui_show_qr(invite);
                                 smp_notify_ui_status("Scan to connect");
-                                // Fix 1: Log invite link for desktop app connection
-                                // Use printf (no tag prefix) for clean copy-paste
-                                printf("\n");
-                                printf("========== INVITE LINK ==========\n");
-                                printf("%s\n", invite);
-                                printf("=================================\n");
-                                printf("\n");
+#if CONFIG_SIMPLEGO_TEST_LOG_INVITE
+                                // Test builds only: the link is a capability, never log it
+                                // in a normal build. printf (no tag) for clean copy-paste.
+                                printf("\n========== INVITE LINK (TEST BUILD) ==========\n");
+                                printf("%s\n", invite);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
+                                printf("==============================================\n\n");
+#endif
                             }
                         } else {
-                            ESP_LOGE(TAG, "NET: Failed to create contact '%s'",
-                                     cmd->contact_name);
+                            ESP_LOGE(TAG, "NET: Failed to create contact");
                             smp_notify_ui_status("Contact creation failed");
                         }
                         break;
@@ -719,7 +717,7 @@ int smp_request_add_contact(const char *name)
         return -1;
     }
 
-    ESP_LOGI(TAG_APP, "APP: ADD_CONTACT '%s' queued (%d slots free)", name, free_count);
+    ESP_LOGI(TAG_APP, "APP: ADD_CONTACT queued (%d slots free)", free_count);
     return 0;
 }
 
@@ -741,8 +739,7 @@ void smp_abort_pending_contact(void)
         ESP_LOGI(TAG_APP, "APP: No pending contact to abort");
         return;
     }
-    ESP_LOGI(TAG_APP, "APP: Aborting pending contact [%d] '%s'",
-             slot, contacts_db.contacts[slot].name);
+    ESP_LOGI(TAG_APP, "APP: Aborting pending contact [%d]", slot);
 
     /* Deactivate in memory immediately so contacts list refresh
      * (triggered by go_back) never shows the dead contact. */
@@ -805,7 +802,7 @@ void smp_notify_ui_show_qr(const char *invite_link)
     evt.type = UI_EVT_SHOW_QR;
     int len = strlen(invite_link);
     if (len >= (int)sizeof(evt.text)) {
-        ESP_LOGW("QR", "Invite link truncated: %d > %d", len, (int)sizeof(evt.text) - 1);
+        ESP_LOGW("QR", "Invite link truncated: %d > %d", len, (int)sizeof(evt.text) - 1);  // log-ok: lengths only
         len = sizeof(evt.text) - 1;
     }
     memcpy(evt.text, invite_link, len);
@@ -856,7 +853,7 @@ void smp_notify_ui_connect_name(int contact_idx, const char *name)
     evt.contact_idx = contact_idx;
     strncpy(evt.text, name, sizeof(evt.text) - 1);
     xQueueSend(app_to_ui_queue, &evt, 0);
-    ESP_LOGI("CONNECT", "UI_EVT_CONNECT_NAME fired for contact [%d]: '%s'", contact_idx, name);
+    ESP_LOGI("CONNECT", "UI_EVT_CONNECT_NAME fired for contact [%d]", contact_idx);
 }
 
 // Session 47 2d: Contact handshake fully complete
@@ -930,8 +927,7 @@ void smp_set_active_contact(int idx)
         // Switch ratchet+handshake so send uses correct keys
         ratchet_set_active(idx);
         handshake_set_active(idx);
-        ESP_LOGI(TAG, "Active contact set to [%d] %s (ratchet+handshake switched)",
-                 idx, contacts_db.contacts[idx].name);
+        ESP_LOGI(TAG, "Active contact set to [%d] (ratchet+handshake switched)", idx);
         // Notify UI to switch chat filter
         smp_notify_ui_switch_contact(idx, contacts_db.contacts[idx].name);
     } else {
@@ -999,7 +995,8 @@ static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
 
     if (contacts_db.num_contacts > 0) {
         contact_t *c = &contacts_db.contacts[s_active_contact_idx];
-        ESP_LOGI(TAG_APP, "APP: Sending wildcard ACK for [%s] to clear delivery state", c->name);
+        ESP_LOGI(TAG_APP, "APP: Sending wildcard ACK for [%d] to clear delivery state",
+                 (int)(c - contacts_db.contacts));
         uint8_t empty_msg_id[1] = {0};
         app_send_ack(c->recipient_id, c->recipient_id_len,
                      empty_msg_id, 0, c->rcv_auth_secret);
@@ -1676,8 +1673,7 @@ static void app_rotation_step(void)
         switch (state) {
             case ROT_IDLE: {
                 /* Generate keys for this contact */
-                ESP_LOGI(TAG_APP, "[ROT] Phase 1 for contact [%d] '%s'",
-                         i, contacts_db.contacts[i].name);
+                ESP_LOGI(TAG_APP, "[ROT] Phase 1 for contact [%d]", i);
 
                 rotation_create_queue_for_contact(i);
 
@@ -1759,8 +1755,7 @@ static void app_rotation_step(void)
 
             case ROT_QKEY_RECEIVED: {
                 /* Phase 2a: Send KEY on new queue (register peer's sender key) */
-                ESP_LOGI(TAG_APP, "[ROT] Phase 2 for contact [%d] '%s'",
-                         i, contacts_db.contacts[i].name);
+                ESP_LOGI(TAG_APP, "[ROT] Phase 2 for contact [%d]", i);
 
                 /* Ensure second TLS is still connected (may have timed out) */
                 if (!s_rot_connected) {
@@ -2034,7 +2029,8 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
 {
     char kbd_msg[256];
     while (kbd_queue && xQueueReceive(kbd_queue, kbd_msg, 0) == pdTRUE) {
-        ESP_LOGI(TAG_APP, "Sending: \"%s\"", kbd_msg);
+        int send_bytes = (int)strnlen(kbd_msg, sizeof(kbd_msg));
+        ESP_LOGI(TAG_APP, "Sending: %d bytes", send_bytes);
         uint32_t seq = ui_chat_get_last_seq();
         contact_t *msg_contact = &contacts_db.contacts[s_active_contact_idx];
 
@@ -2233,8 +2229,8 @@ static void app_handle_contact_queue_msg(
             handshake_set_active(cq_contact_idx);
         }
 
-        ESP_LOGW(TAG_APP, "APP: Contact Queue decrypt for [%s] (slot %d), enc_len=%d",
-                 contact->name, cq_contact_idx, enc_len);
+        ESP_LOGW(TAG_APP, "APP: Contact Queue decrypt for slot %d, enc_len=%d",
+                 cq_contact_idx, enc_len);
 
         /* Session 49: During rotation QUSE_SENT, any MSG = QTEST */
         if (rotation_is_active() && cq_contact_idx >= 0 && cq_contact_idx < MAX_CONTACTS) {
@@ -2330,8 +2326,8 @@ fallback:;
         app_send_ack(contact->recipient_id, contact->recipient_id_len,
                      msg_id, msgIdLen, contact->rcv_auth_secret);
     } else if (!is_reply_queue) {
-        ESP_LOGW(TAG_APP, "   Cannot decrypt - contact=%s, have_srv_dh=%d, enc_len=%d",
-                 contact ? contact->name : "NULL",
+        ESP_LOGW(TAG_APP, "   Cannot decrypt - contact=[%d], have_srv_dh=%d, enc_len=%d",
+                 (contact ? (int)(contact - contacts_db.contacts) : -1),
                  contact ? contact->have_srv_dh : -1,
                  enc_len);
     }
@@ -2448,12 +2444,12 @@ void smp_app_run(QueueHandle_t kbd_queue)
 
         // Command dispatch
         if (p + 1 < content_len && resp[p] == 'O' && resp[p+1] == 'K') {
-            ESP_LOGI(TAG_APP, "APP: OK [%s]",
-                     contact ? contact->name : (is_reply_queue ? "reply_q" : "unknown"));
+            ESP_LOGI(TAG_APP, "APP: OK [%d]%s", (contact ? (int)(contact - contacts_db.contacts) : -1),
+                     is_reply_queue ? " reply_q" : "");
         }
         else if (p + 2 < content_len && resp[p] == 'E' && resp[p+1] == 'N' && resp[p+2] == 'D') {
-            ESP_LOGI(TAG_APP, "APP: END [%s]",
-                     contact ? contact->name : (is_reply_queue ? "reply_q" : "unknown"));
+            ESP_LOGI(TAG_APP, "APP: END [%d]%s", (contact ? (int)(contact - contacts_db.contacts) : -1),
+                     is_reply_queue ? " reply_q" : "");
         }
         else if (p + 3 < content_len && resp[p] == 'M' && resp[p+1] == 'S' && resp[p+2] == 'G' && resp[p+3] == ' ') {
             p += 4;
@@ -2469,8 +2465,8 @@ void smp_app_run(QueueHandle_t kbd_queue)
 
             int enc_len = content_len - p;
 
-            ESP_LOGW(TAG_APP, "APP: MSG for [%s] reply_q=%d, enc_len=%d",
-                     contact ? contact->name : "unknown", is_reply_queue, enc_len);
+            ESP_LOGW(TAG_APP, "APP: MSG for [%d] reply_q=%d, enc_len=%d",
+                     (contact ? (int)(contact - contacts_db.contacts) : -1), is_reply_queue, enc_len);
 
             if (is_reply_queue && enc_len > crypto_box_MACBYTES)
                 app_handle_reply_queue_msg(rq_contact, is_legacy_rq, resp, p, enc_len, msg_id, msgIdLen);
@@ -2478,8 +2474,7 @@ void smp_app_run(QueueHandle_t kbd_queue)
             app_handle_contact_queue_msg(contact, is_reply_queue, resp, p, enc_len, msg_id, msgIdLen);
         }
         else if (p + 2 < content_len && resp[p] == 'E' && resp[p+1] == 'R' && resp[p+2] == 'R') {
-            ESP_LOGE(TAG_APP, "APP: ERR [%s]",
-                     contact ? contact->name : "unknown");
+            ESP_LOGE(TAG_APP, "APP: ERR [%d]", (contact ? (int)(contact - contacts_db.contacts) : -1));
         }
         else {
             ESP_LOGW(TAG_APP, "APP: Unknown cmd=%c%c%c",

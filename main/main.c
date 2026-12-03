@@ -112,7 +112,7 @@ static void chat_send_cb(const char *text)
         strncpy(buf, text, 255);
         buf[255] = '\0';
         xQueueSend(kbd_msg_queue, buf, 0);
-        ESP_LOGI("CHAT_CB", "Send queued: \"%s\"", buf);
+        ESP_LOGI("CHAT_CB", "Send queued");
     }
 }
 
@@ -295,7 +295,7 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;
             }
             case UI_EVT_CONNECT_NAME:
-                ESP_LOGI("UI", "CONNECT_NAME: contact [%d] name='%s'", evt.contact_idx, evt.text);
+                ESP_LOGI("UI", "CONNECT_NAME: contact [%d]", evt.contact_idx);
                 ui_contacts_set_connect_status(evt.contact_idx, CONN_ST_NAME, "EXCHANGING KEYS");
                 if (ui_manager_get_current() == UI_SCREEN_CONTACTS) {
                     ui_contacts_refresh();

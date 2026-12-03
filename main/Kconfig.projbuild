@@ -308,19 +308,18 @@ menu "Debug Options"
         help
             Enable verbose debug logging.
 
-    config SIMPLEGO_LOG_CRYPTO
-        bool "Log crypto operations"
-        depends on SIMPLEGO_DEBUG_LOG
+    config SIMPLEGO_TEST_LOG_INVITE
+        bool "Print invitation links on the serial console (test builds only)"
         default n
         help
-            Log cryptographic operations (WARNING: may leak keys!)
+            Test builds only. Prints the invitation and contact links on the
+            serial console so a SimpleX counterpart on a PC can connect
+            without scanning the QR code. A link is a capability: anyone
+            who has it can connect to this device. Never enable this in a
+            build that is given to anyone.
 
-    config SIMPLEGO_LOG_NETWORK
-        bool "Log network traffic"
-        depends on SIMPLEGO_DEBUG_LOG
-        default n
-        help
-            Log raw network traffic.
+            No other key, secret, plaintext or name is logged at any log
+            level; tools/check_secret_logs.py enforces this.
 
     config SIMPLEGO_FAKE_SERVER
         bool "Use fake SMP server"

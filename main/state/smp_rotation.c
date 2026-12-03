@@ -710,9 +710,8 @@ bool rotation_handle_qkey(int contact_idx, const uint8_t *qkey_data, int qkey_le
         if (sender_key_len == 44 && p + 44 <= qkey_len) {
             memcpy(dst_sk, &qkey_data[p], 44);
             *dst_sk_valid = true;
-            ESP_LOGI(TAG, "[ROT][%d] QKEY Q%d (%s) senderKey: %02x%02x%02x%02x...",
-                     contact_idx, q + 1, q_label,
-                     dst_sk[0], dst_sk[1], dst_sk[2], dst_sk[3]);
+            ESP_LOGI(TAG, "[ROT][%d] QKEY Q%d (%s) sender key stored",
+                     contact_idx, q + 1, q_label);
         } else {
             ESP_LOGW(TAG, "[ROT][%d] QKEY Q%d (%s) senderKey: unexpected len=%d",
                      contact_idx, q + 1, q_label, sender_key_len);
@@ -968,8 +967,8 @@ void rotation_complete(void)
             rq->valid = true;
         }
 
-        ESP_LOGI(TAG, "  [%d] '%s' credentials migrated (rcvId=%02x%02x...)",
-                 i, c->name, c->recipient_id[0], c->recipient_id[1]);
+        ESP_LOGI(TAG, "  [%d] credentials migrated (rcvId prefix=%02x%02x)",
+                 i, c->recipient_id[0], c->recipient_id[1]);
         migrated++;
     }
 

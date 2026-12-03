@@ -211,7 +211,9 @@ bool peer_connect(const char *host, int port) {
     }
 
     ESP_LOGI(TAG, "   [OK] SMP Handshake complete!");
-    ESP_LOG_BUFFER_HEX("PEER_SESS", peer_state.session_id, 32);  // DEBUG Bug#21
+    ESP_LOGI(TAG, "   Peer session ID prefix: %02x%02x%02x%02x",
+             peer_state.session_id[0], peer_state.session_id[1],
+             peer_state.session_id[2], peer_state.session_id[3]);
     peer_state.connected = true;
 
     // Update global peer_conn for compatibility
@@ -322,8 +324,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
         display_name);
     const char *conn_info_json = conn_info_buf;    int json_len = (int)strlen(conn_info_json);
 
-    ESP_LOGI(TAG, "   [INFO] ConnInfo JSON (%d bytes):", json_len);
-    ESP_LOGI(TAG, "      %s", conn_info_json);
+    ESP_LOGI(TAG, "   [INFO] ConnInfo JSON (%d bytes)", json_len);
 
     // ========== Build AgentConnInfoReply ==========
     // Format: 'D' + smpQueues (NonEmpty SMPQueueInfo) + connInfo (Tail)
@@ -912,7 +913,9 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
             return false;
         }
         ESP_LOGI(TAG, "   [OK] Peer reconnected!");
-        ESP_LOG_BUFFER_HEX("NEW_SESS", peer_state.session_id, 32);  // DEBUG Bug#21
+        ESP_LOGI(TAG, "   New peer session ID prefix: %02x%02x%02x%02x",
+                 peer_state.session_id[0], peer_state.session_id[1],
+                 peer_state.session_id[2], peer_state.session_id[3]);
     }
 
     if (!pending_peer.valid || !pending_peer.has_dh) {

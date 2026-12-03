@@ -182,15 +182,3 @@ void url_decode_inplace(char *str) {
     }
     *dst = '\0';
 }
-
-// ============== Debug Helpers ==============
-
-void dump_hex(const char *label, const uint8_t *data, int len, int max_bytes) {
-    int show = (len > max_bytes) ? max_bytes : len;
-    printf("   %s (%d bytes): ", label, len);
-    for (int i = 0; i < show; i++) {
-        printf("%02x ", data[i]);
-    }
-    if (len > max_bytes) printf("...");
-    printf("\n");
-}

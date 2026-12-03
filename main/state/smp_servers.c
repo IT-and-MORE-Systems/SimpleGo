@@ -275,6 +275,7 @@ void smp_servers_init(void) {
     ESP_LOGI(TAG, "=== SMP Server List (%d servers) ===", s_server_count);
     for (int i = 0; i < s_server_count; i++) {
         const char *op_name = smp_operators_get_name(s_servers[i].op);
+        // log-ok: public server host, operator name and fingerprint prefix
         ESP_LOGI(TAG, "  [%d] %s%-24s %s  fp=%02x%02x...",
                  i,
                  i == s_active_index ? "*" : " ",

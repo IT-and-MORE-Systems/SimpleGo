@@ -28,7 +28,4 @@ int url_encode(const char *input, char *output, int output_max);
 // URL decoding (in-place, single pass)
 void url_decode_inplace(char *str);
 
-// Hex dump for debugging
-void dump_hex(const char *label, const uint8_t *data, int len, int max_bytes);
-
 #endif // SMP_UTILS_H

@@ -208,15 +208,6 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
         }
     }
     
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "      [DATA] Raw message structure (first 64 bytes):");
-    printf("         ");
-    for (int i = 0; i < 64 && i < content_len; i++) {
-        printf("%02x ", content[i]);
-        if ((i + 1) % 16 == 0) printf("\n         ");
-    }
-    printf("\n");
-    
     // Scan for X25519 SPKI header
     int sender_key_offset = -1;
     uint8_t sender_key_raw[32];
@@ -291,23 +282,13 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                         
                         if (full_uri) {
                             ESP_LOGI(TAG, "");
-                            ESP_LOGI(TAG, "      [INFO] FULL INVITATION URI (%d chars):", uri_len);
+                            ESP_LOGI(TAG, "      [INFO] Invitation URI received (%d chars)", uri_len);
                             
                             for (int pass = 0; pass < 4; pass++) {
                                 if (!strchr(full_uri, '%')) break;
                                 url_decode_inplace(full_uri);
                             }
                             
-                            // Bug #30: Cap output to avoid #### padding spam (~1690ms serial)
-                            int show_len = strlen(full_uri);
-                            if (show_len > 3000) {
-                                ESP_LOGI(TAG, "      [INFO] URI truncated: %d -> 3000 chars (padding omitted)", show_len);
-                                show_len = 3000;
-                            }
-                            for (int i = 0; i < show_len; i += 120) {
-                                ESP_LOGI(TAG, "         %.120s", full_uri + i);
-                            }
-
                             // Find where URI ends in original decrypted buffer
                             // Search for "simplex:" in decrypted to find start
                             int uri_start_in_dec = -1;
@@ -330,19 +311,6 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                                     uri_end_in_dec++;
 }
                                 
-                                ESP_LOGI(TAG, "      [INFO] URI in decrypted: offset %d-%d", 
-                                         uri_start_in_dec, uri_end_in_dec);
-                                
-                                // DEBUG: Show bytes AFTER URI
-                                ESP_LOGI(TAG, "      [INFO] Bytes after URI (offset %d+):", uri_end_in_dec);
-                                printf("         ");
-                                for (int i = uri_end_in_dec; i < uri_end_in_dec + 80 && i < dec_len; i++) {
-                                    printf("%02x ", decrypted[i]);
-                                    if ((i - uri_end_in_dec + 1) % 16 == 0) printf("\n         ");
-                                }
-                                printf("\n");
-                                ESP_LOGI(TAG, "      [INFO] Remaining bytes after URI: %d", dec_len - uri_end_in_dec);
-
                                 // Search for ALL X25519 SPKI in entire message
                                 ESP_LOGI(TAG, "      [FIND] Searching ALL X25519 SPKI in decrypted:");
                                 int found_count = 0;
@@ -507,17 +475,6 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                         }
                     }
                 }
-                
-                ESP_LOGI(TAG, "");
-                ESP_LOGI(TAG, "      [NOTE] Decrypted text (first 500 chars):");
-                printf("         \"");
-                for (int i = 0; i < dec_len && i < 500; i++) {
-                    char c = decrypted[i];
-                    if (c >= 32 && c < 127) printf("%c", c);
-                    else if (c == '\n') printf("\\n");
-                    else printf(".");
-                }
-                printf("\"\n");
             }
             free(decrypted);
         }
@@ -525,19 +482,11 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
     
     if (sender_key_offset > 0) {
         ESP_LOGI(TAG, "");
-        ESP_LOGI(TAG, "      [INFO] Data BEFORE SPKI key (%d bytes):", sender_key_offset);
-        
-        printf("         Text: \"");
-        for (int i = 0; i < sender_key_offset; i++) {
-            char c = content[i];
-            if (c >= 32 && c < 127) printf("%c", c);
-            else printf(".");
-        }
-        printf("\"\n");
+        ESP_LOGI(TAG, "      [INFO] Data BEFORE SPKI key (%d bytes)", sender_key_offset);
         
         for (int i = 0; i < sender_key_offset - 1; i++) {
             if (content[i] >= '1' && content[i] <= '9' && content[i+1] == ',') {
-                ESP_LOGI(TAG, "      [PIN] Version '%c' found at offset %d", content[i], i);
+                ESP_LOGI(TAG, "      [PIN] Version '%c' found at offset %d", content[i], i);  // log-ok: one version digit
             }
         }
     }
@@ -711,9 +660,6 @@ int parse_agent_confirmation(const uint8_t *cm_plain, int cm_plain_len) {
     const uint8_t *enc_conn_info = &cm_plain[offset];
     
     ESP_LOGI(TAG, "   [4] encConnInfo: %d bytes at offset %d", enc_conn_info_len, offset);
-    ESP_LOGI(TAG, "      First 16: %02x %02x %02x %02x %02x %02x %02x %02x...",
-             enc_conn_info[0], enc_conn_info[1], enc_conn_info[2], enc_conn_info[3],
-             enc_conn_info[4], enc_conn_info[5], enc_conn_info[6], enc_conn_info[7]);
     
     // ========== 5. Double Ratchet decrypt encConnInfo ==========
     if (!ratchet_is_initialized()) {
@@ -740,12 +686,6 @@ int parse_agent_confirmation(const uint8_t *cm_plain, int cm_plain_len) {
     }
     
     ESP_LOGI(TAG, "   [OK] Ratchet decrypt SUCCESS! (%zu bytes)", conn_info_plain_len);
-    ESP_LOGI(TAG, "      First 32:");
-    printf("         ");
-    for (size_t i = 0; i < 32 && i < conn_info_plain_len; i++) {
-        printf("%02x ", conn_info_plain[i]);
-    }
-    printf("\n");
     
     // ========== 6. Parse AgentConnInfoReply ==========
     uint8_t dh_public[32];

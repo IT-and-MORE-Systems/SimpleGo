@@ -261,21 +261,17 @@ bool ratchet_x3dh_sender(const uint8_t *peer_key1,
     // header_key_recv stays 0x00 - no active HKr before first AdvanceRatchet
     memcpy(ratchet_state.root_key, kdf_output + 64, 32);
 
-    ESP_LOGI(TAG, "X3DH: HKs=%02x%02x.. NHKr=%02x%02x.. RK=%02x%02x..",
-             ratchet_state.header_key_send[0], ratchet_state.header_key_send[1],
-             ratchet_state.next_header_key_recv[0], ratchet_state.next_header_key_recv[1],
-             ratchet_state.root_key[0], ratchet_state.root_key[1]);
+    ESP_LOGI(TAG, "X3DH: HKs, NHKr and RK derived");
 
     memcpy(ratchet_state.assoc_data, our_key1->public_key, 56);
     memcpy(ratchet_state.assoc_data + 56, peer_key1, 56);
 
-    ESP_LOGI(TAG, "[OK] X3DH complete - RootKey: %02x%02x...", ratchet_state.root_key[0], ratchet_state.root_key[1]);
+    ESP_LOGI(TAG, "[OK] X3DH complete");
     
     memcpy(saved_x3dh_hk, ratchet_state.header_key_send, 32);
     memcpy(saved_x3dh_nhk, ratchet_state.next_header_key_recv, 32);
     saved_x3dh_valid = true;
-    ESP_LOGI(TAG, "[PIN] Saved X3DH keys: hk=%02x%02x..., nhk=%02x%02x...",
-             saved_x3dh_hk[0], saved_x3dh_hk[1], saved_x3dh_nhk[0], saved_x3dh_nhk[1]);
+    ESP_LOGI(TAG, "[PIN] Saved X3DH header keys");
     
     return true;
 }
@@ -306,10 +302,7 @@ bool ratchet_init_sender(const uint8_t *peer_dh_public, const x448_keypair_t *ou
     // ================================================================
     memcpy(ratchet_state.next_header_key_send, next_header_key, 32);  // FIX 2!
 
-    ESP_LOGI(TAG, "Ratchet init: RK=%02x%02x.. CKs=%02x%02x.. NHKs=%02x%02x..",
-             ratchet_state.root_key[0], ratchet_state.root_key[1],
-             ratchet_state.chain_key_send[0], ratchet_state.chain_key_send[1],
-             ratchet_state.next_header_key_send[0], ratchet_state.next_header_key_send[1]);
+    ESP_LOGI(TAG, "Ratchet init: RK, CKs and NHKs derived");
 
     ratchet_state.msg_num_send = 0;
     ratchet_state.prev_chain_len = 0;
@@ -555,7 +548,7 @@ void pq_header_test(void) {
     ESP_LOGI(TAG, "[1] Non-PQ: size=%d, content_len=%u, kem=0x%02x",
              ret, cl, hdr_nopq[73]);
     ESP_LOGI(TAG, "    first 16:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, hdr_nopq, 16, ESP_LOG_INFO);
+    ESP_LOG_BUFFER_HEX_LEVEL(TAG, hdr_nopq, 16, ESP_LOG_INFO);  // log-ok: test header built from a fixed fake key
 
     ret = pq_header_deserialize(hdr_nopq, sizeof(hdr_nopq), &parsed);
     if (ret != 0 || parsed.version != RATCHET_VERSION || parsed.pn != 5 ||
@@ -913,9 +906,9 @@ void pq_hkdf_kat_test(void) {
         pass = false;
     } else {
         ESP_LOGI(TAG, "[1] PASS: DH-only deterministic");
-        ESP_LOGI(TAG, "    RK:  %02x%02x%02x%02x...", rk1[0], rk1[1], rk1[2], rk1[3]);
-        ESP_LOGI(TAG, "    CK:  %02x%02x%02x%02x...", ck1[0], ck1[1], ck1[2], ck1[3]);
-        ESP_LOGI(TAG, "    NHK: %02x%02x%02x%02x...", nhk1[0], nhk1[1], nhk1[2], nhk1[3]);
+        ESP_LOGI(TAG, "    RK:  %02x%02x%02x%02x...", rk1[0], rk1[1], rk1[2], rk1[3]);  // log-ok: fixed test vector
+        ESP_LOGI(TAG, "    CK:  %02x%02x%02x%02x...", ck1[0], ck1[1], ck1[2], ck1[3]);  // log-ok: fixed test vector
+        ESP_LOGI(TAG, "    NHK: %02x%02x%02x%02x...", nhk1[0], nhk1[1], nhk1[2], nhk1[3]);  // log-ok: fixed test vector
     }
 
     /* Test 2: DH+KEM, run twice for determinism */
@@ -927,9 +920,9 @@ void pq_hkdf_kat_test(void) {
         pass = false;
     } else {
         ESP_LOGI(TAG, "[2] PASS: DH+KEM deterministic");
-        ESP_LOGI(TAG, "    RK:  %02x%02x%02x%02x...", rk3[0], rk3[1], rk3[2], rk3[3]);
-        ESP_LOGI(TAG, "    CK:  %02x%02x%02x%02x...", ck3[0], ck3[1], ck3[2], ck3[3]);
-        ESP_LOGI(TAG, "    NHK: %02x%02x%02x%02x...", nhk3[0], nhk3[1], nhk3[2], nhk3[3]);
+        ESP_LOGI(TAG, "    RK:  %02x%02x%02x%02x...", rk3[0], rk3[1], rk3[2], rk3[3]);  // log-ok: fixed test vector
+        ESP_LOGI(TAG, "    CK:  %02x%02x%02x%02x...", ck3[0], ck3[1], ck3[2], ck3[3]);  // log-ok: fixed test vector
+        ESP_LOGI(TAG, "    NHK: %02x%02x%02x%02x...", nhk3[0], nhk3[1], nhk3[2], nhk3[3]);  // log-ok: fixed test vector
     }
 
     /* Test 3: DH-only vs DH+KEM must differ */
@@ -1144,9 +1137,6 @@ int ratchet_self_decrypt_test(const uint8_t *ciphertext, size_t ct_len,
     }
     
     ESP_LOGI(TAG, "[OK] Self-decrypt SUCCESS!");
-    ESP_LOGI(TAG, "   Header bytes: %02x %02x %02x %02x...",
-             decrypted_header[0], decrypted_header[1], 
-             decrypted_header[2], decrypted_header[3]);
     
     return 0;
 }
@@ -1212,9 +1202,6 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
              ratchet_state.assoc_data[56], ratchet_state.assoc_data[57]);
 
     ESP_LOGI(TAG, "   Trying header decrypt with header_key_recv...");
-    ESP_LOGI(TAG, "   header_key_recv: %02x%02x%02x%02x...",
-             ratchet_state.header_key_recv[0], ratchet_state.header_key_recv[1],
-             ratchet_state.header_key_recv[2], ratchet_state.header_key_recv[3]);
     
     if (aes_gcm_decrypt(ratchet_state.header_key_recv, header_iv, GCM_IV_LEN,
                         ratchet_state.assoc_data, 112,
@@ -1234,10 +1221,6 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     } else {
         ESP_LOGI(TAG, "   [OK] Header decrypted with header_key_recv");
     }
-    
-    ESP_LOGD(TAG, "MsgHeader: %02x%02x %02x%02x %02x...",
-             decrypted_header[0], decrypted_header[1],
-             decrypted_header[2], decrypted_header[3], decrypted_header[4]);
     
     int mhp = 0;
     uint16_t content_len = (decrypted_header[mhp] << 8) | decrypted_header[mhp + 1]; mhp += 2;
@@ -1288,9 +1271,6 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
             return -1;
         }
         
-        ESP_LOGI(TAG, "   DH output: %02x%02x%02x%02x...",
-                 dh_out[0], dh_out[1], dh_out[2], dh_out[3]);
-        
         uint8_t new_root_key[32], new_chain_key[32], new_header_key[32];
         kdf_root(ratchet_state.root_key, dh_out, NULL, 0, new_root_key, new_chain_key, new_header_key);
         
@@ -1299,10 +1279,7 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
         memcpy(ratchet_state.header_key_recv, new_header_key, 32);
         memcpy(ratchet_state.dh_peer, peer_new_dh, 56);
         ratchet_state.msg_num_recv = 0;
-        
-        ESP_LOGI(TAG, "   New chain_key_recv: %02x%02x%02x%02x...",
-                 ratchet_state.chain_key_recv[0], ratchet_state.chain_key_recv[1],
-                 ratchet_state.chain_key_recv[2], ratchet_state.chain_key_recv[3]);
+
     }
     
     uint8_t message_key[32], next_chain_key[32], msg_iv[16], unused_iv[16];
@@ -1318,9 +1295,6 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     kdf_chain(temp_ck, next_chain_key, message_key, msg_iv, unused_iv);
     memcpy(ratchet_state.chain_key_recv, next_chain_key, 32);
     ratchet_state.msg_num_recv = msg_ns + 1;
-    
-    ESP_LOGI(TAG, "   message_key: %02x%02x%02x%02x...",
-             message_key[0], message_key[1], message_key[2], message_key[3]);
     
     uint8_t *payload_aad = malloc(112 + em_header_len);
     if (!payload_aad) {
@@ -1348,8 +1322,6 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
     *pt_len = actual_len;
     
     ESP_LOGI(TAG, "   [OK] Decrypted message: %zu bytes", *pt_len);
-    ESP_LOGI(TAG, "   First bytes: %02x %02x %02x %02x",
-             plaintext[0], plaintext[1], plaintext[2], plaintext[3]);
     
     return 0;
 }
@@ -1419,10 +1391,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
         sodium_memzero(kem_ss, sizeof(kem_ss));
     }
 
-    ESP_LOGD(TAG, "DH recv: rk1=%02x%02x.. ck=%02x%02x.. pq_recv=%s",
-             new_root_key_1[0], new_root_key_1[1],
-             recv_chain_key[0], recv_chain_key[1],
-             kem_ss_valid ? "YES" : "no");
+    ESP_LOGD(TAG, "DH recv step done, pq_recv=%s", kem_ss_valid ? "YES" : "no");
 
     // DH Ratchet Step 2: Sending Chain
     if (!x448_generate_keypair(&new_dh_self)) {
@@ -1451,21 +1420,17 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
              new_root_key_2, send_chain_key, new_nhk_send);
 
     if (send_kem) {
-        ESP_LOGI(TAG, "PQ: pending_ss[0]=%02x fed into send kdf_root", ratchet_state.pq.pending_ss[0]);
+        ESP_LOGI(TAG, "PQ: pending KEM secret fed into send kdf_root");
         sodium_memzero(ratchet_state.pq.pending_ss, SNTRUP761_BYTES);
         ratchet_state.pq.pending_ss_valid = 0;
     }
 
-    ESP_LOGD(TAG, "DH send: rk2=%02x%02x.. ck=%02x%02x.. pq_send=%s",
-             new_root_key_2[0], new_root_key_2[1],
-             send_chain_key[0], send_chain_key[1],
-             send_kem ? "YES" : "no");
+    ESP_LOGD(TAG, "DH send step done, pq_send=%s", send_kem ? "YES" : "no");
 
     } else {
         // RATCHET_MODE_SAME: Skip DH ratchet, use existing chain_key_recv
         memcpy(recv_chain_key, ratchet_state.chain_key_recv, 32);
-        ESP_LOGD(TAG, "Same ratchet: ck=%02x%02x..",
-                 recv_chain_key[0], recv_chain_key[1]);
+        ESP_LOGD(TAG, "Same ratchet");
     }
 
     // Re-delivery detection: In SAME mode, if msg_ns < msg_num_recv,
@@ -1527,8 +1492,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     memmove(plaintext, plaintext + 2, actual_len);
     *pt_len = actual_len;
 
-    ESP_LOGI(TAG, "Decrypted: %zu bytes (padded=%zu), tag=0x%02X",
-             *pt_len, em_body_len, plaintext[0]);
+    ESP_LOGI(TAG, "Decrypted: %zu bytes (padded=%zu)", *pt_len, em_body_len);
 
     if (mode == RATCHET_MODE_ADVANCE) {
         // Apply state updates

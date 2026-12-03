@@ -773,9 +773,8 @@ static bool encrypt_and_send_agent_msg(
     free(send_body);
     
     uint8_t signature[64];
-    // DEBUG Bug#21: dump session_id and first 8 bytes of signing key
-    ESP_LOG_BUFFER_HEX("SIG_SESS", session_id, 32);
-    ESP_LOG_BUFFER_HEX("SIG_AUTH", snd_auth_private, 8);
+    ESP_LOGD(TAG, "   SIG session ID prefix: %02x%02x%02x%02x",
+             session_id[0], session_id[1], session_id[2], session_id[3]);
     crypto_sign_detached(signature, NULL, authorized, ap, snd_auth_private);
     
     ESP_LOGD(TAG, "   [%s] Signed SEND (%d bytes)", label, ap);
@@ -925,7 +924,7 @@ bool send_chat_message(
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "+----------------------------------------+");
         ESP_LOGI(TAG, "|  [SUCCESS] A_MSG ACCEPTED BY SERVER! [SUCCESS]                     |");
-        ESP_LOGI(TAG, "|  Message \"%s\" sent to peer!                                  |", message);
+        ESP_LOGI(TAG, "|  Message sent to peer!                                  |");
         ESP_LOGI(TAG, "+----------------------------------------+");
     }
     
@@ -1227,7 +1226,7 @@ bool parse_hello_message(const uint8_t *data, int len, uint64_t *msg_id_out) {
         return true;
     }
     
-    ESP_LOGD(TAG, "   Not HELLO (cmd='%c' 0x%02x)", data[p], data[p]);
+    ESP_LOGD(TAG, "   Not HELLO (cmd='%c' 0x%02x)", data[p], data[p]);  // log-ok: one command tag byte
     return false;
 }
 
@@ -1344,7 +1343,8 @@ bool handshake_retry_send(mbedtls_ssl_context *ssl, uint8_t *block,
 
     // 1. Replace session_id at offset 66-97
     memcpy(&tx[66], new_session_id, 32);
-    ESP_LOG_BUFFER_HEX("RETRY_NEW_SESS", new_session_id, 32);
+    ESP_LOGI(TAG, "   Retry with new session ID prefix: %02x%02x%02x%02x",
+             new_session_id[0], new_session_id[1], new_session_id[2], new_session_id[3]);
 
     // 2. Re-sign: "authorized" = everything from offset 65 onward (sessIdLen + sessionId + send_body)
     size_t authorized_len = tx_len - 65;

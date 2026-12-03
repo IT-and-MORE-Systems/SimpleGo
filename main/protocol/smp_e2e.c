@@ -241,9 +241,6 @@ int smp_e2e_decrypt_reply_message_ex(
 
     // Debug diagnostics
     ESP_LOGD(TAG, "enc_len=%d, msg_id_len=%d, plain_len=%d", encrypted_len, msg_id_len, plain_len);
-    ESP_LOGD(TAG, "shared_secret: %02x%02x%02x%02x %02x%02x%02x%02x",
-             shared_secret[0], shared_secret[1], shared_secret[2], shared_secret[3],
-             shared_secret[4], shared_secret[5], shared_secret[6], shared_secret[7]);
 
     // === Length prefix handling ===
     uint16_t raw_len_prefix = (server_plain[0] << 8) | server_plain[1];
@@ -257,13 +254,6 @@ int smp_e2e_decrypt_reply_message_ex(
 
     // Debug: envelope header
     ESP_LOGD(TAG, "len_prefix=%u, prefix_len=%d, envelope_len=%zu", raw_len_prefix, prefix_len, envelope_len);
-    ESP_LOGD(TAG, "envelope first 32 bytes:");
-    {
-        char hex[128] = {0}; int hx = 0;
-        for (int i = 0; i < 32 && i < (int)envelope_len; i++)
-            hx += sprintf(&hex[hx], "%02x ", envelope[i]);
-        ESP_LOGD(TAG, "  %s", hex);
-    }
 
     // === Layer 2: E2E envelope parse + decrypt ===
     int offset = 12;
@@ -290,10 +280,9 @@ int smp_e2e_decrypt_reply_message_ex(
         }
     }
 
-    // Debug: key summary
-    ESP_LOGD(TAG, "E2E keys: sender=%02x%02x%02x%02x, our=%02x%02x%02x%02x",
-             sender_pub[0], sender_pub[1], sender_pub[2], sender_pub[3],
-             e2e_private[0], e2e_private[1], e2e_private[2], e2e_private[3]);
+    // Debug: key summary (public key only)
+    ESP_LOGD(TAG, "E2E sender key prefix: %02x%02x%02x%02x",
+             sender_pub[0], sender_pub[1], sender_pub[2], sender_pub[3]);
 
     // Check bounds for nonce + MAC
     if (envelope_len < (size_t)offset + 24 + 16) {

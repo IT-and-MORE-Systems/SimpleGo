@@ -64,10 +64,6 @@ int decrypt_client_msg(const uint8_t *enc, int enc_len,
     const uint8_t *ciphertext = enc + 24;
     int ciphertext_len = enc_len - 24;
     
-    ESP_LOGI(TAG, "Nonce (first 12): %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x",
-             nonce[0], nonce[1], nonce[2], nonce[3], nonce[4], nonce[5],
-             nonce[6], nonce[7], nonce[8], nonce[9], nonce[10], nonce[11]);
-    
     // crypto_box_open_easy(plain, ciphertext, ciphertext_len, nonce, sender_pub, our_priv)
     if (crypto_box_open_easy(plain, ciphertext, ciphertext_len, nonce, 
                               sender_dh_pub, our_dh_priv) != 0) {

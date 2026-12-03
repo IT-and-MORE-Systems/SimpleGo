@@ -345,13 +345,6 @@ bool queue_create(const char *host, int port) {
     
     ESP_LOGI(TAG, "   [NET] Full transmission: %d bytes", tp);
     
-    // Debug: print first 20 bytes
-    printf("      First 20 bytes: ");
-    for (int i = 0; i < 20; i++) {
-        printf("%02x ", transmission[i]);
-    }
-    printf("\n");
-    
     // Send command
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
@@ -375,13 +368,7 @@ bool queue_create(const char *host, int port) {
     
     uint8_t *resp = block + 2;
     
-    // Debug
-    ESP_LOGI(TAG, "   [RECV] Response (%d bytes):", content_len);
-    printf("      ");
-    for (int i = 0; i < content_len && i < 80; i++) {
-        printf("%02x ", resp[i]);
-    }
-    printf("\n");
+    ESP_LOGI(TAG, "   [RECV] Response (%d bytes)", content_len);
     
     /*
      * Parse response - same format as what we receive in smp_contacts.c
@@ -455,11 +442,6 @@ bool queue_create(const char *host, int port) {
                  our_queue.srv_dh_public[2], our_queue.srv_dh_public[3],
                  our_queue.srv_dh_public[4], our_queue.srv_dh_public[5],
                  our_queue.srv_dh_public[6], our_queue.srv_dh_public[7]);
-        ESP_LOGI(TAG, "   rcv_dh_private: %02x%02x%02x%02x %02x%02x%02x%02x",
-                 our_queue.rcv_dh_private[0], our_queue.rcv_dh_private[1],
-                 our_queue.rcv_dh_private[2], our_queue.rcv_dh_private[3],
-                 our_queue.rcv_dh_private[4], our_queue.rcv_dh_private[5],
-                 our_queue.rcv_dh_private[6], our_queue.rcv_dh_private[7]);
         p += dhLen;
         
         // Compute shared secret for message decryption
@@ -471,10 +453,6 @@ bool queue_create(const char *host, int port) {
             return false;
         }
 
-        ESP_LOGI(TAG, "   shared_secret: %02x%02x%02x%02x..",
-                 our_queue.shared_secret[0], our_queue.shared_secret[1],
-                 our_queue.shared_secret[2], our_queue.shared_secret[3]);
-        
         our_queue.valid = true;
         
         // Auftrag 50b Q2: Persist queue credentials after creation
@@ -504,7 +482,7 @@ bool queue_create(const char *host, int port) {
         printf("      Error: ");
         for (int i = p; i < content_len && i < p + 40; i++) {
             char c = resp[i];
-            printf("%c", (c >= 32 && c < 127) ? c : '.');
+            printf("%c", (c >= 32 && c < 127) ? c : '.');  // log-ok: public server error code
         }
         printf("\n");
         ESP_LOGE(TAG, "   [FAIL] Server error!");
@@ -791,11 +769,7 @@ bool queue_send_key(const uint8_t *peer_auth_key_spki, int key_len) {
         }
     }
 
-    // Debug response
-    ESP_LOGW(TAG, "   [WARN] KEY response (%d bytes):", content_len);
-    printf("      ");
-    for (int i = 0; i < content_len && i < 50; i++) printf("%02x ", resp[i]);
-    printf("\n");
+    ESP_LOGW(TAG, "   [WARN] KEY response (%d bytes)", content_len);
 
     for (int i = 0; i < content_len - 3; i++) {
         if (resp[i] == 'E' && resp[i+1] == 'R' && resp[i+2] == 'R') {

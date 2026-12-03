@@ -307,8 +307,7 @@ static void handle_conninfo_reply(const uint8_t *body, size_t body_len)
     ESP_LOGI(TAG, "Tag: 'D' = AgentConnInfoReply");
     for (size_t i = 1; i < body_len && i < 200; i++) {
         if (body[i] == '{') {
-            int json_end = (body_len - i > 200) ? 200 : (int)(body_len - i);
-            ESP_LOGI(TAG, "JSON at offset %zu: %.*s", i, json_end, &body[i]);
+            ESP_LOGI(TAG, "JSON at offset %zu (%zu bytes, not logged)", i, body_len - i);
             break;
         }
     }
@@ -356,8 +355,8 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
                     strncpy(contacts_db.contacts[s_agent_contact_idx].name, peer_name, 31);
                     contacts_db.contacts[s_agent_contact_idx].name[31] = '\0';
 
-                    ESP_LOGI(TAG, "Bug E FIX (raw): Contact [%d] name updated: '%s'",
-                             s_agent_contact_idx, peer_name);
+                    ESP_LOGI(TAG, "Bug E FIX (raw): Contact [%d] name updated",
+                             s_agent_contact_idx);
 
                     save_contact_single(s_agent_contact_idx);
 
@@ -412,15 +411,6 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
     ESP_LOGI(TAG, "      Decompressed: %zu bytes", result);
     smp_notify_ui_status("Peer info received!");
 
-    // Print in chunks to avoid log truncation
-    size_t printed = 0;
-    while (printed < result) {
-        size_t chunk = result - printed;
-        if (chunk > 200) chunk = 200;
-        ESP_LOGI(TAG, "      %.*s", (int)chunk, &json_buf[printed]);
-        printed += chunk;
-    }
-
     // === Auftrag 35g Bug E Fix: Extract displayName and update contact ===
     char *dn = strstr(json_buf, "\"displayName\":\"");
     if (dn) {
@@ -438,8 +428,8 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
                 strncpy(contacts_db.contacts[s_agent_contact_idx].name, peer_name, 31);
                 contacts_db.contacts[s_agent_contact_idx].name[31] = '\0';
 
-                ESP_LOGI(TAG, "Bug E FIX: Contact [%d] name updated: '%s'",
-                         s_agent_contact_idx, peer_name);
+                ESP_LOGI(TAG, "Bug E FIX: Contact [%d] name updated",
+                         s_agent_contact_idx);
 
                 // Persist to NVS
                 save_contact_single(s_agent_contact_idx);
@@ -578,11 +568,12 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
             char *text_end = strchr(text_start, '"');
             if (text_end) {
                 *text_end = '\0';
+                int msg_bytes = (int)(text_end - text_start);
                 ESP_LOGI(TAG, "");
                 ESP_LOGI(TAG, "      +----------------------------------------------+");
                 ESP_LOGI(TAG, "      |  [SUCCESS] ESP32 RECEIVED MESSAGE! [SUCCESS]       |");
                 ESP_LOGI(TAG, "      |                                              |");
-                ESP_LOGI(TAG, "      |  [MSG] \"%s\"", text_start);
+                ESP_LOGI(TAG, "      |  [MSG] %d bytes (text not logged)", msg_bytes);
                 ESP_LOGI(TAG, "      |                                              |");
                 ESP_LOGI(TAG, "      |  🏆 BIDIRECTIONAL CHAT ON ESP32! 🏆           |");
                 ESP_LOGI(TAG, "      +----------------------------------------------+");
@@ -632,12 +623,8 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
 
             // Parse hash
             uint8_t hash_len = (voff < (int)body_len) ? body[voff++] : 0;
-            ESP_LOGI(TAG, "      Receipt[%d]: msg_id=%llu, hash_len=%d, hash=%02x%02x%02x%02x...",
-                     r, (unsigned long long)rcpt_msg_id, hash_len,
-                     (voff < (int)body_len) ? body[voff] : 0,
-                     (voff+1 < (int)body_len) ? body[voff+1] : 0,
-                     (voff+2 < (int)body_len) ? body[voff+2] : 0,
-                     (voff+3 < (int)body_len) ? body[voff+3] : 0);
+            ESP_LOGI(TAG, "      Receipt[%d]: msg_id=%llu, hash_len=%d",
+                     r, (unsigned long long)rcpt_msg_id, hash_len);
             voff += hash_len;
 
             // Session 32: Push "vv" to UI

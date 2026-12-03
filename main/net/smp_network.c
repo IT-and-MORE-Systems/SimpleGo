@@ -199,14 +199,8 @@ int smp_write_command_block(mbedtls_ssl_context *ssl, uint8_t *block,
     // transmission data
     memcpy(&block[pos], transmission, trans_len);
     
-    // Hex dump first 16 bytes of outgoing block
-    {
-        char hex[64] = {0}; int hx = 0;
-        for (int j = 0; j < 16; j++)
-            hx += sprintf(&hex[hx], "%02x ", block[j]);
-        ESP_LOGW("SMP_NET", "BLOCK OUT first 16B: %s (content_len=%d, tx_len=%d)", 
-                 hex, (block[0]<<8)|block[1], (int)trans_len);
-    }
+    ESP_LOGD("SMP_NET", "BLOCK OUT content_len=%d, tx_len=%d",
+             (block[0]<<8)|block[1], (int)trans_len);
     
     int written = 0;
     while (written < SMP_BLOCK_SIZE) {

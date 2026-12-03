@@ -10,7 +10,21 @@
  *   - Waits on FreeRTOS queue for work items
  *   - Serializes all sntrup761 operations (keygen, encap, decap)
  *   - Supports background keypair pre-computation
- *   - Results returned via per-request semaphore
+ *
+ * Request ownership (fix for the timeout use-after-free, Phone 02a):
+ *   - Every blocking call allocates ONE request object on the heap. It
+ *     holds the operation, its own copies of all inputs, its own output
+ *     buffers, the result code, the completion semaphore and a reference
+ *     count of 2 (caller and worker).
+ *   - The queue carries only the pointer to that object.
+ *   - The worker computes into the object's buffers, stores the result,
+ *     gives the semaphore and drops its reference.
+ *   - The caller waits. On success it copies the outputs into its own
+ *     buffers and drops its reference. On timeout it copies nothing,
+ *     marks the object abandoned and drops its reference.
+ *   - Whoever drops the last reference wipes the whole object (all secret
+ *     buffers), deletes the semaphore and frees the object.
+ *   Nothing the caller owns is ever written after a call has returned.
  *
  * Why PSRAM: Internal SRAM has only ~6 KB free after SimpleGo boots
  * (measured Session 46). 80 KB from internal SRAM is impossible.
@@ -45,34 +59,39 @@ typedef enum {
     PQ_OP_PRECOMPUTE,  /* background keypair generation */
 } pq_op_type_t;
 
+/*
+ * One request. Owned jointly by the caller and the worker through refs.
+ * All key material lives inside the object, never in caller memory.
+ *
+ *   KEYGEN: out pk, sk
+ *   ENC:    in pk;      out ct, ss
+ *   DEC:    in ct, sk;  out ss
+ */
 typedef struct {
     pq_op_type_t op;
-    /* Pointers to caller's buffers (caller owns memory) */
-    union {
-        struct {
-            uint8_t *pk;
-            uint8_t *sk;
-        } keygen;
-        struct {
-            uint8_t *ct;
-            uint8_t *ss;
-            const uint8_t *pk;
-        } enc;
-        struct {
-            uint8_t *ss;
-            const uint8_t *ct;
-            const uint8_t *sk;
-        } dec;
-    };
-    /* Result signaling */
-    int *result_ptr;                 /* Points to caller's stack (valid while blocked) */
-    SemaphoreHandle_t done_sem;  /* NULL for background ops */
+    int result;                  /* written by the worker, read by the caller after done */
+    SemaphoreHandle_t done_sem;  /* given by the worker when result is final */
+    uint8_t refs;                /* protected by s_req_lock */
+    bool abandoned;              /* set by the caller on timeout, protected by s_req_lock */
+    uint8_t pk[SNTRUP761_PUBLICKEYBYTES];
+    uint8_t sk[SNTRUP761_SECRETKEYBYTES];
+    uint8_t ct[SNTRUP761_CIPHERTEXTBYTES];
+    uint8_t ss[SNTRUP761_BYTES];
 } pq_request_t;
+
+/* Marker queued for background pre-computation. It has no caller and no
+ * buffers; the worker recognises it by address and never frees it. */
+static uint8_t s_precompute_marker;
+#define PQ_PRECOMPUTE_MARKER ((pq_request_t *)(void *)&s_precompute_marker)
 
 /* ---- Static state ---- */
 
 static TaskHandle_t s_crypto_task = NULL;
 static QueueHandle_t s_request_queue = NULL;
+
+/* Protects refs, abandoned and s_live_requests of every request object. */
+static portMUX_TYPE s_req_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_live_requests = 0;
 
 /* xTaskCreateStatic resources - stack allocated from PSRAM at runtime */
 static StaticTask_t s_crypto_task_tcb;
@@ -84,30 +103,91 @@ static uint8_t s_precomp_sk[SNTRUP761_SECRETKEYBYTES];
 static volatile bool s_precomp_ready = false;
 static SemaphoreHandle_t s_precomp_mutex = NULL;
 
-/* ---- Internal: execute operations ---- */
+/* ---- Request object lifetime ---- */
 
-static void handle_keygen(pq_request_t *req) {
-    int64_t t0 = esp_timer_get_time();
-    int ret = sntrup761_keypair(req->keygen.pk, req->keygen.sk);
-    int64_t dt = esp_timer_get_time() - t0;
-    if (req->result_ptr) *req->result_ptr = ret;
-    ESP_LOGD(TAG, "keygen: %lld us (%d)", dt, ret);
+static pq_request_t *req_alloc(pq_op_type_t op) {
+    /* About 4 KB: PSRAM first (internal SRAM is scarce), internal as fallback. */
+    pq_request_t *req = heap_caps_calloc(1, sizeof(*req), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (req == NULL) {
+        req = heap_caps_calloc(1, sizeof(*req), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    if (req == NULL) {
+        return NULL;
+    }
+    req->done_sem = xSemaphoreCreateBinary();
+    if (req->done_sem == NULL) {
+        heap_caps_free(req);
+        return NULL;
+    }
+    req->op = op;
+    req->result = -1;
+    req->refs = 2;  /* caller + worker */
+    req->abandoned = false;
+
+    taskENTER_CRITICAL(&s_req_lock);
+    s_live_requests++;
+    taskEXIT_CRITICAL(&s_req_lock);
+    return req;
 }
 
-static void handle_enc(pq_request_t *req) {
-    int64_t t0 = esp_timer_get_time();
-    int ret = sntrup761_enc(req->enc.ct, req->enc.ss, req->enc.pk);
-    int64_t dt = esp_timer_get_time() - t0;
-    if (req->result_ptr) *req->result_ptr = ret;
-    ESP_LOGD(TAG, "enc: %lld us (%d)", dt, ret);
+/* Wipe and free. Only called by whoever dropped the last reference. */
+static void req_destroy(pq_request_t *req) {
+    vSemaphoreDelete(req->done_sem);
+    sodium_memzero(req, sizeof(*req));
+    heap_caps_free(req);
+
+    taskENTER_CRITICAL(&s_req_lock);
+    s_live_requests--;
+    taskEXIT_CRITICAL(&s_req_lock);
 }
 
-static void handle_dec(pq_request_t *req) {
+/* Drop one reference; the last one destroys the object. */
+static void req_release(pq_request_t *req) {
+    bool last;
+    taskENTER_CRITICAL(&s_req_lock);
+    last = (--req->refs == 0);
+    taskEXIT_CRITICAL(&s_req_lock);
+    if (last) {
+        req_destroy(req);
+    }
+}
+
+static bool req_is_abandoned(pq_request_t *req) {
+    bool abandoned;
+    taskENTER_CRITICAL(&s_req_lock);
+    abandoned = req->abandoned;
+    taskEXIT_CRITICAL(&s_req_lock);
+    return abandoned;
+}
+
+/* ---- Internal: execute operations (worker side, own buffers only) ---- */
+
+static void handle_request(pq_request_t *req) {
+    if (req_is_abandoned(req)) {
+        /* Caller already gave up; do not spend time on secret material
+         * nobody will read. */
+        req->result = -1;
+        return;
+    }
+
     int64_t t0 = esp_timer_get_time();
-    int ret = sntrup761_dec(req->dec.ss, req->dec.ct, req->dec.sk);
-    int64_t dt = esp_timer_get_time() - t0;
-    if (req->result_ptr) *req->result_ptr = ret;
-    ESP_LOGD(TAG, "dec: %lld us (%d)", dt, ret);
+    int ret = -1;
+    switch (req->op) {
+        case PQ_OP_KEYGEN:
+            ret = sntrup761_keypair(req->pk, req->sk);
+            break;
+        case PQ_OP_ENC:
+            ret = sntrup761_enc(req->ct, req->ss, req->pk);
+            break;
+        case PQ_OP_DEC:
+            ret = sntrup761_dec(req->ss, req->ct, req->sk);
+            break;
+        default:
+            break;
+    }
+    req->result = ret;
+    ESP_LOGD(TAG, "op %d: %lld us (%d)", (int)req->op,
+             (long long)(esp_timer_get_time() - t0), ret);
 }
 
 static void handle_precompute(void) {
@@ -129,7 +209,7 @@ static void handle_precompute(void) {
         memcpy(s_precomp_sk, sk, sizeof(s_precomp_sk));
         s_precomp_ready = true;
         xSemaphoreGive(s_precomp_mutex);
-        ESP_LOGI(TAG, "precomputed keypair ready (%lld us)", dt);
+        ESP_LOGI(TAG, "precomputed keypair ready (%lld us)", (long long)dt);
     } else {
         ESP_LOGE(TAG, "precompute keygen failed: %d", ret);
     }
@@ -142,7 +222,7 @@ static void handle_precompute(void) {
 /* ---- Task function ---- */
 
 static void crypto_task(void *arg) {
-    pq_request_t req;
+    pq_request_t *req;
 
     ESP_LOGI(TAG, "crypto task started on core %d, stack %d bytes",
              xPortGetCoreID(), PQ_CRYPTO_TASK_STACK_SIZE);
@@ -153,27 +233,20 @@ static void crypto_task(void *arg) {
              (unsigned int)(hwm * sizeof(StackType_t)));
 
     while (1) {
-        if (xQueueReceive(s_request_queue, &req, portMAX_DELAY) == pdTRUE) {
-            switch (req.op) {
-                case PQ_OP_KEYGEN:
-                    handle_keygen(&req);
-                    break;
-                case PQ_OP_ENC:
-                    handle_enc(&req);
-                    break;
-                case PQ_OP_DEC:
-                    handle_dec(&req);
-                    break;
-                case PQ_OP_PRECOMPUTE:
-                    handle_precompute();
-                    break;
-            }
-
-            /* Signal completion for blocking ops */
-            if (req.done_sem != NULL) {
-                xSemaphoreGive(req.done_sem);
-            }
+        if (xQueueReceive(s_request_queue, &req, portMAX_DELAY) != pdTRUE) {
+            continue;
         }
+        if (req == PQ_PRECOMPUTE_MARKER) {
+            handle_precompute();
+            continue;
+        }
+
+        handle_request(req);
+
+        /* The semaphore stays valid until the last reference is dropped,
+         * and this task still holds one. */
+        xSemaphoreGive(req->done_sem);
+        req_release(req);
     }
 }
 
@@ -192,8 +265,8 @@ esp_err_t pq_crypto_task_init(void) {
         return ESP_ERR_NO_MEM;
     }
 
-    /* Create request queue */
-    s_request_queue = xQueueCreate(PQ_CRYPTO_QUEUE_DEPTH, sizeof(pq_request_t));
+    /* Create request queue: it carries pointers to request objects */
+    s_request_queue = xQueueCreate(PQ_CRYPTO_QUEUE_DEPTH, sizeof(pq_request_t *));
     if (s_request_queue == NULL) {
         ESP_LOGE(TAG, "failed to create request queue");
         vSemaphoreDelete(s_precomp_mutex);
@@ -227,9 +300,7 @@ esp_err_t pq_crypto_task_init(void) {
         return ESP_ERR_NO_MEM;
     }
 
-    /* Create task with static stack (PSRAM) and static TCB (BSS/SRAM).
-     * xTaskCreateStatic never fails - it returns the task handle directly.
-     * Core affinity set via separate API call after creation. */
+    /* Create task with static stack (PSRAM) and static TCB (BSS/SRAM). */
     s_crypto_task = xTaskCreateStaticPinnedToCore(
         crypto_task,
         "pq_crypto",
@@ -274,6 +345,17 @@ void pq_crypto_task_deinit(void) {
         s_crypto_stack = NULL;
     }
     if (s_request_queue != NULL) {
+        /* Drop the worker's reference of every request still queued. A
+         * request the worker was processing when it was deleted keeps one
+         * reference and is not freed (deinit is not used at run time). */
+        pq_request_t *req;
+        while (xQueueReceive(s_request_queue, &req, 0) == pdTRUE) {
+            if (req != PQ_PRECOMPUTE_MARKER) {
+                req->result = -1;
+                xSemaphoreGive(req->done_sem);
+                req_release(req);
+            }
+        }
         vQueueDelete(s_request_queue);
         s_request_queue = NULL;
     }
@@ -292,70 +374,117 @@ void pq_crypto_task_deinit(void) {
 
 /* ---- Internal: submit blocking request ---- */
 
+/*
+ * Queue req and wait. Returns ESP_OK only if the worker finished with
+ * result 0 within the timeout; the caller may then read req's outputs
+ * and must call req_release(). On any other return the request has
+ * already been released here and must not be touched again.
+ */
 static esp_err_t submit_request(pq_request_t *req, uint32_t timeout_ms) {
+    if (xQueueSend(s_request_queue, &req, pdMS_TO_TICKS(100)) != pdTRUE) {
+        /* Never queued: the worker will never see it, drop both refs. */
+        ESP_LOGE(TAG, "request queue full");
+        req_release(req);
+        req_release(req);
+        return ESP_ERR_TIMEOUT;
+    }
+
+    TickType_t wait = (timeout_ms == 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    if (wait == 0) {
+        wait = 1;
+    }
+    if (xSemaphoreTake(req->done_sem, wait) != pdTRUE) {
+        ESP_LOGE(TAG, "operation timed out after %lu ms", (unsigned long)timeout_ms);
+        taskENTER_CRITICAL(&s_req_lock);
+        req->abandoned = true;
+        taskEXIT_CRITICAL(&s_req_lock);
+        req_release(req);
+        return ESP_ERR_TIMEOUT;
+    }
+
+    if (req->result != 0) {
+        req_release(req);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static pq_request_t *new_request(pq_op_type_t op) {
     if (s_request_queue == NULL || s_crypto_task == NULL) {
         ESP_LOGE(TAG, "crypto task not initialized");
-        return ESP_ERR_INVALID_STATE;
+        return NULL;
     }
-
-    /* Create per-request completion semaphore */
-    SemaphoreHandle_t done = xSemaphoreCreateBinary();
-    if (done == NULL) {
-        ESP_LOGE(TAG, "failed to create done semaphore");
-        return ESP_ERR_NO_MEM;
+    pq_request_t *req = req_alloc(op);
+    if (req == NULL) {
+        ESP_LOGE(TAG, "failed to allocate request");
     }
-
-    /* Result lives on caller's stack. The pointer survives the queue copy
-     * because we block on the semaphore until crypto task writes through it. */
-    int result = -1;
-    req->done_sem = done;
-    req->result_ptr = &result;
-
-    /* Queue the request (copies struct by value, but result_ptr still valid) */
-    if (xQueueSend(s_request_queue, req, pdMS_TO_TICKS(100)) != pdTRUE) {
-        ESP_LOGE(TAG, "request queue full");
-        vSemaphoreDelete(done);
-        return ESP_ERR_TIMEOUT;
-    }
-
-    /* Wait for completion */
-    TickType_t wait = (timeout_ms == 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
-    if (xSemaphoreTake(done, wait) != pdTRUE) {
-        ESP_LOGE(TAG, "operation timed out after %lu ms", (unsigned long)timeout_ms);
-        vSemaphoreDelete(done);
-        return ESP_ERR_TIMEOUT;
-    }
-
-    vSemaphoreDelete(done);
-    return (result == 0) ? ESP_OK : ESP_FAIL;
+    return req;
 }
 
 /* ---- Public API: blocking operations ---- */
 
 esp_err_t pq_crypto_keygen(uint8_t *pk, uint8_t *sk, uint32_t timeout_ms) {
-    pq_request_t req = {
-        .op = PQ_OP_KEYGEN,
-        .keygen = { .pk = pk, .sk = sk }
-    };
-    return submit_request(&req, timeout_ms);
+    if (pk == NULL || sk == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_request_queue == NULL || s_crypto_task == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    pq_request_t *req = new_request(PQ_OP_KEYGEN);
+    if (req == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = submit_request(req, timeout_ms);
+    if (err == ESP_OK) {
+        memcpy(pk, req->pk, SNTRUP761_PUBLICKEYBYTES);
+        memcpy(sk, req->sk, SNTRUP761_SECRETKEYBYTES);
+        req_release(req);
+    }
+    return err;
 }
 
 esp_err_t pq_crypto_enc(uint8_t *ct, uint8_t *ss, const uint8_t *pk,
                          uint32_t timeout_ms) {
-    pq_request_t req = {
-        .op = PQ_OP_ENC,
-        .enc = { .ct = ct, .ss = ss, .pk = pk }
-    };
-    return submit_request(&req, timeout_ms);
+    if (ct == NULL || ss == NULL || pk == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_request_queue == NULL || s_crypto_task == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    pq_request_t *req = new_request(PQ_OP_ENC);
+    if (req == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    memcpy(req->pk, pk, SNTRUP761_PUBLICKEYBYTES);
+    esp_err_t err = submit_request(req, timeout_ms);
+    if (err == ESP_OK) {
+        memcpy(ct, req->ct, SNTRUP761_CIPHERTEXTBYTES);
+        memcpy(ss, req->ss, SNTRUP761_BYTES);
+        req_release(req);
+    }
+    return err;
 }
 
 esp_err_t pq_crypto_dec(uint8_t *ss, const uint8_t *ct, const uint8_t *sk,
                          uint32_t timeout_ms) {
-    pq_request_t req = {
-        .op = PQ_OP_DEC,
-        .dec = { .ss = ss, .ct = ct, .sk = sk }
-    };
-    return submit_request(&req, timeout_ms);
+    if (ss == NULL || ct == NULL || sk == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_request_queue == NULL || s_crypto_task == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    pq_request_t *req = new_request(PQ_OP_DEC);
+    if (req == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    memcpy(req->ct, ct, SNTRUP761_CIPHERTEXTBYTES);
+    memcpy(req->sk, sk, SNTRUP761_SECRETKEYBYTES);
+    esp_err_t err = submit_request(req, timeout_ms);
+    if (err == ESP_OK) {
+        memcpy(ss, req->ss, SNTRUP761_BYTES);
+        req_release(req);
+    }
+    return err;
 }
 
 /* ---- Public API: pre-computation ---- */
@@ -368,12 +497,8 @@ esp_err_t pq_crypto_precompute_keypair(void) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    pq_request_t req = {
-        .op = PQ_OP_PRECOMPUTE,
-        .done_sem = NULL,  /* Non-blocking - no completion signal */
-    };
-
-    if (xQueueSend(s_request_queue, &req, 0) != pdTRUE) {
+    pq_request_t *marker = PQ_PRECOMPUTE_MARKER;
+    if (xQueueSend(s_request_queue, &marker, 0) != pdTRUE) {
         ESP_LOGW(TAG, "precompute: queue full, will retry later");
         return ESP_ERR_NO_MEM;
     }
@@ -409,6 +534,14 @@ bool pq_crypto_get_precomputed(uint8_t *pk, uint8_t *sk) {
 
 bool pq_crypto_has_precomputed(void) {
     return s_precomp_ready;
+}
+
+uint32_t pq_crypto_live_requests(void) {
+    uint32_t n;
+    taskENTER_CRITICAL(&s_req_lock);
+    n = s_live_requests;
+    taskEXIT_CRITICAL(&s_req_lock);
+    return n;
 }
 
 void pq_crypto_get_stats(uint32_t *stack_free, uint32_t *sram_free,

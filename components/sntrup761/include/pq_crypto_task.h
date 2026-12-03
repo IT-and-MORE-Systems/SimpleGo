@@ -19,6 +19,11 @@
  * All blocking calls are safe from any task - they send a request
  * to the crypto task and wait for the result via a semaphore.
  *
+ * Buffer contract: the inputs are copied before the call queues the
+ * request, and the outputs are written only if the call returns ESP_OK.
+ * After a call has returned (also on ESP_ERR_TIMEOUT) the crypto task
+ * never touches the caller's buffers again.
+ *
  * Background pre-computation:
  *   pq_crypto_precompute_keypair();     // Trigger background keygen
  *   pq_crypto_get_precomputed(pk, sk);  // Get pre-computed keypair
@@ -41,7 +46,10 @@ extern "C" {
 /* ---- Task configuration ---- */
 
 #define PQ_CRYPTO_TASK_STACK_SIZE  (80 * 1024)   /* 80 KB PSRAM (heap_caps_malloc) */
-#define PQ_CRYPTO_TASK_PRIORITY    6             /* Above app (5), below network (7) */
+/* Priority 6 on core 0: above the main task (1), which makes the blocking
+ * calls, below the network task (7) on the same core. Wi-Fi and lwIP
+ * tasks also preempt it. The UI and LVGL tasks (5) run on core 1. */
+#define PQ_CRYPTO_TASK_PRIORITY    6
 #define PQ_CRYPTO_TASK_CORE        0             /* Core 0 with network task */
 #define PQ_CRYPTO_QUEUE_DEPTH      4             /* Max pending requests */
 
@@ -57,7 +65,8 @@ esp_err_t pq_crypto_task_init(void);
 
 /**
  * Stop and destroy the crypto task.
- * Waits for any in-flight operation to complete.
+ * Not used at run time. Releases queued requests; a request being
+ * processed when the task is deleted is not freed.
  */
 void pq_crypto_task_deinit(void);
 
@@ -69,7 +78,8 @@ void pq_crypto_task_deinit(void);
  * @param pk         Output: public key (1158 bytes)
  * @param sk         Output: secret key (1763 bytes)
  * @param timeout_ms Maximum wait time in ms (0 = no timeout)
- * @return ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE
+ * @return ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM,
+ *         ESP_FAIL. pk and sk are written only on ESP_OK.
  */
 esp_err_t pq_crypto_keygen(uint8_t *pk, uint8_t *sk, uint32_t timeout_ms);
 
@@ -80,7 +90,8 @@ esp_err_t pq_crypto_keygen(uint8_t *pk, uint8_t *sk, uint32_t timeout_ms);
  * @param ss         Output: shared secret (32 bytes)
  * @param pk         Input:  recipient's public key (1158 bytes)
  * @param timeout_ms Maximum wait time in ms (0 = no timeout)
- * @return ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE
+ * @return ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM,
+ *         ESP_FAIL. ct and ss are written only on ESP_OK.
  */
 esp_err_t pq_crypto_enc(uint8_t *ct, uint8_t *ss, const uint8_t *pk,
                          uint32_t timeout_ms);
@@ -92,7 +103,8 @@ esp_err_t pq_crypto_enc(uint8_t *ct, uint8_t *ss, const uint8_t *pk,
  * @param ct         Input:  ciphertext (1039 bytes)
  * @param sk         Input:  own secret key (1763 bytes)
  * @param timeout_ms Maximum wait time in ms (0 = no timeout)
- * @return ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE
+ * @return ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM,
+ *         ESP_FAIL. ss is written only on ESP_OK.
  */
 esp_err_t pq_crypto_dec(uint8_t *ss, const uint8_t *ct, const uint8_t *sk,
                          uint32_t timeout_ms);
@@ -121,6 +133,12 @@ bool pq_crypto_get_precomputed(uint8_t *pk, uint8_t *sk);
  * Check if a pre-computed keypair is ready.
  */
 bool pq_crypto_has_precomputed(void);
+
+/**
+ * Number of request objects currently allocated (diagnostics and tests).
+ * 0 when the task is idle and no caller is waiting.
+ */
+uint32_t pq_crypto_live_requests(void);
 
 /**
  * Get memory usage report for diagnostics.

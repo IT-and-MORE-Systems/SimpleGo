@@ -15,6 +15,7 @@
  */
 
 #include "wifi_manager.h"
+#include "smp_entropy.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_wifi.h"
@@ -174,7 +175,12 @@ void wifi_manager_init(void)
         IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL, &ii));
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    /* The RF subsystem becomes the RNG entropy source once Wi-Fi runs.
+     * smp_entropy_* keeps the SAR ADC source off while it starts. */
+    smp_entropy_rf_starting();
+    esp_err_t wifi_start_err = esp_wifi_start();
+    smp_entropy_rf_started(wifi_start_err == ESP_OK);
+    ESP_ERROR_CHECK(wifi_start_err);
 
     /* Boot connect: NVS first, Kconfig fallback */
     wifi_config_t wc = {0};

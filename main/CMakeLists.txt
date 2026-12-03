@@ -57,4 +57,5 @@ idf_component_register(
         vfs
         sntrup761
         efuse
+        bootloader_support
 )

@@ -19,6 +19,7 @@
 #include "esp_log.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/error.h"
+#include "mbedtls/sha256.h"
 
 static const char *TAG = "SMP_NET";
 
@@ -235,32 +236,79 @@ int smp_write_command_block(mbedtls_ssl_context *ssl, uint8_t *block,
 
 // ============== Certificate Parsing ==============
 
+/* Find the next DER SEQUENCE with a 2-byte length (30 82 LL LL) at or
+ * after start. Returns 0 and its offset and total length, -1 if there is
+ * none, -2 if it would run past len. */
+static int find_der_sequence(const uint8_t *data, int start, int len,
+                             int *off, int *seq_len) {
+    for (int i = start; i >= 0 && i + 4 <= len; i++) {
+        if (data[i] == 0x30 && data[i + 1] == 0x82) {
+            int l = ((data[i + 2] << 8) | data[i + 3]) + 4;
+            if (l > len - i) return -2;
+            *off = i;
+            *seq_len = l;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* Phone 02a: every length is checked against len, outputs are always
+ * set, and a truncated certificate is an error. Before, the DER length
+ * was used unchecked, so mbedtls_sha256() could read up to 64 KB past the
+ * received data, and cert1_len stayed uninitialised when no certificate
+ * was found while the callers hashed it anyway. */
 int parse_cert_chain(const uint8_t *data, int len,
                      int *cert1_off, int *cert1_len,
                      int *cert2_off, int *cert2_len) {
     *cert1_off = -1;
+    *cert1_len = 0;
     *cert2_off = -1;
-    
-    // Find first certificate (0x30 0x82 = ASN.1 SEQUENCE)
-    for (int i = 0; i < len - 4; i++) {
-        if (data[i] == 0x30 && data[i+1] == 0x82) {
-            *cert1_off = i;
-            *cert1_len = ((data[i+2] << 8) | data[i+3]) + 4;
-            break;
-        }
+    *cert2_len = 0;
+    if (!data || len < 4) return -1;
+
+    // First certificate (0x30 0x82 = ASN.1 SEQUENCE)
+    if (find_der_sequence(data, 0, len, cert1_off, cert1_len) != 0) {
+        *cert1_off = -1;
+        *cert1_len = 0;
+        return -1;
     }
-    
-    if (*cert1_off < 0) return -1;
-    
-    // Find second certificate (CA cert for keyHash)
-    int search_start = *cert1_off + *cert1_len;
-    for (int i = search_start; i < len - 4; i++) {
-        if (data[i] == 0x30 && data[i+1] == 0x82) {
-            *cert2_off = i;
-            *cert2_len = ((data[i+2] << 8) | data[i+3]) + 4;
-            break;
-        }
+
+    // Second certificate (CA cert for keyHash), optional
+    int r = find_der_sequence(data, *cert1_off + *cert1_len, len, cert2_off, cert2_len);
+    if (r == -2) {
+        *cert2_off = -1;
+        *cert2_len = 0;
+        return -1;      // present but truncated
     }
-    
+    if (r != 0) {
+        *cert2_off = -1;
+        *cert2_len = 0;
+    }
+    return 0;
+}
+
+int smp_server_key_hash(const uint8_t *hello, int hello_len, uint8_t key_hash[32]) {
+    memset(key_hash, 0, 32);
+    if (!hello || hello_len < SMP_HELLO_CERTS_START + 4 || hello_len > SMP_BLOCK_SIZE - 2) {
+        ESP_LOGE(TAG, "ServerHello: bad length %d", hello_len);
+        return -1;
+    }
+
+    const uint8_t *certs = hello + SMP_HELLO_CERTS_START;
+    int certs_len = hello_len - SMP_HELLO_CERTS_START;
+    int c1_off, c1_len, c2_off, c2_len;
+    if (parse_cert_chain(certs, certs_len, &c1_off, &c1_len, &c2_off, &c2_len) != 0) {
+        ESP_LOGE(TAG, "ServerHello: no complete certificate");
+        return -1;
+    }
+
+    // keyHash = SHA-256 of the CA (second) certificate, else the only one
+    int off = (c2_off >= 0) ? c2_off : c1_off;
+    int clen = (c2_off >= 0) ? c2_len : c1_len;
+    if (mbedtls_sha256(certs + off, (size_t)clen, key_hash, 0) != 0) {
+        memset(key_hash, 0, 32);
+        return -1;
+    }
     return 0;
 }

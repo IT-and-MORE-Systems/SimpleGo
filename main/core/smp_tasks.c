@@ -1119,15 +1119,11 @@ static bool app_do_reconnect(void)
         memcpy(s_session_id, &hello[5], 32);
 
         /* Step 4: SMP ClientHello (keyHash) */
-        int cert1_off, cert1_len, cert2_off, cert2_len;
-        parse_cert_chain(hello, content_len, &cert1_off, &cert1_len,
-                         &cert2_off, &cert2_len);
-
         uint8_t ca_hash[32];
-        if (cert2_off >= 0) {
-            mbedtls_sha256(hello + cert2_off, cert2_len, ca_hash, 0);
-        } else {
-            mbedtls_sha256(hello + cert1_off, cert1_len, ca_hash, 0);
+        if (smp_server_key_hash(hello, content_len, ca_hash) != 0) {
+            ESP_LOGE(TAG_APP, "RECONNECT: ServerHello without a valid certificate chain");
+            heap_caps_free(hblock);
+            goto fail;
         }
 
         // SEC-07: Verify TLS certificate fingerprint against known server list
@@ -1315,15 +1311,11 @@ static bool app_rotation_connect(void)
         memcpy(s_rot_session_id, &hello[5], 32);
 
         /* Parse cert chain and compute keyHash */
-        int cert1_off, cert1_len, cert2_off, cert2_len;
-        parse_cert_chain(hello, content_len, &cert1_off, &cert1_len,
-                         &cert2_off, &cert2_len);
-
         uint8_t ca_hash[32];
-        if (cert2_off >= 0) {
-            mbedtls_sha256(hello + cert2_off, cert2_len, ca_hash, 0);
-        } else {
-            mbedtls_sha256(hello + cert1_off, cert1_len, ca_hash, 0);
+        if (smp_server_key_hash(hello, content_len, ca_hash) != 0) {
+            ESP_LOGE(TAG_APP, "[ROT] ServerHello without a valid certificate chain");
+            heap_caps_free(hblock);
+            goto rot_fail;
         }
 
         /* SEC-07: Verify fingerprint against expected target server */

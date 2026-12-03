@@ -158,13 +158,11 @@ static bool queue_connect(const char *host, int port) {
              queue_conn.session_id[2], queue_conn.session_id[3]);
     
     // Parse CA cert for keyHash
-    int cert1_off, cert1_len, cert2_off, cert2_len;
-    parse_cert_chain(hello, content_len, &cert1_off, &cert1_len, &cert2_off, &cert2_len);
-    
-    if (cert2_off >= 0) {
-        mbedtls_sha256(hello + cert2_off, cert2_len, our_queue.server_key_hash, 0);
-    } else {
-        mbedtls_sha256(hello + cert1_off, cert1_len, our_queue.server_key_hash, 0);
+    if (smp_server_key_hash(hello, content_len, our_queue.server_key_hash) != 0) {
+        ESP_LOGE(TAG, "   [FAIL] ServerHello without a valid certificate chain");
+        free(block);
+        queue_disconnect();
+        return false;
     }
     
     ESP_LOGI(TAG, "   KeyHash: %02x%02x%02x%02x...",
@@ -183,6 +181,7 @@ static bool queue_connect(const char *host, int port) {
                      our_queue.server_key_hash[0], our_queue.server_key_hash[1],
                      our_queue.server_key_hash[2], our_queue.server_key_hash[3]);
             free(block);
+            queue_disconnect();
             return false;
         }
         ESP_LOGI(TAG, "   SEC-07: Fingerprint verified for %s", host);

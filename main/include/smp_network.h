@@ -33,10 +33,20 @@ int smp_write_handshake_block(mbedtls_ssl_context *ssl, uint8_t *block,
 int smp_write_command_block(mbedtls_ssl_context *ssl, uint8_t *block,
                              const uint8_t *transmission, size_t trans_len);
 
-// Certificate parsing
+// Certificate parsing (bounded; returns -1 if no complete certificate)
 int parse_cert_chain(const uint8_t *data, int len,
                      int *cert1_off, int *cert1_len,
                      int *cert2_off, int *cert2_len);
+
+/* ServerHello: smpVersionRange(4) + sessionId length(1) + sessionId(32) */
+#define SMP_HELLO_CERTS_START  37
+
+/**
+ * Compute the server keyHash (SHA-256 of the CA certificate) from a
+ * ServerHello. Returns 0, or -1 if the hello holds no complete
+ * certificate; the caller must then close the connection.
+ */
+int smp_server_key_hash(const uint8_t *hello, int hello_len, uint8_t key_hash[32]);
 
 // Ciphersuites
 extern const int ciphersuites[];

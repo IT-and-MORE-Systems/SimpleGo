@@ -653,13 +653,9 @@ static void smp_connect(void) {
     // ========== Step 3: ClientHello ==========
     ESP_LOGI(TAG, "[3/5] Sending ClientHello...");
 
-    int cert1_off, cert1_len, cert2_off, cert2_len;
-    parse_cert_chain(hello, content_len, &cert1_off, &cert1_len, &cert2_off, &cert2_len);
-
-    if (cert2_off >= 0) {
-        mbedtls_sha256(hello + cert2_off, cert2_len, ca_hash, 0);
-    } else {
-        mbedtls_sha256(hello + cert1_off, cert1_len, ca_hash, 0);
+    if (smp_server_key_hash(hello, content_len, ca_hash) != 0) {
+        ESP_LOGE(TAG, "      ServerHello without a valid certificate chain");
+        goto cleanup;
     }
 
     // SEC-07: Verify TLS certificate fingerprint against selected server

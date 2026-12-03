@@ -169,13 +169,11 @@ bool peer_connect(const char *host, int port) {
              peer_state.session_id[2], peer_state.session_id[3]);
 
     // Parse CA cert for keyHash
-    int cert1_off, cert1_len, cert2_off, cert2_len;
-    parse_cert_chain(hello, content_len, &cert1_off, &cert1_len, &cert2_off, &cert2_len);
-
-    if (cert2_off >= 0) {
-        mbedtls_sha256(hello + cert2_off, cert2_len, peer_state.server_key_hash, 0);
-    } else {
-        mbedtls_sha256(hello + cert1_off, cert1_len, peer_state.server_key_hash, 0);
+    if (smp_server_key_hash(hello, content_len, peer_state.server_key_hash) != 0) {
+        ESP_LOGE(TAG, "   [FAIL] ServerHello without a valid certificate chain");
+        free(block);
+        peer_disconnect();
+        return false;
     }
 
     // SEC-07: Verify peer server TLS fingerprint against invitation URI
@@ -192,7 +190,7 @@ bool peer_connect(const char *host, int port) {
                          peer_state.server_key_hash[0], peer_state.server_key_hash[1],
                          peer_state.server_key_hash[2], peer_state.server_key_hash[3]);
                 free(block);
-                close(peer_state.sock);
+                peer_disconnect();
                 return false;
             }
             ESP_LOGI(TAG, "   SEC-07: Peer server fingerprint verified for %s", host);

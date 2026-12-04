@@ -835,3 +835,129 @@ int sl_format_invitation(const char *host, uint16_t port, const uint8_t key_hash
     }
     return n;
 }
+
+/* ---- full invitation URI ---- */
+
+typedef struct {
+    char  *o;
+    size_t cap;
+    size_t n;
+    bool   err;
+} sb_t;
+
+static void sb_raw(sb_t *b, const char *s, size_t len)
+{
+    if (b->err || b->n + len + 1 > b->cap) { b->err = true; return; }
+    memcpy(b->o + b->n, s, len);
+    b->n += len;
+    b->o[b->n] = '\0';
+}
+
+static void sb_str(sb_t *b, const char *s) { sb_raw(b, s, strlen(s)); }
+
+/* Query escaping as the apps render a query string: unreserved characters
+ * (letters, digits, - _ . ~) stay, everything else becomes %XX. */
+static void sb_esc(sb_t *b, const char *s, size_t len)
+{
+    static const char H[] = "0123456789ABCDEF";
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+        if (keep) {
+            sb_raw(b, &s[i], 1);
+        } else {
+            char e[3] = { '%', H[c >> 4], H[c & 15] };
+            sb_raw(b, e, 3);
+        }
+    }
+}
+
+/* base64url with padding, as the apps encode keys and ids in URIs */
+static int b64_encode_padded(const uint8_t *in, size_t n, char *out, size_t cap)
+{
+    int k = b64_encode(in, n, out, cap);
+    if (k < 0) return -1;
+    size_t j = (size_t)k;
+    while (j % 4) {
+        if (j + 1 >= cap) return -1;
+        out[j++] = '=';
+    }
+    out[j] = '\0';
+    return (int)j;
+}
+
+static const uint8_t X25519_SPKI_PFX[12] = {
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00
+};
+static const uint8_t X448_SPKI_PFX[12] = {
+    0x30, 0x42, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6f, 0x03, 0x39, 0x00
+};
+
+int sl_format_invitation_uri(const char *host, uint16_t port,
+                             const uint8_t *key_hash, size_t key_hash_len,
+                             const uint8_t *snd_id, size_t snd_id_len,
+                             const uint8_t dh_public[32],
+                             const uint8_t e2e_key1[56], const uint8_t e2e_key2[56],
+                             char *out, size_t cap)
+{
+    if (!out || cap == 0) return -1;
+    out[0] = '\0';
+    if (!host || !host[0] || !key_hash || !key_hash_len || key_hash_len > 32 ||
+        !snd_id || !snd_id_len || snd_id_len > SL_MAX_QUEUE_ID || !dh_public ||
+        !e2e_key1 || !e2e_key2)
+        return -1;
+
+    char kh[48], sid[48], dh[64], k1[96], k2[96];
+    uint8_t spki[68];
+    if (b64_encode_padded(key_hash, key_hash_len, kh, sizeof(kh)) < 0 ||
+        b64_encode_padded(snd_id, snd_id_len, sid, sizeof(sid)) < 0)
+        return -1;
+    memcpy(spki, X25519_SPKI_PFX, 12);
+    memcpy(spki + 12, dh_public, 32);
+    if (b64_encode_padded(spki, 44, dh, sizeof(dh)) < 0) return -1;
+    memcpy(spki, X448_SPKI_PFX, 12);
+    memcpy(spki + 12, e2e_key1, 56);
+    if (b64_encode_padded(spki, 68, k1, sizeof(k1)) < 0) return -1;
+    memcpy(spki + 12, e2e_key2, 56);
+    if (b64_encode_padded(spki, 68, k2, sizeof(k2)) < 0) return -1;
+
+    /* the queue: smp://keyHash@host:port/senderId#/?v=1-4&dh=..&q=m&k=s,
+     * its own query escaped once */
+    char q[400];
+    sb_t qb = { q, sizeof(q), 0, false };
+    char port_s[8];
+    snprintf(port_s, sizeof(port_s), "%u", (unsigned)port);
+    sb_str(&qb, "smp://");
+    sb_str(&qb, kh);
+    sb_str(&qb, "@");
+    sb_str(&qb, host);
+    sb_str(&qb, ":");
+    sb_str(&qb, port_s);
+    sb_str(&qb, "/");
+    sb_str(&qb, sid);
+    sb_str(&qb, "#/?v=1-4&dh=");
+    sb_esc(&qb, dh, strlen(dh));
+    sb_str(&qb, "&q=m&k=s");
+    if (qb.err) return -1;
+
+    /* e2e: v=3&x3dh=k1,k2 (not escaped inside) */
+    char e[256];
+    sb_t eb = { e, sizeof(e), 0, false };
+    sb_str(&eb, "v=3&x3dh=");
+    sb_str(&eb, k1);
+    sb_str(&eb, ",");
+    sb_str(&eb, k2);
+    if (eb.err) return -1;
+
+    sb_t b = { out, cap, 0, false };
+    sb_str(&b, "simplex:/invitation#/?v=6-8&smp=");
+    sb_esc(&b, q, qb.n);
+    sb_str(&b, "&e2e=");
+    sb_esc(&b, e, eb.n);
+    if (b.err) {
+        out[0] = '\0';
+        return -1;
+    }
+    return (int)b.n;
+}

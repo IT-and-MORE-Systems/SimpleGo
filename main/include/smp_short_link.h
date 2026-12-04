@@ -168,6 +168,21 @@ int sl_format_invitation(const char *host, uint16_t port, const uint8_t key_hash
                          const uint8_t link_id[SL_LINK_ID_LEN],
                          const uint8_t link_key[SL_KEY_LEN], char *out, size_t cap);
 
+/**
+ * The full one-time invitation URI of a queue, as the device sends it in a
+ * contact request (AgentInvitation) to an address:
+ *   simplex:/invitation#/?v=6-8&smp=<queue>&e2e=<v=3&x3dh=k1,k2>
+ *   queue = smp://keyHash@host:port/senderId#/?v=1-4&dh=<key>&q=m&k=s
+ * Keys and ids base64url with padding, both parameters query-escaped.
+ * Returns the length, or -1 if it does not fit.
+ */
+int sl_format_invitation_uri(const char *host, uint16_t port,
+                             const uint8_t *key_hash, size_t key_hash_len,
+                             const uint8_t *snd_id, size_t snd_id_len,
+                             const uint8_t dh_public[32],
+                             const uint8_t e2e_key1[56], const uint8_t e2e_key2[56],
+                             char *out, size_t cap);
+
 /** The queue sender id of a NEW with link data: SHA3-384(corr_id)[0..24). */
 void sl_sender_id(const uint8_t *corr_id, size_t len, uint8_t out[24]);
 

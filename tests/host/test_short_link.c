@@ -452,6 +452,33 @@ int main(void)
               "long name cut at a character boundary");
     }
 
+    /* 9. full invitation URI: upstream connectionRequest1 (ConnectionRequestTests.hs:272,
+     * queue1Str and testE2ERatchetParamsStrUri) */
+    {
+        uint8_t kh[8], sid[8], dhs[64], x448[80];
+        size_t khl = 0, sidl = 0, dhl = 0, xl = 0;
+        sodium_base642bin(kh, sizeof(kh), "1234-w==", 8, NULL, &khl, NULL, sodium_base64_VARIANT_URLSAFE);
+        sodium_base642bin(sid, sizeof(sid), "3456-w==", 8, NULL, &sidl, NULL, sodium_base64_VARIANT_URLSAFE);
+        const char *dh_b64 = "MCowBQYDK2VuAyEAjiswwI3O/NlS8Fk3HJUW870EY2bAwmttMBsvRB9eV3o=";
+        const char *x_b64 = "MEIwBQYDK2VvAzkAmKuSYeQ/m0SixPDS8Wq8VBaTS1cW+Lp0n0h4Diu+kUpR+qXx4SDJ32YGEFoGFGSbGPry5Ychr6U=";
+        sodium_base642bin(dhs, sizeof(dhs), dh_b64, strlen(dh_b64), NULL, &dhl, NULL, sodium_base64_VARIANT_ORIGINAL);
+        sodium_base642bin(x448, sizeof(x448), x_b64, strlen(x_b64), NULL, &xl, NULL, sodium_base64_VARIANT_ORIGINAL);
+        const char *want =
+            "simplex:/invitation#/?v=6-8&smp="
+            "smp%3A%2F%2F1234-w%3D%3D%40smp.simplex.im%3A5223%2F3456-w%3D%3D%23%2F%3Fv%3D1-4"
+            "%26dh%3DMCowBQYDK2VuAyEAjiswwI3O_NlS8Fk3HJUW870EY2bAwmttMBsvRB9eV3o%253D%26q%3Dm%26k%3Ds"
+            "&e2e=v%3D3%26x3dh%3DMEIwBQYDK2VvAzkAmKuSYeQ_m0SixPDS8Wq8VBaTS1cW-Lp0n0h4Diu-kUpR-qXx4SDJ32YGEFoGFGSbGPry5Ychr6U%3D"
+            "%2CMEIwBQYDK2VvAzkAmKuSYeQ_m0SixPDS8Wq8VBaTS1cW-Lp0n0h4Diu-kUpR-qXx4SDJ32YGEFoGFGSbGPry5Ychr6U%3D";
+        char uri[1024];
+        int n = sl_format_invitation_uri("smp.simplex.im", 5223, kh, khl, sid, sidl, dhs + 12,
+                                         x448 + 12, x448 + 12, uri, sizeof(uri));
+        CHECK(khl == 4 && sidl == 4 && dhl == 44 && xl == 68 && n == (int)strlen(want) &&
+              strcmp(uri, want) == 0, "full invitation URI matches upstream connectionRequest1");
+        CHECK(sl_format_invitation_uri("smp.simplex.im", 5223, kh, khl, sid, sidl, dhs + 12,
+                                       x448 + 12, x448 + 12, uri, 100) == -1 && uri[0] == '\0',
+              "full invitation URI: too small a buffer refused");
+    }
+
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
 }

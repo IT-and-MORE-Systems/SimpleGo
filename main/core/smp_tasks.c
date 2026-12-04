@@ -2127,8 +2127,10 @@ void smp_app_run(QueueHandle_t kbd_queue)
             ESP_LOGE(TAG_APP, "APP: ERR %s [%d]%s", err.text, idx, is_reply_queue ? " reply_q" : "");
             if (idx >= 0 && err.kind == SMP_ERR_BLOCKED) {
                 smp_contact_problem(idx, CONTACT_HS_BLOCKED, &err);
-            } else if (idx >= 0 && err.kind == SMP_ERR_AUTH) {
-                /* Our signature is right, so the queue no longer exists. */
+            } else if (idx >= 0 && err.kind == SMP_ERR_AUTH && !smp_servers_test_relay_set()) {
+                /* Our signature is right, so the queue no longer exists.
+                 * Not in a test relay build: there the stored queues are
+                 * on the home relay, not on the relay this run talks to. */
                 smp_contact_problem(idx, contact_idx >= 0 ? CONTACT_HS_CQ_GONE
                                                           : CONTACT_HS_RQ_GONE, NULL);
             }

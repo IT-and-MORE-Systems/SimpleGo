@@ -512,10 +512,11 @@ static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_
                 break;
             }
             case 'A':
-                // QADD: Peer initiated rotation (they want us to use new queue)
-                // Not yet implemented - SimpleGo only initiates, does not respond
-                ESP_LOGI(TAG, "      [ROT] QADD received from contact [%d] (not handled yet)",
-                         contact_idx);
+                // QADD: the peer moves the queue we send to (agent 8: we
+                // secure and confirm the new queue, then QEND the old one)
+                ESP_LOGI(TAG, "      [ROT] QADD received from contact [%d]", contact_idx);
+                if (payload_len > 0)
+                    peer_switch_send_queue(contact_idx, &body[payload_off], (size_t)payload_len);
                 break;
             case 'U':
                 // QUSE: Peer says "use new queue now"

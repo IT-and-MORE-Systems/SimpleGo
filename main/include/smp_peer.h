@@ -55,6 +55,14 @@ bool peer_send_raw_agent_msg(contact_t *contact,
                               const uint8_t *a_message, int a_message_len,
                               const char *label);
 
+/**
+ * The peer moves the queue we send to (QADD, agent version 8): secure the
+ * new queue (SKEY), confirm it, send QEND for the old one and send to the
+ * new one from now on. payload follows the "QA" tag. True when the device
+ * sends to the new queue (also for a repeated QADD).
+ */
+bool peer_switch_send_queue(int contact_idx, const uint8_t *payload, size_t len);
+
 // ============== Persistence (Auftrag 50c) ==============
 
 /**

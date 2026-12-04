@@ -40,6 +40,9 @@ static void e2e_params_free(e2e_params_t *p) {
 
 static const char *TAG = "SMP_PEER";
 
+/* e2eEncConfirmationLength: a confirmation is padded to this size */
+#define E2E_ENC_CONFIRMATION_LENGTH 15904
+
 // ============== Global Definitions ==============
 
 peer_queue_t pending_peer = {0};
@@ -57,6 +60,69 @@ static struct {
     uint8_t last_key_hash[32];   // its keyHash; all zero means unknown
     uint8_t conn_key_hash[32];   // keyHash the open connection was verified with
 } peer_state = {0};
+
+// ============== Send Keys ==============
+
+/* After a queue switch the peer started (QADD), we send to the new queue
+ * with keys of that switch: NVS "sndk_XX". Before any switch the sender
+ * key is the reply queue's and the DH key the contact's. Loaded with the
+ * contact's peer state. */
+#define PEER_SNDK_MAGIC 0x4B
+typedef struct {
+    uint8_t magic;
+    uint8_t auth_public[crypto_sign_PUBLICKEYBYTES];
+    uint8_t auth_private[crypto_sign_SECRETKEYBYTES];
+    uint8_t dh_public[32];
+    uint8_t dh_secret[32];
+} peer_send_keys_t;
+
+static peer_send_keys_t s_sndk;
+static int s_sndk_idx = -1;
+
+static void sndk_key(int idx, char *key, size_t len)
+{
+    snprintf(key, len, "sndk_%02x", idx);
+}
+
+static void sndk_load(int idx)
+{
+    char key[12];
+    size_t got = 0;
+    sodium_memzero(&s_sndk, sizeof(s_sndk));
+    s_sndk_idx = -1;
+    sndk_key(idx, key, sizeof(key));
+    if (smp_storage_exists(key) &&
+        smp_storage_load_blob(key, &s_sndk, sizeof(s_sndk), &got) == ESP_OK &&
+        got == sizeof(s_sndk) && s_sndk.magic == PEER_SNDK_MAGIC) {
+        s_sndk_idx = idx;
+    } else {
+        sodium_memzero(&s_sndk, sizeof(s_sndk));
+    }
+}
+
+/* The sender key and the DH key pair for the contact's peer queue. The DH
+ * keys are copied (the caller wipes them); NULL if there is none. */
+static const uint8_t *peer_send_keys(contact_t *contact, int cidx,
+                                     uint8_t dh_priv[32], uint8_t dh_pub[32])
+{
+    if (cidx >= 0 && cidx == s_sndk_idx) {
+        memcpy(dh_priv, s_sndk.dh_secret, 32);
+        memcpy(dh_pub, s_sndk.dh_public, 32);
+        return s_sndk.auth_private;
+    }
+    memcpy(dh_priv, contact->rcv_dh_secret, 32);
+    memcpy(dh_pub, contact->rcv_dh_public, 32);
+    if (cidx < 0) return NULL;
+    reply_queue_t *rq = reply_queue_get(cidx);
+    if (!rq || !rq->valid) return NULL;
+    /* Session 49/50: after our own server switch the peer queue still
+     * expects the keys from before it */
+    if (rq->has_peer_dh) {
+        memcpy(dh_priv, rq->peer_dh_secret, 32);
+        memcpy(dh_pub, rq->peer_dh_public, 32);
+    }
+    return rq->has_peer_auth ? rq->peer_auth_private : rq->rcv_auth_private;
+}
 
 // ============== Peer Connection ==============
 
@@ -534,7 +600,6 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
 
     // Build PADDED plaintext with SimpleX padding scheme
     // e2eEncConfirmationLength = 15904 bytes
-    #define E2E_ENC_CONFIRMATION_LENGTH 15904
     
     uint8_t *padded = (pp <= E2E_ENC_CONFIRMATION_LENGTH - 2)
                     ? malloc(E2E_ENC_CONFIRMATION_LENGTH) : NULL;
@@ -822,26 +887,8 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
     int msg_cidx = (contact >= &contacts_db.contacts[0] &&
                     contact < &contacts_db.contacts[MAX_CONTACTS])
                    ? (int)(contact - &contacts_db.contacts[0]) : -1;
-    uint8_t *msg_auth_private = NULL;  // set from the reply queue
-
-    // Default: use contact DH
-    memcpy(our_dh_private, contact->rcv_dh_secret, 32);
-    memcpy(our_dh_public,  contact->rcv_dh_public,  32);
-
-    if (msg_cidx >= 0) {
-        reply_queue_t *rq = reply_queue_get(msg_cidx);
-        if (rq && rq->valid) {
-            /* Session 50: After rotation, use old auth keys for peer-send */
-            msg_auth_private = rq->has_peer_auth
-                             ? rq->peer_auth_private : rq->rcv_auth_private;
-            /* Session 49: After rotation, contact->rcv_dh has NEW values
-             * for decrypt on new server. Peer-send needs OLD values. */
-            if (rq->has_peer_dh) {
-                memcpy(our_dh_private, rq->peer_dh_secret, 32);
-                memcpy(our_dh_public,  rq->peer_dh_public,  32);
-            }
-        }
-    }
+    const uint8_t *msg_auth_private =
+        peer_send_keys(contact, msg_cidx, our_dh_private, our_dh_public);
 
     if (!msg_auth_private) {
         ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: no reply queue for this contact");
@@ -935,23 +982,8 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
     int rcpt_cidx = (contact >= &contacts_db.contacts[0] &&
                      contact < &contacts_db.contacts[MAX_CONTACTS])
                     ? (int)(contact - &contacts_db.contacts[0]) : -1;
-    const uint8_t *rcpt_auth_private = NULL;  // set from the reply queue
-
-    memcpy(our_dh_private, contact->rcv_dh_secret, 32);
-    memcpy(our_dh_public,  contact->rcv_dh_public,  32);
-
-    if (rcpt_cidx >= 0) {
-        reply_queue_t *rq = reply_queue_get(rcpt_cidx);
-        if (rq && rq->valid) {
-            /* Session 50: After rotation, use old auth keys for peer-send */
-            rcpt_auth_private = rq->has_peer_auth
-                              ? rq->peer_auth_private : rq->rcv_auth_private;
-            if (rq->has_peer_dh) {
-                memcpy(our_dh_private, rq->peer_dh_secret, 32);
-                memcpy(our_dh_public,  rq->peer_dh_public,  32);
-            }
-        }
-    }
+    const uint8_t *rcpt_auth_private =
+        peer_send_keys(contact, rcpt_cidx, our_dh_private, our_dh_public);
 
     if (!rcpt_auth_private) {
         ESP_LOGE(TAG, "[FAIL] peer_send_receipt: no reply queue for this contact");
@@ -1046,25 +1078,8 @@ bool peer_send_raw_agent_msg(contact_t *contact,
     int cidx = (contact >= &contacts_db.contacts[0] &&
                 contact < &contacts_db.contacts[MAX_CONTACTS])
                ? (int)(contact - &contacts_db.contacts[0]) : -1;
-    const uint8_t *auth_private = NULL;  // set from the reply queue
-
-    // Default: use contact DH
-    memcpy(our_dh_private, contact->rcv_dh_secret, 32);
-    memcpy(our_dh_public,  contact->rcv_dh_public,  32);
-
-    if (cidx >= 0) {
-        reply_queue_t *rq = reply_queue_get(cidx);
-        if (rq && rq->valid) {
-            /* Session 50: After rotation, use old auth keys for peer-send */
-            auth_private = rq->has_peer_auth
-                         ? rq->peer_auth_private : rq->rcv_auth_private;
-            /* Session 49: After rotation, use old DH for peer-send */
-            if (rq->has_peer_dh) {
-                memcpy(our_dh_private, rq->peer_dh_secret, 32);
-                memcpy(our_dh_public,  rq->peer_dh_public,  32);
-            }
-        }
-    }
+    const uint8_t *auth_private =
+        peer_send_keys(contact, cidx, our_dh_private, our_dh_public);
 
     if (!auth_private) {
         ESP_LOGE(TAG, "[FAIL] peer_send_raw_agent_msg: no reply queue for this contact");
@@ -1112,6 +1127,341 @@ bool peer_send_raw_agent_msg(contact_t *contact,
     sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
+}
+
+// ============== Queue Switch Started by the Peer (agent 8) ==============
+/*
+ * The peer moves the queue we send to (its receive queue) to another relay:
+ *   QADD [(newQueueUri, Just replacedAddr)]   on our receive queue
+ * We, the queue sender, with agent version 8 (rpcAddress):
+ *   1. make a sender key and a DH key pair for the new queue,
+ *   2. secure it with SKEY,
+ *   3. send a confirmation without connInfo on it: PHEmpty +
+ *      AgentConfirmation {agentVersion, e2eEncryption_ = Nothing, ""},
+ *      our new DH public key in the envelope header,
+ *   4. send QEND [replacedAddr] on the old queue (on the new one only if
+ *      that fails), and send everything after that to the new queue.
+ * The peer never sends QKEY, QUSE or QTEST in this flow.
+ *
+ * Until the switch is complete its keys are kept in NVS "sws_XX", so a
+ * repeated QADD (the device restarted before the ACK) reuses them and the
+ * relay takes the same SKEY again.
+ */
+
+#define PEER_SWS_MAGIC 0x53
+typedef struct {
+    uint8_t magic;
+    uint8_t sid[24];
+    uint8_t sid_len;
+    peer_send_keys_t keys;
+} peer_switch_rec_t;
+
+typedef struct {
+    const uint8_t *p;
+    size_t n;
+    size_t o;
+    bool bad;
+} rd_t;
+
+static uint8_t rd_u8(rd_t *r)
+{
+    if (r->o + 1 > r->n) { r->bad = true; return 0; }
+    return r->p[r->o++];
+}
+
+static const uint8_t *rd_bytes(rd_t *r, size_t len)
+{
+    if (r->o + len > r->n) { r->bad = true; return NULL; }
+    const uint8_t *b = &r->p[r->o];
+    r->o += len;
+    return b;
+}
+
+/* SMPServer: hosts (count, then shortStrings), port, keyHash. Picks the
+ * first host that is not an onion address. */
+static void rd_server(rd_t *r, char *host, size_t host_cap, int *port, uint8_t key_hash[32])
+{
+    host[0] = '\0';
+    uint8_t hosts = rd_u8(r);
+    if (hosts == 0) r->bad = true;
+    for (uint8_t i = 0; i < hosts && !r->bad; i++) {
+        uint8_t hl = rd_u8(r);
+        const uint8_t *h = rd_bytes(r, hl);
+        if (!h || host[0]) continue;
+        if (hl >= 6 && memcmp(&h[hl - 6], ".onion", 6) == 0) continue;
+        if (hl == 0 || hl >= host_cap) continue;
+        memcpy(host, h, hl);
+        host[hl] = '\0';
+    }
+    uint8_t pl = rd_u8(r);
+    const uint8_t *ps = rd_bytes(r, pl);
+    int pv = 0;
+    for (uint8_t i = 0; ps && i < pl; i++) {
+        if (ps[i] < '0' || ps[i] > '9') { r->bad = true; break; }
+        pv = pv * 10 + (ps[i] - '0');
+        if (pv > 65535) { r->bad = true; break; }
+    }
+    *port = pl == 0 ? 5223 : pv;
+    uint8_t kl = rd_u8(r);
+    const uint8_t *kh = rd_bytes(r, kl);
+    if (kl != 32 || !kh) { r->bad = true; return; }
+    memcpy(key_hash, kh, 32);
+    if (!host[0]) r->bad = true;
+}
+
+/* The confirmation on the new queue (step 3), SEND signed with the new key */
+static bool peer_send_switch_confirmation(uint8_t *block, const uint8_t *sid, uint8_t sid_len,
+                                          const uint8_t peer_dh[32], const peer_send_keys_t *k)
+{
+    /* ClientMessage: PHEmpty + AgentConfirmation {version 'C' Nothing ""} */
+    uint8_t cm[5] = { '_', (uint8_t)(SMP_AGENT_VERSION_MAX >> 8),
+                      (uint8_t)(SMP_AGENT_VERSION_MAX & 0xFF), 'C', '0' };
+
+    const size_t plen = E2E_ENC_CONFIRMATION_LENGTH;
+    uint8_t *padded = heap_caps_malloc(plen, MALLOC_CAP_SPIRAM);
+    /* header(2 + 1 + 1 + 44) + nonce(24) + ciphertext + MAC */
+    const size_t env_cap = 48 + 24 + plen + crypto_box_MACBYTES;
+    uint8_t *env = heap_caps_malloc(env_cap, MALLOC_CAP_SPIRAM);
+    const size_t send_cap = env_cap + 128;
+    uint8_t *send_body = heap_caps_malloc(send_cap, MALLOC_CAP_SPIRAM);
+    uint8_t *to_sign = heap_caps_malloc(1 + 32 + send_cap, MALLOC_CAP_SPIRAM);
+    uint8_t *trans = heap_caps_malloc(send_cap + 1 + crypto_sign_BYTES + 8, MALLOC_CAP_SPIRAM);
+    bool ok = false;
+    if (!padded || !env || !send_body || !to_sign || !trans) goto out;
+
+    padded[0] = 0;
+    padded[1] = sizeof(cm);
+    memcpy(&padded[2], cm, sizeof(cm));
+    memset(&padded[2 + sizeof(cm)], '#', plen - 2 - sizeof(cm));
+
+    size_t e = 0;
+    env[e++] = 0x00;                      /* phVersion: SMP client version 4 */
+    env[e++] = SMP_CLIENT_VERSION_QUEUE_INFO;
+    env[e++] = '1';                       /* Just e2ePubKey */
+    env[e++] = 44;
+    memcpy(&env[e], X25519_SPKI_HEADER, 12);
+    e += 12;
+    memcpy(&env[e], k->dh_public, 32);
+    e += 32;
+    uint8_t *nonce = &env[e];
+    esp_fill_random(nonce, 24);
+    e += 24;
+    if (crypto_box_easy(&env[e], padded, plen, nonce, peer_dh, k->dh_secret) != 0) goto out;
+    e += plen + crypto_box_MACBYTES;
+
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
+    int sbp = smp_cmd_send_head(send_body, send_cap, corr, sid, sid_len, true);
+    if (sbp < 0 || !smp_cmd_send_fits(e) || (size_t)sbp + e > send_cap) goto out;
+    memcpy(&send_body[sbp], env, e);
+    sbp += (int)e;
+
+    int sign_len = smp_cmd_authorized(to_sign, 1 + 32 + send_cap, peer_state.s.session_id,
+                                      send_body, (size_t)sbp);
+    if (sign_len < 0) goto out;
+    uint8_t sig[crypto_sign_BYTES];
+    crypto_sign_detached(sig, NULL, to_sign, (unsigned long long)sign_len, k->auth_private);
+    int tlen = smp_cmd_transmission(trans, send_cap + 1 + crypto_sign_BYTES + 8,
+                                    sig, crypto_sign_BYTES, send_body, (size_t)sbp);
+    if (tlen < 0) goto out;
+
+    if (smp_write_command_block(peer_state.s.tls, block, trans, tlen) != 0) goto out;
+    int content_len = smp_read_block(peer_state.s.tls, block, 10000);
+    const uint8_t *cmd;
+    int cmd_len;
+    if (content_len >= 0 && smp_response_command(block + 2, content_len, &cmd, &cmd_len) == 0) {
+        if (cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K') {
+            ok = true;
+        } else {
+            smp_err_t err;
+            if (smp_cmd_parse_err(cmd, cmd_len, &err) == 0)
+                ESP_LOGW(TAG, "   [ROT] confirmation on the new queue: ERR %s", err.code);
+        }
+    }
+
+out:
+    if (padded) { sodium_memzero(padded, plen); heap_caps_free(padded); }
+    if (env) heap_caps_free(env);
+    if (send_body) heap_caps_free(send_body);
+    if (to_sign) heap_caps_free(to_sign);
+    if (trans) heap_caps_free(trans);
+    return ok;
+}
+
+bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
+{
+    if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts[idx].active) return false;
+    contact_t *contact = &contacts_db.contacts[idx];
+
+    /* ---- Parse: count, then the first (newQueueUri, Maybe SndQAddr) ---- */
+    rd_t r = { .p = payload, .n = len };
+    uint8_t count = rd_u8(&r);
+    if (count == 0) r.bad = true;
+    uint8_t vh_min = rd_u8(&r), vl_min = rd_u8(&r);
+    uint8_t vh_max = rd_u8(&r), vl_max = rd_u8(&r);
+    uint16_t vmin = (uint16_t)(vh_min << 8 | vl_min), vmax = (uint16_t)(vh_max << 8 | vl_max);
+    char host[64];
+    int port = 0;
+    uint8_t key_hash[32];
+    rd_server(&r, host, sizeof(host), &port, key_hash);
+    uint8_t sid_len = rd_u8(&r);
+    const uint8_t *sid = rd_bytes(&r, sid_len);
+    uint8_t dh_len = rd_u8(&r);
+    const uint8_t *dh = rd_bytes(&r, dh_len);
+    char mode = 0;
+    if (!r.bad && r.o < r.n && strchr("MCTF", (char)r.p[r.o])) mode = (char)r.p[r.o++];
+    uint8_t has_old = rd_u8(&r);
+    size_t old_start = r.o;
+    char old_host[64];
+    int old_port = 0;
+    uint8_t old_kh[32];
+    const uint8_t *old_sid = NULL;
+    uint8_t old_sid_len = 0;
+    if (has_old == '1') {
+        rd_server(&r, old_host, sizeof(old_host), &old_port, old_kh);
+        old_sid_len = rd_u8(&r);
+        old_sid = rd_bytes(&r, old_sid_len);
+    }
+    size_t old_end = r.o;
+
+    if (r.bad || !sid || sid_len == 0 || sid_len > 24 || !dh || dh_len != 44 ||
+        memcmp(dh, X25519_SPKI_HEADER, 12) != 0) {
+        ESP_LOGW(TAG, "[ROT] QADD from contact [%d] malformed, ignored", idx);
+        return false;
+    }
+    if (has_old != '1' || !old_sid) {
+        ESP_LOGW(TAG, "[ROT] QADD from contact [%d] without the replaced queue: not supported", idx);
+        return false;
+    }
+    if (vmin > SMP_CLIENT_VERSION_QUEUE_INFO || vmax < SMP_CLIENT_VERSION_QUEUE_INFO) {
+        ESP_LOGW(TAG, "[ROT] QADD from contact [%d]: queue version %u-%u not supported",
+                 idx, vmin, vmax);
+        return false;
+    }
+    if (mode != 'M' && mode != 'T') {
+        ESP_LOGW(TAG, "[ROT] QADD from contact [%d]: new queue is not sender-securable", idx);
+        return false;
+    }
+
+    /* ---- The replaced queue must be the one we send to ---- */
+    if (!peer_load_state((uint8_t)idx)) return false;
+    if (pending_peer.queue_id_len == sid_len &&
+        memcmp(pending_peer.queue_id, sid, sid_len) == 0) {
+        ESP_LOGI(TAG, "[ROT] QADD from contact [%d] repeated: already switched", idx);
+        return true;
+    }
+    if (pending_peer.queue_id_len != old_sid_len ||
+        memcmp(pending_peer.queue_id, old_sid, old_sid_len) != 0) {
+        ESP_LOGW(TAG, "[ROT] QADD from contact [%d] replaces a queue we do not send to, ignored", idx);
+        return false;
+    }
+
+    ESP_LOGI(TAG, "[ROT] Contact [%d] moves our send queue: %s:%d -> %s:%d",
+             idx, pending_peer.host, pending_peer.port, host, port);
+    smp_notify_ui_status("Contact changes relay...");
+
+    /* ---- Keys: reuse those of an unfinished switch to the same queue ---- */
+    char sws_key[12];
+    snprintf(sws_key, sizeof(sws_key), "sws_%02x", idx);
+    peer_switch_rec_t *rec = heap_caps_calloc(1, sizeof(*rec), MALLOC_CAP_SPIRAM);
+    if (!rec) return false;
+    size_t got = 0;
+    bool reuse = smp_storage_exists(sws_key) &&
+                 smp_storage_load_blob(sws_key, rec, sizeof(*rec), &got) == ESP_OK &&
+                 got == sizeof(*rec) && rec->magic == PEER_SWS_MAGIC &&
+                 rec->sid_len == sid_len && memcmp(rec->sid, sid, sid_len) == 0;
+    if (!reuse) {
+        sodium_memzero(rec, sizeof(*rec));
+        rec->magic = PEER_SWS_MAGIC;
+        memcpy(rec->sid, sid, sid_len);
+        rec->sid_len = sid_len;
+        rec->keys.magic = PEER_SNDK_MAGIC;
+        crypto_sign_keypair(rec->keys.auth_public, rec->keys.auth_private);
+        crypto_box_keypair(rec->keys.dh_public, rec->keys.dh_secret);
+        /* Write before send: the relay must never hold a key we lost */
+        if (smp_storage_save_blob_sync(sws_key, rec, sizeof(*rec)) != ESP_OK) {
+            ESP_LOGE(TAG, "[ROT] switch keys not saved, not switching");
+            sodium_memzero(rec, sizeof(*rec));
+            heap_caps_free(rec);
+            return false;
+        }
+    }
+
+    /* ---- The new peer queue ---- */
+    peer_queue_t old_peer = pending_peer;
+    peer_queue_t new_peer = pending_peer;
+    snprintf(new_peer.host, sizeof(new_peer.host), "%s", host);
+    new_peer.port = port;
+    memcpy(new_peer.key_hash, key_hash, 32);
+    memset(new_peer.queue_id, 0, sizeof(new_peer.queue_id));
+    memcpy(new_peer.queue_id, sid, sid_len);
+    new_peer.queue_id_len = sid_len;
+    memcpy(new_peer.dh_public, &dh[12], 32);
+    new_peer.has_dh = 1;
+
+    bool ok = false;
+    uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
+    if (block && peer_connect(new_peer.host, new_peer.port, new_peer.key_hash)) {
+        ok = peer_send_skey(block, sid, sid_len, rec->keys.auth_public, rec->keys.auth_private);
+        if (!ok) ESP_LOGW(TAG, "[ROT] SKEY on the new queue failed");
+        ok = ok && peer_send_switch_confirmation(block, sid, sid_len, new_peer.dh_public,
+                                                 &rec->keys);
+    }
+    if (block) free(block);
+    if (!ok) {
+        /* The peer's QADD is redelivered if we fail before the ACK; the
+         * keys stay for that retry */
+        ESP_LOGE(TAG, "[ROT] Contact [%d]: switch to the new queue failed", idx);
+        sodium_memzero(rec, sizeof(*rec));
+        heap_caps_free(rec);
+        smp_notify_ui_status("Relay change failed");
+        return false;
+    }
+    ESP_LOGI(TAG, "[ROT] Contact [%d]: new queue secured and confirmed", idx);
+
+    /* ---- QEND [replaced address] on the old queue ---- */
+    size_t addr_len = old_end - old_start;
+    size_t qe_len = 3 + addr_len;
+    uint8_t *qe = heap_caps_malloc(qe_len, MALLOC_CAP_SPIRAM);
+    bool qend_old = false;
+    if (qe) {
+        qe[0] = 'Q';
+        qe[1] = 'E';
+        qe[2] = 1;
+        memcpy(&qe[3], &payload[old_start], addr_len);
+        qend_old = peer_send_raw_agent_msg(contact, qe, (int)qe_len, "QEND");
+    }
+
+    /* ---- From now on: the new queue ---- */
+    char sndk[12];
+    sndk_key(idx, sndk, sizeof(sndk));
+    pending_peer = new_peer;
+    bool saved = smp_storage_save_blob_sync(sndk, &rec->keys, sizeof(rec->keys)) == ESP_OK &&
+                 peer_save_state((uint8_t)idx);
+    if (saved) {
+        smp_storage_delete(sws_key);
+        s_sndk = rec->keys;
+        s_sndk_idx = idx;
+    } else {
+        ESP_LOGE(TAG, "[ROT] Contact [%d]: new queue not saved", idx);
+        pending_peer = old_peer;
+    }
+
+    if (saved && !qend_old && qe) {
+        ESP_LOGW(TAG, "[ROT] QEND on the old queue failed, sent on the new one");
+        peer_send_raw_agent_msg(contact, qe, (int)qe_len, "QEND");
+    }
+    if (qe) heap_caps_free(qe);
+    sodium_memzero(rec, sizeof(*rec));
+    heap_caps_free(rec);
+    sodium_memzero(&old_peer, sizeof(old_peer));
+    sodium_memzero(&new_peer, sizeof(new_peer));
+
+    if (saved) {
+        ESP_LOGI(TAG, "[ROT] Contact [%d] now receives our messages on %s:%d", idx, host, port);
+        smp_notify_ui_status("Contact changed relay");
+    }
+    return saved;
 }
 
 // ============== Persistence ==============
@@ -1178,6 +1528,7 @@ bool peer_load_state(uint8_t contact_idx) {
 
     // Accept loaded state
     memcpy(&pending_peer, &loaded, sizeof(peer_queue_t));
+    sndk_load(contact_idx);
 
     // Set peer_state reconnect info so send functions can reconnect
     peer_set_target(pending_peer.host, pending_peer.port, pending_peer.key_hash);

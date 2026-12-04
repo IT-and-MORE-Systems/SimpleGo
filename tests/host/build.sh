@@ -7,6 +7,8 @@
 #                 check (needs mbedTLS from ESP-IDF, built here for the host)
 # tls_client      main/net/smp_tls.c against a relay or the MITM proxy:
 #                 tls_client HOST PORT KEYHASH_B64URL [flip]
+# test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, authorised
+#                 SEND, private header, queue info, queue URI mode, retry)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -53,4 +55,6 @@ gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
     $SRCS "$R/main/net/smp_tls.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
     -o "$OUT/tls_client" -lws2_32 -lcrypt32 -ladvapi32
 
-echo "built: $OUT/test_pq_commit $OUT/tls_client"
+gcc -O1 -Wall -Wextra -I "$R/main/include" "$R/main/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
+
+echo "built: $OUT/test_pq_commit $OUT/tls_client $OUT/test_smp_cmd"

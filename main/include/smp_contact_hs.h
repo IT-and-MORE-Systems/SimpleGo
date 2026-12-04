@@ -5,8 +5,9 @@
  *
  * One record per contact under "hs_%02x" (48 bytes): version, state,
  * flags and 44 reserved bytes (once the peer key of the standard
- * handshake, which is not used any more). A contact without a record was
- * connected before this record existed and counts as done.
+ * handshake, which is not used any more). A contact without a valid
+ * record comes from an old firmware and is not usable: it must be
+ * deleted and added again.
  *
  * Threads: get/flags/begin/add_flags/forget only touch RAM and may be
  * called from any task. Everything that writes NVS (set, flush, init)
@@ -26,9 +27,9 @@ typedef enum {
     CONTACT_HS_NONE = 0,           /* free slot */
     CONTACT_HS_WAIT_INVITATION,    /* address shown, nobody joined yet */
     CONTACT_HS_CONF_SENT,          /* our confirmation reached the peer's relay */
-    CONTACT_HS_OLD_KEY_WAIT,       /* standard handshake waiting for KEY + HELLO:
-                                    * no longer finished, the contact must be
-                                    * added again */
+    CONTACT_HS_UNUSABLE,           /* from an old firmware (no record, or the
+                                    * standard handshake waiting for KEY +
+                                    * HELLO): must be deleted and added again */
     CONTACT_HS_DONE,               /* connected */
 } contact_hs_state_t;
 

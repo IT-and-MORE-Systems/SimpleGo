@@ -50,7 +50,7 @@ const char *contact_hs_name(contact_hs_state_t st) {
     case CONTACT_HS_NONE:            return "none";
     case CONTACT_HS_WAIT_INVITATION: return "waiting for invitation";
     case CONTACT_HS_CONF_SENT:       return "confirmation sent";
-    case CONTACT_HS_OLD_KEY_WAIT:    return "old standard handshake, not finished";
+    case CONTACT_HS_UNUSABLE:        return "from an old firmware, not usable";
     case CONTACT_HS_DONE:            return "connected";
     }
     return "?";
@@ -81,14 +81,15 @@ bool contact_hs_init(void) {
             s_tab->state[i] = r.state;
             s_tab->flags[i] = r.flags;
         } else {
-            /* No record: connected before handshake state was stored. */
-            s_tab->state[i] = CONTACT_HS_DONE;
+            /* No record: stored by a firmware before the handshake state
+             * existed. Not counted as connected (RAM only, not written). */
+            s_tab->state[i] = CONTACT_HS_UNUSABLE;
             s_tab->flags[i] = 0;
         }
         sodium_memzero(&r, sizeof(r));
-        if (s_tab->state[i] == CONTACT_HS_OLD_KEY_WAIT) {
+        if (s_tab->state[i] == CONTACT_HS_UNUSABLE) {
             ESP_LOGW(TAG, "contact [%d]: %s; delete it and add it again", i,
-                     contact_hs_name(CONTACT_HS_OLD_KEY_WAIT));
+                     contact_hs_name(CONTACT_HS_UNUSABLE));
         } else if (s_tab->state[i] != CONTACT_HS_DONE) {
             ESP_LOGI(TAG, "contact [%d]: handshake %s, resumes", i,
                      contact_hs_name((contact_hs_state_t)s_tab->state[i]));

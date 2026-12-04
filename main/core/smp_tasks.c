@@ -14,7 +14,7 @@
 #include "smp_contacts.h"  // find_contact_by_recipient_id, contacts_db
 #include "smp_storage.h"   // Session 48: smp_storage_delete for pending contact cleanup
 #include "smp_servers.h"   // Session 49: SEC-07 fingerprint verification
-#include "smp_queue.h"     // our_queue; T4e: queue_reconnect/subscribe/send_key/read_raw/send_ack
+#include "smp_home_relay.h" // home_relay: the relay of our queues
 #include "reply_queue.h"   // per-contact reply queues
 #include "smp_e2e.h"       // smp_e2e_decrypt_reply_message()
 #include "smp_agent.h"     // smp_agent_process_message()
@@ -443,9 +443,9 @@ static void network_task(void *arg)
                             // Show QR for new contact
                             char invite[1024];
                             if (get_invite_link_for_slot(slot,
-                                    our_queue.server_key_hash,
-                                    our_queue.server_host,
-                                    our_queue.server_port,
+                                    home_relay.key_hash,
+                                    home_relay.host,
+                                    home_relay.port,
                                     invite, sizeof(invite))) {
                                 smp_notify_ui_show_qr(invite);
                                 smp_notify_ui_status("Scan to connect");
@@ -918,22 +918,22 @@ static int app_do_reconnect(void)
     s_ssl = NULL;
     s_sock_fd = -1;
 
-    /* The relay is authenticated against the keyHash stored with our
-     * queue (set on queue creation and by rotation), else the one in the
+    /* The relay is authenticated against the keyHash stored with the home
+     * relay (set on the first start and by rotation), else the one in the
      * server list. No keyHash, no connection. */
     uint8_t key_hash[32] = {0};
-    const char *host = our_queue.server_host;
-    int port = our_queue.server_port;
+    const char *host = home_relay.host;
+    int port = home_relay.port;
     if (smp_servers_test_relay_set()) {
         /* Test builds: back to the test relay the boot connected to. */
         smp_server_t *t = smp_servers_get_active();
         host = t->host;
         port = t->port;
         memcpy(key_hash, t->key_hash, 32);
-    } else if (!sodium_is_zero(our_queue.server_key_hash, 32)) {
-        memcpy(key_hash, our_queue.server_key_hash, 32);
+    } else if (!sodium_is_zero(home_relay.key_hash, 32)) {
+        memcpy(key_hash, home_relay.key_hash, 32);
     } else {
-        smp_server_t *srv = smp_servers_find_by_host(our_queue.server_host);
+        smp_server_t *srv = smp_servers_find_by_host(home_relay.host);
         if (srv) memcpy(key_hash, srv->key_hash, 32);
     }
 
@@ -1484,9 +1484,9 @@ static void app_rotation_step(void)
             /* Check if we're already on the target server (reboot after live-switch).
              * If so, credentials are already migrated - just wait for QTEST. */
             const char *target = rotation_get_target_host();
-            if (target && strcmp(our_queue.server_host, target) == 0) {
+            if (target && strcmp(home_relay.host, target) == 0) {
                 ESP_LOGI(TAG_APP, "[ROT] Already on target server %s - waiting for QTEST",
-                         our_queue.server_host);
+                         home_relay.host);
                 return;
             }
 
@@ -1497,14 +1497,14 @@ static void app_rotation_step(void)
 
             app_rotation_disconnect();
 
-            /* Credential swap + NVS save + set our_queue.server_host to new server */
+            /* Credential swap + NVS save + home relay set to the new server */
             rotation_complete();
 
             /* Force reconnect to new server.
              * After reconnect, subscribe on new queues.
              * QTEST from the App will arrive on the new queue there. */
             ESP_LOGI(TAG_APP, "[ROT] Forcing reconnect to new server %s:%d...",
-                     our_queue.server_host, our_queue.server_port);
+                     home_relay.host, home_relay.port);
             if (s_sock_fd >= 0) {
                 shutdown(s_sock_fd, SHUT_RDWR);
             }
@@ -1753,11 +1753,11 @@ static void app_invitation_retry_due(void)
 }
 
 static void app_handle_reply_queue_msg(
-    int rq_contact, bool is_legacy_rq,
+    int rq_contact,
     uint8_t *resp, int p, int enc_len,
     uint8_t *msg_id, uint8_t msgIdLen)
 {
-    ESP_LOGI(TAG_APP, "   Decrypting REPLY QUEUE message for contact [%d] (legacy=%d)...", rq_contact, is_legacy_rq);
+    ESP_LOGI(TAG_APP, "   Decrypting REPLY QUEUE message for contact [%d]...", rq_contact);
     // Session 47: Only show status during active handshake, not normal messages
     if (!is_42d_done(rq_contact))
         smp_notify_ui_status("Decrypting...");
@@ -1767,7 +1767,7 @@ static void app_handle_reply_queue_msg(
     int e2e_ret = -99;
 
     reply_queue_t *rq = reply_queue_get(rq_contact);
-    if (!is_legacy_rq && rq && rq->valid) {
+    if (rq && rq->valid) {
         uint8_t new_peer[32];
         bool new_peer_found = false;
 
@@ -1786,11 +1786,6 @@ static void app_handle_reply_queue_msg(
             reply_queue_save(rq_contact);
             ESP_LOGI(TAG_APP, "   RQ[%d] peer E2E key updated + saved", rq_contact);
         }
-    } else {
-        ESP_LOGW(TAG_APP, "   Using legacy our_queue for decrypt (legacy=%d, rq_valid=%d)", is_legacy_rq, rq ? rq->valid : -1);
-        e2e_ret = smp_e2e_decrypt_reply_message(
-            &resp[p], enc_len, msg_id, msgIdLen,
-            &e2e_plain, &e2e_plain_len);
     }
 
     if (e2e_ret == 0 && e2e_plain) {
@@ -1817,12 +1812,9 @@ static void app_handle_reply_queue_msg(
     // ACK Reply Queue with per-contact auth keys
     {
         reply_queue_t *ack_rq = reply_queue_get(rq_contact);
-        if (!is_legacy_rq && ack_rq && ack_rq->valid) {
+        if (ack_rq && ack_rq->valid) {
             app_send_ack(ack_rq->rcv_id, ack_rq->rcv_id_len,
                          msg_id, msgIdLen, ack_rq->rcv_auth_private);
-        } else {
-            app_send_ack(our_queue.rcv_id, our_queue.rcv_id_len,
-                         msg_id, msgIdLen, our_queue.rcv_auth_private);
         }
     }
 
@@ -1865,9 +1857,10 @@ static void app_handle_contact_queue_msg(
         /* Post-handshake messages need full pipeline: Layer 3+2+1.
          * Pre-handshake (AgentConfirmation) only need Layer 3.
          * Detection: is_42d_done means handshake completed -> full pipeline. */
-        if (is_42d_done(cq_contact_idx)) {
+        if (is_42d_done(cq_contact_idx) && home_relay.has_cq_e2e) {
             /* FULL PIPELINE: Layer 3 (Server) + Layer 2 (E2E) via smp_e2e,
-             * then Layer 1 (Ratchet) via smp_agent. */
+             * then Layer 1 (Ratchet) via smp_agent. The E2E key is the one
+             * a queue rotation handed out for this queue. */
 
             /* Ensure CQ E2E peer key is populated (from rotation QKEY) */
             if (!s_cq_e2e_peer_valid) {
@@ -1892,7 +1885,7 @@ static void app_handle_contact_queue_msg(
             int e2e_ret = smp_e2e_decrypt_reply_message_ex(
                 &resp[p], enc_len, msg_id, msgIdLen,
                 cq_shared,
-                our_queue.e2e_private,
+                home_relay.cq_e2e_private,
                 s_cq_e2e_peer_public,
                 s_cq_e2e_peer_valid,
                 new_peer, &new_peer_found,
@@ -2019,17 +2012,6 @@ void smp_app_run(QueueHandle_t kbd_queue)
 
         int rq_contact = find_reply_queue_by_rcv_id(entity_id, entLen);
         bool is_reply_queue = (rq_contact >= 0);
-        bool is_legacy_rq = false;
-
-        if (!is_reply_queue && our_queue.rcv_id_len > 0 &&
-            entLen == our_queue.rcv_id_len &&
-            memcmp(entity_id, our_queue.rcv_id, entLen) == 0 &&
-            s_handshake_contact_idx >= 0) {
-            is_reply_queue = true;
-            is_legacy_rq = true;
-            rq_contact = s_handshake_contact_idx;
-            ESP_LOGW(TAG_APP, "Reply Queue matched via legacy our_queue (contact [%d])", rq_contact);
-        }
 
         if (is_reply_queue)
             ESP_LOGI(TAG_APP, "MSG on REPLY_Q for contact [%d]", rq_contact);
@@ -2094,7 +2076,7 @@ void smp_app_run(QueueHandle_t kbd_queue)
                      (contact ? (int)(contact - contacts_db.contacts) : -1), is_reply_queue, enc_len);
 
             if (is_reply_queue && enc_len > crypto_box_MACBYTES)
-                app_handle_reply_queue_msg(rq_contact, is_legacy_rq, resp, p, enc_len, msg_id, msgIdLen);
+                app_handle_reply_queue_msg(rq_contact, resp, p, enc_len, msg_id, msgIdLen);
 
             app_handle_contact_queue_msg(contact, is_reply_queue, resp, p, enc_len, msg_id, msgIdLen);
         }

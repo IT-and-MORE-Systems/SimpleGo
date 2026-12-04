@@ -251,7 +251,7 @@ void rotation_mark_qtest_received(int contact_idx);
 
 /**
  * Complete rotation: migrate credentials in RAM + NVS for DONE contacts.
- * Updates our_queue.server_host to new server. Does NOT reboot.
+ * Sets the home relay to the new server. Does NOT reboot.
  * Caller must trigger reconnect to new server after this returns.
  * If all contacts DONE: clears rotation state (rotation_is_active -> false).
  * If nachzuegler pending: keeps rotation active for offline contacts.

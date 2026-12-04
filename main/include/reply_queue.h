@@ -11,7 +11,10 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "smp_queue.h"   // QUEUE_ID_SIZE, DH_PUBLIC_SIZE, AUTH_KEY_SIZE
+
+#define QUEUE_ID_SIZE   24
+#define DH_PUBLIC_SIZE  32
+#define AUTH_KEY_SIZE   32
 
 // Forward declare the TLS connection (smp_tls.h)
 typedef struct smp_tls smp_tls_t;
@@ -104,7 +107,7 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
 
 /**
  * Encode per-contact reply queue as SMPQueueInfo for CONFIRMATION.
- * Uses server host/port/key_hash from global our_queue.
+ * Uses host/port/keyHash of the home relay (smp_home_relay.h).
  * Format: clientVersion(4) + smpServer + senderId + dhPublicKey(E2E)
  *
  * @param slot     Contact index

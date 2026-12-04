@@ -27,7 +27,7 @@
 #include "smp_tasks.h"          // smp_tasks_reset_rotation_guard()
 #include "smp_servers.h"
 #include "smp_contacts.h"
-#include "smp_queue.h"
+#include "smp_home_relay.h"
 #include "reply_queue.h"        // Per-contact reply queues (RQ[i])
 #include "smp_storage.h"
 #include "smp_types.h"
@@ -244,8 +244,8 @@ bool rotation_start(uint8_t target_server_idx)
     s_ctx.contacts_total = (uint8_t)active_count;
 
     /* Fix 5: Save old server for nachzuegler after reboot */
-    strncpy(s_ctx.old_host, our_queue.server_host, sizeof(s_ctx.old_host) - 1);
-    s_ctx.old_port = our_queue.server_port;
+    strncpy(s_ctx.old_host, home_relay.host, sizeof(s_ctx.old_host) - 1);
+    s_ctx.old_port = home_relay.port;
 
     // Initialize per-contact state (re-allocate if freed after previous rotation)
     if (!s_contacts) {
@@ -316,7 +316,7 @@ bool rotation_create_queue_for_contact(int contact_idx)
 
     rotation_contact_data_t *rd = &s_contacts[contact_idx];
 
-    // Generate keypairs for MAIN queue (same pattern as queue_create in smp_queue.c)
+    // Generate keypairs for MAIN queue
     ESP_LOGI(TAG, "[ROT][%d] Generating keypairs for new queues...", contact_idx);
 
     // Main queue: Ed25519 for command signing
@@ -453,9 +453,9 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
         return -1;
     }
 
-    // Need old queue info for replacedSndQueue
-    if (!our_queue.valid) {
-        ESP_LOGE(TAG, "build_qadd: our_queue not valid");
+    // Need the old relay for replacedSndQueue
+    if (!home_relay.host[0]) {
+        ESP_LOGE(TAG, "build_qadd: no home relay");
         return -1;
     }
 
@@ -512,13 +512,13 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
     buf[p++] = '1';
 
     int old_main_srv = encode_smp_server(&buf[p], buf_size - p,
-                                          our_queue.server_host,
-                                          our_queue.server_port,
-                                          our_queue.server_key_hash);
+                                          home_relay.host,
+                                          home_relay.port,
+                                          home_relay.key_hash);
     if (old_main_srv < 0) return -1;
     p += old_main_srv;
 
-    // Per-contact old senderId (from Reply Queue, not global our_queue)
+    // Per-contact old senderId (from the Reply Queue)
     reply_queue_t *old_rq = reply_queue_get(contact_idx);
     if (!old_rq || !old_rq->valid) {
         ESP_LOGE(TAG, "[ROT][%d] No valid reply queue for old senderId!", contact_idx);
@@ -526,7 +526,7 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
     }
 
     ESP_LOGI(TAG, "[ROT][%d] replacedSndQueue: %s:%d sndId=%02x%02x%02x%02x... (%d bytes)",
-             contact_idx, our_queue.server_host, our_queue.server_port,
+             contact_idx, home_relay.host, home_relay.port,
              old_rq->snd_id[0], old_rq->snd_id[1],
              old_rq->snd_id[2], old_rq->snd_id[3], old_rq->snd_id_len);
 
@@ -567,31 +567,31 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
     p += 32;
 
     // replacedSndQueue for Queue 2: "1" + sndQueueAddr(old CQ on old server)
-    // The App's SECONDARY sndQueue sends to our CQ with senderId = our_queue.snd_id.
-    // This is the snd_id from the initial queue creation (invite link).
+    // The App's SECONDARY sndQueue sends to our CQ with the senderId of this
+    // contact's address queue (the invite link).
     // findQ in Haskell matches (SMPServer, SenderId) - must match what App stored.
     if (p + 1 > buf_size) return -1;
     buf[p++] = '1';
 
     int old_rq_srv = encode_smp_server(&buf[p], buf_size - p,
-                                        our_queue.server_host,
-                                        our_queue.server_port,
-                                        our_queue.server_key_hash);
+                                        home_relay.host,
+                                        home_relay.port,
+                                        home_relay.key_hash);
     if (old_rq_srv < 0) return -1;
     p += old_rq_srv;
 
-    // SenderId = our_queue.snd_id (what the App uses to SEND to our CQ)
-    if (our_queue.snd_id_len > 0) {
-        if (p + 1 + our_queue.snd_id_len > buf_size) return -1;
-        buf[p++] = (uint8_t)our_queue.snd_id_len;
-        memcpy(&buf[p], our_queue.snd_id, our_queue.snd_id_len);
-        p += our_queue.snd_id_len;
-        ESP_LOGI(TAG, "[ROT][%d] Queue 2 replacedSndQueue: %s:%d sndId=%02x%02x%02x%02x... (%d bytes)",
-                 contact_idx, our_queue.server_host, our_queue.server_port,
-                 our_queue.snd_id[0], our_queue.snd_id[1],
-                 our_queue.snd_id[2], our_queue.snd_id[3], our_queue.snd_id_len);
+    // SenderId of this contact's address queue (what the App uses to SEND to our CQ)
+    const contact_t *cq = &contacts_db.contacts[contact_idx];
+    if (cq->sender_id_len > 0) {
+        if (p + 1 + cq->sender_id_len > buf_size) return -1;
+        buf[p++] = cq->sender_id_len;
+        memcpy(&buf[p], cq->sender_id, cq->sender_id_len);
+        p += cq->sender_id_len;
+        ESP_LOGI(TAG, "[ROT][%d] Queue 2 replacedSndQueue: %s:%d (%d bytes sndId)",
+                 contact_idx, home_relay.host, home_relay.port, cq->sender_id_len);
     } else {
-        ESP_LOGW(TAG, "[ROT][%d] No our_queue.snd_id, using empty", contact_idx);
+        ESP_LOGW(TAG, "[ROT][%d] No CQ senderId, using empty", contact_idx);
+        if (p + 1 > buf_size) return -1;
         buf[p++] = 0;
     }
 
@@ -982,10 +982,12 @@ void rotation_complete(void)
         rotation_contact_data_t *rd = &s_contacts[i];
         if (rd->state != ROT_DONE && rd->state != ROT_QUSE_SENT) continue;
 
-        /* Operation 1: Update our E2E key to the one generated in QADD */
-        memcpy(our_queue.e2e_public, rd->new_e2e_public, 32);
-        memcpy(our_queue.e2e_private, rd->new_e2e_private, 32);
-        ESP_LOGI(TAG, "  Phase1b Op1: our_queue.e2e updated from contact [%d]", i);
+        /* Operation 1: Update our E2E key to the one generated in QADD
+         * (saved with the home relay in Phase 2) */
+        memcpy(home_relay.cq_e2e_public, rd->new_e2e_public, 32);
+        memcpy(home_relay.cq_e2e_private, rd->new_e2e_private, 32);
+        home_relay.has_cq_e2e = true;
+        ESP_LOGI(TAG, "  Phase1b Op1: CQ E2E key updated from contact [%d]", i);
 
         /* Operation 2: Peer E2E Key aus QKEY */
         if (rd->has_peer_e2e_public) {
@@ -1002,13 +1004,10 @@ void rotation_complete(void)
      * rotation uses stale peer key from first rotation. */
     smp_tasks_reset_rotation_guard();
 
-    /* ---- Phase 2: Update our_queue server info ---- */
-    strncpy(our_queue.server_host, s_ctx.target_host, sizeof(our_queue.server_host) - 1);
-    our_queue.server_host[sizeof(our_queue.server_host) - 1] = '\0';
-    our_queue.server_port = s_ctx.target_port;
-    memcpy(our_queue.server_key_hash, s_ctx.target_key_hash, 32);
-
-    ESP_LOGI(TAG, "  our_queue.server_host = %s:%d", our_queue.server_host, our_queue.server_port);
+    /* ---- Phase 2: Home relay is the target server (saved together
+     * with the CQ E2E key of Phase 1b) ---- */
+    if (!home_relay_set(s_ctx.target_host, (uint16_t)s_ctx.target_port, s_ctx.target_key_hash, true))
+        ESP_LOGE(TAG, "  home relay not saved");
 
     /* ---- Phase 3: Persist everything to NVS ---- */
     ESP_LOGI(TAG, "  Saving contacts to NVS...");
@@ -1021,9 +1020,6 @@ void rotation_complete(void)
             reply_queue_save(i);
         }
     }
-
-    ESP_LOGI(TAG, "  Saving our_queue to NVS...");
-    smp_storage_save_blob_sync("queue_our", &our_queue, sizeof(our_queue_t));
 
     /* ---- Phase 4: Switch active server ---- */
     uint8_t target_idx = s_ctx.target_server_idx;
@@ -1061,7 +1057,7 @@ void rotation_complete(void)
     ESP_LOGI(TAG, "+========================================+");
     ESP_LOGI(TAG, "|  LIVE SWITCH COMPLETE                  |");
     ESP_LOGI(TAG, "+========================================+");
-    ESP_LOGI(TAG, "  Caller must now reconnect to %s", our_queue.server_host);
+    ESP_LOGI(TAG, "  Caller must now reconnect to %s", home_relay.host);
 }
 
 // ============== Helper APIs ==============

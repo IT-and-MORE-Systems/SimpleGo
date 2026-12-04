@@ -53,7 +53,7 @@
 #include "smp_ratchet.h"    // Session 46: smp_settings_get_pq_enabled()
 
 #include "smp_x448.h"
-#include "smp_queue.h"
+#include "smp_home_relay.h"
 #include "smp_handshake.h"  // Auftrag 50d: handshake_load_state
 #include "simplex_crypto.h"
 #include "smp_servers.h"    // Session 49: Multi-server management
@@ -570,7 +570,6 @@ void app_main(void) {
     // Session 34 Phase 6: Per-contact reply queues in PSRAM
     if (!reply_queues_init()) {
         ESP_LOGE(TAG, "Reply queues PSRAM init failed!");
-        // Non-fatal: legacy our_queue still works
     }
 
     // Display + LVGL Init
@@ -706,10 +705,38 @@ void app_main(void) {
     }
     ESP_LOGI(TAG, "Active server: %s:%d", s_active_server->host, s_active_server->port);
 
+    // ========== Home relay: where our queues are ==========
+    // Queues live on the home relay - we MUST connect there, regardless of
+    // what the user selected as "active server"; the user-selected server
+    // only applies to the first start. A test relay
+    // (CONFIG_SIMPLEGO_TEST_RELAY) wins and is not stored: it exists to aim
+    // the main connection at a lab relay or a MITM proxy.
+    bool have_home = home_relay_load();
+    if (smp_servers_test_relay_set()) {
+        ESP_LOGW(TAG, "Test relay set: home relay %s for this run only", s_active_server->host);
+        home_relay_set(s_active_server->host, s_active_server->port,
+                       s_active_server->key_hash, false);
+    } else if (have_home) {
+        smp_server_t *home_srv = smp_servers_find_by_host(home_relay.host);
+        if (home_srv) {
+            s_active_server = home_srv;
+            ESP_LOGI(TAG, "Queues are on %s - connecting there (not user-selected server)",
+                     home_relay.host);
+        } else {
+            ESP_LOGW(TAG, "Home relay %s not in server list - using as-is", home_relay.host);
+        }
+    } else {
+        // First start, or a device from before the home relay record:
+        // queues are created on (and were created on) the active server.
+        home_relay_set(s_active_server->host, s_active_server->port,
+                       s_active_server->key_hash, true);
+    }
+    home_relay_drop_old_keys();
+
     // ========== Auftrag 50b: Session Restoration or Fresh Start ==========
     ui_splash_set_status("Restoring encrypted session...");
     ui_splash_set_progress(60);
-    if (smp_storage_exists("rat_00") && smp_storage_exists("queue_our")) {
+    if (smp_storage_exists("rat_00")) {
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "+----------------------------------------+");
         ESP_LOGI(TAG, "|  [LOAD] RESTORING PREVIOUS SESSION                               |");
@@ -717,35 +744,14 @@ void app_main(void) {
         ESP_LOGI(TAG, "");
 
         bool ratchet_ok = ratchet_load_state(0);
-        bool queue_ok = queue_load_credentials();
         bool peer_ok = peer_load_state(0);
         bool hand_ok = handshake_load_state();
 
-        if (ratchet_ok && queue_ok) {
+        if (ratchet_ok) {
             session_restored = true;
-            ESP_LOGI(TAG, "[OK] Session restored! Skipping queue creation. (peer=%s, hand=%s)",
+            ESP_LOGI(TAG, "[OK] Session restored! (peer=%s, hand=%s)",
                      peer_ok ? "[OK]" : "[WARN]",
                      hand_ok ? "[OK]" : "[WARN]");
-
-            // Session 49: Override active server with queue server.
-            // Queues live on our_queue.server_host - we MUST connect there,
-            // regardless of what the user selected as "active server".
-            // The user-selected server only applies to fresh starts (no contacts).
-            // A test relay (CONFIG_SIMPLEGO_TEST_RELAY) wins: it exists to
-            // aim the main connection at a lab relay or a MITM proxy.
-            if (smp_servers_test_relay_set()) {
-                ESP_LOGW(TAG, "Test relay set: not switching to the queue server");
-            } else if (our_queue.server_host[0] != '\0') {
-                smp_server_t *queue_srv = smp_servers_find_by_host(our_queue.server_host);
-                if (queue_srv) {
-                    s_active_server = queue_srv;
-                    ESP_LOGI(TAG, "Session has queues on %s - connecting there (not user-selected server)",
-                             our_queue.server_host);
-                } else {
-                    ESP_LOGW(TAG, "Queue server %s not in server list - using as-is",
-                             our_queue.server_host);
-                }
-            }
 
             // Session 34 Phase 6: Load per-contact reply queues
             int rq_loaded = reply_queues_load_all();
@@ -756,32 +762,12 @@ void app_main(void) {
                 ESP_LOGI(TAG, "SEC-06: PQ state restored from NVS");
             }
         } else {
-            ESP_LOGW(TAG, "[WARN] Partial restore failed (ratchet=%d, queue=%d) - fresh start",
-                     ratchet_ok, queue_ok);
+            ESP_LOGW(TAG, "[WARN] Ratchet restore failed - fresh start");
             session_restored = false;
         }
     } else {
         ESP_LOGI(TAG, "No previous session found - fresh start");
         session_restored = false;
-    }
-
-    if (!session_restored) {
-        // Create Reply Queue (fresh start only)
-        ESP_LOGI(TAG, "Creating reply queue on %s:%d...",
-                 s_active_server->host, s_active_server->port);
-
-        if (!queue_create(s_active_server->host, s_active_server->port)) {
-            ESP_LOGE(TAG, "Failed to create reply queue!");
-            ESP_LOGW(TAG, "  Continuing without reply queue...");
-        } else {
-            ESP_LOGI(TAG, "Reply queue created! sndId: %02x%02x%02x%02x... (%d bytes)",
-                     our_queue.snd_id[0], our_queue.snd_id[1],
-                     our_queue.snd_id[2], our_queue.snd_id[3],
-                     our_queue.snd_id_len);
-        }
-
-        queue_disconnect();
-        vTaskDelay(pdMS_TO_TICKS(500));
     }
 
     smp_connect();

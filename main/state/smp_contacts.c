@@ -18,7 +18,6 @@
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
 #include "sodium.h"
-#include "smp_queue.h"
 #include "reply_queue.h"   // Session 34 Phase 6: per-contact reply queues
 #include "smp_storage.h"  // 36a: smp_storage_delete for NVS key cleanup
 #include "smp_ratchet.h"  // Bug #26: ratchet_wipe_slot for contact deletion
@@ -963,88 +962,6 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
         }
         if (!rq_sub_ok) {
             ESP_LOGE(TAG, "       RQ[%d] SUB failed after retries!", rqi);
-        }
-    }
-
-    // Legacy: also subscribe old global our_queue if valid (transition period)
-    if (our_queue.valid && our_queue.rcv_id_len > 0) {
-        int legacy_match = find_reply_queue_by_rcv_id(our_queue.rcv_id, our_queue.rcv_id_len);
-        if (legacy_match < 0) {
-            ESP_LOGI(TAG, "   [R*] Legacy Reply Queue SUB...");
-            uint8_t rq_body[128];
-            int rqp = 0;
-            rq_body[rqp++] = 24;
-            uint8_t rq_corr_id[24];
-            esp_fill_random(rq_corr_id, 24);
-            memcpy(&rq_body[rqp], rq_corr_id, 24); rqp += 24;
-            rq_body[rqp++] = (uint8_t)our_queue.rcv_id_len;
-            memcpy(&rq_body[rqp], our_queue.rcv_id, our_queue.rcv_id_len);
-            rqp += our_queue.rcv_id_len;
-            rq_body[rqp++] = 'S'; rq_body[rqp++] = 'U'; rq_body[rqp++] = 'B';
-
-            // 1-byte sessId prefix (matches working Contact SUB format!)
-            uint8_t rq_to_sign[1 + 32 + 128];
-            int rqs = 0;
-            rq_to_sign[rqs++] = 32;
-            memcpy(&rq_to_sign[rqs], session_id, 32); rqs += 32;
-            memcpy(&rq_to_sign[rqs], rq_body, rqp); rqs += rqp;
-
-            uint8_t rq_sig[crypto_sign_BYTES];
-            crypto_sign_detached(rq_sig, NULL, rq_to_sign, rqs, our_queue.rcv_auth_private);
-
-            uint8_t rq_trans[256];
-            int rqt = 0;
-            rq_trans[rqt++] = crypto_sign_BYTES;
-            memcpy(&rq_trans[rqt], rq_sig, crypto_sign_BYTES); rqt += crypto_sign_BYTES;
-            memcpy(&rq_trans[rqt], rq_body, rqp); rqt += rqp;
-
-            smp_write_command_block(ssl, block, rq_trans, rqt);
-
-            // Drain for OK (3 attempts, same pattern as contact SUBs)
-            bool legacy_ok = false;
-            for (int attempt = 0; attempt < 3; attempt++) {
-                int rq_content_len = smp_read_block(ssl, block, 5000);
-                if (rq_content_len < 0) break;
-
-                uint8_t *rq_resp = block + 2;
-                int rrp = 0;
-                if (rq_content_len > 10) {
-                    rrp++;    // txCount
-                    rrp += 2; // skip
-                    int rq_authLen = rq_resp[rrp++]; rrp += rq_authLen;
-                    int rq_corrLen = rq_resp[rrp++]; rrp += rq_corrLen;
-                    int rq_entLen  = rq_resp[rrp++];
-                    bool is_our = (rq_entLen == our_queue.rcv_id_len &&
-                        memcmp(&rq_resp[rrp], our_queue.rcv_id, rq_entLen) == 0);
-                    rrp += rq_entLen;
-
-                    if (is_our && rrp + 1 < rq_content_len &&
-                        rq_resp[rrp] == 'O' && rq_resp[rrp+1] == 'K') {
-                        ESP_LOGI(TAG, "       Legacy Reply Queue subscribed!");
-                        legacy_ok = true;
-                        break;
-                    } else {
-                        // Session 34: Forward instead of discard
-                        ESP_LOGW("FWD", "Legacy RQ: non-matching frame FORWARDED (attempt %d)", attempt);
-                        BaseType_t fwd_ok = pdFALSE;
-                        if (net_to_app_buf) {
-                            fwd_ok = xRingbufferSend(net_to_app_buf, block,
-                                                         rq_content_len + 2,
-                                                         pdMS_TO_TICKS(500));
-                        }
-                        if (fwd_ok != pdTRUE) {
-                            s_msgs_lost = true;
-                            ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
-                                     net_to_app_buf ? "full" : "not ready");
-                        }
-                    }
-                }
-            }
-            if (!legacy_ok) {
-                ESP_LOGE(TAG, "       Legacy Reply Queue SUB FAILED!");
-            }
-        } else {
-            ESP_LOGI(TAG, "   [R*] Legacy RQ covered by RQ[%d], skip", legacy_match);
         }
     }
 

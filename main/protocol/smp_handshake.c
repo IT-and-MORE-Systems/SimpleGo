@@ -10,7 +10,6 @@
 #include "smp_types.h"
 #include "smp_contacts.h"
 #include "smp_network.h"
-#include "smp_queue.h"
 #include "smp_ratchet.h"
 #include <string.h>
 #include <stdio.h>

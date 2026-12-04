@@ -12,8 +12,7 @@
 #include <stdio.h>
 #include "esp_log.h"
 #include "sodium.h"
-#include "smp_queue.h"        // our_queue, queue_save_credentials
-#include "smp_types.h"        // reply_queue_e2e_peer_public/valid
+#include "smp_types.h"
 #include "simplex_crypto.h"   // simplex_secretbox_open
 
 // TODO: move to simplex_crypto.h
@@ -37,7 +36,6 @@ static const uint8_t X25519_SPKI_HDR[] = {
  *
  * PARAMETERIZED version: writes extracted key to out_sender_pub and
  * optionally to cached_peer_public (if non-NULL).
- * Does NOT touch global reply_queue_e2e_peer_public.
  *
  * @param envelope           Envelope data (after length prefix)
  * @param envelope_len       Envelope length
@@ -144,7 +142,7 @@ static bool extract_sender_key_ex(const uint8_t *envelope, size_t envelope_len,
  * Try multiple E2E decrypt methods against the ciphertext.
  * Methods: decrypt_client_msg, crypto_box, crypto_secretbox, simplex_secretbox
  *
- * PARAMETERIZED: takes explicit e2e_private instead of our_queue.e2e_private.
+ * Takes the E2E private key of the queue explicitly.
  */
 static int try_e2e_decrypt_ex(const uint8_t *envelope, size_t envelope_len,
                                int nonce_offset, int cipher_offset,
@@ -326,37 +324,4 @@ int smp_e2e_decrypt_reply_message_ex(
 
     free(server_plain);
     return 0;
-}
-
-// ============== Public API: Legacy Wrapper ==============
-
-int smp_e2e_decrypt_reply_message(
-    const uint8_t *encrypted, int encrypted_len,
-    const uint8_t *msg_id, int msg_id_len,
-    uint8_t **out_plain, size_t *out_plain_len)
-{
-    // Use global keys (backward compatible)
-    uint8_t new_peer[32];
-    bool new_peer_found = false;
-
-    int ret = smp_e2e_decrypt_reply_message_ex(
-        encrypted, encrypted_len,
-        msg_id, msg_id_len,
-        our_queue.shared_secret,
-        our_queue.e2e_private,
-        reply_queue_e2e_peer_public,
-        reply_queue_e2e_peer_valid,
-        new_peer, &new_peer_found,
-        out_plain, out_plain_len);
-
-    // Legacy behavior: update globals when peer key extracted
-    if (new_peer_found) {
-        memcpy(reply_queue_e2e_peer_public, new_peer, 32);
-        reply_queue_e2e_peer_valid = true;
-        ESP_LOGW(TAG, "47f: Updated global reply_queue_e2e_peer_public");
-        // Persist (legacy path uses queue_save_credentials)
-        queue_save_credentials();
-    }
-
-    return ret;
 }

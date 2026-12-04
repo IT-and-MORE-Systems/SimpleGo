@@ -16,7 +16,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "esp_log.h"
-#include "smp_queue.h"
 #include "reply_queue.h"   // Session 34 Phase 6: per-contact reply queues
 #include "smp_ratchet.h"
 #include "smp_tasks.h"    // Session 47: smp_notify_ui_status for connect progress
@@ -327,16 +326,14 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 }
                                 ESP_LOGI(TAG, "      [DATA] Total X25519 keys found: %d", found_count);
                                 
-                                // Search for X25519 SPKI AFTER the URI - DON'T SET reply_queue_e2e_peer_public here!
-                                // The correct E2E key is extracted in main.c from the PubHeader SPKI
+                                // Search for X25519 SPKI AFTER the URI (logged only: the
+                                // E2E key of the reply queue comes from the PubHeader SPKI)
                                 for (int i = uri_end_in_dec; i < dec_len - 44; i++) {
                                     if (decrypted[i] == 0x30 && decrypted[i+1] == 0x2a) {
                                         ESP_LOGI(TAG, "      [KEY] Found X25519 SPKI at offset %d!", i);
                                         uint8_t *key = &decrypted[i + 12];
                                         ESP_LOGI(TAG, "         Key: %02x%02x%02x%02x...", 
                                                  key[0], key[1], key[2], key[3]);
-                                        // NOTE: NOT setting reply_queue_e2e_peer_public here!
-                                        // The correct key comes from PubHeader in Contact Queue message
                                         break;
                                     }
                                 }
@@ -427,16 +424,9 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                             memcpy(pending_peer.dh_public, spki + 12, 32);
                                             pending_peer.has_dh = 1;
                                             
-                                            // ======================================================
-                                            // BUG FIX v0.1.18: DO NOT set reply_queue_e2e_peer_public here!
-                                            // The dh= parameter is for SERVER-LEVEL queue encryption,
-                                            // NOT for E2E Layer 2 encryption!
-                                            // The correct E2E key comes from the PubHeader SPKI
-                                            // in the Contact Queue message, extracted in main.c
-                                            // ======================================================
-                                            // OLD BUGGY CODE (REMOVED):
-                                            // memcpy(reply_queue_e2e_peer_public, pending_peer.dh_public, 32);
-                                            // reply_queue_e2e_peer_valid = true;
+                                            // The dh= parameter is the peer queue's DH key, not
+                                            // the E2E key of our reply queue (that comes from the
+                                            // PubHeader SPKI).
                                             
                                             ESP_LOGI(TAG, "      [KEY] SMP DH Key: %02x%02x%02x%02x... [OK] (server-level only)",
                                                      pending_peer.dh_public[0], pending_peer.dh_public[1],

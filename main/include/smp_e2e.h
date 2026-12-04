@@ -13,29 +13,6 @@
 #include <stdbool.h>
 
 /**
- * Decrypt a Reply Queue message using GLOBAL keys (legacy).
- * Uses our_queue.shared_secret, our_queue.e2e_private, reply_queue_e2e_peer_public.
- * Kept for backward compatibility (Contact 0 during transition).
- *
- * @param encrypted      Server-encrypted data (from MSG command)
- * @param encrypted_len  Length of encrypted data
- * @param msg_id         SMP message ID (used as server nonce)
- * @param msg_id_len     Length of msg_id
- * @param out_plain      OUT: allocated plaintext buffer (caller must free!)
- * @param out_plain_len  OUT: length of decrypted data (includes 2-byte unPad prefix)
- * @return 0 on success, negative on error:
- *         -1 = malloc failed
- *         -2 = server decrypt failed
- *         -3 = no sender key found
- *         -4 = message too short
- *         -5 = E2E decrypt failed (all methods)
- */
-int smp_e2e_decrypt_reply_message(
-    const uint8_t *encrypted, int encrypted_len,
-    const uint8_t *msg_id, int msg_id_len,
-    uint8_t **out_plain, size_t *out_plain_len);
-
-/**
  * Decrypt a Reply Queue message using EXPLICIT per-contact keys.
  * For per-contact reply queue architecture (Session 34 Phase 6).
  *
@@ -53,7 +30,12 @@ int smp_e2e_decrypt_reply_message(
  * @param out_peer_found   OUT: true if new peer key was extracted. Pass NULL if not needed.
  * @param out_plain        OUT: allocated plaintext buffer (caller must free!)
  * @param out_plain_len    OUT: length of decrypted data
- * @return 0 on success, negative on error (same codes as above)
+ * @return 0 on success, negative on error:
+ *         -1 = malloc failed
+ *         -2 = server decrypt failed
+ *         -3 = no sender key found
+ *         -4 = message too short
+ *         -5 = E2E decrypt failed (all methods)
  */
 int smp_e2e_decrypt_reply_message_ex(
     const uint8_t *encrypted, int encrypted_len,

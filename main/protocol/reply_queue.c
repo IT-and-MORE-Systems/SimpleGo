@@ -7,7 +7,7 @@
  */
 
 #include "reply_queue.h"
-#include "smp_queue.h"       // our_queue (for server info)
+#include "smp_home_relay.h"  // home_relay (server info)
 #include "smp_types.h"       // MAX_CONTACTS
 #include "smp_contacts.h"    // ED25519_SPKI_HEADER, X25519_SPKI_HEADER
 #include <string.h>
@@ -328,17 +328,17 @@ int reply_queue_encode_info(int slot, uint8_t *buf, int max_len, bool sender_can
         return -1;
     }
 
-    // Server info from global our_queue (all queues on same server)
-    if (!our_queue.valid) {
-        ESP_LOGE(TAG, "RQ[%d] encode_info: our_queue not valid (no server info)", slot);
+    // Server info of the home relay (all our queues are there)
+    if (!home_relay.host[0]) {
+        ESP_LOGE(TAG, "RQ[%d] encode_info: no home relay", slot);
         return -2;
     }
 
     // SMPQueueInfo, client version 4 (smp_cmd.c): server, per-contact
     // senderId, E2E public key; queue mode 'M' if sender-securable.
     if (max_len <= 0) return -3;
-    int p = smp_cmd_queue_info(buf, (size_t)max_len, our_queue.server_host,
-                               our_queue.server_port, our_queue.server_key_hash,
+    int p = smp_cmd_queue_info(buf, (size_t)max_len, home_relay.host,
+                               home_relay.port, home_relay.key_hash,
                                rq->snd_id, rq->snd_id_len, rq->e2e_public,
                                sender_can_secure);
     if (p < 0) return -3;

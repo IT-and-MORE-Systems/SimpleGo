@@ -21,7 +21,6 @@
 #include "sodium.h"
 #include "smp_x448.h"      // NEU: X448 E2E Ratchet
 #include "smp_ratchet.h"   // NEU
-#include "smp_queue.h"     // NEU: Für unsere Queue
 #include "reply_queue.h"   // per-contact reply queues
 #include "smp_handshake.h"
 #include "smp_storage.h"   // NVS persistence
@@ -275,12 +274,6 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
 
     // ========== Build AgentConnInfoReply ==========
     // Format: 'D' + smpQueues (NonEmpty SMPQueueInfo) + connInfo (Tail)
-    if (!our_queue.valid) {
-        ESP_LOGE(TAG, "[FAIL] Our queue not created! Call queue_create() first!");
-        free(block);
-        return false;
-    }
-
     uint8_t agent_conn_info[512];
     int aci_len = 0;
 
@@ -296,34 +289,21 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     int peer_contact_idx = contact_idx;
     if (peer_contact_idx < 0 || peer_contact_idx >= MAX_CONTACTS ||
         !contacts_db.contacts[peer_contact_idx].active) {
-        ESP_LOGE(TAG, "[FAIL] Invalid contact_idx %d, falling back to 0", contact_idx);
-        peer_contact_idx = 0;
-    }
-    ESP_LOGI(TAG, "peer_contact_idx = %d (EXPLICIT from caller)", peer_contact_idx);
-
-    if (peer_contact_idx >= 0) {
-        reply_queue_t *rq = reply_queue_get(peer_contact_idx);
-        if (rq && rq->valid) {
-            queue_info_len = reply_queue_encode_info(peer_contact_idx,
-                &agent_conn_info[aci_len], sizeof(agent_conn_info) - (size_t)aci_len,
-                (contact_hs_flags(peer_contact_idx) & CONTACT_HS_RQ_SND_SECURE) != 0);
-            ESP_LOGI(TAG, "Using per-contact reply queue RQ[%d]", peer_contact_idx);
-        } else if (peer_contact_idx > 0) {
-            // NEVER use our_queue for non-zero contacts - it sends WRONG queue info!
-            ESP_LOGE(TAG, "RQ[%d] NOT VALID and slot > 0 - cannot send confirmation!", peer_contact_idx);
-            ESP_LOGE(TAG, "   This means reply_queue_create() data was lost.");
-            ESP_LOGE(TAG, "   Check if subscribe_all_contacts() overwrites PSRAM via reply_queue_load()");
-            free(block);
-            return false;
-        }
+        ESP_LOGE(TAG, "[FAIL] Invalid contact_idx %d", contact_idx);
+        free(block);
+        return false;
     }
 
-    // Fallback to legacy global our_queue (ONLY for Contact 0 / legacy mode)
-    if (queue_info_len < 0) {
-        queue_info_len = queue_encode_info(&agent_conn_info[aci_len],
-            sizeof(agent_conn_info) - (size_t)aci_len);
-        ESP_LOGW(TAG, "Fallback to legacy our_queue for CONFIRMATION (contact 0)");
+    // Our reply queue for this contact; without it there is nothing to offer.
+    reply_queue_t *rq = reply_queue_get(peer_contact_idx);
+    if (!rq || !rq->valid) {
+        ESP_LOGE(TAG, "[FAIL] RQ[%d] not valid: cannot send confirmation", peer_contact_idx);
+        free(block);
+        return false;
     }
+    queue_info_len = reply_queue_encode_info(peer_contact_idx,
+        &agent_conn_info[aci_len], sizeof(agent_conn_info) - (size_t)aci_len,
+        (contact_hs_flags(peer_contact_idx) & CONTACT_HS_RQ_SND_SECURE) != 0);
     if (queue_info_len < 0) {
         ESP_LOGE(TAG, "[FAIL] Failed to encode queue info!");
         free(block);
@@ -462,21 +442,12 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     }
     int pp = 0;
 
-    // Resolve per-contact auth key for PrivHeader + SEND signing
-    uint8_t *sender_auth_public = our_queue.rcv_auth_public;
-    uint8_t *sender_auth_private = our_queue.rcv_auth_private;
-    if (peer_contact_idx >= 0) {
-        reply_queue_t *rq_auth = reply_queue_get(peer_contact_idx);
-        if (rq_auth && rq_auth->valid) {
-            /* Session 50: After rotation, use old auth keys for peer-send */
-            sender_auth_public = rq_auth->has_peer_auth
-                               ? rq_auth->peer_auth_public : rq_auth->rcv_auth_public;
-            sender_auth_private = rq_auth->has_peer_auth
-                                ? rq_auth->peer_auth_private : rq_auth->rcv_auth_private;
-            ESP_LOGI(TAG, "   Using RQ[%d] auth key for PrivHeader%s",
-                     peer_contact_idx, rq_auth->has_peer_auth ? " (peer backup)" : "");
-        }
-    }
+    // Per-contact sender key for SKEY + SEND signing (rq checked above)
+    /* Session 50: After rotation, use old auth keys for peer-send */
+    uint8_t *sender_auth_public = rq->has_peer_auth
+                                ? rq->peer_auth_public : rq->rcv_auth_public;
+    uint8_t *sender_auth_private = rq->has_peer_auth
+                                 ? rq->peer_auth_private : rq->rcv_auth_private;
 
     // Fast handshake: secure the peer's queue with SKEY. Without it there
     // is no confirmation (the standard one with 'K' is not used any more).
@@ -797,7 +768,7 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
     int msg_cidx = (contact >= &contacts_db.contacts[0] &&
                     contact < &contacts_db.contacts[MAX_CONTACTS])
                    ? (int)(contact - &contacts_db.contacts[0]) : -1;
-    uint8_t *msg_auth_private = our_queue.rcv_auth_private;
+    uint8_t *msg_auth_private = NULL;  // set from the reply queue
 
     // Default: use contact DH
     memcpy(our_dh_private, contact->rcv_dh_secret, 32);
@@ -816,6 +787,13 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
                 memcpy(our_dh_public,  rq->peer_dh_public,  32);
             }
         }
+    }
+
+    if (!msg_auth_private) {
+        ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: no reply queue for this contact");
+        sodium_memzero(our_dh_private, sizeof(our_dh_private));
+        free(block);
+        return false;
     }
 
     bool ok = send_chat_message(
@@ -902,7 +880,7 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
     int rcpt_cidx = (contact >= &contacts_db.contacts[0] &&
                      contact < &contacts_db.contacts[MAX_CONTACTS])
                     ? (int)(contact - &contacts_db.contacts[0]) : -1;
-    const uint8_t *rcpt_auth_private = our_queue.rcv_auth_private;  // fallback
+    const uint8_t *rcpt_auth_private = NULL;  // set from the reply queue
 
     memcpy(our_dh_private, contact->rcv_dh_secret, 32);
     memcpy(our_dh_public,  contact->rcv_dh_public,  32);
@@ -918,6 +896,13 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
                 memcpy(our_dh_public,  rq->peer_dh_public,  32);
             }
         }
+    }
+
+    if (!rcpt_auth_private) {
+        ESP_LOGE(TAG, "[FAIL] peer_send_receipt: no reply queue for this contact");
+        sodium_memzero(our_dh_private, sizeof(our_dh_private));
+        free(block);
+        return false;
     }
 
     bool ok = send_receipt_message(
@@ -1005,7 +990,7 @@ bool peer_send_raw_agent_msg(contact_t *contact,
     int cidx = (contact >= &contacts_db.contacts[0] &&
                 contact < &contacts_db.contacts[MAX_CONTACTS])
                ? (int)(contact - &contacts_db.contacts[0]) : -1;
-    const uint8_t *auth_private = our_queue.rcv_auth_private;  // fallback
+    const uint8_t *auth_private = NULL;  // set from the reply queue
 
     // Default: use contact DH
     memcpy(our_dh_private, contact->rcv_dh_secret, 32);
@@ -1023,6 +1008,13 @@ bool peer_send_raw_agent_msg(contact_t *contact,
                 memcpy(our_dh_public,  rq->peer_dh_public,  32);
             }
         }
+    }
+
+    if (!auth_private) {
+        ESP_LOGE(TAG, "[FAIL] peer_send_raw_agent_msg: no reply queue for this contact");
+        sodium_memzero(our_dh_private, sizeof(our_dh_private));
+        free(block);
+        return false;
     }
 
     bool ok = send_raw_agent_message(

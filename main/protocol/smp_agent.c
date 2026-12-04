@@ -481,12 +481,10 @@ static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_
         }
     }
 
-    // ---- Queue Rotation Messages (Session 49) ----
-    // Tags: "QA" = QADD, "QK" = QKEY, "QU" = QUSE, "QT" = QTEST
-    // These are two-byte tags: first byte 'Q', second byte identifies the type.
-    // SimpleGo initiates rotation, so we primarily RECEIVE QKEY responses.
-    // QADD/QUSE/QTEST from the peer would mean THEY initiated rotation
-    // (not implemented yet, but we log them for future support).
+    // ---- Queue Rotation Messages ----
+    // Two-byte tags 'Q' + type. Agent 8: "QA" QADD (the peer moves the
+    // queue we send to) and "QE" QEND (the peer moved to the new queue of
+    // our own server switch). "QK", "QU", "QT" belong to the older flow.
     else if (inner_tag == 'Q' && inner_off + 1 < (int)body_len) {
         uint8_t q_sub = body[inner_off + 1];
         int payload_off = inner_off + 2;
@@ -517,6 +515,13 @@ static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_
                 ESP_LOGI(TAG, "      [ROT] QADD received from contact [%d]", contact_idx);
                 if (payload_len > 0)
                     peer_switch_send_queue(contact_idx, &body[payload_off], (size_t)payload_len);
+                break;
+            case 'E':
+                // QEND: the contact sends to the new reply queue of our
+                // server switch now (agent 8)
+                ESP_LOGI(TAG, "      [ROT] QEND received from contact [%d]", contact_idx);
+                if (rotation_is_active() && payload_len > 0)
+                    rotation_handle_qend(contact_idx, &body[payload_off], payload_len);
                 break;
             case 'U':
                 // QUSE: Peer says "use new queue now"

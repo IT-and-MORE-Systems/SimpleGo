@@ -1067,13 +1067,14 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
     ESP_LOGI(TAG_APP, "[ROT][%d] Sending NEW for %s queue...",
              contact_idx, is_rq ? "Reply" : "Main");
 
-    /* NEW at the negotiated version (smp_cmd.c). Rotation queues are
-     * secured by the recipient (QKEY, then KEY): no queue mode. */
+    /* NEW at the negotiated version (smp_cmd.c). The new reply queue is
+     * sender-securable (mode M): the contact secures it with SKEY (agent
+     * 8). The main queue replaces our contact queue, nobody sends to it. */
     uint8_t corr[SMP_CORR_ID_LEN];
     esp_fill_random(corr, sizeof(corr));
     uint8_t trans_body[256];
     int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
-                                    auth_public, dh_public, s_rot.version, false);
+                                    auth_public, dh_public, s_rot.version, is_rq);
     if (body_len < 0) return false;
 
     /* Sign: sessionId + body */
@@ -1365,7 +1366,7 @@ static void app_rotation_step(void)
                 if (peer_send_raw_agent_msg(&contacts_db.contacts[i],
                                              qadd_buf, qadd_len, "QADD")) {
                     rotation_mark_qadd_sent(i);
-                    ESP_LOGI(TAG_APP, "[ROT][%d] QADD sent! Waiting for QKEY...", i);
+                    ESP_LOGI(TAG_APP, "[ROT][%d] QADD sent! Waiting for QEND...", i);
                 } else {
                     ESP_LOGW(TAG_APP, "[ROT][%d] QADD send failed! Will retry.", i);
                 }
@@ -1378,8 +1379,12 @@ static void app_rotation_step(void)
 
             case ROT_QADD_SENT:
             case ROT_WAITING:
-                /* Waiting for QKEY response (handled in smp_agent.c) */
-                /* TODO: Add timeout and retry logic */
+                /* Waiting for the contact's QEND on the old reply queue
+                 * (smp_agent.c): it secured and confirmed the new one */
+                continue;
+
+            case ROT_QEND_RECEIVED:
+                /* Ready for the live switch */
                 continue;
 
             case ROT_QKEY_RECEIVED: {
@@ -1498,7 +1503,7 @@ static void app_rotation_step(void)
         if (!contacts_db.contacts[i].active) continue;
         active_count++;
         rotation_contact_state_t st = rotation_get_contact_state(i);
-        if (st == ROT_QUSE_SENT || st == ROT_DONE) ready_count++;
+        if (st == ROT_QEND_RECEIVED || st == ROT_QUSE_SENT || st == ROT_DONE) ready_count++;
     }
 
     if (ready_count == active_count && active_count > 0) {

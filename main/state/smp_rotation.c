@@ -452,154 +452,102 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
                  contact_idx, rd->state, ROT_QUEUE_CREATED);
         return -1;
     }
-
-    // Need the old relay for replacedSndQueue
     if (!home_relay.host[0]) {
         ESP_LOGE(TAG, "build_qadd: no home relay");
         return -1;
     }
-
-    int p = 0;
-
-    // ---- QADD tag "QA" ----
-    if (p + 2 > buf_size) return -1;
-    buf[p++] = 'Q';
-    buf[p++] = 'A';
-
-    // ---- sndQueues = length 1*(newQueueUri replacedSndQueue) ----
-    // Session 50: Two queues (Main + Reply Queue)
-    if (p + 1 > buf_size) return -1;
-    buf[p++] = 2;   // Two queues: Main (primary) + Reply Queue (secondary)
-
-    // ==== Queue 1: Main receive queue ====
-
-    // clientVRange - must match invite link format (SMP Client Version, not Server Version)
-    // initialSMPClientVersion=1, shortLinksSMPClientVersion=4
-    if (p + 4 > buf_size) return -1;
-    buf[p++] = 0x00; buf[p++] = 0x01;   // min = v1 (initialSMPClientVersion)
-    buf[p++] = 0x00; buf[p++] = 0x04;   // max = v4 (shortLinksSMPClientVersion)
-
-    // smpServer (target)
-    int srv_len = encode_smp_server(&buf[p], buf_size - p,
-                                     s_ctx.target_host,
-                                     s_ctx.target_port,
-                                     s_ctx.target_key_hash);
-    if (srv_len < 0) return -1;
-    p += srv_len;
-
-    // senderId (new main queue)
-    if (p + 1 + rd->new_snd_id_len > buf_size) return -1;
-    buf[p++] = rd->new_snd_id_len;
-    memcpy(&buf[p], rd->new_snd_id, rd->new_snd_id_len);
-    p += rd->new_snd_id_len;
-
-    // dhPublicKey (X25519 SPKI, 44 bytes)
-    if (p + 1 + 44 > buf_size) return -1;
-    buf[p++] = 44;
-    memcpy(&buf[p], X25519_SPKI_HDR, 12);
-    p += 12;
-    memcpy(&buf[p], rd->new_e2e_public, 32);
-    p += 32;
-
-    // queueMode: Nothing = 0 bytes after dhPublicKey
-    // shortLinksSMPClientVersion = 4, our minV=8 >= 4, so parser expects queueMode.
-    // maybe "" smpEncode queueMode -> Nothing = empty, Just QMMessaging = "M", Just QMContact = "C"
-    // We send Nothing (no extra byte) for a standard messaging queue.
-
-    // replacedSndQueue = "1" (Just) + SndQAddr(old server, old senderId)
-    // The App does findQ(addr, sndQueues) - addr must match what the App stored.
-    if (p + 1 > buf_size) return -1;
-    buf[p++] = '1';
-
-    int old_main_srv = encode_smp_server(&buf[p], buf_size - p,
-                                          home_relay.host,
-                                          home_relay.port,
-                                          home_relay.key_hash);
-    if (old_main_srv < 0) return -1;
-    p += old_main_srv;
-
-    // Per-contact old senderId (from the Reply Queue)
     reply_queue_t *old_rq = reply_queue_get(contact_idx);
     if (!old_rq || !old_rq->valid) {
-        ESP_LOGE(TAG, "[ROT][%d] No valid reply queue for old senderId!", contact_idx);
+        ESP_LOGE(TAG, "[ROT][%d] No valid reply queue to replace", contact_idx);
         return -1;
     }
 
-    ESP_LOGI(TAG, "[ROT][%d] replacedSndQueue: %s:%d sndId=%02x%02x%02x%02x... (%d bytes)",
-             contact_idx, home_relay.host, home_relay.port,
-             old_rq->snd_id[0], old_rq->snd_id[1],
-             old_rq->snd_id[2], old_rq->snd_id[3], old_rq->snd_id_len);
+    /* QADD = "QA" count(1) (newQueueUri replacedSndQueue). The contact
+     * uses the first entry only: the new reply queue replaces the old one,
+     * which it sends to. */
+    int p = 0;
+    if (p + 3 > buf_size) return -1;
+    buf[p++] = 'Q';
+    buf[p++] = 'A';
+    buf[p++] = 1;
 
-    if (p + 1 + old_rq->snd_id_len > buf_size) return -1;
-    buf[p++] = (uint8_t)old_rq->snd_id_len;
-    memcpy(&buf[p], old_rq->snd_id, old_rq->snd_id_len);
-    p += old_rq->snd_id_len;
-
-    // ==== Queue 2: Reply queue RQ[contact_idx] ====
-    // Session 50: Activated. The App's secondary sndQueue sends to our CQ.
-    // findQ in Haskell matches (SMPServer, SenderId) tuples against sqs.
-
-    // clientVRange
+    /* newQueueUri: clientVRange 1-4, server, senderId, dhPublicKey, mode */
     if (p + 4 > buf_size) return -1;
-    buf[p++] = 0x00; buf[p++] = 0x01;   // min = v1
-    buf[p++] = 0x00; buf[p++] = 0x04;   // max = v4
-
-    // smpServer (same target)
-    srv_len = encode_smp_server(&buf[p], buf_size - p,
-                                 s_ctx.target_host,
-                                 s_ctx.target_port,
-                                 s_ctx.target_key_hash);
+    buf[p++] = 0x00; buf[p++] = 0x01;
+    buf[p++] = 0x00; buf[p++] = 0x04;
+    int srv_len = encode_smp_server(&buf[p], buf_size - p, s_ctx.target_host,
+                                    s_ctx.target_port, s_ctx.target_key_hash);
     if (srv_len < 0) return -1;
     p += srv_len;
-
-    // senderId (new RQ)
     if (p + 1 + rd->rq_new_snd_id_len > buf_size) return -1;
     buf[p++] = rd->rq_new_snd_id_len;
     memcpy(&buf[p], rd->rq_new_snd_id, rd->rq_new_snd_id_len);
     p += rd->rq_new_snd_id_len;
-
-    // dhPublicKey (RQ E2E, X25519 SPKI)
-    if (p + 1 + 44 > buf_size) return -1;
+    if (p + 1 + 44 + 1 > buf_size) return -1;
     buf[p++] = 44;
     memcpy(&buf[p], X25519_SPKI_HDR, 12);
     p += 12;
     memcpy(&buf[p], rd->rq_new_e2e_public, 32);
     p += 32;
+    buf[p++] = 'M';   /* QMMessaging: the contact secures it (SKEY) */
 
-    // replacedSndQueue for Queue 2: "1" + sndQueueAddr(old CQ on old server)
-    // The App's SECONDARY sndQueue sends to our CQ with the senderId of this
-    // contact's address queue (the invite link).
-    // findQ in Haskell matches (SMPServer, SenderId) - must match what App stored.
+    /* replacedSndQueue = Just (old server, old senderId), as the contact
+     * stored it from our confirmation (reply_queue_encode_info) */
     if (p + 1 > buf_size) return -1;
     buf[p++] = '1';
+    srv_len = encode_smp_server(&buf[p], buf_size - p, home_relay.host,
+                                home_relay.port, home_relay.key_hash);
+    if (srv_len < 0) return -1;
+    p += srv_len;
+    if (p + 1 + old_rq->snd_id_len > buf_size) return -1;
+    buf[p++] = (uint8_t)old_rq->snd_id_len;
+    memcpy(&buf[p], old_rq->snd_id, old_rq->snd_id_len);
+    p += old_rq->snd_id_len;
 
-    int old_rq_srv = encode_smp_server(&buf[p], buf_size - p,
-                                        home_relay.host,
-                                        home_relay.port,
-                                        home_relay.key_hash);
-    if (old_rq_srv < 0) return -1;
-    p += old_rq_srv;
+    ESP_LOGI(TAG, "[ROT][%d] QADD payload: %d bytes, new reply queue on %s:%d",
+             contact_idx, p, s_ctx.target_host, s_ctx.target_port);
+    return p;
+}
 
-    // SenderId of this contact's address queue (what the App uses to SEND to our CQ)
-    const contact_t *cq = &contacts_db.contacts[contact_idx];
-    if (cq->sender_id_len > 0) {
-        if (p + 1 + cq->sender_id_len > buf_size) return -1;
-        buf[p++] = cq->sender_id_len;
-        memcpy(&buf[p], cq->sender_id, cq->sender_id_len);
-        p += cq->sender_id_len;
-        ESP_LOGI(TAG, "[ROT][%d] Queue 2 replacedSndQueue: %s:%d (%d bytes sndId)",
-                 contact_idx, home_relay.host, home_relay.port, cq->sender_id_len);
-    } else {
-        ESP_LOGW(TAG, "[ROT][%d] No CQ senderId, using empty", contact_idx);
-        if (p + 1 > buf_size) return -1;
-        buf[p++] = 0;
+// ============== QEND Handler (agent 8) ==============
+
+bool rotation_handle_qend(int contact_idx, const uint8_t *d, int len)
+{
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128 || !d) return false;
+    rotation_contact_data_t *rd = &s_contacts[contact_idx];
+    if (rd->state != ROT_QADD_SENT && rd->state != ROT_WAITING) {
+        ESP_LOGI(TAG, "[ROT][%d] QEND in state %s, nothing to do",
+                 contact_idx, rotation_state_name(rd->state));
+        return false;
+    }
+    reply_queue_t *rq = reply_queue_get(contact_idx);
+    if (!rq || !rq->valid) return false;
+
+    /* QEND = count(1) SndQAddr+: server (hosts, port, keyHash), senderId */
+    int p = 0;
+    if (len < 1 || d[p++] == 0) return false;
+    if (p >= len) return false;
+    uint8_t hosts = d[p++];
+    for (uint8_t i = 0; i < hosts; i++) {
+        if (p >= len) return false;
+        p += 1 + d[p];
+    }
+    for (int f = 0; f < 2; f++) {   /* port, keyHash */
+        if (p >= len) return false;
+        p += 1 + d[p];
+    }
+    if (p >= len) return false;
+    uint8_t sid_len = d[p++];
+    if (p + sid_len > len) return false;
+    if (sid_len != rq->snd_id_len || memcmp(&d[p], rq->snd_id, sid_len) != 0) {
+        ESP_LOGW(TAG, "[ROT][%d] QEND for another queue, ignored", contact_idx);
+        return false;
     }
 
-    ESP_LOGI(TAG, "[ROT][%d] QADD payload: %d bytes (count=2), new=%s:%d sndId=%02x%02x...",
-             contact_idx, p, s_ctx.target_host, s_ctx.target_port,
-             rd->new_snd_id[0], rd->new_snd_id[1]);
-
-    return p;
+    rd->state = ROT_QEND_RECEIVED;
+    save_contact_data(contact_idx);
+    ESP_LOGI(TAG, "[ROT][%d] QEND: contact sends to the new queue now", contact_idx);
+    return true;
 }
 
 // ============== QKEY Handler ==============
@@ -737,7 +685,7 @@ void rotation_mark_qadd_sent(int contact_idx)
     if (contact_idx < 0 || contact_idx >= 128) return;
     s_contacts[contact_idx].state = ROT_QADD_SENT;
     save_contact_data(contact_idx);
-    ESP_LOGI(TAG, "[ROT][%d] QADD sent, waiting for QKEY...", contact_idx);
+    ESP_LOGI(TAG, "[ROT][%d] QADD sent, waiting for QEND...", contact_idx);
 }
 
 // ============== Phase 2: QUSE Payload Builder ==============
@@ -883,12 +831,13 @@ void rotation_complete(void)
     int pending = 0;
 
     /* ---- Phase 1: Migrate per-contact credentials ---- */
-    /* Migrate for QUSE_SENT (App got our QUSE, will send QTEST on new queue)
-     * and ROT_DONE (QTEST already received). */
+    /* Agent 8: QEND_RECEIVED (the contact sends to the new reply queue).
+     * Older rotations: QUSE_SENT and DONE. */
     for (int i = 0; i < 128; i++) {
         if (!contacts_db.contacts[i].active) continue;
+        bool fast = s_contacts[i].state == ROT_QEND_RECEIVED;
 
-        if (s_contacts[i].state != ROT_DONE && s_contacts[i].state != ROT_QUSE_SENT) {
+        if (!fast && s_contacts[i].state != ROT_DONE && s_contacts[i].state != ROT_QUSE_SENT) {
             pending++;
             ESP_LOGW(TAG, "  [%d] NOT READY (state=%d) - keeping old credentials",
                      i, s_contacts[i].state);
@@ -939,12 +888,23 @@ void rotation_complete(void)
         if (rq) {
             memcpy(rq->rcv_id, rd->rq_new_rcv_id, rd->rq_new_rcv_id_len);
             rq->rcv_id_len = rd->rq_new_rcv_id_len;
-            /* Session 50 Fix C: rq->snd_id must store the MAIN queue snd_id,
-             * not the RQ snd_id. Reason: rotation_build_qadd_payload() reads
-             * rq->snd_id for the replacedSndQueue field, and the App's findQ()
-             * matches against the snd_id from QUSE - which is the Main queue. */
-            memcpy(rq->snd_id, rd->new_snd_id, rd->new_snd_id_len);
-            rq->snd_id_len = rd->new_snd_id_len;
+            if (fast) {
+                /* Agent 8: the contact sends to the new reply queue itself;
+                 * its E2E key comes with its confirmation there. */
+                memcpy(rq->snd_id, rd->rq_new_snd_id, rd->rq_new_snd_id_len);
+                rq->snd_id_len = rd->rq_new_snd_id_len;
+                memcpy(rq->rcv_dh_public, rd->rq_new_rcv_dh_public, 32);
+                memcpy(rq->rcv_dh_private, rd->rq_new_rcv_dh_private, 32);
+                sodium_memzero(rq->e2e_peer_public, sizeof(rq->e2e_peer_public));
+                rq->e2e_peer_valid = false;
+            } else {
+                /* Session 50 Fix C: rq->snd_id must store the MAIN queue snd_id,
+                 * not the RQ snd_id. Reason: rotation_build_qadd_payload() reads
+                 * rq->snd_id for the replacedSndQueue field, and the App's findQ()
+                 * matches against the snd_id from QUSE - which is the Main queue. */
+                memcpy(rq->snd_id, rd->new_snd_id, rd->new_snd_id_len);
+                rq->snd_id_len = rd->new_snd_id_len;
+            }
 
             /* Session 50 Fix B: Save old auth keys for peer-send before overwriting.
              * Only on FIRST rotation: peer server never changes, so it always
@@ -1016,7 +976,8 @@ void rotation_complete(void)
     ESP_LOGI(TAG, "  Saving reply queues to NVS...");
     for (int i = 0; i < 128; i++) {
         if (!contacts_db.contacts[i].active) continue;
-        if (s_contacts[i].state == ROT_DONE || s_contacts[i].state == ROT_QUSE_SENT) {
+        if (s_contacts[i].state == ROT_DONE || s_contacts[i].state == ROT_QUSE_SENT ||
+            s_contacts[i].state == ROT_QEND_RECEIVED) {
             reply_queue_save(i);
         }
     }
@@ -1027,6 +988,16 @@ void rotation_complete(void)
     ESP_LOGI(TAG, "  Active server set to [%d] %s", target_idx, s_ctx.target_host);
 
     /* ---- Phase 5: Clean up ---- */
+    /* Agent 8 contacts are done now: they already send to the new queue */
+    for (int i = 0; i < 128; i++) {
+        if (!contacts_db.contacts[i].active) continue;
+        if (s_contacts[i].state == ROT_QEND_RECEIVED) {
+            s_contacts[i].state = ROT_DONE;
+            s_ctx.contacts_done++;
+            save_contact_data(i);
+        }
+    }
+
     /* Check how many contacts still need QTEST */
     int awaiting_qtest = 0;
     for (int i = 0; i < 128; i++) {
@@ -1143,6 +1114,7 @@ const char *rotation_state_name(rotation_contact_state_t state)
         case ROT_DONE:            return "Done";
         case ROT_ERROR:           return "Error";
         case ROT_WAITING:         return "Waiting (offline)";
+        case ROT_QEND_RECEIVED:   return "QEND received";
         default:                  return "Unknown";
     }
 }

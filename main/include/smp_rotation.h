@@ -2,9 +2,13 @@
  * SimpleGo - smp_rotation.h
  * Queue Rotation: migrate contacts from old server to new server
  *
- * Uses QADD/QKEY/QUSE/QTEST agent messages over existing Double Ratchet.
- * No new wire format - rotation messages are normal agent messages with
- * different payload tags (QA/QK/QU/QT instead of M for chat).
+ * Agent version 8 (rpcAddress), the flow the newest apps use: per contact
+ * a new reply queue on the target relay, sender-securable (mode M), is
+ * offered with QADD over the Double Ratchet. The contact secures it
+ * itself (SKEY), confirms it without connInfo and sends QEND for the old
+ * one; from then on it sends to the new queue. QKEY, QUSE and QTEST are
+ * not used. Once every contact sent QEND the device moves to the target
+ * relay (live switch) and receives there.
  *
  * State machine per contact, persisted to NVS at every step.
  * Dual-TLS: old server stays connected for receive + sending rotation
@@ -35,6 +39,7 @@ typedef enum {
     ROT_DONE            = 7,   // Migration complete for this contact
     ROT_ERROR           = 8,   // Migration failed for this contact
     ROT_WAITING         = 9,   // Contact offline, waiting for QKEY reply
+    ROT_QEND_RECEIVED   = 10,  // Contact switched to the new queue (QEND), ready
 } rotation_contact_state_t;
 
 // ============== Global Rotation State ==============
@@ -173,6 +178,13 @@ bool rotation_create_queue_for_contact(int contact_idx);
  * @return Number of bytes written, or -1 on error
  */
 int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size);
+
+/**
+ * Handle QEND from the contact on the old reply queue (agent 8): the
+ * contact now sends to the new queue. payload follows the "QE" tag.
+ * Advances ROT_QADD_SENT to ROT_QEND_RECEIVED.
+ */
+bool rotation_handle_qend(int contact_idx, const uint8_t *payload, int len);
 
 /**
  * Handle incoming QKEY message from contact.

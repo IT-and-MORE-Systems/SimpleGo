@@ -625,14 +625,15 @@ void ui_contacts_refresh(void)
         if (rotation_is_active() || rotation_has_pending()) {
             rotation_contact_state_t rs = rotation_get_contact_state(i);
             switch (rs) {
-                case ROT_IDLE:            status_text = "1/7 Waiting...";         break;
-                case ROT_QUEUE_CREATED:   status_text = "2/7 Queue created";      break;
-                case ROT_QADD_SENT:       status_text = "3/7 QADD sent";          break;
-                case ROT_QKEY_RECEIVED:   status_text = "4/7 Key received";       break;
-                case ROT_KEY_SENT:        status_text = "5/7 Key confirmed";      break;
-                case ROT_QUSE_SENT:       status_text = "6/7 Switching...";       break;
-                case ROT_QTEST_SENT:      status_text = "6/7 Switching...";       break;
-                case ROT_DONE:            status_text = "7/7 Migrated";           break;
+                case ROT_IDLE:            status_text = "1/5 Waiting...";         break;
+                case ROT_QUEUE_CREATED:   status_text = "2/5 Queue created";      break;
+                case ROT_QADD_SENT:       status_text = "3/5 Asked contact";      break;
+                case ROT_QEND_RECEIVED:   status_text = "4/5 Contact switched";   break;
+                case ROT_QKEY_RECEIVED:
+                case ROT_KEY_SENT:
+                case ROT_QUSE_SENT:
+                case ROT_QTEST_SENT:      status_text = "Switching...";           break;
+                case ROT_DONE:            status_text = "5/5 Migrated";           break;
                 case ROT_ERROR:           status_text = "ERROR";                  break;
                 case ROT_WAITING:         status_text = "Waiting (offline)";      break;
                 default:                                                          break;

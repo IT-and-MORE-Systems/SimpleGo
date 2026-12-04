@@ -59,6 +59,10 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
                                const char *host, int port,
                                char *out_link, size_t out_len);
 
+// True once after a message delivered with a SUB reply was dropped; the
+// caller subscribes again so that the relay delivers it again.
+bool smp_contacts_take_lost_msgs(void);
+
 // Subscribe to all contacts
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                             const uint8_t *session_id);

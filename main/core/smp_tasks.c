@@ -1706,6 +1706,10 @@ static void app_process_deferred_work(void)
 
     app_hs_resume_pending();
     app_invitation_retry_due();
+    if (smp_contacts_take_lost_msgs()) {
+        ESP_LOGW(TAG_APP, "APP: a message of a SUB reply was dropped, subscribing again");
+        s_resubscribe_pending = true;
+    }
     if (s_resubscribe_pending) {
         s_resubscribe_pending = false;
         app_request_subscribe_all();

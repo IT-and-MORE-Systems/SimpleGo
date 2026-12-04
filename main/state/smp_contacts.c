@@ -30,6 +30,18 @@ extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 // Ring buffer for forwarding batched TX2 frames to App Task
 extern RingbufHandle_t net_to_app_buf;
 
+/* A message that came with a SUB reply but could not be handed to the App
+ * Task (at boot the ring buffer does not exist yet). It was not
+ * acknowledged, so a new SUB later makes the relay deliver it again. */
+static bool s_msgs_lost = false;
+
+bool smp_contacts_take_lost_msgs(void)
+{
+    bool lost = s_msgs_lost;
+    s_msgs_lost = false;
+    return lost;
+}
+
 static const char *TAG = "SMP_CONT";
 
 // ============== Global Definitions ==============
@@ -739,9 +751,11 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                                                        tx2_total + 2,
                                                                        pdMS_TO_TICKS(1000));
                                     if (sent != pdTRUE) {
+                                        s_msgs_lost = true;
                                         ESP_LOGE("BATCH", "Ring buffer full, TX2 MSG lost!");
                                     }
                                 } else {
+                                    s_msgs_lost = true;
                                     ESP_LOGW("BATCH", "TX2 MSG dropped (ring buffer not ready)");
                                 }
                             }
@@ -769,6 +783,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                                      pdMS_TO_TICKS(500));
                     }
                     if (fwd_ok != pdTRUE) {
+                        s_msgs_lost = true;
                         ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
                                  net_to_app_buf ? "full" : "not ready");
                     }
@@ -783,6 +798,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                                  pdMS_TO_TICKS(500));
                 }
                 if (fwd_ok != pdTRUE) {
+                    s_msgs_lost = true;
                     ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
                              net_to_app_buf ? "full" : "not ready");
                 }
@@ -906,8 +922,13 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                 memmove(&fwd[5], tx2_ptr, tx2_data_len);
                                 ESP_LOGW("BATCH", "RQ[%d] TX2 MSG (%d bytes) forwarded", rqi, tx2_data_len);
                                 if (net_to_app_buf) {
-                                    xRingbufferSend(net_to_app_buf, fwd, tx2_total + 2, pdMS_TO_TICKS(1000));
+                                    if (xRingbufferSend(net_to_app_buf, fwd, tx2_total + 2,
+                                                        pdMS_TO_TICKS(1000)) != pdTRUE) {
+                                        s_msgs_lost = true;
+                                        ESP_LOGE("BATCH", "RQ[%d] ring buffer full, TX2 MSG lost!", rqi);
+                                    }
                                 } else {
+                                    s_msgs_lost = true;
                                     ESP_LOGW("BATCH", "RQ[%d] TX2 MSG dropped (ring buffer not ready)", rqi);
                                 }
                             }
@@ -924,6 +945,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                                      pdMS_TO_TICKS(500));
                     }
                     if (fwd_ok != pdTRUE) {
+                        s_msgs_lost = true;
                         ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
                                  net_to_app_buf ? "full" : "not ready");
                     }
@@ -1002,6 +1024,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                                          pdMS_TO_TICKS(500));
                         }
                         if (fwd_ok != pdTRUE) {
+                            s_msgs_lost = true;
                             ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
                                      net_to_app_buf ? "full" : "not ready");
                         }

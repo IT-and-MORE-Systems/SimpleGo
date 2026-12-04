@@ -589,14 +589,15 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     }
     int sbp = 0;
 
-    // corrId entityId(peer queue) "SEND T " - 24-byte corrId when signed
+    // corrId(24 random) entityId(peer queue) "SEND T "
     {
         uint8_t corr[SMP_CORR_ID_LEN];
         esp_fill_random(corr, sizeof(corr));
-        sbp = smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr, SMP_CORR_ID_LEN,
+        sbp = smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr,
                                 pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len, true);
-        if (sbp < 0 || (size_t)sbp + (size_t)cmp > SEND_BUFFER_SIZE) {
-            ESP_LOGE(TAG, "   [FAIL] SEND does not fit");
+        if (sbp < 0 || !smp_cmd_send_fits((size_t)cmp) ||
+            (size_t)sbp + (size_t)cmp > SEND_BUFFER_SIZE) {
+            ESP_LOGE(TAG, "   [FAIL] SEND does not fit (%d bytes)", cmp);
             free(send_body);
             free(client_msg);
             free(encrypted);
@@ -1030,7 +1031,7 @@ bool peer_send_raw_agent_msg(contact_t *contact,
         auth_private,
         a_message,
         a_message_len,
-        'Q', true, label
+        true, label
     );
 
     if (!ok && handshake_has_retry_pending()) {

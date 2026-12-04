@@ -414,9 +414,10 @@ int add_contact(smp_tls_t *ssl, uint8_t *block,
     // NEW at the negotiated version (smp_cmd.c). This queue is the contact
     // address: it is created without a queue mode (senders write to it
     // without securing it).
-    const uint8_t corr = (uint8_t)('0' + slot);
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
     uint8_t trans_body[256];
-    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
                                           c->rcv_auth_public, c->rcv_dh_public,
                                           version, false);
 
@@ -520,8 +521,9 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
     uint8_t del_body[64];
     int dp = 0;
     
-    del_body[dp++] = 1;
-    del_body[dp++] = 'D';
+    del_body[dp++] = SMP_CORR_ID_LEN;         // corrId: 24 random bytes
+    esp_fill_random(&del_body[dp], SMP_CORR_ID_LEN);
+    dp += SMP_CORR_ID_LEN;
     del_body[dp++] = c->recipient_id_len;
     memcpy(&del_body[dp], c->recipient_id, c->recipient_id_len);
     dp += c->recipient_id_len;

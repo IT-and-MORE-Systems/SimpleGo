@@ -20,6 +20,7 @@
 #include "smp_tls.h"
 #include "smp_network.h"   // smp_write_command_block, smp_read_block
 #include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
+#include "esp_random.h"    // corrIds
 
 static const char *TAG = "RQ";
 
@@ -217,9 +218,10 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
     // --- NEW at the negotiated version (smp_cmd.c) ---
     // The queue is created sender-securable (mode M): the
     // peer then secures it itself with SKEY and no KEY is needed here.
-    const uint8_t corr = 'r';
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
     uint8_t trans_body[256];
-    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
                                           rq->rcv_auth_public, rq->rcv_dh_public,
                                           version, want_snd_secure);
     if (trans_body_len < 0) {

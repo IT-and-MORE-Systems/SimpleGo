@@ -13,6 +13,8 @@
 #include "sodium.h"
 #include "smp_network.h"
 
+#include "smp_cmd.h"   // SMP_QUEUE_ID_MAX, SMP_MSG_ID_MAX
+
 static const char *TAG = "SMP_ACK";
 
 bool smp_send_ack(smp_tls_t *ssl, uint8_t *block,
@@ -21,12 +23,15 @@ bool smp_send_ack(smp_tls_t *ssl, uint8_t *block,
                   const uint8_t *msg_id, int msg_id_len,
                   const uint8_t *rcv_auth_secret)
 {
-    if (!ssl || !block || !session_id || !recipient_id || !msg_id || !rcv_auth_secret) {
+    if (!ssl || !block || !session_id || !recipient_id || !msg_id || !rcv_auth_secret ||
+        recipient_id_len <= 0 || recipient_id_len > SMP_QUEUE_ID_MAX ||
+        msg_id_len <= 0 || msg_id_len > SMP_MSG_ID_MAX) {
         ESP_LOGE(TAG, "Invalid parameters");
         return false;
     }
 
-    // Build ACK body: [version=1]['A'][rcvIdLen][rcvId]["ACK "][msgIdLen][msgId]
+    // ACK body: [24][corrId][rcvIdLen][rcvId]"ACK "[msgIdLen][msgId], the
+    // msgId exactly as the relay sent it (an empty one is not accepted)
     uint8_t ack_body[128];
     int ap = 0;
 

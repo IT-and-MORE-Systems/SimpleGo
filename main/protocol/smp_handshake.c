@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
+#include "smp_cmd.h"         // SEND head, size limit
 #include "mbedtls/sha256.h"
 #include "sodium.h"
 #include "smp_storage.h"
@@ -224,7 +225,6 @@ static void log_response_error(const uint8_t *resp, int content_len, const char 
  *   PrivHeader('_') -> ClientMessage -> E2E Pad -> crypto_box ->
  *   PubHeader -> SEND (signed) -> OK check -> update prev_msg_hash
  *
- * @param corr_id   CorrId character: 'A' for A_MSG, 'R' for Receipt
  * @param notify    true = 'T' (push notification), false = 'F' (silent)
  * @param label     Logging label (e.g. "A_MSG", "RECEIPT")
  */
@@ -241,7 +241,6 @@ static bool encrypt_and_send_agent_msg(
     const uint8_t *snd_auth_private,
     const uint8_t *msg_plain,
     int msg_plain_len,
-    char corr_id,
     bool notify,
     const char *label
 ) {
@@ -344,24 +343,20 @@ static bool encrypt_and_send_agent_msg(
         free(client_msg);
         return false;
     }
-    int sbp = 0;
-    
-    // CorrId
-    send_body[sbp++] = 1;
-    send_body[sbp++] = corr_id;
-    
-    // EntityId = peer's queue
-    send_body[sbp++] = (uint8_t)peer_queue_id_len;
-    memcpy(&send_body[sbp], peer_queue_id, peer_queue_id_len);
-    sbp += peer_queue_id_len;
-    
-    // SEND command
-    memcpy(&send_body[sbp], "SEND ", 5);
-    sbp += 5;
-    
-    // MsgFlags: 'T' = notification True, 'F' = silent
-    send_body[sbp++] = notify ? 'T' : 'F';
-    send_body[sbp++] = ' ';
+    // corrId(24 random) entityId(peer queue) "SEND " flags ' '
+    // (flags 'T' = notification, 'F' = silent); the body must fit one SEND.
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
+    int sbp = smp_cmd_send_fits((size_t)cmp)
+            ? smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr,
+                                peer_queue_id, (uint8_t)peer_queue_id_len, notify)
+            : -1;
+    if (sbp < 0 || (size_t)sbp + (size_t)cmp > SEND_BUFFER_SIZE) {
+        ESP_LOGE(TAG, "   [FAIL] [%s] SEND too large (%d bytes)", label, cmp);
+        free(client_msg);
+        free(send_body);
+        return false;
+    }
     
     // MsgBody
     memcpy(&send_body[sbp], client_msg, cmp);
@@ -526,7 +521,7 @@ bool send_chat_message(
         peer_dh_public, our_dh_private, our_dh_public,
         ratchet, snd_auth_private,
         msg_plain, msg_plain_len,
-        'A', true, "A_MSG"
+        true, "A_MSG"
     );
     sodium_memzero(msg_plain, sizeof(msg_plain));
 
@@ -661,7 +656,7 @@ bool send_receipt_message(
         peer_dh_public, our_dh_private, our_dh_public,
         ratchet, snd_auth_private,
         rcpt_plain, rcpt_plain_len,
-        'R', false, "RECEIPT"  // silent, no push notification
+        false, "RECEIPT"  // silent, no push notification
     );
     sodium_memzero(rcpt_plain, sizeof(rcpt_plain));
 
@@ -738,7 +733,6 @@ static int build_raw_agent_message(const uint8_t *a_message, int a_message_len,
  *
  * @param a_message     Raw aMessage payload (tag + data)
  * @param a_message_len Length of aMessage
- * @param corr_id       CorrId character (e.g. 'Q' for queue rotation)
  * @param notify        true = push notification, false = silent
  * @param label         Logging label (e.g. "QADD")
  */
@@ -755,7 +749,6 @@ bool send_raw_agent_message(
     const uint8_t *snd_auth_private,
     const uint8_t *a_message,
     int a_message_len,
-    char corr_id,
     bool notify,
     const char *label
 ) {
@@ -784,7 +777,7 @@ bool send_raw_agent_message(
         peer_dh_public, our_dh_private, our_dh_public,
         ratchet, snd_auth_private,
         msg_plain, msg_plain_len,
-        corr_id, notify, label
+        notify, label
     );
     sodium_memzero(msg_plain, sizeof(msg_plain));
 

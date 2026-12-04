@@ -56,7 +56,7 @@ static void test_skey_send(void) {
     exp[n++] = 24; memcpy(exp + n, CORR, 24); n += 24;
     exp[n++] = 24; memcpy(exp + n, QID, 24); n += 24;
     memcpy(exp + n, "SEND T ", 7); n += 7;
-    r = smp_cmd_send_head(out, sizeof(out), CORR, 24, QID, 24, true);
+    r = smp_cmd_send_head(out, sizeof(out), CORR, QID, 24, true);
     check(r == (int)n && memcmp(out, exp, n) == 0, "SEND head: corrId sndId \"SEND T \"");
 
     /* authorised transmission: [64][sig][body], signed bytes [32][sid][body] */
@@ -135,24 +135,24 @@ static void test_new_v15(void) {
     uint8_t out[256], exp[256];
     size_t n = new_prefix(exp, CORR, 24);
     memcpy(exp + n, "0S1M0", 5); n += 5;
-    int r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 15, true);
+    int r = smp_cmd_new_body(out, sizeof(out), CORR, AUTH, DH, 15, true);
     check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v15 mode M: ... '0' 'S' '1' 'M' '0'");
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 16, true);
+    r = smp_cmd_new_body(out, sizeof(out), CORR, AUTH, DH, 16, true);
     check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v16 mode M: same as v15");
     exp[n++] = '0';
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 17, true);
+    r = smp_cmd_new_body(out, sizeof(out), CORR, AUTH, DH, 17, true);
     check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v17 mode M: ... '1' 'M' '0' ntfCreds '0'");
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 23, true);
+    r = smp_cmd_new_body(out, sizeof(out), CORR, AUTH, DH, 23, true);
     check(r == (int)n && r == 126 && memcmp(out, exp, n) == 0, "NEW v23 mode M: as v17 (126 bytes)");
 
     n = new_prefix(exp, CORR, 24);
     memcpy(exp + n, "0S0", 3); n += 3;
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 15, false);
+    r = smp_cmd_new_body(out, sizeof(out), CORR, AUTH, DH, 15, false);
     check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v15 no mode: ... '0' 'S' '0'");
     exp[n++] = '0';
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 18, false);
+    r = smp_cmd_new_body(out, sizeof(out), CORR, AUTH, DH, 18, false);
     check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v18 no mode: ... '0' 'S' '0' '0'");
-    r = smp_cmd_new_body(out, 125, CORR, 24, AUTH, DH, 23, true);
+    r = smp_cmd_new_body(out, 125, CORR, AUTH, DH, 23, true);
     check(r == -1, "NEW v23 into 125 bytes: refused");
 }
 

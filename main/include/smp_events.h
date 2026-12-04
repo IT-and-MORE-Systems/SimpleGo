@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "smp_cmd.h"   // SMP_MSG_ID_MAX
 
 // Event types for task communication
 typedef enum {
@@ -57,7 +58,7 @@ typedef struct {
     // For NET_CMD_SEND_ACK:
     uint8_t recipient_id[24];
     int recipient_id_len;
-    uint8_t msg_id[24];
+    uint8_t msg_id[SMP_MSG_ID_MAX];  // echoed exactly in ACK
     int msg_id_len;
     uint8_t rcv_auth_secret[64];
     // For NET_CMD_ADD_CONTACT:

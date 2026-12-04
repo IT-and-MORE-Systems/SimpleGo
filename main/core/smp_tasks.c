@@ -531,6 +531,11 @@ static void app_send_ack(const uint8_t *recipient_id, int recipient_id_len,
                          const uint8_t *msg_id, int msg_id_len,
                          const uint8_t *rcv_auth_secret)
 {
+    if (recipient_id_len <= 0 || recipient_id_len > (int)sizeof(((net_cmd_t *)0)->recipient_id) ||
+        msg_id_len <= 0 || msg_id_len > SMP_MSG_ID_MAX) {
+        ESP_LOGE(TAG_APP, "APP: ACK not sent (id lengths %d/%d)", recipient_id_len, msg_id_len);
+        return;
+    }
     net_cmd_t cmd = {0};
     cmd.cmd = NET_CMD_SEND_ACK;
     memcpy(cmd.recipient_id, recipient_id, recipient_id_len);
@@ -886,15 +891,6 @@ static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
      * now reads from. SUB on an already-subscribed queue is a noop
      * (confirmed by Evgeny). Saves ~5 seconds of boot time. */
 
-    if (contacts_db.num_contacts > 0) {
-        contact_t *c = &contacts_db.contacts[s_active_contact_idx];
-        ESP_LOGI(TAG_APP, "APP: Sending wildcard ACK for [%d] to clear delivery state",
-                 (int)(c - contacts_db.contacts));
-        uint8_t empty_msg_id[1] = {0};
-        app_send_ack(c->recipient_id, c->recipient_id_len,
-                     empty_msg_id, 0, c->rcv_auth_secret);
-    }
-
     ESP_LOGI(TAG_APP, "APP: Boot complete, entering main loop");
 
     /* Session 49: Initialize rotation module (restores in-progress rotation from NVS) */
@@ -1045,9 +1041,10 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
 
     /* NEW at the negotiated version (smp_cmd.c). Rotation queues are
      * secured by the recipient (QKEY, then KEY): no queue mode. */
-    const uint8_t corr = 'R';
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
     uint8_t trans_body[256];
-    int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+    int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
                                     auth_public, dh_public, s_rot.version, false);
     if (body_len < 0) return false;
 
@@ -2063,9 +2060,15 @@ void smp_app_run(QueueHandle_t kbd_queue)
 
             if (p >= content_len) { ESP_LOGW(TAG_APP, "Frame truncated at msgIdLen"); continue; }
             uint8_t msgIdLen = resp[p++];
-            uint8_t msg_id[24];
-            memset(msg_id, 0, 24);
-            if (msgIdLen > 24) msgIdLen = 24;
+            uint8_t msg_id[SMP_MSG_ID_MAX];
+            memset(msg_id, 0, sizeof(msg_id));
+            /* The msgId goes back unchanged in ACK: a length we cannot
+             * hold would be cut and the ACK refused, so the frame is
+             * dropped instead (the relay delivers it again). */
+            if (msgIdLen == 0 || msgIdLen > SMP_MSG_ID_MAX) {
+                ESP_LOGW(TAG_APP, "MSG with msgId length %u dropped", msgIdLen);
+                continue;
+            }
             if (p + msgIdLen > content_len) { ESP_LOGW(TAG_APP, "Frame truncated in msgId"); continue; }
             memcpy(msg_id, &resp[p], msgIdLen);
             p += msgIdLen;

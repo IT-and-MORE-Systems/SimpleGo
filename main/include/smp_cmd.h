@@ -39,10 +39,11 @@
  *                secures it with SKEY) or '0' (no mode: senders write to it
  *                without securing it, the contact address);
  * from v17 ntfCreds '0' (no notifier) follows.
- * corr_len may be 1..24. Returns the body length or -1 if it does not fit.
+ * corrId: 24 random bytes (a new one per command). Returns the body
+ * length or -1 if it does not fit.
  */
 int smp_cmd_new_body(uint8_t *out, size_t cap,
-                     const uint8_t *corr_id, uint8_t corr_len,
+                     const uint8_t corr_id[SMP_CORR_ID_LEN],
                      const uint8_t rcv_auth_ed25519[32],
                      const uint8_t rcv_dh_x25519[32],
                      uint16_t version, bool snd_secure);
@@ -86,12 +87,12 @@ int smp_cmd_skey_body(uint8_t *out, size_t cap,
                       const uint8_t sender_auth_ed25519[32]);
 
 /**
- * Head of a SEND body: corrId entityId(senderId) "SEND " flags ' '
- * (notification flag 'T' or 'F'); the message follows as Tail.
- * Returns the length or -1.
+ * Head of a SEND body: corrId(24) entityId(senderId) "SEND " flags ' '
+ * (notification flag 'T' or 'F'); the message follows as Tail. The
+ * message must pass smp_cmd_send_fits(). Returns the length or -1.
  */
 int smp_cmd_send_head(uint8_t *out, size_t cap,
-                      const uint8_t *corr_id, uint8_t corr_len,
+                      const uint8_t corr_id[SMP_CORR_ID_LEN],
                       const uint8_t *snd_id, uint8_t snd_id_len,
                       bool notification);
 

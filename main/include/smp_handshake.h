@@ -106,7 +106,6 @@ bool send_receipt_message(
  * @param snd_auth_private  Ed25519 private key for signing SEND (64 bytes)
  * @param a_message         Raw aMessage payload (tag + data)
  * @param a_message_len     Length of aMessage
- * @param corr_id           CorrId character (e.g. 'Q' for queue rotation)
  * @param notify            true = push notification, false = silent
  * @param label             Logging label (e.g. "QADD")
  * @return true on success
@@ -124,7 +123,6 @@ bool send_raw_agent_message(
     const uint8_t *snd_auth_private,
     const uint8_t *a_message,
     int a_message_len,
-    char corr_id,
     bool notify,
     const char *label
 );

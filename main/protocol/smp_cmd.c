@@ -53,14 +53,13 @@ static int done(const wr_t *w) {
 }
 
 int smp_cmd_new_body(uint8_t *out, size_t cap,
-                     const uint8_t *corr_id, uint8_t corr_len,
+                     const uint8_t corr_id[SMP_CORR_ID_LEN],
                      const uint8_t rcv_auth_ed25519[32],
                      const uint8_t rcv_dh_x25519[32],
                      uint16_t version, bool snd_secure) {
-    if (!out || !corr_id || corr_len == 0 || corr_len > SMP_CORR_ID_LEN ||
-        !rcv_auth_ed25519 || !rcv_dh_x25519) return -1;
+    if (!out || !corr_id || !rcv_auth_ed25519 || !rcv_dh_x25519) return -1;
     wr_t w = { out, cap, 0, false };
-    put_short(&w, corr_id, corr_len);
+    put_short(&w, corr_id, SMP_CORR_ID_LEN);
     put_u8(&w, 0);                          /* entityId: empty for NEW */
     put(&w, "NEW ", 4);
     put_spki(&w, ED25519_SPKI, rcv_auth_ed25519);
@@ -168,13 +167,13 @@ int smp_cmd_skey_body(uint8_t *out, size_t cap,
 }
 
 int smp_cmd_send_head(uint8_t *out, size_t cap,
-                      const uint8_t *corr_id, uint8_t corr_len,
+                      const uint8_t corr_id[SMP_CORR_ID_LEN],
                       const uint8_t *snd_id, uint8_t snd_id_len,
                       bool notification) {
-    if (!out || !corr_id || corr_len == 0 || corr_len > SMP_CORR_ID_LEN ||
+    if (!out || !corr_id ||
         !snd_id || snd_id_len == 0 || snd_id_len > SMP_QUEUE_ID_MAX) return -1;
     wr_t w = { out, cap, 0, false };
-    put_short(&w, corr_id, corr_len);
+    put_short(&w, corr_id, SMP_CORR_ID_LEN);
     put_short(&w, snd_id, snd_id_len);
     put(&w, "SEND ", 5);
     put_u8(&w, notification ? 'T' : 'F');   /* msgFlags: notification */

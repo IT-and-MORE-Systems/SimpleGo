@@ -9,6 +9,7 @@
 #ifndef REPLY_QUEUE_H
 #define REPLY_QUEUE_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -104,6 +105,26 @@ bool reply_queues_init(void);
 int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
                        const uint8_t *session_id, uint16_t version, int slot,
                        bool want_snd_secure, bool *snd_secure_out);
+
+/* Our one-time invitation as a short link: the reply queue is created with
+ * its link data (NEW with link data, smp_short_link.h). */
+typedef struct {
+    const uint8_t *e2e_key1;        /* in: our X448 invitation keys (public, 56) */
+    const uint8_t *e2e_key2;
+    const uint8_t *user_data;       /* in: chat link data (profile JSON) */
+    size_t         user_data_len;
+    uint8_t        link_key[32];    /* out */
+    uint8_t        link_id[24];     /* out: from the relay */
+} reply_queue_link_t;
+
+/**
+ * reply_queue_create() for a sender-securable queue that carries the link
+ * data of our one-time invitation (on the home relay). Returns 0, or
+ * negative on error (also if the relay does not take the link data).
+ */
+int reply_queue_create_link(smp_tls_t *ssl, uint8_t *block,
+                            const uint8_t *session_id, uint16_t version, int slot,
+                            reply_queue_link_t *link);
 
 /**
  * Encode per-contact reply queue as SMPQueueInfo for CONFIRMATION.

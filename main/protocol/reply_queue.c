@@ -21,6 +21,7 @@
 #include "smp_network.h"   // smp_write_command_block, smp_read_block
 #include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
 #include "esp_random.h"    // corrIds
+#include "smp_short_link.h" // link data of our own invitation
 
 static const char *TAG = "RQ";
 
@@ -186,21 +187,26 @@ int reply_queues_load_all(void)
 
 // ============== Queue Creation (NEW command on main SSL) ==============
 
-int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
-                       const uint8_t *session_id, uint16_t version, int slot,
-                       bool want_snd_secure, bool *snd_secure_out)
+/* NEW (with link data if link is set), IDS. Buffers of the link variant are
+ * about 16 KB each: PSRAM. */
+static int rq_create(smp_tls_t *ssl, uint8_t *block,
+                     const uint8_t *session_id, uint16_t version, int slot,
+                     bool want_snd_secure, bool *snd_secure_out,
+                     reply_queue_link_t *link)
 {
     if (snd_secure_out) *snd_secure_out = false;
     if (!reply_queue_db || slot < 0 || slot >= MAX_CONTACTS) {
         ESP_LOGE(TAG, "RQ create: invalid params (slot=%d)", slot);
         return -1;
     }
+    if (link && (!want_snd_secure || !home_relay.host[0])) return -1;
 
     reply_queue_t *rq = &reply_queue_db->queues[slot];
     memset(rq, 0, sizeof(reply_queue_t));
 
     ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "=== RQ[%d] Creating reply queue on main SSL ===", slot);
+    const char *with_data = link ? " (with link data)" : "";
+    ESP_LOGI(TAG, "=== RQ[%d] Creating reply queue on main SSL%s ===", slot, with_data);
 
     // --- Generate keypairs ---
 
@@ -215,50 +221,94 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
 
     ESP_LOGI(TAG, "RQ[%d] keypairs generated (auth+DH+E2E)", slot);
 
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
+
+    /* Link data: the relay takes the sender id we derive from the corrId,
+     * so the fixed data can name the queue before it exists. */
+    const size_t cap = link ? SMP_BLOCK_SIZE : 256;
+    uint8_t *enc_fixed = NULL, *enc_user = NULL, *work = NULL;
+    uint8_t *trans_body = NULL, *to_sign = NULL, *transmission = NULL;
+    uint8_t want_snd_id[24];
+    int ret = -2;
+
+    trans_body = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    to_sign = heap_caps_malloc(1 + 32 + cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    transmission = heap_caps_malloc(1 + crypto_sign_BYTES + cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!trans_body || !to_sign || !transmission) goto out;
+
+    smp_new_link_t nl;
+    if (link) {
+        enc_fixed = heap_caps_malloc(SL_ENC_FIXED_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        enc_user = heap_caps_malloc(SL_ENC_USER_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        work = heap_caps_malloc(SL_USER_PAD_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!enc_fixed || !enc_user || !work) goto out;
+
+        sl_sender_id(corr, sizeof(corr), want_snd_id);
+        uint8_t root_pub[32], root_sec[64];
+        crypto_sign_keypair(root_pub, root_sec);
+        sl_own_inv_t in = {
+            .host = home_relay.host, .port = home_relay.port, .key_hash = home_relay.key_hash,
+            .snd_id = want_snd_id, .snd_id_len = sizeof(want_snd_id),
+            .dh_public = rq->e2e_public,
+            .e2e_key1 = link->e2e_key1, .e2e_key2 = link->e2e_key2,
+            .root_public = root_pub, .root_secret = root_sec,
+            .user_data = link->user_data, .user_data_len = link->user_data_len,
+        };
+        sl_err_t e = sl_encode_invitation(&in, link->link_key, enc_fixed, enc_user,
+                                          work, SL_USER_PAD_LEN);
+        /* the root key signs the link data once: it is not kept (no LSET) */
+        sodium_memzero(root_sec, sizeof(root_sec));
+        if (e != SL_OK) {
+            ESP_LOGE(TAG, "RQ[%d] link data not built: %s", slot, sl_err_str(e));
+            goto out;
+        }
+        nl.snd_id = want_snd_id;
+        nl.snd_id_len = sizeof(want_snd_id);
+        nl.enc_fixed = enc_fixed;
+        nl.enc_fixed_len = SL_ENC_FIXED_LEN;
+        nl.enc_user = enc_user;
+        nl.enc_user_len = SL_ENC_USER_LEN;
+    }
+
     // --- NEW at the negotiated version (smp_cmd.c) ---
     // The queue is created sender-securable (mode M): the
     // peer then secures it itself with SKEY and no KEY is needed here.
-    uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
-    uint8_t trans_body[256];
-    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
-                                          rq->rcv_auth_public, rq->rcv_dh_public,
-                                          version, want_snd_secure);
+    int trans_body_len = smp_cmd_new_body_link(trans_body, cap, corr,
+                                               rq->rcv_auth_public, rq->rcv_dh_public,
+                                               version, want_snd_secure, link ? &nl : NULL);
     if (trans_body_len < 0) {
         ESP_LOGE(TAG, "RQ[%d] NEW body does not fit", slot);
-        return -2;
+        goto out;
     }
 
     ESP_LOGI(TAG, "RQ[%d] NEW body: %d bytes (SMP v%u, %s)", slot, trans_body_len,
              version, want_snd_secure ? "mode M" : "no mode");
 
     // --- Sign [32][sessionId][body]; transmission [64][sig][body] ---
-    uint8_t to_sign[1 + 32 + 256];
-    int sign_len = smp_cmd_authorized(to_sign, sizeof(to_sign), session_id,
+    int sign_len = smp_cmd_authorized(to_sign, 1 + 32 + cap, session_id,
                                       trans_body, (size_t)trans_body_len);
     if (sign_len < 0) {
         ESP_LOGE(TAG, "RQ[%d] NEW transmission does not fit", slot);
-        return -2;
+        goto out;
     }
     uint8_t signature[crypto_sign_BYTES];
     crypto_sign_detached(signature, NULL, to_sign, (unsigned long long)sign_len,
                          rq->rcv_auth_private);
 
-    uint8_t transmission[1 + crypto_sign_BYTES + 256];
-    int tpos = smp_cmd_transmission(transmission, sizeof(transmission),
+    int tpos = smp_cmd_transmission(transmission, 1 + crypto_sign_BYTES + cap,
                                     signature, crypto_sign_BYTES,
                                     trans_body, (size_t)trans_body_len);
     if (tpos < 0) {
         ESP_LOGE(TAG, "RQ[%d] NEW transmission does not fit", slot);
-        return -2;
+        goto out;
     }
 
     // --- Send via smp_write_command_block (NOT direct ssl_write!) ---
     ESP_LOGI(TAG, "RQ[%d] Sending NEW command...", slot);
-    int ret = smp_write_command_block(ssl, block, transmission, tpos);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "RQ[%d] NEW send failed: %d", slot, ret);
-        return -2;
+    if (smp_write_command_block(ssl, block, transmission, tpos) != 0) {
+        ESP_LOGE(TAG, "RQ[%d] NEW send failed", slot);
+        goto out;
     }
     ESP_LOGI(TAG, "RQ[%d] NEW sent (%d bytes)", slot, tpos);
 
@@ -266,24 +316,37 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
     int content_len = smp_read_block(ssl, block, 15000);
     if (content_len < 0) {
         ESP_LOGE(TAG, "RQ[%d] IDS read failed: %d", slot, content_len);
-        return -3;
+        ret = -3;
+        goto out;
     }
 
     // --- Parse IDS: bounded, at the negotiated version ---
     const uint8_t *cmd;
     int cmd_len;
     smp_ids_t ids;
+    ret = -4;
     if (smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0) {
         ESP_LOGE(TAG, "RQ[%d] malformed response to NEW (%d bytes)", slot, content_len);
-        return -4;
+        goto out;
     }
     if (cmd_len >= 3 && memcmp(cmd, "ERR", 3) == 0) {
         ESP_LOGE(TAG, "RQ[%d] Server error: %.*s", slot, cmd_len < 30 ? cmd_len : 30, cmd);
-        return -4;
+        goto out;
     }
     if (smp_cmd_parse_ids(cmd, cmd_len, version, &ids) != 0) {
         ESP_LOGE(TAG, "RQ[%d] IDS not found or malformed (%d bytes)", slot, cmd_len);
-        return -4;
+        goto out;
+    }
+    if (link) {
+        /* the link names the queue by the sender id we derived and by the
+         * link id the relay returns */
+        if (!ids.snd_secure || !ids.has_link_id || ids.link_id_len != SL_LINK_ID_LEN ||
+            ids.snd_id_len != sizeof(want_snd_id) ||
+            memcmp(ids.snd_id, want_snd_id, sizeof(want_snd_id)) != 0) {
+            ESP_LOGE(TAG, "RQ[%d] relay did not take the link data", slot);
+            goto out;
+        }
+        memcpy(link->link_id, ids.link_id, SL_LINK_ID_LEN);
     }
     memcpy(rq->rcv_id, ids.rcv_id, ids.rcv_id_len);
     rq->rcv_id_len = ids.rcv_id_len;
@@ -298,26 +361,52 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
     // --- Compute shared secret (rcv_dh_private * srv_dh_public) ---
     if (crypto_box_beforenm(rq->shared_secret, rq->srv_dh_public, rq->rcv_dh_private) != 0) {
         ESP_LOGE(TAG, "RQ[%d] DH shared secret computation failed", slot);
-        return -7;
+        ret = -7;
+        goto out;
     }
 
     rq->valid = true;
 
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "+--------------------------------------------------+");
-    ESP_LOGI(TAG, "|  RQ[%d] CREATED SUCCESSFULLY                      |", slot);
-    ESP_LOGI(TAG, "+--------------------------------------------------+");
-    ESP_LOGI(TAG, "  rcv_id (%d): %02x%02x%02x%02x...",
-             rq->rcv_id_len, rq->rcv_id[0], rq->rcv_id[1], rq->rcv_id[2], rq->rcv_id[3]);
-    ESP_LOGI(TAG, "  snd_id (%d): %02x%02x%02x%02x...",
+    ESP_LOGI(TAG, "RQ[%d] created: rcv_id (%d) %02x%02x%02x%02x..., snd_id (%d) %02x%02x%02x%02x...",
+             slot, rq->rcv_id_len, rq->rcv_id[0], rq->rcv_id[1], rq->rcv_id[2], rq->rcv_id[3],
              rq->snd_id_len, rq->snd_id[0], rq->snd_id[1], rq->snd_id[2], rq->snd_id[3]);
 
     // --- NVS persist deferred (network_task runs on PSRAM stack, ---
     // --- NVS/SPI flash disables cache = crash if stack in PSRAM) ---
     // Data is valid in PSRAM. Save from internal-SRAM task later.
     ESP_LOGI(TAG, "RQ[%d] NVS save deferred (PSRAM stack)", slot);
+    ret = 0;
 
-    return 0;
+out:
+    if (ret != 0) sodium_memzero(rq, sizeof(*rq));
+    if (work) {
+        sodium_memzero(work, SL_USER_PAD_LEN);
+        heap_caps_free(work);
+    }
+    if (enc_fixed) heap_caps_free(enc_fixed);
+    if (enc_user) heap_caps_free(enc_user);
+    if (trans_body) heap_caps_free(trans_body);
+    if (to_sign) heap_caps_free(to_sign);
+    if (transmission) heap_caps_free(transmission);
+    return ret;
+}
+
+int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
+                       const uint8_t *session_id, uint16_t version, int slot,
+                       bool want_snd_secure, bool *snd_secure_out)
+{
+    return rq_create(ssl, block, session_id, version, slot, want_snd_secure,
+                     snd_secure_out, NULL);
+}
+
+int reply_queue_create_link(smp_tls_t *ssl, uint8_t *block,
+                            const uint8_t *session_id, uint16_t version, int slot,
+                            reply_queue_link_t *link)
+{
+    bool snd_secure = false;
+    if (!link) return -1;
+    int r = rq_create(ssl, block, session_id, version, slot, true, &snd_secure, link);
+    return (r == 0 && !snd_secure) ? -4 : r;
 }
 
 // ============== SMPQueueInfo Encoding ==============

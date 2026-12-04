@@ -70,6 +70,9 @@ static volatile bool s_reconnect_needed = false;
 /* Main relay state for the screen (smp_relay_get_state) */
 static volatile smp_relay_state_t s_relay_state = SMP_RELAY_ONLINE;
 static volatile int64_t s_relay_retry_at_us = 0;
+
+/* SUBSCRIBE_ALL after a completed handshake, queued after the ACK */
+static bool s_resubscribe_pending = false;
 static volatile bool s_reconnect_done   = false;
 
 /* Session 49: Queue Rotation - second connection to the target server */
@@ -1703,6 +1706,10 @@ static void app_process_deferred_work(void)
 
     app_hs_resume_pending();
     app_invitation_retry_due();
+    if (s_resubscribe_pending) {
+        s_resubscribe_pending = false;
+        app_request_subscribe_all();
+    }
 
     /* Phone 02a: history salt for contacts created by the Network Task */
     smp_history_process_pending();
@@ -1860,8 +1867,10 @@ static void app_hs_connected(int hs_contact, const char *how)
     // Session 47 2d: Notify UI that handshake is fully complete
     smp_notify_ui_connect_done(hs_contact);
 
-    // Session 49 Bug #32: Re-subscribe after handshake completion
-    app_request_subscribe_all();
+    // Session 49 Bug #32: Re-subscribe after handshake completion, queued
+    // by the deferred work, i.e. after the ACK of the message being handled
+    // (a SUB before that ACK makes the relay deliver the message again).
+    s_resubscribe_pending = true;
 }
 
 static bool app_hs_finish_legacy(int hs_contact, const uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN])

@@ -777,6 +777,11 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
         // queue would stay open to anyone, so it is refused.
         int idx = s_agent_contact_idx;
         contact_hs_state_t st = contact_hs_get(idx);
+        if (st == CONTACT_HS_DONE &&
+            (contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE)) {
+            ESP_LOGI(TAG, "Repeated confirmation for connected contact [%d], ignored", idx);
+            return true;
+        }
         if (!(contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE) ||
             st != CONTACT_HS_CONF_SENT) {
             ESP_LOGW(TAG, "Confirmation without sender key refused for contact [%d] "

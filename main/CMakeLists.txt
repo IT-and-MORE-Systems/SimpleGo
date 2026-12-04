@@ -43,8 +43,7 @@ idf_component_register(
         esp_netif
         mbedtls
         libsodium
-        wolfssl_config
-        wolfssl__wolfssl
+        wolfssl
         driver
         esp_lcd
         esp_timer

@@ -12,7 +12,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.2
+    version: 5.5.6
   lvgl/lvgl:
     component_hash: 7d82410747bbfb319531449749e940f440f8414f041f9eaba13f0d1dd7f58cdd
     dependencies:
@@ -44,17 +44,9 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 9.6.0~1
-  wolfssl/wolfssl:
-    component_hash: 4d619e882c19d967bbaa53302e3bd2bdb8c611b5efb13302171aace809fccfdf
-    dependencies: []
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 5.8.2~1
 direct_dependencies:
 - espressif/libsodium
 - lvgl/lvgl
-- wolfssl/wolfssl
-manifest_hash: afcf4b171c3177db6bfbab9ba9a3b786f8f9dd60111b08a70fc8da7bcbf0ece6
+manifest_hash: 51c2c9906a2ec14afdee491f509ad0c776de1c092e90e286fb01015bd001b21b
 target: esp32s3
 version: 2.0.0

@@ -280,7 +280,11 @@ static void network_task(void *arg)
         static int loop_count = 0;
         loop_count++;
         if (loop_count % 300 == 0) {
-            ESP_LOGI(TAG, "NET: heartbeat #%d", loop_count / 300);
+            ESP_LOGI(TAG, "NET: heartbeat #%d, internal free %u (min %u), DMA largest %u",
+                     loop_count / 300,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
         }
 
         // === 1. SSL READ (T1, timeout reduced from 5000 to 1000 for T4c) ===

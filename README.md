@@ -103,7 +103,7 @@ The web installer downloads the correct merged binary, erases the flash, writes 
 | **LilyGo T-Deck Plus** | Available for $50-70 from [lilygo.cc](https://www.lilygo.cc/products/t-deck-plus) or AliExpress |
 | **MicroSD card** | Any size, formatted as **FAT32**. Required for encrypted chat history storage. |
 | **USB-C cable** | For flashing and serial monitoring |
-| **ESP-IDF 5.5.2** | Espressif IoT Development Framework ([download](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/get-started/)) |
+| **ESP-IDF 5.5.x** | Espressif IoT Development Framework, unmodified (tested with 5.5.6, [download](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/get-started/)) |
 
 ---
 
@@ -111,25 +111,19 @@ The web installer downloads the correct merged binary, erases the flash, writes 
 
 **1. Install ESP-IDF**
 
-Download and run the [ESP-IDF Offline Installer](https://dl.espressif.com/dl/esp-idf/) for version 5.5.2. After installation, open **"ESP-IDF 5.5 PowerShell"** from the Start menu. All following commands are entered there.
+Download and run the [ESP-IDF Offline Installer](https://dl.espressif.com/dl/esp-idf/) for version 5.5.6 (any 5.5.x release works; no changes to ESP-IDF are needed). After installation, open **"ESP-IDF 5.5 PowerShell"** from the Start menu. All following commands are entered there.
 
 **2. Clone the repository**
 
 ```powershell
 cd C:\Espressif\projects
-git clone https://github.com/saschadaemgen/SimpleGo.git
+git clone --recursive --shallow-submodules https://github.com/saschadaemgen/SimpleGo.git
 cd SimpleGo
 ```
 
-**3. Apply mbedTLS patches**
+The TLS library (wolfSSL 5.9.4) is a git submodule; `--recursive` fetches it. In an existing clone run `git submodule update --init --depth 1`.
 
-SimpleX relay servers use ED25519 certificates which ESP-IDF's mbedTLS does not support natively. These patches are required for the TLS connection to work. See [patches/README.md](patches/README.md) for details.
-
-```powershell
-.\patches\apply_patches.ps1
-```
-
-**4. Build**
+**3. Build**
 
 A plain `idf.py build` builds **Open Mode**: NVS is not encrypted and no eFuse is touched. **Vault Mode** must be selected explicitly:
 
@@ -145,7 +139,7 @@ idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
 
 > **Switching modes:** `sdkconfig.defaults` only fills options that are not yet in `sdkconfig`. Delete `sdkconfig` in your build directory (or run `idf.py fullclean`) before you build the other mode.
 
-**5. Flash**
+**4. Flash**
 
 Connect the T-Deck Plus via USB-C. Check which COM port it uses in the Device Manager.
 
@@ -155,7 +149,7 @@ idf.py flash monitor -p COM6
 
 Replace `COM6` with your actual port.
 
-**6. First boot**
+**5. First boot**
 
 The device shows a WiFi setup screen. Select your network and enter the password using the keyboard. After connecting, the main screen appears. Insert a FAT32-formatted MicroSD card for encrypted message storage.
 
@@ -168,7 +162,7 @@ The device shows a WiFi setup screen. Select your network and enter the password
 ```bash
 sudo apt update && sudo apt install -y git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0
 mkdir -p ~/esp && cd ~/esp
-git clone -b v5.5.2 --recursive https://github.com/espressif/esp-idf.git
+git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
 cd esp-idf
 ./install.sh esp32s3
 source export.sh
@@ -180,18 +174,13 @@ Note: You need to run `source ~/esp/esp-idf/export.sh` in every new terminal ses
 
 ```bash
 cd ~
-git clone https://github.com/saschadaemgen/SimpleGo.git
+git clone --recursive --shallow-submodules https://github.com/saschadaemgen/SimpleGo.git
 cd SimpleGo
 ```
 
-**3. Apply mbedTLS patches**
+The TLS library (wolfSSL 5.9.4) is a git submodule; `--recursive` fetches it. In an existing clone run `git submodule update --init --depth 1`.
 
-```bash
-chmod +x patches/apply_patches.sh
-./patches/apply_patches.sh
-```
-
-**4. Build**
+**3. Build**
 
 ```bash
 # Default build: Open Mode (no NVS encryption, no eFuse change)
@@ -203,7 +192,7 @@ idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
 
 See the warnings in the Windows section before building Vault Mode.
 
-**5. Set serial port permissions**
+**4. Set serial port permissions**
 
 ```bash
 sudo usermod -a -G dialout $USER
@@ -211,7 +200,7 @@ sudo usermod -a -G dialout $USER
 
 Log out and log back in for this to take effect.
 
-**6. Flash**
+**5. Flash**
 
 Connect the T-Deck Plus via USB-C. Find the port:
 
@@ -227,7 +216,7 @@ idf.py flash monitor -p /dev/ttyACM0
 
 Replace `/dev/ttyACM0` with your actual port.
 
-**7. First boot**
+**6. First boot**
 
 The device shows a WiFi setup screen. Select your network and enter the password using the keyboard. After connecting, the main screen appears. Insert a FAT32-formatted MicroSD card for encrypted message storage.
 
@@ -344,8 +333,7 @@ SimpleGo/
 +-- devices/
 |   +-- t_deck_plus/    # LilyGo T-Deck Plus HAL implementation
 |   +-- template/       # Template for new device ports
-+-- components/         # sntrup761, zstd, wolfssl_config
-+-- patches/            # mbedTLS ED25519 compatibility patches
++-- components/         # sntrup761, zstd, wolfssl (submodule, pinned 5.9.4)
 +-- docs/               # Protocol analysis, architecture documentation
 +-- wiki/               # Docusaurus wiki source (wiki.simplego.dev)
 +-- ost/                # SimpleGo Original Soundtrack (5 tracks)
@@ -388,7 +376,6 @@ Beta software under active development. Core messaging is functional and tested 
 | Architecture and security model | [wiki.simplego.dev/architecture](https://wiki.simplego.dev/architecture) |
 | Hardware specifications | [wiki.simplego.dev/hardware](https://wiki.simplego.dev/hardware) |
 | Web Serial Installer | [simplego.dev/installer](https://simplego.dev/installer) |
-| mbedTLS patch documentation | [patches/README.md](patches/README.md) |
 | Coding rules | [CODING_RULES.md](CODING_RULES.md) |
 | Contributing guidelines | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Protocol analysis journal | [docs/protocol-analysis/](docs/protocol-analysis/) |

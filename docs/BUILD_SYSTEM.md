@@ -181,9 +181,27 @@ simplex_client/
 │
 └── components/                 # Externe Libraries
     ├── sntrup761/              # Post-Quantum KEM (sntrup761)
-    ├── wolfssl_config/         # wolfSSL user_settings.h (X448)
+    ├── wolfssl/                # wolfSSL 5.9.4 (Submodule) + user_settings.h
     └── zstd/
 ```
+
+## ESP-IDF und TLS (wolfSSL)
+
+SimpleGo baut mit einem **unveränderten** ESP-IDF 5.5.x (getestet mit 5.5.6). Es gibt keine Patches mehr für ESP-IDF; der frühere Ordner `patches/` mit den mbedTLS-Änderungen ist entfernt.
+
+Alle Verbindungen zu SMP-Relays laufen über wolfSSL (`main/net/smp_tls.c`), nicht über mbedTLS. Grund: SimpleX-Relays authentifizieren sich mit Ed25519- oder Ed448-Zertifikaten, und das mbedTLS in ESP-IDF kann EdDSA weder prüfen noch in TLS 1.3 anbieten. wolfSSL prüft die Kette [Leaf, CA], vergleicht den SHA-256 des CA-Zertifikats mit dem keyHash der Serveradresse und prüft CertificateVerify. mbedTLS bleibt für SHA-256 und die übrigen ESP-IDF-Komponenten im Build.
+
+wolfSSL ist ein Git-Submodule in `components/wolfssl/wolfssl`, gepinnt auf das Tag `v5.9.4-stable` (Commit `3c5eead4`). Die Component Registry bietet nur 5.8.2, und das wolfSSL-Repository hat keine `idf_component.yml`, daher kein Bezug über den Component Manager. Konfiguration: `components/wolfssl/include/user_settings.h` (nur TLS-1.3-Client, ChaCha20-Poly1305, X25519/X448, Ed25519/Ed448).
+
+```bash
+# Neuer Clone
+git clone --recursive --shallow-submodules https://github.com/saschadaemgen/SimpleGo.git
+
+# Bestehender Clone
+git submodule update --init --depth 1
+```
+
+Fehlt das Submodule, bricht CMake mit einer Meldung samt diesem Befehl ab.
 
 ## Sicherheitsmodus: Open (Standard) und Vault
 

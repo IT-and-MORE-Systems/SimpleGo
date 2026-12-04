@@ -8,6 +8,7 @@
 
 #include "smp_agent.h"
 #include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "esp_log.h"
@@ -24,6 +25,11 @@
 
 #include "smp_contact_hs.h"  // fast handshake: is the PHEmpty confirmation allowed
 #include "smp_chat_rx.h"     // chat message bodies: messages, edits, profile, calls
+#include "smp_ratchet_sync.h" // ratchet resync: AgentRatchetKey, EREADY
+#include "smp_storage.h"
+#include "smp_types.h"
+#include "smp_x448.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "SMP_AGENT";
 
@@ -414,15 +420,148 @@ static bool confirmation_decrypt(const uint8_t *client_msg, uint16_t original_le
 }
 
 // ============================================================================
+// Ratchet Resync (AgentRatchetKey 'R', EREADY)
+// ============================================================================
+
+/* The peer's last sndMsgId per contact: EREADY carries it (the apps do not
+ * act on the value). */
+static uint64_t s_last_ext_snd_id[MAX_CONTACTS];
+
+static void rks_key(int idx, char *key, size_t len)
+{
+    snprintf(key, len, "rks_%02x", idx);
+}
+
+/* NVS "rks_XX": sha256(k1 || k2) of the last AgentRatchetKey processed, so
+ * a repeated delivery of it does not start the ratchet over again. */
+static bool ratchet_key_processed(int idx, const uint8_t hash[RATCHET_SYNC_HASH_LEN])
+{
+    char key[12];
+    uint8_t h[RATCHET_SYNC_HASH_LEN];
+    size_t n = 0;
+    rks_key(idx, key, sizeof(key));
+    if (smp_storage_load_blob(key, h, sizeof(h), &n) != ESP_OK || n != sizeof(h))
+        return false;
+    return memcmp(h, hash, sizeof(h)) == 0;
+}
+
+static void ratchet_key_mark(int idx, const uint8_t hash[RATCHET_SYNC_HASH_LEN])
+{
+    char key[12];
+    rks_key(idx, key, sizeof(key));
+    if (smp_storage_save_blob_sync(key, hash, RATCHET_SYNC_HASH_LEN) != ESP_OK)
+        ESP_LOGW(TAG, "Ratchet key hash of contact [%d] not saved", idx);
+}
+
+static void send_eready(contact_t *contact, int idx)
+{
+    uint8_t m[9];
+    ratchet_eready_encode(m, s_last_ext_snd_id[idx]);
+    if (!peer_send_raw_agent_msg(contact, m, sizeof(m), "EREADY"))
+        ESP_LOGW(TAG, "EREADY to contact [%d] not sent", idx);
+}
+
+/*
+ * AgentRatchetKey from the peer (the apps: newRatchetKey): the peer starts a
+ * new double ratchet after a decryption error. The device never starts a
+ * resync itself, so it answers as the receiving client: new keys, our
+ * AgentRatchetKey answering the peer's, then the new ratchet. The side with
+ * the smaller key hash becomes the receiving ratchet; the sending side
+ * sends EREADY.
+ */
+static void handle_ratchet_key(const uint8_t *p, size_t n, contact_t *contact)
+{
+    int idx = s_agent_contact_idx;
+    ratchet_key_msg_t rk;
+    if (ratchet_key_parse(p, n, &rk) != 0) {
+        ESP_LOGW(TAG, "Malformed ratchet key from contact [%d], ignored", idx);
+        return;
+    }
+    if (rk.e2e_version != RATCHET_SYNC_E2E_VERSION) {
+        ESP_LOGW(TAG, "Ratchet key with e2e version %u from contact [%d], ignored",
+                 rk.e2e_version, idx);
+        return;
+    }
+    uint8_t peer_hash[RATCHET_SYNC_HASH_LEN];
+    ratchet_key_hash(rk.k1, rk.k2, peer_hash);
+    if (ratchet_key_processed(idx, peer_hash)) {
+        ESP_LOGI(TAG, "Ratchet key of contact [%d] already processed", idx);
+        return;
+    }
+    if (rk.has_answer) {
+        /* The answer to a resync the device did not start */
+        ESP_LOGW(TAG, "Ratchet key answer from contact [%d] without our resync, ignored", idx);
+        ratchet_key_mark(idx, peer_hash);
+        return;
+    }
+    if (!contact) return;
+
+    ESP_LOGI(TAG, "[SYNC] Contact [%d] starts a new ratchet (resync)", idx);
+    e2e_params_t *own = heap_caps_malloc(sizeof(*own), MALLOC_CAP_SPIRAM);
+    if (!own) return;
+    if (!e2e_generate_params(own)) {
+        ESP_LOGE(TAG, "Ratchet resync: key generation failed");
+        goto out;
+    }
+
+    uint8_t own_hash[RATCHET_SYNC_HASH_LEN];
+    ratchet_key_hash(own->key1.public_key, own->key2.public_key, own_hash);
+    bool we_receive = ratchet_sync_we_receive(own_hash, peer_hash);
+
+    uint8_t env[RATCHET_SYNC_ENVELOPE_MAX];
+    size_t info_off = 0;
+    int env_len = ratchet_key_encode(env, sizeof(env), SMP_AGENT_VERSION_MAX,
+                                     own->key1.public_key, own->key2.public_key,
+                                     peer_hash, &info_off);
+    /* Our answer first: if it does not reach the peer, the old ratchet stays
+     * and the peer's app can start the resync again. */
+    if (env_len < 0 || !peer_send_ratchet_key(contact, env, env_len, info_off)) {
+        ESP_LOGE(TAG, "Ratchet resync: our ratchet key was not sent to contact [%d]", idx);
+        chat_rx_info_line(idx, "Encryption not renegotiated: no connection. Ask your contact to try again.");
+        goto out;
+    }
+
+    /* peer_send_ratchet_key() made idx the active slot */
+    ratchet_reset();
+    bool ok;
+    if (we_receive) {
+        ok = ratchet_x3dh_receiver(rk.k1, rk.k2, &own->key1, &own->key2) &&
+             ratchet_init_receiver(&own->key2);
+    } else {
+        x448_keypair_t dhrs;
+        ok = x448_generate_keypair(&dhrs) &&
+             ratchet_x3dh_sender(rk.k1, rk.k2, &own->key1, &own->key2) &&
+             ratchet_init_sender(rk.k2, &dhrs);
+        sodium_memzero(&dhrs, sizeof(dhrs));
+    }
+    pq_nvs_reset(ratchet_get_active());
+    ratchet_key_mark(idx, peer_hash);
+    if (!ok) {
+        ESP_LOGE(TAG, "Ratchet resync: new ratchet for contact [%d] failed", idx);
+        goto out;
+    }
+    ESP_LOGI(TAG, "[SYNC] New ratchet for contact [%d]: %s", idx,
+             we_receive ? "receiving, waits for EREADY" : "sending, EREADY follows");
+    if (!we_receive) send_eready(contact, idx);
+    chat_rx_info_line(idx, "Encryption renegotiated");
+
+out:
+    sodium_memzero(own, sizeof(*own));
+    heap_caps_free(own);
+}
+
+// ============================================================================
 // PHEmpty Handler ('_') - A_HELLO / A_MSG
 // ============================================================================
 
 /**
  * Handle a ratchet-decrypted AgentMessage 'M': the chat message body, a
- * receipt or a queue rotation message. Returns true if the sender
+ * receipt, EREADY or a queue rotation message. had_send_chain: the ratchet
+ * had a send chain before this message. Returns true if the sender
  * expects a delivery receipt.
  */
-static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_idx)
+static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_idx,
+                              contact_t *contact, bool had_send_chain)
 {
     if (body_len < 11 || body[0] != 'M') return false;
 
@@ -439,6 +578,12 @@ static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_
                                 body_len - (size_t)inner_off - 1);
     } else if (inner_tag == 'H') {
         ESP_LOGD(TAG, "HELLO inside ratchet (late)");
+
+    } else if (inner_tag == 'E') {
+        // EREADY: the peer's new ratchet (resync) is ready. A receiving
+        // ratchet answers with its own EREADY, as the apps do.
+        ESP_LOGI(TAG, "[SYNC] EREADY from contact [%d]", contact_idx);
+        if (!had_send_chain && contact) send_eready(contact, contact_idx);
 
     } else if (inner_tag == 'V') {
         // Session 32: Delivery Receipt ('V' = RCVD)
@@ -623,20 +768,25 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
         uint8_t *body = NULL;
         size_t body_len = 0;
         size_t body_alloc_len = 0;
+        bool had_send_chain = ratchet_has_send_chain();
 
         if (ratchet_decrypt_message(erm, erm_len, 0, &body, &body_len, &body_alloc_len)) {
             ESP_LOGD(TAG, "Ratchet decrypt OK (%zu bytes)", body_len);
-            bool wants_receipt = extract_chat_text(body, body_len, s_agent_contact_idx);
-            
-            // Auftrag 49b: Trigger delivery receipt for chat messages
-            // Parse peer's sndMsgId and send receipt for ✓✓
+
+            // The peer's sndMsgId: bytes [1-8] of AgentMessage 'M' (Int64 BE)
+            uint64_t peer_snd_msg_id = 0;
             if (body_len >= 11 && body[0] == 'M') {
-                // Parse peer_snd_msg_id from bytes [1-8] (Int64 BE)
-                uint64_t peer_snd_msg_id = 0;
                 for (int i = 1; i <= 8; i++) {
                     peer_snd_msg_id = (peer_snd_msg_id << 8) | body[i];
                 }
-                
+                s_last_ext_snd_id[s_agent_contact_idx] = peer_snd_msg_id;
+            }
+
+            bool wants_receipt = extract_chat_text(body, body_len, s_agent_contact_idx,
+                                                   contact, had_send_chain);
+            
+            // Auftrag 49b: Trigger delivery receipt for chat messages (✓✓)
+            if (body_len >= 11 && body[0] == 'M') {
                 // A receipt only where the apps expect one: a new message,
                 // a call or a group invitation (not edits, reactions, profiles)
                 if (wants_receipt) {
@@ -663,6 +813,11 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
             return true;
         }
         return false;
+
+    } else if (agent_tag == 'R') {
+        // AgentRatchetKey: encrypted with the queue key only
+        handle_ratchet_key(agent + 3, (size_t)(agent_len - 3), contact);
+        return true;
 
     } else {
         ESP_LOGD(TAG, "Agent v%u, tag='%c'", agent_ver, agent_tag);

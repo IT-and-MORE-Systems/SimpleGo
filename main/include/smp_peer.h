@@ -56,6 +56,13 @@ bool peer_send_raw_agent_msg(contact_t *contact,
                               const char *label);
 
 /**
+ * Ratchet resync: send our AgentRatchetKey envelope (smp_ratchet_sync.h)
+ * with the queue encryption only. info_off: where its info starts.
+ */
+bool peer_send_ratchet_key(contact_t *contact, const uint8_t *envelope, int envelope_len,
+                           size_t info_off);
+
+/**
  * The peer moves the queue we send to (QADD, agent version 8): secure the
  * new queue (SKEY), confirm it, send QEND for the old one and send to the
  * new one from now on. payload follows the "QA" tag. True when the device

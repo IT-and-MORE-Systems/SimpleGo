@@ -132,6 +132,26 @@ bool send_raw_agent_message(
 );
 
 
+/**
+ * Send our AgentRatchetKey envelope (ratchet resync, see
+ * smp_ratchet_sync.h) with the queue encryption only. info_off: where its
+ * info starts (the hash chain covers the info). Takes the next message id.
+ */
+bool send_ratchet_key_message(
+    smp_tls_t *ssl,
+    uint8_t *block,
+    const uint8_t *session_id,
+    const uint8_t *peer_queue_id,
+    int peer_queue_id_len,
+    const uint8_t *peer_dh_public,
+    const uint8_t *our_dh_private,
+    const uint8_t *our_dh_public,
+    const uint8_t *snd_auth_private,
+    const uint8_t *envelope,
+    int envelope_len,
+    size_t info_off
+);
+
 /** The relay's ERR for the last chat, receipt or agent SEND, if it answered
  *  with one (false after a SEND that worked or got no answer). */
 bool handshake_last_send_error(smp_err_t *out);

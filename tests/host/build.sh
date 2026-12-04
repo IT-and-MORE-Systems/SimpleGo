@@ -11,6 +11,9 @@
 #                 SEND, private header, queue info, queue URI mode, retry)
 # test_smp_chat   chat message bodies: JSON, JSON batch, compressed batch
 #                 ('X', zstd), the events the device handles, limits
+# test_ratchet_sync  ratchet resync: AgentRatchetKey and EREADY encoding,
+#                 the role rule, and a resync end to end with the device's
+#                 receiving ratchet against its sending ratchet
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -43,6 +46,8 @@ gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/incl
     -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\"" \
     "$HERE/test_pq_commit.c" "$OUT/libmb.a" -o "$OUT/test_pq_commit"
 
+gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include"     -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\""     "$HERE/test_ratchet_sync.c" "$R/main/protocol/smp_ratchet_sync.c" "$OUT/libmb.a"     -o "$OUT/test_ratchet_sync"
+
 # wolfSSL, same file list as components/wolfssl/CMakeLists.txt
 SRCS="$W/src/ssl.c $W/src/internal.c $W/src/tls.c $W/src/tls13.c $W/src/keys.c $W/src/wolfio.c"
 for f in asn hash sha sha256 sha512 sha3 chacha poly1305 chacha20_poly1305 \
@@ -64,4 +69,4 @@ gcc -c -O2 -w -I "$R/components/zstd/include" "$R/components/zstd/zstd.c" -o "$O
 gcc -c -O1 -w "$J/cJSON.c" -o "$OUT/cJSON.o"
 gcc -O1 -Wall -Wextra -I "$R/main/include" -I "$R/components/zstd/include" -I "$J"     "$R/main/protocol/smp_chat.c" "$HERE/test_smp_chat.c" "$OUT/zstd.o" "$OUT/cJSON.o"     -o "$OUT/test_smp_chat"
 
-echo "built: $OUT/test_pq_commit $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat"
+echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat"

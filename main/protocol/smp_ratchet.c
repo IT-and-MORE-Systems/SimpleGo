@@ -278,6 +278,61 @@ bool ratchet_x3dh_sender(const uint8_t *peer_key1,
     return true;
 }
 
+// ============== Ratchet Resync (receiving side) ==============
+
+void ratchet_reset(void) {
+    uint8_t pq_user_disabled = ratchet_state.pq.pq_user_disabled;
+    sodium_memzero(&ratchet_state, sizeof(ratchet_state));
+    ratchet_state.pq.pq_user_disabled = pq_user_disabled;
+}
+
+bool ratchet_x3dh_receiver(const uint8_t *peer_key1,
+                           const uint8_t *peer_key2,
+                           const x448_keypair_t *our_key1,
+                           const x448_keypair_t *our_key2) {
+    uint8_t dh_combined[168];
+    if (!x448_dh(peer_key2, our_key1->private_key, dh_combined) ||
+        !x448_dh(peer_key1, our_key2->private_key, dh_combined + 56) ||
+        !x448_dh(peer_key2, our_key2->private_key, dh_combined + 112)) {
+        sodium_memzero(dh_combined, sizeof(dh_combined));
+        return false;
+    }
+
+    uint8_t salt[64] = {0};
+    uint8_t kdf_output[96];
+    hkdf_sha512(salt, 64, dh_combined, 168,
+                (const uint8_t *)"SimpleXX3DH", 11, kdf_output, 96);
+    sodium_memzero(dh_combined, sizeof(dh_combined));
+
+    /* hk, nhk, sk as for the sender; the receiver swaps the header keys:
+     * NHKr = hk (the sender's HKs), NHKs = nhk (the sender's NHKr). */
+    memcpy(ratchet_state.next_header_key_recv, kdf_output, 32);
+    memcpy(ratchet_state.next_header_key_send, kdf_output + 32, 32);
+    memcpy(ratchet_state.root_key, kdf_output + 64, 32);
+    sodium_memzero(kdf_output, sizeof(kdf_output));
+
+    memcpy(ratchet_state.assoc_data, peer_key1, 56);
+    memcpy(ratchet_state.assoc_data + 56, our_key1->public_key, 56);
+    return true;
+}
+
+bool ratchet_init_receiver(const x448_keypair_t *our_key2) {
+    memcpy(&ratchet_state.dh_self, our_key2, sizeof(x448_keypair_t));
+    memset(ratchet_state.dh_peer, 0, sizeof(ratchet_state.dh_peer));
+    ratchet_state.msg_num_send = 0;
+    ratchet_state.msg_num_recv = 0;
+    ratchet_state.prev_chain_len = 0;
+    ratchet_state.no_send_chain = true;
+    ratchet_state.initialized = true;
+    ratchet_save_state(ratchet_get_active());
+    ESP_LOGI(TAG, "[OK] Receiving ratchet initialized (waits for the peer's first message)");
+    return true;
+}
+
+bool ratchet_has_send_chain(void) {
+    return ratchet_state.initialized && !ratchet_state.no_send_chain;
+}
+
 // ============== Ratchet Initialization ==============
 
 bool ratchet_init_sender(const uint8_t *peer_dh_public, const x448_keypair_t *our_key2) {
@@ -970,6 +1025,10 @@ int ratchet_encrypt(const uint8_t *plaintext, size_t pt_len,
                     size_t padded_msg_len) {
     
     if (!ratchet_state.initialized) return -1;
+    if (ratchet_state.no_send_chain) {
+        ESP_LOGW(TAG, "No send chain yet (new ratchet waits for the peer's first message)");
+        return -1;
+    }
 
     /* Determine PQ mode for this message */
     bool is_pq = (ratchet_state.pq.pq_active && smp_settings_get_pq_enabled());
@@ -1550,6 +1609,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
         ratchet_state.prev_chain_len = ratchet_state.msg_num_send;
         ratchet_state.msg_num_recv = msg_ns + 1;
         ratchet_state.msg_num_send = 0;
+        ratchet_state.no_send_chain = false;
 
         /* The body authenticated: now the PQ step counts. Saved before the
          * classical state (Write-Before-Send for pending ciphertext). */
@@ -1669,11 +1729,15 @@ bool ratchet_load_state(uint8_t contact_idx) {
         return false;
     }
 
-    /* Accept both old (520) and new (RATCHET_CLASSICAL_SIZE) sizes */
+    /* Accept the sizes before PQ (520) and before no_send_chain (that
+     * flag then stays 0: the saved ratchet had a send chain) */
     #define RATCHET_STATE_SIZE_PRE_PQ  520
-    if (loaded_len != RATCHET_CLASSICAL_SIZE && loaded_len != RATCHET_STATE_SIZE_PRE_PQ) {
-        ESP_LOGE(TAG, "ratchet_load_state: size mismatch! got %zu, expected %zu or %zu",
-                 loaded_len, RATCHET_CLASSICAL_SIZE, (size_t)RATCHET_STATE_SIZE_PRE_PQ);
+    #define RATCHET_STATE_SIZE_PRE_SYNC  offsetof(ratchet_state_t, no_send_chain)
+    if (loaded_len != RATCHET_CLASSICAL_SIZE && loaded_len != RATCHET_STATE_SIZE_PRE_PQ &&
+        loaded_len != RATCHET_STATE_SIZE_PRE_SYNC) {
+        ESP_LOGE(TAG, "ratchet_load_state: size mismatch! got %zu, expected %zu, %zu or %zu",
+                 loaded_len, RATCHET_CLASSICAL_SIZE, (size_t)RATCHET_STATE_SIZE_PRE_SYNC,
+                 (size_t)RATCHET_STATE_SIZE_PRE_PQ);
         sodium_memzero(loaded, sizeof(ratchet_state_t));
         heap_caps_free(loaded);
         return false;
@@ -1756,6 +1820,18 @@ bool pq_nvs_save(uint8_t contact_idx) {
                  pq->pending_ss_valid);
     }
     return ok;
+}
+
+void pq_nvs_reset(uint8_t contact_idx) {
+    if (contact_idx >= MAX_RATCHETS) return;
+    /* pq_nvs_load() takes a stored key as valid: remove them all */
+    static const char *const keys[] = {"_opk", "_osk", "_ppk", "_ct", "_ss"};
+    char key[16];
+    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+        snprintf(key, sizeof(key), "pq_%02x%s", contact_idx, keys[k]);
+        smp_storage_delete(key);
+    }
+    pq_nvs_save(contact_idx);
 }
 
 bool pq_nvs_load(uint8_t contact_idx) {

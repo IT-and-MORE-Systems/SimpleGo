@@ -44,6 +44,7 @@ esp_err_t smp_storage_save_blob_sync(const char *k, const void *d, size_t n) {
     if (strncmp(k, "pq_", 3) == 0 || strstr(k, "_pq") || strstr(k, "kem")) g_pq_saves++;
     return ESP_OK;
 }
+esp_err_t smp_storage_delete(const char *k) { (void)k; return ESP_OK; }
 
 /* ---- test ---- */
 static void setup(void) {

@@ -244,6 +244,10 @@ static void log_response_error(const uint8_t *resp, int content_len, const char 
  *
  * @param notify    true = 'T' (push notification), false = 'F' (silent)
  * @param label     Logging label (e.g. "A_MSG", "RECEIPT")
+ * @param envelope  NULL: msg_plain is an AgentMessage, ratchet-encrypted
+ *                  into an AgentMsgEnvelope. Otherwise the whole envelope,
+ *                  sent with the queue encryption only (AgentRatchetKey);
+ *                  msg_plain is then what the hash chain covers.
  */
 static bool encrypt_and_send_agent_msg(
     smp_tls_t *ssl,
@@ -259,7 +263,9 @@ static bool encrypt_and_send_agent_msg(
     const uint8_t *msg_plain,
     int msg_plain_len,
     bool notify,
-    const char *label
+    const char *label,
+    const uint8_t *envelope,
+    int envelope_in_len
 ) {
     #define SEND_BUFFER_SIZE 17000
     #define E2E_PADDED_LENGTH 16000
@@ -274,8 +280,15 @@ static bool encrypt_and_send_agent_msg(
     
     // PrivHeader '_' at offset 0, AgentMsgEnvelope at offset 1
     agent_envelope[0] = '_';
-    int envelope_len = build_agent_msg_envelope(ratchet, msg_plain, msg_plain_len,
-                                                  agent_envelope + 1, SEND_BUFFER_SIZE - 1);
+    int envelope_len;
+    if (envelope) {
+        envelope_len = (envelope_in_len > 0 && envelope_in_len < SEND_BUFFER_SIZE - 1)
+                     ? envelope_in_len : -1;
+        if (envelope_len > 0) memcpy(agent_envelope + 1, envelope, (size_t)envelope_len);
+    } else {
+        envelope_len = build_agent_msg_envelope(ratchet, msg_plain, msg_plain_len,
+                                                agent_envelope + 1, SEND_BUFFER_SIZE - 1);
+    }
     if (envelope_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] [%s] Ratchet encrypt failed!", label);
         sodium_memzero(agent_envelope, SEND_BUFFER_SIZE);
@@ -539,7 +552,7 @@ bool send_chat_message(
         peer_dh_public, our_dh_private, our_dh_public,
         ratchet, snd_auth_private,
         msg_plain, msg_plain_len,
-        true, "A_MSG"
+        true, "A_MSG", NULL, 0
     );
     sodium_memzero(msg_plain, sizeof(msg_plain));
 
@@ -674,7 +687,7 @@ bool send_receipt_message(
         peer_dh_public, our_dh_private, our_dh_public,
         ratchet, snd_auth_private,
         rcpt_plain, rcpt_plain_len,
-        false, "RECEIPT"  // silent, no push notification
+        false, "RECEIPT", NULL, 0  // silent, no push notification
     );
     sodium_memzero(rcpt_plain, sizeof(rcpt_plain));
 
@@ -795,7 +808,7 @@ bool send_raw_agent_message(
         peer_dh_public, our_dh_private, our_dh_public,
         ratchet, snd_auth_private,
         msg_plain, msg_plain_len,
-        notify, label
+        notify, label, NULL, 0
     );
     sodium_memzero(msg_plain, sizeof(msg_plain));
 
@@ -803,6 +816,38 @@ bool send_raw_agent_message(
         ESP_LOGI(TAG, "   [OK] %s accepted by server!", label);
     }
 
+    return ok;
+}
+
+/**
+ * Send our AgentRatchetKey (ratchet resync). It is encrypted with the queue
+ * key only, and like any agent message it takes the next message id and
+ * moves the hash chain on (to sha256 of its info).
+ */
+bool send_ratchet_key_message(
+    smp_tls_t *ssl,
+    uint8_t *block,
+    const uint8_t *session_id,
+    const uint8_t *peer_queue_id,
+    int peer_queue_id_len,
+    const uint8_t *peer_dh_public,
+    const uint8_t *our_dh_private,
+    const uint8_t *our_dh_public,
+    const uint8_t *snd_auth_private,
+    const uint8_t *envelope,
+    int envelope_len,
+    size_t info_off
+) {
+    if (envelope_len <= 0 || info_off >= (size_t)envelope_len) return false;
+    handshake_state.msg_id++;
+    bool ok = encrypt_and_send_agent_msg(
+        ssl, block, session_id, peer_queue_id, peer_queue_id_len,
+        peer_dh_public, our_dh_private, our_dh_public,
+        NULL, snd_auth_private,
+        envelope + info_off, envelope_len - (int)info_off,
+        true, "RATCHET_KEY", envelope, envelope_len
+    );
+    if (ok) ESP_LOGI(TAG, "   [OK] Ratchet key accepted by server");
     return ok;
 }
 

@@ -93,6 +93,11 @@ typedef struct {
     // This is ABSOLUTE (role-based), NOT relative (our/peer)!
     uint8_t assoc_data[112];         // 56 + 56 bytes = initiator || responder
 
+    // Receiving ratchet of a resync before the peer's first message: no
+    // send chain yet, nothing can be sent. Cleared by the first
+    // AdvanceRatchet. (After assoc_data: older saved states load as 0.)
+    bool no_send_chain;
+
     // Session 46: Post-quantum KEM state per contact
     // ~5.1 KB per contact. Ignored entirely when pq.pq_active == 0.
     pq_kem_state_t pq;
@@ -229,6 +234,34 @@ bool ratchet_x3dh_sender(const uint8_t *peer_key1,
 bool ratchet_init_sender(const uint8_t *peer_dh_public, 
                         const x448_keypair_t *our_key2);
 
+// ============== Ratchet Resync (receiving side) ==============
+
+/**
+ * Start the active slot over for a new ratchet: wipe it, keep only the
+ * user's PQ choice. Nothing is saved until the new ratchet is set up.
+ */
+void ratchet_reset(void);
+
+/**
+ * X3DH of the party that becomes the receiving ratchet (the apps:
+ * pqX3dhRcv). Same DH set as ratchet_x3dh_sender() seen from the other
+ * side; assoc_data = peer_key1 || our_key1.
+ */
+bool ratchet_x3dh_receiver(const uint8_t *peer_key1,
+                           const uint8_t *peer_key2,
+                           const x448_keypair_t *our_key1,
+                           const x448_keypair_t *our_key2);
+
+/**
+ * Receiving ratchet (the apps: initRcvRatchet), after
+ * ratchet_x3dh_receiver(): our_key2 is the DH key the peer's first
+ * message ratchets against. No send chain until that message; saved.
+ */
+bool ratchet_init_receiver(const x448_keypair_t *our_key2);
+
+/** False while a receiving ratchet waits for the peer's first message. */
+bool ratchet_has_send_chain(void);
+
 // ============== Encryption/Decryption ==============
 
 /**
@@ -353,6 +386,12 @@ bool ratchet_load_state(uint8_t contact_idx);
  * @return true on success
  */
 bool pq_nvs_save(uint8_t contact_idx);
+
+/**
+ * After a ratchet reset: remove the stored KEM keys of the slot and save
+ * the (reset) PQ flags of the active state. App Task only.
+ */
+void pq_nvs_reset(uint8_t contact_idx);
 
 /**
  * Load PQ KEM state from NVS into active ratchet state.

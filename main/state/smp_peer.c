@@ -1129,6 +1129,60 @@ bool peer_send_raw_agent_msg(contact_t *contact,
     return ok;
 }
 
+bool peer_send_ratchet_key(contact_t *contact, const uint8_t *envelope, int envelope_len,
+                           size_t info_off)
+{
+    if (!peer_prepare_for_contact(contact)) {
+        ESP_LOGE(TAG, "[FAIL] peer_send_ratchet_key: peer_prepare failed!");
+        return false;
+    }
+    if (!peer_state.connected) {
+        if (peer_state.last_host[0] == '\0' || peer_state.last_port == 0 || !peer_reconnect()) {
+            ESP_LOGE(TAG, "[FAIL] peer_send_ratchet_key: no connection to the peer's relay");
+            return false;
+        }
+    }
+    if (!pending_peer.valid || !pending_peer.has_dh) {
+        ESP_LOGE(TAG, "[FAIL] peer_send_ratchet_key: no pending peer data!");
+        return false;
+    }
+
+    uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
+    if (!block) return false;
+
+    uint8_t our_dh_private[32];
+    uint8_t our_dh_public[32];
+    int cidx = (contact >= &contacts_db.contacts[0] &&
+                contact < &contacts_db.contacts[MAX_CONTACTS])
+               ? (int)(contact - &contacts_db.contacts[0]) : -1;
+    const uint8_t *auth_private =
+        peer_send_keys(contact, cidx, our_dh_private, our_dh_public);
+    if (!auth_private) {
+        ESP_LOGE(TAG, "[FAIL] peer_send_ratchet_key: no reply queue for this contact");
+        sodium_memzero(our_dh_private, sizeof(our_dh_private));
+        free(block);
+        return false;
+    }
+
+    bool ok = send_ratchet_key_message(
+        peer_state.s.tls, block, peer_state.s.session_id,
+        pending_peer.queue_id, pending_peer.queue_id_len,
+        pending_peer.dh_public, our_dh_private, our_dh_public,
+        auth_private, envelope, envelope_len, info_off);
+
+    if (!ok && handshake_has_retry_pending()) {
+        ESP_LOGW(TAG, "Ratchet key write failed - reconnect + retry...");
+        peer_disconnect();
+        if (peer_reconnect())
+            ok = handshake_retry_send(peer_state.s.tls, block, peer_state.s.session_id);
+    }
+
+    if (!ok) peer_note_send_failure(contact);
+    sodium_memzero(our_dh_private, sizeof(our_dh_private));
+    free(block);
+    return ok;
+}
+
 // ============== Queue Switch Started by the Peer (agent 8) ==============
 /*
  * The peer moves the queue we send to (its receive queue) to another relay:

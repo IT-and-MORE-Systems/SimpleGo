@@ -369,6 +369,12 @@ void chat_rx_conn_info(int contact_idx, const uint8_t *info, size_t len)
     }
 }
 
+void chat_rx_info_line(int contact_idx, const char *text)
+{
+    if (contact_idx < 0 || contact_idx >= MAX_CONTACTS || !text) return;
+    store_received(contact_idx, text, NULL, HISTORY_FLAG_INFO);
+}
+
 /* ============================================================
  * Display
  * ============================================================ */

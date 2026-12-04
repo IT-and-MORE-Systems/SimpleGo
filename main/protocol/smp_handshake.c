@@ -296,26 +296,30 @@ bool send_hello_message(
     int hello_plain_len = build_hello_message(hello_plain, sizeof(hello_plain));
     if (hello_plain_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build HELLO message!");
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
-    
+
     // 2. Build AgentMsgEnvelope (encrypt with ratchet)
     //    crypto_box plaintext = '_' || AgentMsgEnvelope
     //    '_' = PHEmpty PrivHeader (0x5F)
     #define HELLO_BUFFER_SIZE 17000
-    
+
     uint8_t *agent_envelope = malloc(HELLO_BUFFER_SIZE);
     if (!agent_envelope) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate agent_envelope!");
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
-    
+
     // Write AgentMsgEnvelope at offset 1 (leave room for PrivHeader)
     int envelope_len = build_agent_msg_envelope(ratchet, hello_plain, hello_plain_len,
                                                   agent_envelope + 1, HELLO_BUFFER_SIZE - 1);
     if (envelope_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build AgentMsgEnvelope!");
+        sodium_memzero(agent_envelope, HELLO_BUFFER_SIZE);
         free(agent_envelope);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     
@@ -330,7 +334,9 @@ bool send_hello_message(
     uint8_t *padded = malloc(E2E_ENC_HELLO_LENGTH);
     if (!padded) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate cbEncrypt padding buffer!");
+        sodium_memzero(agent_envelope, HELLO_BUFFER_SIZE);
         free(agent_envelope);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     
@@ -344,7 +350,8 @@ bool send_hello_message(
     // Fill rest with '#' (0x23)
     int pad_start = 2 + total_plain_len;
     memset(&padded[pad_start], '#', E2E_ENC_HELLO_LENGTH - pad_start);
-    
+
+    sodium_memzero(agent_envelope, HELLO_BUFFER_SIZE);
     free(agent_envelope);
 
     // 4. Encrypt with SMP-level crypto (NaCL crypto_box)
@@ -355,7 +362,9 @@ bool send_hello_message(
     uint8_t *client_msg = malloc(HELLO_BUFFER_SIZE);
     if (!client_msg) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate client_msg!");
+        sodium_memzero(padded, E2E_ENC_HELLO_LENGTH);
         free(padded);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     int cmp = 0;
@@ -377,20 +386,25 @@ bool send_hello_message(
     if (!enc_envelope) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate enc_envelope!");
         free(client_msg);
+        sodium_memzero(padded, E2E_ENC_HELLO_LENGTH);
         free(padded);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
-    
+
     if (crypto_box_easy(enc_envelope, padded, E2E_ENC_HELLO_LENGTH,
                         nonce, peer_dh_public, our_dh_private) != 0) {
         ESP_LOGE(TAG, "   [FAIL] crypto_box failed!");
         free(enc_envelope);
         free(client_msg);
+        sodium_memzero(padded, E2E_ENC_HELLO_LENGTH);
         free(padded);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     int enc_envelope_len = E2E_ENC_HELLO_LENGTH + crypto_box_MACBYTES;
-    
+
+    sodium_memzero(padded, E2E_ENC_HELLO_LENGTH);
     free(padded);  // No longer needed after encryption
 
     memcpy(&client_msg[cmp], enc_envelope, enc_envelope_len);
@@ -406,6 +420,7 @@ bool send_hello_message(
     if (!send_body) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate send_body!");
         free(client_msg);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     int sbp = 0;
@@ -441,6 +456,7 @@ bool send_hello_message(
     if (!authorized) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate authorized!");
         free(send_body);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     int ap = 0;
@@ -467,6 +483,7 @@ bool send_hello_message(
     if (!transmission) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate transmission!");
         free(authorized);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
     int tp = 0;
@@ -490,11 +507,12 @@ bool send_hello_message(
     
     if (ret != 0) {
         ESP_LOGE(TAG, "   [FAIL] Send failed: %d", ret);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
-    
+
     ESP_LOGI(TAG, "   [SEND] HELLO sent! Waiting for response...");
-    
+
     // 9. Wait for OK response
     int content_len = smp_read_block(ssl, block, 10000);
     if (content_len < 0) {
@@ -576,25 +594,28 @@ static bool encrypt_and_send_agent_msg(
                                                   agent_envelope + 1, SEND_BUFFER_SIZE - 1);
     if (envelope_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] [%s] Ratchet encrypt failed!", label);
+        sodium_memzero(agent_envelope, SEND_BUFFER_SIZE);
         free(agent_envelope);
         return false;
     }
     int total_plain_len = 1 + envelope_len;
-    
+
     ESP_LOGD(TAG, "   [%s] ClientMessage: %d bytes", label, total_plain_len);
-    
+
     // 2. E2E Pad: [Word16 BE len][ClientMessage][0x23 padding -> 16000]
     uint8_t *padded = malloc(E2E_PADDED_LENGTH);
     if (!padded) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc padded failed!", label);
+        sodium_memzero(agent_envelope, SEND_BUFFER_SIZE);
         free(agent_envelope);
         return false;
     }
-    
+
     padded[0] = (total_plain_len >> 8) & 0xFF;
     padded[1] = total_plain_len & 0xFF;
     memcpy(&padded[2], agent_envelope, total_plain_len);
     memset(&padded[2 + total_plain_len], '#', E2E_PADDED_LENGTH - 2 - total_plain_len);
+    sodium_memzero(agent_envelope, SEND_BUFFER_SIZE);
     free(agent_envelope);
     
     // 3. crypto_box: PubHeader + nonce + encrypted
@@ -604,6 +625,7 @@ static bool encrypt_and_send_agent_msg(
     uint8_t *client_msg = malloc(SEND_BUFFER_SIZE);
     if (!client_msg) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc client_msg failed!", label);
+        sodium_memzero(padded, E2E_PADDED_LENGTH);
         free(padded);
         return false;
     }
@@ -625,19 +647,22 @@ static bool encrypt_and_send_agent_msg(
     if (!enc_buf) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc enc_buf failed!", label);
         free(client_msg);
+        sodium_memzero(padded, E2E_PADDED_LENGTH);
         free(padded);
         return false;
     }
-    
+
     if (crypto_box_easy(enc_buf, padded, E2E_PADDED_LENGTH,
                         nonce, peer_dh_public, our_dh_private) != 0) {
         ESP_LOGE(TAG, "   [FAIL] [%s] crypto_box failed!", label);
         free(enc_buf);
         free(client_msg);
+        sodium_memzero(padded, E2E_PADDED_LENGTH);
         free(padded);
         return false;
     }
     int enc_len = E2E_PADDED_LENGTH + crypto_box_MACBYTES;
+    sodium_memzero(padded, E2E_PADDED_LENGTH);
     free(padded);
     
     memcpy(&client_msg[cmp], enc_buf, enc_len);
@@ -709,7 +734,7 @@ static bool encrypt_and_send_agent_msg(
         return false;
     }
     int tp = 0;
-    
+
     transmission[tp++] = 64;
     memcpy(&transmission[tp], signature, 64);
     tp += 64;
@@ -754,13 +779,14 @@ static bool encrypt_and_send_agent_msg(
         }
 
         free(transmission);
+        sodium_memzero(pre_msg_hash, sizeof(pre_msg_hash));
         return false;
     }
 
     free(transmission);
-    
+
     ESP_LOGI(TAG, "   [%s] sent! Waiting for response...", label);
-    
+
     // 8. Wait for response
     int content_len = smp_read_block(ssl, block, 10000);
     if (content_len < 0) {
@@ -824,9 +850,10 @@ bool send_chat_message(
     int msg_plain_len = build_chat_message(message, msg_plain, sizeof(msg_plain));
     if (msg_plain_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build A_MSG!");
+        sodium_memzero(msg_plain, sizeof(msg_plain));
         return false;
     }
-    
+
     bool ok = encrypt_and_send_agent_msg(
         ssl, block, session_id, peer_queue_id, peer_queue_id_len,
         peer_dh_public, our_dh_private, our_dh_public,
@@ -834,7 +861,8 @@ bool send_chat_message(
         msg_plain, msg_plain_len,
         'A', true, "A_MSG"
     );
-    
+    sodium_memzero(msg_plain, sizeof(msg_plain));
+
     if (ok) {
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "+----------------------------------------+");
@@ -957,9 +985,10 @@ bool send_receipt_message(
                                                 rcpt_plain, sizeof(rcpt_plain));
     if (rcpt_plain_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build receipt!");
+        sodium_memzero(rcpt_plain, sizeof(rcpt_plain));
         return false;
     }
-    
+
     bool ok = encrypt_and_send_agent_msg(
         ssl, block, session_id, peer_queue_id, peer_queue_id_len,
         peer_dh_public, our_dh_private, our_dh_public,
@@ -967,7 +996,8 @@ bool send_receipt_message(
         rcpt_plain, rcpt_plain_len,
         'R', false, "RECEIPT"  // silent, no push notification
     );
-    
+    sodium_memzero(rcpt_plain, sizeof(rcpt_plain));
+
     if (ok) {
         ESP_LOGI(TAG, "   [OK] Receipt delivered! (✓✓ in app)");
     }
@@ -1075,6 +1105,7 @@ bool send_raw_agent_message(
                                                  msg_plain, sizeof(msg_plain));
     if (msg_plain_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build %s agentMessage!", label);
+        sodium_memzero(msg_plain, sizeof(msg_plain));
         return false;
     }
 
@@ -1088,6 +1119,7 @@ bool send_raw_agent_message(
         msg_plain, msg_plain_len,
         corr_id, notify, label
     );
+    sodium_memzero(msg_plain, sizeof(msg_plain));
 
     if (ok) {
         ESP_LOGI(TAG, "   [OK] %s accepted by server!", label);
@@ -1349,11 +1381,13 @@ bool handshake_save_state(void) {
     esp_err_t ret = smp_storage_save_blob_sync(key, &data, sizeof(data));
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "handshake_save_state('%s') FAILED: %s", key, esp_err_to_name(ret));
+        sodium_memzero(&data, sizeof(data));
         return false;
     }
 
     ESP_LOGI(TAG, "Handshake [%d] saved: msg_id=%llu",
              active_handshake_idx, (unsigned long long)data.msg_id);
+    sodium_memzero(&data, sizeof(data));
     return true;
 }
 
@@ -1379,6 +1413,7 @@ bool handshake_load_state(void) {
     esp_err_t ret = smp_storage_load_blob(key, &data, sizeof(data), &loaded_len);
     if (ret != ESP_OK || loaded_len != sizeof(data) || !data.valid) {
         ESP_LOGW(TAG, "handshake_load_state: invalid data from '%s'", key);
+        sodium_memzero(&data, sizeof(data));
         return false;
     }
 
@@ -1387,5 +1422,6 @@ bool handshake_load_state(void) {
 
     ESP_LOGI(TAG, "Handshake [%d] restored: msg_id=%llu",
              active_handshake_idx, (unsigned long long)data.msg_id);
+    sodium_memzero(&data, sizeof(data));
     return true;
 }

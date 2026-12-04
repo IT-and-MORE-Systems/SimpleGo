@@ -468,7 +468,8 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                                     peer_disconnect();
                                 }
                             }
-                            
+
+                            sodium_memzero(full_uri, (size_t)uri_len + 1);
                             free(full_uri);
                         } else {
                             ESP_LOGW(TAG, "      [WARN] Could not extract invitation URI!");
@@ -476,6 +477,7 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                     }
                 }
             }
+            sodium_memzero(decrypted, (size_t)after_key_len);
             free(decrypted);
         }
     }
@@ -681,6 +683,7 @@ int parse_agent_confirmation(const uint8_t *cm_plain, int cm_plain_len) {
     
     if (rc_result != 0) {
         ESP_LOGE(TAG, "   [FAIL] Ratchet decrypt FAILED (code %d)", rc_result);
+        sodium_memzero(conn_info_plain, (size_t)enc_conn_info_len);
         free(conn_info_plain);
         return -1;
     }
@@ -723,7 +726,8 @@ int parse_agent_confirmation(const uint8_t *cm_plain, int cm_plain_len) {
                  reply_queue_e2e_peer_public[4], reply_queue_e2e_peer_public[5],
                  reply_queue_e2e_peer_public[6], reply_queue_e2e_peer_public[7]);
     }
-    
+
+    sodium_memzero(conn_info_plain, (size_t)enc_conn_info_len);
     free(conn_info_plain);
     return parse_result;
 }

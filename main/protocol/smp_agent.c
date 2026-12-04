@@ -16,6 +16,7 @@
 #include "smp_peer.h"
 #include "mbedtls/sha256.h"
 #include "zstd.h"
+#include "sodium.h"
 #include "smp_tasks.h"  // Session 32: UI notification
 #include "smp_contacts.h"  // 35e: contacts_db for contact_idx computation
 #include "smp_history.h"  // Session 37: encrypted chat history on SD
@@ -182,15 +183,17 @@ static bool ratchet_parse_msg_header(const uint8_t *header_plain,
  * @param client_msg    Base pointer of client message (for body offset calc)
  * @param body_out      OUT: decrypted body (caller must free!)
  * @param body_out_len  OUT: decrypted body length
+ * @param body_alloc_len OUT: allocated size of *body_out (caller wipes this many bytes)
  * @return true on success
  */
 static bool ratchet_decrypt_message(
     const uint8_t *client_msg, size_t original_len,
     size_t erm_offset,
-    uint8_t **body_out, size_t *body_out_len)
+    uint8_t **body_out, size_t *body_out_len, size_t *body_alloc_len)
 {
     *body_out = NULL;
     *body_out_len = 0;
+    *body_alloc_len = 0;
 
     const uint8_t *erm = client_msg + erm_offset;
 
@@ -213,12 +216,14 @@ static bool ratchet_decrypt_message(
         }
     }
 
-    uint8_t *header_plain = malloc(eh_body_len + 16);
+    size_t header_plain_size = (size_t)eh_body_len + 16;
+    uint8_t *header_plain = malloc(header_plain_size);
     if (!header_plain) return false;
 
     if (!ratchet_header_try_decrypt(em_header, em_header_len,
                                      header_plain, &decrypt_mode,
                                      &eh_body_offset, &eh_body_len)) {
+        sodium_memzero(header_plain, header_plain_size);
         free(header_plain);
         return false;
     }
@@ -227,6 +232,7 @@ static bool ratchet_decrypt_message(
     uint8_t peer_dh[56];
     uint32_t hdr_pn, hdr_ns;
     if (!ratchet_parse_msg_header(header_plain, peer_dh, &hdr_pn, &hdr_ns)) {
+        sodium_memzero(header_plain, header_plain_size);
         free(header_plain);
         return false;
     }
@@ -253,6 +259,7 @@ static bool ratchet_decrypt_message(
     size_t body_offset_in_msg = (size_t)(body_data - client_msg);
     if (body_offset_in_msg >= original_len) {
         ESP_LOGE(TAG, "emBody exceeds message bounds");
+        sodium_memzero(header_plain, header_plain_size);
         free(header_plain);
         return false;
     }
@@ -262,14 +269,17 @@ static bool ratchet_decrypt_message(
     size_t auth_offset_in_msg = (size_t)(body_auth_tag - client_msg);
     if (auth_offset_in_msg + 16 > original_len) {
         ESP_LOGE(TAG, "emAuthTag exceeds message bounds");
+        sodium_memzero(header_plain, header_plain_size);
         free(header_plain);
         return false;
     }
 
     ESP_LOGD(TAG, "Body decrypt: len=%zu", body_data_len);
 
-    uint8_t *body_plain = malloc(body_data_len + 16);
+    size_t body_plain_size = body_data_len + 16;
+    uint8_t *body_plain = malloc(body_plain_size);
     if (!body_plain) {
+        sodium_memzero(header_plain, header_plain_size);
         free(header_plain);
         return false;
     }
@@ -282,16 +292,19 @@ static bool ratchet_decrypt_message(
         body_auth_tag, body_data, body_data_len,
         body_plain, &body_plain_len);
 
+    sodium_memzero(header_plain, header_plain_size);
     free(header_plain);
 
     if (ret != 0) {
         ESP_LOGE(TAG, "Ratchet body decrypt FAILED (%d)", ret);
+        sodium_memzero(body_plain, body_plain_size);
         free(body_plain);
         return false;
     }
 
     *body_out = body_plain;
     *body_out_len = body_plain_len;
+    *body_alloc_len = body_plain_size;
     return true;
 }
 
@@ -368,8 +381,10 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
                     // Session 47 2d: Notify UI of peer name for connection progress
                     smp_notify_ui_connect_name(s_agent_contact_idx, peer_name);
                 }
+                sodium_memzero(peer_name, sizeof(peer_name));
             }
         }
+        sodium_memzero(raw_search, sizeof(raw_search));
         return;
     }
 
@@ -389,7 +404,8 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
         return;
     }
 
-    char *json_buf = (char *)malloc(decomp_size + 1);
+    size_t json_buf_size = (size_t)decomp_size + 1;
+    char *json_buf = (char *)malloc(json_buf_size);
     if (!json_buf) {
         ESP_LOGE(TAG, "malloc json_buf failed");
         return;
@@ -398,6 +414,7 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
     size_t result = ZSTD_decompress(json_buf, decomp_size, zstd_frame, zstd_frame_len);
     if (ZSTD_isError(result)) {
         ESP_LOGE(TAG, "Zstd decompress failed: %s", ZSTD_getErrorName(result));
+        sodium_memzero(json_buf, json_buf_size);
         free(json_buf);
         return;
     }
@@ -443,9 +460,11 @@ static void handle_conninfo(const uint8_t *body, size_t body_len)
                 // Session 47 2d: Notify UI of peer name for connection progress
                 smp_notify_ui_connect_name(s_agent_contact_idx, peer_name);
             }
+            sodium_memzero(peer_name, sizeof(peer_name));
         }
     }
 
+    sodium_memzero(json_buf, json_buf_size);
     free(json_buf);
 }
 
@@ -516,9 +535,11 @@ static bool handle_confirmation(const uint8_t *client_msg, uint16_t original_len
     // Ratchet decrypt the EncRatchetMessage
     uint8_t *body = NULL;
     size_t body_len = 0;
+    size_t body_alloc_len = 0;
 
     smp_notify_ui_status("Decrypting peer info...");
-    if (ratchet_decrypt_message(client_msg, original_len, cm_offset, &body, &body_len)) {
+    if (ratchet_decrypt_message(client_msg, original_len, cm_offset, &body, &body_len,
+                                &body_alloc_len)) {
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "      +----------------------------------------------+");
         ESP_LOGI(TAG, "      |  [SUCCESS] ConnInfo DECRYPTED! [SUCCESS]          |");
@@ -526,6 +547,7 @@ static bool handle_confirmation(const uint8_t *client_msg, uint16_t original_len
         ESP_LOGI(TAG, "      Plaintext: %zu bytes", body_len);
 
         dispatch_body_tag(body, body_len);
+        sodium_memzero(body, body_alloc_len);
         free(body);
     }
 
@@ -593,9 +615,11 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
                     memcpy(hist_msg.text, text_start, hist_msg.text_len);
                     hist_msg.text[hist_msg.text_len] = '\0';
                     smp_history_append((uint8_t)contact_idx, &hist_msg);
+                    sodium_memzero(&hist_msg, sizeof(hist_msg));
                 }
             }
         }
+        sodium_memzero(json, (size_t)json_len + 1);
         free(json);
 
     } else if (inner_tag == 'H') {
@@ -757,8 +781,9 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
         // erm_offset=0 because erm IS the EncRatchetMessage start
         uint8_t *body = NULL;
         size_t body_len = 0;
+        size_t body_alloc_len = 0;
 
-        if (ratchet_decrypt_message(erm, erm_len, 0, &body, &body_len)) {
+        if (ratchet_decrypt_message(erm, erm_len, 0, &body, &body_len, &body_alloc_len)) {
             ESP_LOGD(TAG, "Ratchet decrypt OK (%zu bytes)", body_len);
             extract_chat_text(body, body_len, s_agent_contact_idx);
             
@@ -789,9 +814,11 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
                     } else {
                         ESP_LOGW(TAG, "[WARN]  Cannot send receipt: contact is NULL");
                     }
+                    sodium_memzero(msg_hash, sizeof(msg_hash));
                 }
             }
-            
+
+            sodium_memzero(body, body_alloc_len);
             free(body);
             return true;
         }

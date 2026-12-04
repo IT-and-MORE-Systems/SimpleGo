@@ -885,20 +885,24 @@ bool queue_load_credentials(void) {
     esp_err_t ret = smp_storage_load_blob("queue_our", &loaded, sizeof(our_queue_t), &loaded_len);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "[FAIL] queue_load_credentials: load failed: %s", esp_err_to_name(ret));
+        sodium_memzero(&loaded, sizeof(loaded));
         return false;
     }
     if (loaded_len != sizeof(our_queue_t)) {
         ESP_LOGE(TAG, "[FAIL] queue_load_credentials: size mismatch! got %zu, expected %zu",
                  loaded_len, sizeof(our_queue_t));
+        sodium_memzero(&loaded, sizeof(loaded));
         return false;
     }
     if (!loaded.valid) {
         ESP_LOGW(TAG, "[FAIL] queue_load_credentials: loaded queue has valid=false!");
+        sodium_memzero(&loaded, sizeof(loaded));
         return false;
     }
 
     // Accept
     memcpy(&our_queue, &loaded, sizeof(our_queue_t));
+    sodium_memzero(&loaded, sizeof(loaded));
 
     // Load reply queue E2E peer key (optional - may not be set yet)
     uint8_t e2e_blob[33];

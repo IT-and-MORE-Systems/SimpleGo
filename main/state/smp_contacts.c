@@ -225,7 +225,8 @@ void contact_delete_local_state(int idx)
 
     // sndk_/sws_: the sender keys of a queue switch the peer started (smp_peer.c)
     // rks_: the last ratchet resync key hash (smp_agent.c)
-    static const char *const hex_prefixes[] = {"peer_", "hand_", "rq_", "hs_", "hsr_",
+    // inv_: the keys of a one-time invitation we made (smp_invite.c)
+    static const char *const hex_prefixes[] = {"peer_", "hand_", "rq_", "hs_", "hsr_", "inv_",
                                                "sndk_", "sws_", "rks_"};
     for (size_t k = 0; k < sizeof(hex_prefixes) / sizeof(hex_prefixes[0]); k++) {
         snprintf(nkey, sizeof(nkey), "%s%02x", hex_prefixes[k], idx);

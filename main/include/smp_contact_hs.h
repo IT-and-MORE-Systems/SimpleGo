@@ -31,6 +31,9 @@ typedef enum {
                                     * standard handshake waiting for KEY +
                                     * HELLO): must be deleted and added again */
     CONTACT_HS_DONE,               /* connected */
+    CONTACT_HS_CONF_RECEIVED,      /* inviting party: the joining party's
+                                    * confirmation is processed, ours did not
+                                    * reach its relay yet (retried) */
 } contact_hs_state_t;
 
 /* Flags */
@@ -42,6 +45,10 @@ typedef enum {
 #define CONTACT_HS_BLOCKED        0x08  /* a queue of this contact blocked by the relay */
 #define CONTACT_HS_CQ_GONE        0x10  /* our address queue deleted (DELD / ERR AUTH) */
 #define CONTACT_HS_RQ_GONE        0x20  /* our reply queue deleted (DELD / ERR AUTH) */
+/* Our reply queue is a one-time invitation we made (own short link or a
+ * contact request to an address): a confirmation with e2e params arrives
+ * there and the device answers as the inviting party (smp_invite.h). */
+#define CONTACT_HS_INVITER        0x40
 
 
 /** Allocate the table and read the records of all active contacts. */

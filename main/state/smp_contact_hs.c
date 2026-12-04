@@ -47,7 +47,7 @@ static void key_name(int idx, char *out, size_t cap) {
 
 static bool record_valid(const hs_record_t *r, size_t len) {
     return len == sizeof(*r) && r->version == HS_RECORD_VERSION &&
-           r->state > CONTACT_HS_NONE && r->state <= CONTACT_HS_DONE;
+           r->state > CONTACT_HS_NONE && r->state <= CONTACT_HS_CONF_RECEIVED;
 }
 
 /* Firmware of Phone 05 and the first Phone 06 builds kept the record
@@ -81,6 +81,7 @@ const char *contact_hs_name(contact_hs_state_t st) {
     case CONTACT_HS_CONF_SENT:       return "confirmation sent";
     case CONTACT_HS_UNUSABLE:        return "from an old firmware, not usable";
     case CONTACT_HS_DONE:            return "connected";
+    case CONTACT_HS_CONF_RECEIVED:   return "confirmation received, ours pending";
     }
     return "?";
 }

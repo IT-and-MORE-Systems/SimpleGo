@@ -29,6 +29,8 @@
 #include "smp_storage.h"
 #include "smp_types.h"
 #include "smp_x448.h"
+#include "smp_invite.h"   // inviting party: our one-time invitations
+#include "smp_handshake.h" // handshake_set_active
 #include "esp_heap_caps.h"
 
 static const char *TAG = "SMP_AGENT";
@@ -714,6 +716,81 @@ static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_
     return false;
 }
 
+/*
+ * Inviting party: the joining party's confirmation on the reply queue of
+ * our one-time invitation (own short link, or our contact request to an
+ * address): agentVersion 'C' '1' e2eParams encConnInfo. Starts the
+ * receiving ratchet from our invitation keys and its e2e params, decrypts
+ * its AgentConnInfoReply and answers on its queue (smp_invite.c).
+ */
+static bool handle_inviter_confirmation(const uint8_t *client_msg, uint16_t original_len,
+                                        contact_t *contact, int idx, bool *fast_confirmed)
+{
+    const uint8_t *agent = client_msg + 1;
+    size_t agent_len = (size_t)original_len - 1;
+    if (agent_len < 5 || agent[3] != '1') {
+        ESP_LOGW(TAG, "Confirmation for our invitation without e2e params, refused");
+        return false;
+    }
+    uint16_t ver = (uint16_t)((agent[0] << 8) | agent[1]);
+    if (ver < SMP_AGENT_VERSION_MIN) {
+        ESP_LOGW(TAG, "Confirmation with agent version %u, refused", ver);
+        return false;
+    }
+    if (ver > SMP_AGENT_VERSION_MAX) ver = SMP_AGENT_VERSION_MAX;
+
+    ratchet_e2e_params_t ep;
+    size_t used = 0;
+    if (ratchet_e2e_params_parse(agent + 4, agent_len - 4, &ep, &used) != 0 ||
+        ep.e2e_version != RATCHET_SYNC_E2E_VERSION) {
+        ESP_LOGW(TAG, "Confirmation with malformed e2e params, refused");
+        return false;
+    }
+    e2e_params_t *own = heap_caps_malloc(sizeof(*own), MALLOC_CAP_8BIT);
+    if (!own || !invite_keys_load(idx, own)) {
+        ESP_LOGW(TAG, "No invitation keys for contact [%d]", idx);
+        free(own);
+        return false;
+    }
+
+    /* Starting with agent version 7 the inviting party starts its ratchet
+     * on the confirmation, as the receiving one. */
+    ratchet_set_active((uint8_t)idx);
+    handshake_set_active((uint8_t)idx);
+    ratchet_reset();
+    bool ok = ratchet_x3dh_receiver(ep.k1, ep.k2, &own->key1, &own->key2) &&
+              ratchet_init_receiver(&own->key2);
+    sodium_memzero(own, sizeof(*own));
+    free(own);
+    if (!ok) {
+        ESP_LOGE(TAG, "Ratchet for contact [%d] not started", idx);
+        return false;
+    }
+    pq_nvs_reset((uint8_t)idx);
+    if (ep.has_kem)
+        ESP_LOGI(TAG, "Joining party offers a KEM key: ignored in the handshake");
+
+    uint8_t *body = NULL;
+    size_t body_len = 0, body_alloc_len = 0;
+    smp_notify_ui_status("Decrypting peer info...");
+    if (!ratchet_decrypt_message(client_msg, original_len, 1 + 4 + used,
+                                 &body, &body_len, &body_alloc_len)) {
+        ESP_LOGE(TAG, "Confirmation of contact [%d] does not decrypt", idx);
+        return false;
+    }
+    if (body_len < 1 || body[0] != 'D') {
+        ESP_LOGW(TAG, "Confirmation of contact [%d] without its queue, refused", idx);
+        sodium_memzero(body, body_alloc_len);
+        free(body);
+        return false;
+    }
+    ok = invite_on_conn_info_reply(contact, idx, ver, body, body_len);
+    sodium_memzero(body, body_alloc_len);
+    free(body);
+    if (ok && fast_confirmed) *fast_confirmed = true;
+    return true;
+}
+
 /**
  * Handle PHEmpty: the fast confirmation and A_MSG (ratchet decrypt).
  */
@@ -744,6 +821,17 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
             (contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE)) {
             ESP_LOGI(TAG, "Repeated confirmation for connected contact [%d], ignored", idx);
             return true;
+        }
+        if (st == CONTACT_HS_CONF_RECEIVED) {
+            ESP_LOGI(TAG, "Repeated confirmation for contact [%d], our answer is retried", idx);
+            return true;
+        }
+        if (st == CONTACT_HS_WAIT_INVITATION &&
+            (contact_hs_flags(idx) & CONTACT_HS_INVITER) &&
+            (contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE)) {
+            ESP_LOGI(TAG, "[FAST] Confirmation for our invitation: joining party secured our queue");
+            return handle_inviter_confirmation(client_msg, original_len, contact, idx,
+                                               fast_confirmed);
         }
         if (!(contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE) ||
             st != CONTACT_HS_CONF_SENT) {

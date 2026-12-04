@@ -868,10 +868,11 @@ void smp_set_active_contact(int idx)
 {
     if (idx >= 0 && idx < MAX_CONTACTS && contacts_db.contacts[idx].active) {
         s_active_contact_idx = idx;
-        // Switch ratchet+handshake so send uses correct keys
-        ratchet_set_active(idx);
-        handshake_set_active(idx);
-        ESP_LOGI(TAG, "Active contact set to [%d] (ratchet+handshake switched)", idx);
+        /* UI task: no ratchet or handshake switch here. The App Task
+         * selects them for each operation (peer_prepare_for_contact, the
+         * receive paths); a switch from here could land between that
+         * selection and the encryption of a message being sent. */
+        ESP_LOGI(TAG, "Active contact set to [%d]", idx);
         // Notify UI to switch chat filter
         smp_notify_ui_switch_contact(idx, contacts_db.contacts[idx].name);
     } else {
@@ -1708,10 +1709,12 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
         int send_bytes = (int)strnlen(kbd_msg, sizeof(kbd_msg));
         ESP_LOGI(TAG_APP, "Sending: %d bytes", send_bytes);
         uint32_t seq = ui_chat_get_last_seq();
-        contact_t *msg_contact = &contacts_db.contacts[s_active_contact_idx];
+        /* Read once: the user may open another chat while this one sends */
+        int msg_idx = s_active_contact_idx;
+        contact_t *msg_contact = &contacts_db.contacts[msg_idx];
 
         if (!msg_contact->active) {
-            ESP_LOGE(TAG_APP, "   [FAIL] Active contact [%d] is not active!", s_active_contact_idx);
+            ESP_LOGE(TAG_APP, "   [FAIL] Active contact [%d] is not active!", msg_idx);
             smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
             continue;
         }
@@ -1735,7 +1738,7 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
                 hist_msg.text_len = HISTORY_MAX_TEXT;
             memcpy(hist_msg.text, kbd_msg, hist_msg.text_len);
             hist_msg.text[hist_msg.text_len] = '\0';
-            smp_history_append((uint8_t)s_active_contact_idx, &hist_msg);
+            smp_history_append((uint8_t)msg_idx, &hist_msg);
         } else {
             ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
             smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
@@ -1751,7 +1754,7 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
                 hist_msg.text_len = HISTORY_MAX_TEXT;
             memcpy(hist_msg.text, kbd_msg, hist_msg.text_len);
             hist_msg.text[hist_msg.text_len] = '\0';
-            smp_history_append((uint8_t)s_active_contact_idx, &hist_msg);
+            smp_history_append((uint8_t)msg_idx, &hist_msg);
         }
     }
 }

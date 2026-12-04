@@ -52,12 +52,23 @@ static int done(const wr_t *w) {
     return w->err ? -1 : (int)w->n;
 }
 
-int smp_cmd_new_body(uint8_t *out, size_t cap,
-                     const uint8_t corr_id[SMP_CORR_ID_LEN],
-                     const uint8_t rcv_auth_ed25519[32],
-                     const uint8_t rcv_dh_x25519[32],
-                     uint16_t version, bool snd_secure) {
+static void put_large(wr_t *w, const uint8_t *s, size_t len) {
+    if (len > 0xFFFF) { w->err = true; return; }
+    put_u8(w, (uint8_t)(len >> 8));
+    put_u8(w, (uint8_t)len);
+    if (len) put(w, s, len);
+}
+
+int smp_cmd_new_body_link(uint8_t *out, size_t cap,
+                          const uint8_t corr_id[SMP_CORR_ID_LEN],
+                          const uint8_t rcv_auth_ed25519[32],
+                          const uint8_t rcv_dh_x25519[32],
+                          uint16_t version, bool snd_secure,
+                          const smp_new_link_t *link) {
     if (!out || !corr_id || !rcv_auth_ed25519 || !rcv_dh_x25519) return -1;
+    if (link && (!snd_secure || !link->snd_id || link->snd_id_len == 0 ||
+                 link->snd_id_len > SMP_QUEUE_ID_MAX ||
+                 !link->enc_fixed || !link->enc_user)) return -1;
     wr_t w = { out, cap, 0, false };
     put_short(&w, corr_id, SMP_CORR_ID_LEN);
     put_u8(&w, 0);                          /* entityId: empty for NEW */
@@ -66,7 +77,12 @@ int smp_cmd_new_body(uint8_t *out, size_t cap,
     put_spki(&w, X25519_SPKI, rcv_dh_x25519);
     put_u8(&w, '0');                        /* basicAuth: none */
     put_u8(&w, 'S');                        /* subscribeMode: subscribe */
-    if (snd_secure) {
+    if (link) {
+        put(&w, "1M1", 3);                  /* Just (QRMessaging (Just data)) */
+        put_short(&w, link->snd_id, link->snd_id_len);
+        put_large(&w, link->enc_fixed, link->enc_fixed_len);
+        put_large(&w, link->enc_user, link->enc_user_len);
+    } else if (snd_secure) {
         put(&w, "1M0", 3);                  /* Just (QRMessaging Nothing) */
     } else {
         put_u8(&w, '0');                    /* queueReqData: Nothing */
@@ -76,8 +92,67 @@ int smp_cmd_new_body(uint8_t *out, size_t cap,
     return done(&w);
 }
 
-/* Maybe shortString at *p: '0', or '1' length bytes. */
-static int skip_maybe_short(const uint8_t *cmd, int cmd_len, int *p, bool *present) {
+int smp_cmd_new_body(uint8_t *out, size_t cap,
+                     const uint8_t corr_id[SMP_CORR_ID_LEN],
+                     const uint8_t rcv_auth_ed25519[32],
+                     const uint8_t rcv_dh_x25519[32],
+                     uint16_t version, bool snd_secure) {
+    return smp_cmd_new_body_link(out, cap, corr_id, rcv_auth_ed25519, rcv_dh_x25519,
+                                 version, snd_secure, NULL);
+}
+
+int smp_cmd_lkey_body(uint8_t *out, size_t cap,
+                      const uint8_t corr_id[SMP_CORR_ID_LEN],
+                      const uint8_t *link_id, uint8_t link_id_len,
+                      const uint8_t sender_auth_ed25519[32]) {
+    if (!out || !corr_id || !link_id || link_id_len == 0 ||
+        link_id_len > SMP_QUEUE_ID_MAX || !sender_auth_ed25519) return -1;
+    wr_t w = { out, cap, 0, false };
+    put_short(&w, corr_id, SMP_CORR_ID_LEN);
+    put_short(&w, link_id, link_id_len);
+    put(&w, "LKEY ", 5);
+    put_spki(&w, ED25519_SPKI, sender_auth_ed25519);
+    return done(&w);
+}
+
+int smp_cmd_lget_body(uint8_t *out, size_t cap,
+                      const uint8_t corr_id[SMP_CORR_ID_LEN],
+                      const uint8_t *link_id, uint8_t link_id_len) {
+    if (!out || !corr_id || !link_id || link_id_len == 0 ||
+        link_id_len > SMP_QUEUE_ID_MAX) return -1;
+    wr_t w = { out, cap, 0, false };
+    put_short(&w, corr_id, SMP_CORR_ID_LEN);
+    put_short(&w, link_id, link_id_len);
+    put(&w, "LGET", 4);
+    return done(&w);
+}
+
+int smp_cmd_parse_lnk(const uint8_t *cmd, int cmd_len, smp_lnk_t *out) {
+    if (!cmd || !out || cmd_len < 4 || memcmp(cmd, "LNK ", 4) != 0) return -1;
+    memset(out, 0, sizeof(*out));
+    int p = 4;
+    if (p >= cmd_len) return -1;
+    int len = cmd[p++];
+    if (len < 1 || len > SMP_QUEUE_ID_MAX || len > cmd_len - p) return -1;
+    memcpy(out->snd_id, &cmd[p], (size_t)len);
+    out->snd_id_len = (uint8_t)len;
+    p += len;
+    for (int f = 0; f < 2; f++) {
+        if (cmd_len - p < 2) return -1;
+        int n = (cmd[p] << 8) | cmd[p + 1];
+        p += 2;
+        if (n > cmd_len - p) return -1;
+        if (f == 0) { out->enc_fixed = &cmd[p]; out->enc_fixed_len = (size_t)n; }
+        else        { out->enc_user = &cmd[p];  out->enc_user_len = (size_t)n; }
+        p += n;
+    }
+    return 0;
+}
+
+/* Maybe shortString at *p: '0', or '1' length bytes; copied to dst
+ * (up to SMP_QUEUE_ID_MAX bytes) if dst is given. */
+static int skip_maybe_short(const uint8_t *cmd, int cmd_len, int *p, bool *present,
+                            uint8_t *dst, uint8_t *dst_len) {
     if (*p >= cmd_len) return -1;
     if (cmd[*p] == '0') { (*p)++; *present = false; return 0; }
     if (cmd[*p] != '1') return -1;
@@ -85,6 +160,11 @@ static int skip_maybe_short(const uint8_t *cmd, int cmd_len, int *p, bool *prese
     if (*p >= cmd_len) return -1;
     int len = cmd[(*p)++];
     if (len > cmd_len - *p) return -1;
+    if (dst) {
+        if (len > SMP_QUEUE_ID_MAX) return -1;
+        memcpy(dst, &cmd[*p], (size_t)len);
+        *dst_len = (uint8_t)len;
+    }
     *p += len;
     *present = true;
     return 0;
@@ -127,10 +207,11 @@ int smp_cmd_parse_ids(const uint8_t *cmd, int cmd_len, uint16_t version,
     }
     out->snd_secure = out->queue_mode == 'M';
     /* linkId */
-    if (skip_maybe_short(cmd, cmd_len, &p, &out->has_link_id) != 0) return -1;
+    if (skip_maybe_short(cmd, cmd_len, &p, &out->has_link_id,
+                         out->link_id, &out->link_id_len) != 0) return -1;
     /* serviceId */
     if (version >= SMP_VERSION_SERVICE &&
-        skip_maybe_short(cmd, cmd_len, &p, &out->has_service_id) != 0) return -1;
+        skip_maybe_short(cmd, cmd_len, &p, &out->has_service_id, NULL, NULL) != 0) return -1;
     /* serverNtfCreds: notifierId srvNtfDh */
     if (version >= SMP_VERSION_NTF_CREDS) {
         if (p >= cmd_len) return -1;
@@ -249,6 +330,7 @@ smp_resp_kind_t smp_cmd_resp_kind(const uint8_t *cmd, int cmd_len) {
     if (is_word(cmd, cmd_len, "OK"))     return SMP_RESP_OK;
     if (has_prefix(cmd, cmd_len, "SOK ")) return SMP_RESP_SOK;
     if (has_prefix(cmd, cmd_len, "IDS ")) return SMP_RESP_IDS;
+    if (has_prefix(cmd, cmd_len, "LNK ")) return SMP_RESP_LNK;
     if (has_prefix(cmd, cmd_len, "MSG ")) return SMP_RESP_MSG;
     if (is_word(cmd, cmd_len, "END"))    return SMP_RESP_END;
     if (is_word(cmd, cmd_len, "DELD"))   return SMP_RESP_DELD;

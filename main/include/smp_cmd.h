@@ -48,6 +48,63 @@ int smp_cmd_new_body(uint8_t *out, size_t cap,
                      const uint8_t rcv_dh_x25519[32],
                      uint16_t version, bool snd_secure);
 
+/* Link data of a NEW (a one-time invitation with a short link) */
+typedef struct {
+    const uint8_t *snd_id;       /* SHA3-384(corrId)[0..24): the relay checks it */
+    uint8_t snd_id_len;
+    const uint8_t *enc_fixed;    /* nonce || box, 2048 bytes */
+    size_t enc_fixed_len;
+    const uint8_t *enc_user;     /* nonce || box, 13824 bytes */
+    size_t enc_user_len;
+} smp_new_link_t;
+
+/**
+ * NEW as smp_cmd_new_body; with link (snd_secure only) the queueReqData is
+ *   '1' 'M' '1' senderId encFixedData(Large) encUserData(Large)
+ * and the relay answers IDS with the link id. link NULL: as
+ * smp_cmd_new_body. Returns the body length or -1.
+ */
+int smp_cmd_new_body_link(uint8_t *out, size_t cap,
+                          const uint8_t corr_id[SMP_CORR_ID_LEN],
+                          const uint8_t rcv_auth_ed25519[32],
+                          const uint8_t rcv_dh_x25519[32],
+                          uint16_t version, bool snd_secure,
+                          const smp_new_link_t *link);
+
+/**
+ * Body of LKEY (sender of a one-time short link secures the queue and
+ * gets its link data): corrId entityId(linkId) "LKEY " senderAuthKey(SPKI).
+ * The transmission must be signed with that key. Returns the length or -1.
+ */
+int smp_cmd_lkey_body(uint8_t *out, size_t cap,
+                      const uint8_t corr_id[SMP_CORR_ID_LEN],
+                      const uint8_t *link_id, uint8_t link_id_len,
+                      const uint8_t sender_auth_ed25519[32]);
+
+/**
+ * Body of LGET (link data of a contact address; not signed):
+ *   corrId entityId(linkId) "LGET". Returns the length or -1.
+ */
+int smp_cmd_lget_body(uint8_t *out, size_t cap,
+                      const uint8_t corr_id[SMP_CORR_ID_LEN],
+                      const uint8_t *link_id, uint8_t link_id_len);
+
+/* LNK response: pointers into the parsed command */
+typedef struct {
+    uint8_t snd_id[SMP_QUEUE_ID_MAX];
+    uint8_t snd_id_len;
+    const uint8_t *enc_fixed;
+    size_t enc_fixed_len;
+    const uint8_t *enc_user;
+    size_t enc_user_len;
+} smp_lnk_t;
+
+/**
+ * Parse "LNK " senderId encFixedData(Large) encUserData(Large). Lengths are
+ * checked; trailing bytes are ignored. Returns 0, or -1.
+ */
+int smp_cmd_parse_lnk(const uint8_t *cmd, int cmd_len, smp_lnk_t *out);
+
 typedef struct {
     uint8_t rcv_id[SMP_QUEUE_ID_MAX];
     uint8_t rcv_id_len;
@@ -57,6 +114,8 @@ typedef struct {
     bool snd_secure;             /* the relay made the queue mode M */
     char queue_mode;             /* v15+: 'M', 'C' or 0 (none) */
     bool has_link_id;            /* v15+: a short-link id was returned */
+    uint8_t link_id[SMP_QUEUE_ID_MAX];
+    uint8_t link_id_len;
     bool has_service_id;         /* v16+: queue associated with a service */
     bool has_ntf_creds;          /* v17+: notifier credentials returned */
 } smp_ids_t;
@@ -144,6 +203,7 @@ typedef enum {
     SMP_RESP_OK,        /* "OK" */
     SMP_RESP_SOK,       /* "SOK " serviceId: SUB accepted, v16+ */
     SMP_RESP_IDS,
+    SMP_RESP_LNK,       /* link data, the answer to LKEY and LGET */
     SMP_RESP_MSG,
     SMP_RESP_END,       /* subscription moved to another connection */
     SMP_RESP_DELD,      /* the queue was deleted, v10+ */

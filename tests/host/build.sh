@@ -7,7 +7,7 @@
 #                 check (needs mbedTLS from ESP-IDF, built here for the host)
 # tls_client      main/net/smp_tls.c against a relay or the MITM proxy:
 #                 tls_client HOST PORT KEYHASH_B64URL [flip]
-# test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, authorised
+# test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, LKEY, LGET, LNK, authorised
 #                 SEND, private header, queue info, queue URI mode, retry)
 # test_smp_chat   chat message bodies: JSON, JSON batch, compressed batch
 #                 ('X', zstd), the events the device handles, limits

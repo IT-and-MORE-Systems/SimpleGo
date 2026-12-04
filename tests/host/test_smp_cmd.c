@@ -194,6 +194,71 @@ static void test_ids_v15(void) {
     check(smp_cmd_parse_ids(b, n, 17, &o) == 0 && o.snd_secure, "IDS v17 with trailing bytes: ignored");
 }
 
+/* Short links (protocol/simplex-messaging.md v7.1: "create" with
+ * queueReqMessaging link data, "queueIds" linkId, LKEY, LGET, LNK). */
+static void test_short_links(void) {
+    static uint8_t out[17000], exp[17000], fixed[2048], user[13824];
+    for (size_t i = 0; i < sizeof(fixed); i++) fixed[i] = (uint8_t)i;
+    for (size_t i = 0; i < sizeof(user); i++) user[i] = (uint8_t)(i * 7);
+    smp_new_link_t ld = { QID, 24, fixed, sizeof(fixed), user, sizeof(user) };
+    size_t n = new_prefix(exp, CORR, 24);
+    memcpy(exp + n, "0S1M1", 5); n += 5;
+    exp[n++] = 24; memcpy(exp + n, QID, 24); n += 24;
+    exp[n++] = 0x08; exp[n++] = 0x00; memcpy(exp + n, fixed, sizeof(fixed)); n += sizeof(fixed);
+    exp[n++] = 0x36; exp[n++] = 0x00; memcpy(exp + n, user, sizeof(user)); n += sizeof(user);
+    exp[n++] = '0';
+    int r = smp_cmd_new_body_link(out, sizeof(out), CORR, AUTH, DH, 17, true, &ld);
+    check(r == (int)n && memcmp(out, exp, n) == 0,
+          "NEW v17 with link data: '1' 'M' '1' sndId Large Large '0'");
+    check(r <= 16384 - 2 - 66 - 2, "NEW with link data fits one transport block");
+    check(smp_cmd_new_body_link(out, sizeof(out), CORR, AUTH, DH, 17, false, &ld) == -1,
+          "NEW link data without sender-secure mode: refused");
+    check(smp_cmd_new_body_link(out, (size_t)r - 1, CORR, AUTH, DH, 17, true, &ld) == -1,
+          "NEW with link data, one byte short: refused");
+    r = smp_cmd_new_body_link(out, sizeof(out), CORR, AUTH, DH, 17, true, NULL);
+    check(r == 126, "NEW without link data: as smp_cmd_new_body");
+
+    uint8_t b[200];
+    smp_ids_t o;
+    int m = ids(b, 24, 24, 44, "1M1\x18");
+    memcpy(b + m, CORR, 24); m += 24;
+    memcpy(b + m, "000", 3); m += 3;
+    check(smp_cmd_parse_ids(b, m, 17, &o) == 0 && o.snd_secure && o.has_link_id &&
+          o.link_id_len == 24 && memcmp(o.link_id, CORR, 24) == 0, "IDS v17 with linkId: copied");
+
+    n = 0;
+    exp[n++] = 24; memcpy(exp + n, CORR, 24); n += 24;
+    exp[n++] = 24; memcpy(exp + n, QID, 24); n += 24;
+    memcpy(exp + n, "LKEY ", 5); n += 5;
+    exp[n++] = 44; memcpy(exp + n, ED_HDR, 12); n += 12; memcpy(exp + n, AUTH, 32); n += 32;
+    r = smp_cmd_lkey_body(out, sizeof(out), CORR, QID, 24, AUTH);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "LKEY: corrId linkId \"LKEY \" Ed25519-SPKI");
+    n = 0;
+    exp[n++] = 24; memcpy(exp + n, CORR, 24); n += 24;
+    exp[n++] = 24; memcpy(exp + n, QID, 24); n += 24;
+    memcpy(exp + n, "LGET", 4); n += 4;
+    r = smp_cmd_lget_body(out, sizeof(out), CORR, QID, 24);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "LGET: corrId linkId \"LGET\"");
+    check(smp_cmd_lget_body(out, sizeof(out), CORR, QID, 0) == -1, "LGET without link id: refused");
+
+    /* LNK senderId Large Large */
+    n = 0;
+    memcpy(exp, "LNK ", 4); n = 4;
+    exp[n++] = 24; memcpy(exp + n, QID, 24); n += 24;
+    exp[n++] = 0x08; exp[n++] = 0x00; memcpy(exp + n, fixed, sizeof(fixed)); n += sizeof(fixed);
+    exp[n++] = 0x36; exp[n++] = 0x00; memcpy(exp + n, user, sizeof(user)); n += sizeof(user);
+    smp_lnk_t l;
+    check(smp_cmd_resp_kind(exp, (int)n) == SMP_RESP_LNK, "LNK response kind");
+    check(smp_cmd_parse_lnk(exp, (int)n, &l) == 0 && l.snd_id_len == 24 &&
+          memcmp(l.snd_id, QID, 24) == 0 && l.enc_fixed_len == 2048 && l.enc_user_len == 13824 &&
+          memcmp(l.enc_fixed, fixed, 2048) == 0 && memcmp(l.enc_user, user, 13824) == 0,
+          "LNK: sender id and both parts");
+    check(smp_cmd_parse_lnk(exp, (int)n - 1, &l) == -1, "LNK cut in the user data: refused");
+    check(smp_cmd_parse_lnk(exp, 4 + 25 + 1, &l) == -1, "LNK cut in a length: refused");
+    exp[4] = 0;
+    check(smp_cmd_parse_lnk(exp, (int)n, &l) == -1, "LNK with an empty sender id: refused");
+}
+
 static void test_hello(void) {
     uint8_t out[64];
     int r = smp_cmd_client_hello(out, sizeof(out), 15, KH);
@@ -305,6 +370,7 @@ int main(void) {
     test_retry();
     test_new_v15();
     test_ids_v15();
+    test_short_links();
     test_hello();
     test_wire();
     test_responses();

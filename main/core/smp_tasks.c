@@ -84,11 +84,8 @@ static bool s_rot_connected = false;
 extern const uint8_t ED25519_SPKI_HEADER[12];
 extern const uint8_t X25519_SPKI_HEADER[12];
 
-// Post-confirmation state (set by Reply Queue decrypt, read by 42d handler later)
-static uint8_t s_peer_sender_auth_key[44];
 static uint8_t s_cq_e2e_peer_public[32];   // CQ E2E peer key (after rotation)
 static bool s_cq_e2e_peer_valid = false;
-static bool s_has_peer_sender_auth = false;
 // Session 47 2d: Per-contact "scanned notification sent" bitmap
 static uint8_t s_scanned_notified[16] = {0};
 
@@ -157,14 +154,7 @@ int                smp_history_batch_slot  = -1;
 // Track which contact slot is currently in handshake (set by add-contact flow)
 static volatile int s_handshake_contact_idx = -1;
 
-// Net Task signals KEY completion to App Task
-static TaskHandle_t s_app_task_handle = NULL;
-#define NOTIFY_KEY_DONE  (1 << 0)   /* KEY answered with OK */
-#define NOTIFY_KEY_FAIL  (1 << 1)   /* KEY refused, not sent or no answer */
-
-/* Handshake resume and invitation retry (App Task, defined further down) */
-static void app_hs_schedule_resume(bool now);
-static void app_hs_resume_pending(void);
+/* Invitation retry (App Task, defined further down) */
 static void app_invitation_retry_due(void);
 
 // Helper: log both internal and PSRAM heap
@@ -474,122 +464,6 @@ static void network_task(void *arg)
                         break;
                     }
 
-                    case NET_CMD_SEND_KEY: {
-                        ESP_LOGI(TAG, "NET: Executing SEND_KEY for contact [%d]", cmd->rq_slot);
-
-                        // === 35c Fix: KEY secures the REPLY QUEUE, not Contact Queue ===
-                        // The Confirmation tells the phone: "send to this Reply Queue".
-                        // KEY registers the phone's sender_auth_key on that Reply Queue.
-                        // Without KEY on the Reply Queue, phone cannot send HELLO there.
-                        const uint8_t *key_rcv_id;
-                        int key_rcv_id_len;
-                        const uint8_t *key_auth_private;
-
-                        if (cmd->rq_slot < 0) {
-                            // Legacy: use global our_queue (reply queue for slot 0)
-                            ESP_LOGI(TAG, "NET: SEND_KEY using legacy our_queue (reply queue)");
-                            key_rcv_id = our_queue.rcv_id;
-                            key_rcv_id_len = our_queue.rcv_id_len;
-                            key_auth_private = our_queue.rcv_auth_private;
-                        } else {
-                            // Use REPLY QUEUE credentials for this contact
-                            reply_queue_t *key_rq = reply_queue_get(cmd->rq_slot);
-                            if (!key_rq || !key_rq->valid) {
-                                ESP_LOGE(TAG, "NET: RQ[%d] not valid for KEY!", cmd->rq_slot);
-                                if (s_app_task_handle)
-                                    xTaskNotify(s_app_task_handle, NOTIFY_KEY_FAIL, eSetBits);
-                                break;
-                            }
-                            key_rcv_id = key_rq->rcv_id;
-                            key_rcv_id_len = key_rq->rcv_id_len;
-                            key_auth_private = key_rq->rcv_auth_private;
-                            ESP_LOGI(TAG, "NET: SEND_KEY using REPLY QUEUE RQ[%d] (rcvId len=%d, rcvId=%02x%02x%02x%02x...)",
-                                     cmd->rq_slot, key_rcv_id_len,
-                                     key_rcv_id[0], key_rcv_id[1], key_rcv_id[2], key_rcv_id[3]);
-                        }
-
-                        // Build KEY command body: corrId + entityId(rcvId) + "KEY " + lenPrefix + peer_auth_SPKI
-                        uint8_t key_body[128];
-                        int kp = 0;
-
-                        // corrId = 24 random bytes
-                        key_body[kp++] = 24;
-                        uint8_t key_corr[24];
-                        esp_fill_random(key_corr, 24);
-                        memcpy(&key_body[kp], key_corr, 24);
-                        kp += 24;
-
-                        // entityId = CONTACT queue rcvId (Bug 1 fix!)
-                        key_body[kp++] = (uint8_t)key_rcv_id_len;
-                        memcpy(&key_body[kp], key_rcv_id, key_rcv_id_len);
-                        kp += key_rcv_id_len;
-
-                        // Command: "KEY "
-                        key_body[kp++] = 'K';
-                        key_body[kp++] = 'E';
-                        key_body[kp++] = 'Y';
-                        key_body[kp++] = ' ';
-
-                        // === Bug 2 Fix: smpEncode @ByteString = 1-byte length prefix + data ===
-                        // Haskell: smpEncode senderKey = lenPrefix(1B) + SPKI(44B)
-                        // Wire: [0x2C][44 bytes SPKI] = 45 bytes total
-                        key_body[kp++] = (uint8_t)cmd->peer_auth_key_len;  // Length prefix (should be 44 = 0x2C)
-                        memcpy(&key_body[kp], cmd->peer_auth_key, cmd->peer_auth_key_len);
-                        kp += cmd->peer_auth_key_len;
-
-                        int key_body_len = kp;
-
-                        // Sign: sessIdLen(1) + sessionId + body (1-byte prefix, matches working SUB)
-                        uint8_t key_sign[1 + 32 + 128];
-                        int ks = 0;
-                        key_sign[ks++] = 32;
-                        memcpy(&key_sign[ks], s_session_id, 32);
-                        ks += 32;
-                        memcpy(&key_sign[ks], key_body, key_body_len);
-                        ks += key_body_len;
-
-                        uint8_t key_sig[64];
-                        crypto_sign_detached(key_sig, NULL, key_sign, ks,
-                                             key_auth_private);
-
-                        // Build transmission: sigLen + sig + body (the sessionId is signed, not sent)
-                        uint8_t key_trans[256];
-                        int kt = 0;
-                        key_trans[kt++] = 64;  // sigLen
-                        memcpy(&key_trans[kt], key_sig, 64);
-                        kt += 64;
-                        memcpy(&key_trans[kt], key_body, key_body_len);
-                        kt += key_body_len;
-
-                        int ret = smp_write_command_block(s_ssl, block, key_trans, kt);
-                        bool key_ok = false;
-                        if (ret != 0) {
-                            ESP_LOGE(TAG, "NET: KEY send failed for contact [%d]!", cmd->rq_slot);
-                        } else {
-                            // Drain for OK
-                            int resp_len = smp_read_block(s_ssl, block, 5000);
-                            const uint8_t *kc;
-                            int kc_len;
-                            if (resp_len <= 0) {
-                                ESP_LOGW(TAG, "NET: No KEY response for contact [%d] (timeout)", cmd->rq_slot);
-                            } else if (smp_response_command(block + 2, resp_len, &kc, &kc_len) == 0 &&
-                                       kc_len >= 2 && kc[0] == 'O' && kc[1] == 'K') {
-                                key_ok = true;
-                                ESP_LOGI(TAG, "");
-                                ESP_LOGI(TAG, "      +----------------------------------------------+");
-                                ESP_LOGI(TAG, "      |  KEY ACCEPTED for contact [%d]!              |", cmd->rq_slot);
-                                ESP_LOGI(TAG, "      +----------------------------------------------+");
-                            } else {
-                                ESP_LOGW(TAG, "NET: KEY not confirmed for contact [%d]", cmd->rq_slot);
-                            }
-                        }
-                        // Signal the App Task either way (it must not hang)
-                        if (s_app_task_handle) {
-                            xTaskNotify(s_app_task_handle,
-                                        key_ok ? NOTIFY_KEY_DONE : NOTIFY_KEY_FAIL, eSetBits);
-                        }
-                        break;
-                    }
                 }
             } else {
                 ESP_LOGW(TAG, "NET: Invalid command size %d (expected %d)",
@@ -988,7 +862,6 @@ void smp_request_load_history(int slot)
 
 static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
 {
-    s_app_task_handle = xTaskGetCurrentTaskHandle();
     ESP_LOGI(TAG_APP, "App logic running on main task, core %d", xPortGetCoreID());
     log_heap("app_run");
 
@@ -1007,8 +880,6 @@ static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
     // Handshake state per contact from NVS (Bug #30 marked every contact
     // done at boot, so a handshake interrupted by a reset never finished).
     contact_hs_init();
-    if (contact_hs_find(CONTACT_HS_CONF_RECEIVED, 0) >= 0)
-        app_hs_schedule_resume(true);
 
     /* Session 48: Removed redundant re-subscribe. smp_connect() already
      * subscribed all queues on the same SSL socket that Network Task
@@ -1260,7 +1131,8 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
  * Registers the peer's sender key (from QKEY response) on our new queue,
  * so the peer can authenticate their SEND commands after switching.
  *
- * Format is identical to NET_CMD_SEND_KEY but uses:
+ * KEY body: corrId rcvId "KEY " senderKey, signed with the queue's
+ * recipient key. Uses:
  * - s_rot.tls (second TLS connection to target server)
  * - s_rot_session_id (session from second TLS handshake)
  * - new queue's rcv_id and rcv_auth_private (from rotation_contact_data_t)
@@ -1702,7 +1574,6 @@ static void app_process_deferred_work(void)
     }
     contact_hs_flush();
 
-    app_hs_resume_pending();
     app_invitation_retry_due();
     if (smp_contacts_take_lost_msgs()) {
         ESP_LOGW(TAG_APP, "APP: a message of a SUB reply was dropped, subscribing again");
@@ -1841,23 +1712,9 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
     }
 }
 
-/* ===== Handshake completion (legacy path: KEY + HELLO) =====
- * State CONF_RECEIVED: the peer's confirmation carried its sender key.
- * We secure our reply queue with KEY and send HELLO; only when both
- * worked the contact is DONE. Otherwise the state stays and the step is
- * retried with growing pauses, also after a reboot. */
-
-static int64_t  s_hs_resume_at_us = -1;   /* -1: nothing scheduled */
-static uint32_t s_hs_resume_pause_ms = 0;
-
-static void app_hs_schedule_resume(bool now)
-{
-    s_hs_resume_pause_ms = now ? 0 : smp_retry_next_ms(s_hs_resume_pause_ms, false);
-    s_hs_resume_at_us = esp_timer_get_time() + (int64_t)s_hs_resume_pause_ms * 1000;
-    if (!now)
-        ESP_LOGW(TAG_APP, "APP: handshake step will be retried in %lu s",
-                 (unsigned long)(s_hs_resume_pause_ms / 1000));
-}
+/* ===== Handshake completion =====
+ * The fast handshake ends when the peer's confirmation arrives on our
+ * reply queue, which the peer secured with SKEY. */
 
 static void app_hs_connected(int hs_contact, const char *how)
 {
@@ -1873,87 +1730,6 @@ static void app_hs_connected(int hs_contact, const char *how)
     // by the deferred work, i.e. after the ACK of the message being handled
     // (a SUB before that ACK makes the relay deliver the message again).
     s_resubscribe_pending = true;
-}
-
-static bool app_hs_finish_legacy(int hs_contact, const uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN])
-{
-    reply_queue_t *rq = reply_queue_get(hs_contact);
-    bool legacy_rq = !(rq && rq->valid);
-
-    ratchet_set_active(hs_contact);
-    handshake_set_active(hs_contact);
-    ESP_LOGI(TAG_APP, "APP: 42d - Starting for contact [%d] (KEY + HELLO)", hs_contact);
-
-    // 1. Send KEY via Network Task (async, on main SSL)
-    net_cmd_t key_cmd = {0};
-    key_cmd.cmd = NET_CMD_SEND_KEY;
-    key_cmd.rq_slot = legacy_rq ? -1 : hs_contact;
-    memcpy(key_cmd.peer_auth_key, peer_key, CONTACT_HS_PEER_KEY_LEN);
-    key_cmd.peer_auth_key_len = CONTACT_HS_PEER_KEY_LEN;
-
-    xTaskNotifyStateClear(NULL);
-    ulTaskNotifyValueClear(NULL, NOTIFY_KEY_DONE | NOTIFY_KEY_FAIL);
-    if (xRingbufferSend(app_to_net_buf, &key_cmd, sizeof(key_cmd),
-                        pdMS_TO_TICKS(5000)) != pdTRUE) {
-        ESP_LOGE(TAG_APP, "APP: 42d -- Failed to queue SEND_KEY!");
-        return false;
-    }
-    ESP_LOGI(TAG_APP, "APP: 42d -- SEND_KEY queued (slot=%d)", key_cmd.rq_slot);
-    smp_notify_ui_status("Securing channel...");
-
-    uint32_t notify_val = 0;
-    if (xTaskNotifyWait(0, NOTIFY_KEY_DONE | NOTIFY_KEY_FAIL, &notify_val,
-                        pdMS_TO_TICKS(8000)) != pdTRUE ||
-        !(notify_val & NOTIFY_KEY_DONE)) {
-        ESP_LOGW(TAG_APP, "APP: 42d -- KEY not confirmed for contact [%d]", hs_contact);
-        smp_notify_ui_status("Connection pending, retrying...");
-        return false;
-    }
-    ESP_LOGI(TAG_APP, "APP: 42d -- KEY confirmed by Net Task!");
-
-    // 2. HELLO on the peer's queue
-    smp_notify_ui_status("Sending HELLO...");
-    if (!peer_send_hello(&contacts_db.contacts[hs_contact])) {
-        ESP_LOGE(TAG_APP, "APP: 42d -- HELLO failed!");
-        smp_notify_ui_status("Connection pending, retrying...");
-        return false;
-    }
-    ESP_LOGI(TAG_APP, "APP: 42d -- HELLO sent!");
-
-    // 3. Brief wait for peer response
-    smp_notify_ui_status("Waiting for peer...");
-    vTaskDelay(pdMS_TO_TICKS(1000));
-
-    // 4. Connection complete
-    app_hs_connected(hs_contact, "standard handshake, KEY + HELLO");
-    return true;
-}
-
-/* Deferred: finish handshakes left in CONF_RECEIVED (reboot, failed KEY
- * or HELLO). One contact per pass. */
-static void app_hs_resume_pending(void)
-{
-    if (s_hs_resume_at_us < 0 || esp_timer_get_time() < s_hs_resume_at_us) return;
-    s_hs_resume_at_us = -1;
-
-    int idx = contact_hs_find(CONTACT_HS_CONF_RECEIVED, 0);
-    if (idx < 0) { s_hs_resume_pause_ms = 0; return; }
-
-    uint8_t key[CONTACT_HS_PEER_KEY_LEN];
-    if (!contact_hs_peer_key(idx, key)) {
-        ESP_LOGE(TAG_APP, "APP: contact [%d] waits for KEY but the peer key is missing", idx);
-        return;
-    }
-    ESP_LOGI(TAG_APP, "APP: resuming handshake of contact [%d] (%s)", idx,
-             contact_hs_name(CONTACT_HS_CONF_RECEIVED));
-    bool ok = app_hs_finish_legacy(idx, key);
-    sodium_memzero(key, sizeof(key));
-    if (ok) {
-        s_hs_resume_pause_ms = 0;
-        if (contact_hs_find(CONTACT_HS_CONF_RECEIVED, 0) >= 0) app_hs_schedule_resume(true);
-    } else {
-        app_hs_schedule_resume(false);
-    }
 }
 
 /* Invitation that could not be answered (peer relay unreachable): it was
@@ -2027,31 +1803,15 @@ static void app_handle_reply_queue_msg(
 
         bool fast_conf = false;
         smp_agent_process_message(e2e_plain, e2e_plain_len,
-               &contacts_db.contacts[hs_contact],
-               s_peer_sender_auth_key, &s_has_peer_sender_auth, &fast_conf);
+               &contacts_db.contacts[hs_contact], &fast_conf);
         free(e2e_plain);
         if (fast_conf && !is_42d_done(hs_contact)) {
             // Fast handshake: the peer secured our reply queue with SKEY
             // and confirmed without a key. No KEY, no HELLO.
-            app_hs_connected(hs_contact, (contact_hs_flags(hs_contact) & CONTACT_HS_FAST_SENT)
-                                         ? "fast handshake, both queues secured by their sender"
-                                         : "peer secured our reply queue, no HELLO needed");
+            app_hs_connected(hs_contact, "fast handshake, both queues secured by their sender");
         }
     } else {
         ESP_LOGE(TAG_APP, "   Reply Queue decrypt failed! ret=%d", e2e_ret);
-    }
-
-    // === Post-Confirmation Block (per-contact) ===
-    // The peer confirmed with its sender key: store it with the state, so
-    // KEY and HELLO also happen if the device resets before they are done.
-    int hs_contact = rq_contact;
-    if (s_has_peer_sender_auth) {
-        s_has_peer_sender_auth = false;   // one use only, never a stale key
-        if (!is_42d_done(hs_contact)) {
-            contact_hs_set_conf_received(hs_contact, s_peer_sender_auth_key);
-            if (!app_hs_finish_legacy(hs_contact, s_peer_sender_auth_key))
-                app_hs_schedule_resume(false);
-        }
     }
 
     // ACK Reply Queue with per-contact auth keys
@@ -2149,7 +1909,7 @@ static void app_handle_contact_queue_msg(
             if (e2e_ret == 0 && e2e_plain) {
                 ESP_LOGI(TAG_APP, "   CQ Full pipeline: Layer 3+2 OK (%zu bytes)", e2e_plain_len);
                 smp_agent_process_message(e2e_plain, e2e_plain_len,
-                    contact, s_peer_sender_auth_key, &s_has_peer_sender_auth, NULL);
+                    contact, NULL);
                 free(e2e_plain);
 
                 app_send_ack(contact->recipient_id, contact->recipient_id_len,

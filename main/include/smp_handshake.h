@@ -16,39 +16,10 @@
 #include "smp_types.h"
 
 /**
- * Send HELLO message to complete the connection handshake.
- *
- * @param ssl               TLS context for peer connection
- * @param block             Work buffer (SMP_BLOCK_SIZE)
- * @param session_id        Current session ID (32 bytes)
- * @param peer_queue_id     Peer's queue ID
- * @param peer_queue_id_len Length of peer's queue ID
- * @param peer_dh_public    Peer's X25519 DH public key (32 bytes)
- * @param our_dh_private    Our X25519 DH private key (32 bytes)
- * @param our_dh_public     Our X25519 DH public key (32 bytes)
- * @param ratchet           Ratchet state for encryption
- * @param snd_auth_private  Ed25519 private key for signing SEND (64 bytes)
- * @return true on success
- */
-bool send_hello_message(
-    smp_tls_t *ssl,
-    uint8_t *block,
-    const uint8_t *session_id,
-    const uint8_t *peer_queue_id,
-    int peer_queue_id_len,
-    const uint8_t *peer_dh_public,
-    const uint8_t *our_dh_private,
-    const uint8_t *our_dh_public,
-    ratchet_state_t *ratchet,
-    const uint8_t *snd_auth_private
-);
-
-/**
  * Send a chat message (A_MSG) to peer.
  * Auftrag 44a: First bidirectional chat message.
  *
- * Uses same encrypt chain as HELLO (Ratchet → E2E → SEND),
- * but with A_MSG payload instead of HELLO tag.
+ * Encrypt chain: Ratchet → E2E → SEND.
  *
  * @param ssl               TLS context for peer connection
  * @param block             Work buffer (SMP_BLOCK_SIZE)
@@ -116,50 +87,6 @@ bool send_receipt_message(
 );
 
 /**
- * Parse a decrypted message to check if it's HELLO.
- *
- * @param data       Decrypted message data
- * @param len        Length of data
- * @param msg_id_out Output: message ID (optional, can be NULL)
- * @return true if message is HELLO
- */
-bool parse_hello_message(const uint8_t *data, int len, uint64_t *msg_id_out);
-
-/**
- * Complete the duplex connection handshake after sending AgentConfirmation.
- *
- * Flow:
- * 1. (AgentConfirmation already sent)
- * 2. (Fast duplex: skip waiting for confirmation)
- * 3. Send HELLO message
- * 4. Wait for HELLO back (optional in fast mode)
- *
- * @param peer_ssl          TLS context for peer connection
- * @param block             Work buffer
- * @param peer_session_id   Peer's session ID
- * @param peer_queue_id     Peer's queue ID
- * @param peer_queue_id_len Length of peer queue ID
- * @param peer_dh_public    Peer's DH public key
- * @param our_dh_private    Our DH private key
- * @param our_dh_public     Our DH public key
- * @param ratchet           Ratchet state
- * @param snd_auth_private  Ed25519 private key for signing SEND (64 bytes)
- * @return true if handshake initiated successfully
- */
-bool complete_handshake(
-    smp_tls_t *peer_ssl,
-    uint8_t *block,
-    const uint8_t *peer_session_id,
-    const uint8_t *peer_queue_id,
-    int peer_queue_id_len,
-    const uint8_t *peer_dh_public,
-    const uint8_t *our_dh_private,
-    const uint8_t *our_dh_public,
-    ratchet_state_t *ratchet,
-    const uint8_t *snd_auth_private
-);
-
-/**
  * Send a raw agent message (QADD/QKEY/QUSE/QTEST) to peer.
  * Wraps the caller-provided aMessage payload in agentMessage header,
  * encrypts via Double Ratchet + NaCl layers, and sends as SEND command.
@@ -202,12 +129,6 @@ bool send_raw_agent_message(
     const char *label
 );
 
-// Status getters
-bool is_handshake_complete(void);
-bool is_hello_sent(void);
-bool is_hello_received(void);
-bool is_connected(void);
-void reset_handshake_state(void);
 
 // Session 33: Multi-contact handshake support
 bool handshake_multi_init(void);

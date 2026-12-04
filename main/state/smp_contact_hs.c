@@ -26,7 +26,7 @@ typedef struct {
     uint8_t state;
     uint8_t flags;
     uint8_t reserved;
-    uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN];
+    uint8_t reserved_key[44];   /* was the peer key of the standard handshake */
 } hs_record_t;
 
 /* RAM table in PSRAM: state, flags and a dirty bit per slot. */
@@ -50,7 +50,7 @@ const char *contact_hs_name(contact_hs_state_t st) {
     case CONTACT_HS_NONE:            return "none";
     case CONTACT_HS_WAIT_INVITATION: return "waiting for invitation";
     case CONTACT_HS_CONF_SENT:       return "confirmation sent";
-    case CONTACT_HS_CONF_RECEIVED:   return "confirmation received";
+    case CONTACT_HS_OLD_KEY_WAIT:    return "old standard handshake, not finished";
     case CONTACT_HS_DONE:            return "connected";
     }
     return "?";
@@ -86,7 +86,10 @@ bool contact_hs_init(void) {
             s_tab->flags[i] = 0;
         }
         sodium_memzero(&r, sizeof(r));
-        if (s_tab->state[i] != CONTACT_HS_DONE) {
+        if (s_tab->state[i] == CONTACT_HS_OLD_KEY_WAIT) {
+            ESP_LOGW(TAG, "contact [%d]: %s; delete it and add it again", i,
+                     contact_hs_name(CONTACT_HS_OLD_KEY_WAIT));
+        } else if (s_tab->state[i] != CONTACT_HS_DONE) {
             ESP_LOGI(TAG, "contact [%d]: handshake %s, resumes", i,
                      contact_hs_name((contact_hs_state_t)s_tab->state[i]));
             open++;
@@ -132,9 +135,8 @@ void contact_hs_forget(int idx) {
     portEXIT_CRITICAL(&s_lock);
 }
 
-/* Write the record of idx from RAM. peer_key NULL keeps a stored key
- * while the state is CONF_RECEIVED and clears it otherwise. */
-static bool write_record(int idx, const uint8_t *peer_key) {
+/* Write the record of idx from RAM. */
+static bool write_record(int idx) {
     hs_record_t r = {0};
     portENTER_CRITICAL(&s_lock);
     r.state = s_tab->state[idx];
@@ -144,13 +146,6 @@ static bool write_record(int idx, const uint8_t *peer_key) {
     r.version = HS_RECORD_VERSION;
 
     if (r.state == CONTACT_HS_NONE) return true;   /* slot freed meanwhile */
-    if (r.state == CONTACT_HS_CONF_RECEIVED) {
-        if (peer_key) {
-            memcpy(r.peer_key, peer_key, CONTACT_HS_PEER_KEY_LEN);
-        } else if (!contact_hs_peer_key(idx, r.peer_key)) {
-            ESP_LOGW(TAG, "contact [%d]: no stored peer key", idx);
-        }
-    }
 
     char key[16];
     key_name(idx, key, sizeof(key));
@@ -172,34 +167,9 @@ bool contact_hs_set(int idx, contact_hs_state_t st, uint8_t add_flags) {
     s_tab->state[idx] = (uint8_t)st;
     s_tab->flags[idx] |= add_flags;
     portEXIT_CRITICAL(&s_lock);
-    bool ok = write_record(idx, NULL);
+    bool ok = write_record(idx);
     ESP_LOGI(TAG, "contact [%d]: handshake %s%s", idx, contact_hs_name(st),
              ok ? "" : " (not saved)");
-    return ok;
-}
-
-bool contact_hs_set_conf_received(int idx, const uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN]) {
-    if (!in_range(idx) || !s_tab || !peer_key) return false;
-    portENTER_CRITICAL(&s_lock);
-    s_tab->state[idx] = CONTACT_HS_CONF_RECEIVED;
-    portEXIT_CRITICAL(&s_lock);
-    bool ok = write_record(idx, peer_key);
-    ESP_LOGI(TAG, "contact [%d]: handshake %s%s", idx,
-             contact_hs_name(CONTACT_HS_CONF_RECEIVED), ok ? "" : " (not saved)");
-    return ok;
-}
-
-bool contact_hs_peer_key(int idx, uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN]) {
-    if (!in_range(idx) || !peer_key) return false;
-    char key[16];
-    key_name(idx, key, sizeof(key));
-    hs_record_t r;
-    size_t len = 0;
-    bool ok = smp_storage_load_blob(key, &r, sizeof(r), &len) == ESP_OK &&
-              len == sizeof(r) && r.version == HS_RECORD_VERSION &&
-              r.state == CONTACT_HS_CONF_RECEIVED;
-    if (ok) memcpy(peer_key, r.peer_key, CONTACT_HS_PEER_KEY_LEN);
-    sodium_memzero(&r, sizeof(r));
     return ok;
 }
 
@@ -207,7 +177,7 @@ void contact_hs_flush(void) {
     if (!s_tab) return;
     for (int i = 0; i < MAX_CONTACTS; i++) {
         if (s_tab->dirty[i / 8] & (1u << (i % 8))) {
-            if (write_record(i, NULL))
+            if (write_record(i))
                 ESP_LOGI(TAG, "contact [%d]: handshake %s saved", i,
                          contact_hs_name((contact_hs_state_t)s_tab->state[i]));
         }

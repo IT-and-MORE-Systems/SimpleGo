@@ -4,13 +4,13 @@
  * interrupted by a reset or power loss continues after the reboot.
  *
  * One record per contact under "hs_%02x" (48 bytes): version, state,
- * flags and, once the peer's confirmation arrived, the peer's public
- * sender key that KEY needs. A contact without a record was connected
- * before this record existed and counts as done.
+ * flags and 44 reserved bytes (once the peer key of the standard
+ * handshake, which is not used any more). A contact without a record was
+ * connected before this record existed and counts as done.
  *
  * Threads: get/flags/begin/add_flags/forget only touch RAM and may be
- * called from any task. Everything that writes NVS (set, set_conf_received,
- * flush, init) must run on a task with an internal-RAM stack (App Task).
+ * called from any task. Everything that writes NVS (set, flush, init)
+ * must run on a task with an internal-RAM stack (App Task).
  *
  * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -26,7 +26,9 @@ typedef enum {
     CONTACT_HS_NONE = 0,           /* free slot */
     CONTACT_HS_WAIT_INVITATION,    /* address shown, nobody joined yet */
     CONTACT_HS_CONF_SENT,          /* our confirmation reached the peer's relay */
-    CONTACT_HS_CONF_RECEIVED,      /* peer confirmed with its key: KEY + HELLO due */
+    CONTACT_HS_OLD_KEY_WAIT,       /* standard handshake waiting for KEY + HELLO:
+                                    * no longer finished, the contact must be
+                                    * added again */
     CONTACT_HS_DONE,               /* connected */
 } contact_hs_state_t;
 
@@ -34,7 +36,6 @@ typedef enum {
 #define CONTACT_HS_RQ_SND_SECURE  0x01  /* our reply queue is sender-securable (mode M) */
 #define CONTACT_HS_FAST_SENT      0x02  /* we secured the peer's queue with SKEY */
 
-#define CONTACT_HS_PEER_KEY_LEN   44    /* Ed25519 SPKI */
 
 /** Allocate the table and read the records of all active contacts. */
 bool contact_hs_init(void);
@@ -51,12 +52,6 @@ void contact_hs_add_flags(int idx, uint8_t flags);
 
 /** Set state (and add flags) and write the record now. */
 bool contact_hs_set(int idx, contact_hs_state_t st, uint8_t add_flags);
-
-/** CONF_RECEIVED with the peer's sender key, written now. */
-bool contact_hs_set_conf_received(int idx, const uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN]);
-
-/** The stored peer sender key (only in CONF_RECEIVED). */
-bool contact_hs_peer_key(int idx, uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN]);
 
 /** Write every record changed in RAM only (call before saving contacts). */
 void contact_hs_flush(void);

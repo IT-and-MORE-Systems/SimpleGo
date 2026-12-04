@@ -50,7 +50,6 @@ typedef enum {
     NET_CMD_SEND_ACK,          // Send ACK for received message
     NET_CMD_SUBSCRIBE_ALL,     // Re-subscribe all contacts after handshake
     NET_CMD_ADD_CONTACT,       // Create new contact queue on server
-    NET_CMD_SEND_KEY,          // Session 34: Send KEY on per-contact reply queue
 } net_cmd_type_t;
 
 typedef struct {
@@ -63,10 +62,6 @@ typedef struct {
     uint8_t rcv_auth_secret[64];
     // For NET_CMD_ADD_CONTACT:
     char contact_name[32];
-    // For NET_CMD_SEND_KEY (Session 34 Phase 6):
-    int rq_slot;                    // Reply queue contact slot
-    uint8_t peer_auth_key[44];      // Peer's Ed25519 SPKI (from PHConfirmation 'K')
-    int peer_auth_key_len;          // Must be 44
     // NET_CMD_SUBSCRIBE_ALL needs no extra data
 } net_cmd_t;
 

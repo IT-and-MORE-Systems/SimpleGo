@@ -544,31 +544,6 @@ static bool confirmation_decrypt(const uint8_t *client_msg, uint16_t original_le
     return true;
 }
 
-/**
- * Handle PHConfirmation: extract auth key, parse agent fields,
- * perform ratchet decrypt, dispatch ConnInfo.
- */
-static bool handle_confirmation(const uint8_t *client_msg, uint16_t original_len,
-                                 uint8_t *peer_sender_auth_key, bool *has_peer_sender_auth)
-{
-    uint8_t key_len = client_msg[1];
-    ESP_LOGD(TAG, "PHConfirmation: auth key len=%u", key_len);
-
-    // Extract sender auth key for KEY command
-    if (key_len == 44) {
-        memcpy(peer_sender_auth_key, &client_msg[2], 44);
-        *has_peer_sender_auth = true;
-        ESP_LOGI("KEY_DEBUG", "peer_sender_auth_key: len=%d, first4: %02x %02x %02x %02x",
-            key_len, client_msg[2], client_msg[3], client_msg[4], client_msg[5]);
-        ESP_LOGI(TAG, "Sender auth key saved for KEY command");
-    } else {
-        ESP_LOGW(TAG, "Unexpected key_len=%u (expected 44)", key_len);
-    }
-
-    confirmation_decrypt(client_msg, original_len, 2 + (size_t)key_len);
-    return true;  // Auth key may still be valid even if ratchet failed
-}
-
 // ============================================================================
 // PHEmpty Handler ('_') - A_HELLO / A_MSG
 // ============================================================================
@@ -752,7 +727,7 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
 }
 
 /**
- * Handle PHEmpty: dispatch A_HELLO and A_MSG (ratchet decrypt).
+ * Handle PHEmpty: the fast confirmation and A_MSG (ratchet decrypt).
  */
 static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
                           contact_t *contact, bool *fast_confirmed)
@@ -795,14 +770,6 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
         if (!confirmation_decrypt(client_msg, original_len, 1))
             return false;
         if (fast_confirmed) *fast_confirmed = true;
-        return true;
-
-    } else if (agent_tag == 'H') {
-        // A_HELLO - Connection established!
-        ESP_LOGI(TAG, "");
-        ESP_LOGI(TAG, "      +----------------------------------------------+");
-        ESP_LOGI(TAG, "      |  [SUCCESS] A_HELLO received! CONNECTED! [SUCCESS] |");
-        ESP_LOGI(TAG, "      +----------------------------------------------+");
         return true;
 
     } else if (agent_tag == 'M') {
@@ -879,8 +846,6 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
 bool smp_agent_process_message(
     const uint8_t *plaintext, size_t plaintext_len,
     contact_t *contact,
-    uint8_t *peer_sender_auth_key,
-    bool *has_peer_sender_auth,
     bool *fast_confirmed)
 {
     if (fast_confirmed) *fast_confirmed = false;
@@ -913,8 +878,11 @@ bool smp_agent_process_message(
 
     switch (priv_tag) {
         case AGENT_TAG_CONFIRMATION:
-            return handle_confirmation(client_msg, original_len,
-                                        peer_sender_auth_key, has_peer_sender_auth);
+            // PHConfirmation: the standard handshake, where we would secure
+            // our queue with KEY. Our reply queues are sender-securable, so
+            // current apps never send it.
+            ESP_LOGW(TAG, "Confirmation with sender key (standard handshake) not supported, ignored");
+            return false;
 
         case AGENT_TAG_EMPTY:
             return handle_empty(client_msg, original_len, contact, fast_confirmed);

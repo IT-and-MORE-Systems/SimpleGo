@@ -1,3 +1,3 @@
 module simplego/mitm_proxy
 
-go 1.21
+go 1.27.0

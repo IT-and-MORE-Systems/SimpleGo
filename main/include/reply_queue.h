@@ -110,9 +110,11 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
  * @param slot     Contact index
  * @param buf      Output buffer
  * @param max_len  Buffer size
+ * @param sender_can_secure  the queue was created with sndSecure granted:
+ *                 append queue mode 'M' (the peer secures it with SKEY)
  * @return bytes written, or negative on error
  */
-int reply_queue_encode_info(int slot, uint8_t *buf, int max_len);
+int reply_queue_encode_info(int slot, uint8_t *buf, int max_len, bool sender_can_secure);
 
 // ============== Lookup ==============
 

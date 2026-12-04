@@ -34,11 +34,15 @@
  * @param contact                Associated contact (may be NULL for Reply Queue)
  * @param peer_sender_auth_key   OUT: 44-byte auth key (filled for 'K' tag)
  * @param has_peer_sender_auth   OUT: set true when auth key was extracted
+ * @param fast_confirmed         OUT (may be NULL): true when a confirmation
+ *                               without key (PHEmpty, fast handshake) was
+ *                               accepted and decrypted: nothing left to do
  * @return true if message was handled successfully
  */
 bool smp_agent_process_message(
     const uint8_t *plaintext, size_t plaintext_len,
     contact_t *contact,
     uint8_t *peer_sender_auth_key,
-    bool *has_peer_sender_auth
+    bool *has_peer_sender_auth,
+    bool *fast_confirmed
 );

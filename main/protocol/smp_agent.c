@@ -23,6 +23,8 @@
 #include "smp_rotation.h" // Session 49: Queue Rotation (QADD/QKEY/QUSE/QTEST)
 #include <time.h>          // Session 37: time(NULL) for history timestamps
 
+#include "smp_contact_hs.h"  // fast handshake: is the PHEmpty confirmation allowed
+
 static const char *TAG = "SMP_AGENT";
 
 // 35e: Current contact being processed (for UI routing)
@@ -495,29 +497,17 @@ static void dispatch_body_tag(const uint8_t *body, size_t body_len)
 // ============================================================================
 
 /**
- * Handle PHConfirmation: extract auth key, parse agent fields,
- * perform ratchet decrypt, dispatch ConnInfo.
+ * AgentConfirmation at client_msg[cm_offset]: agentVersion(2) 'C'
+ * e2eEncryption_ ('0' or '1') encConnInfo. Ratchet-decrypts the ConnInfo
+ * and dispatches it (peer name). Returns true if it decrypted.
  */
-static bool handle_confirmation(const uint8_t *client_msg, uint16_t original_len,
-                                 uint8_t *peer_sender_auth_key, bool *has_peer_sender_auth)
+static bool confirmation_decrypt(const uint8_t *client_msg, uint16_t original_len,
+                                 size_t cm_offset)
 {
-    uint8_t key_len = client_msg[1];
-    ESP_LOGD(TAG, "PHConfirmation: auth key len=%u", key_len);
-
-    // Extract sender auth key for KEY command
-    if (key_len == 44) {
-        memcpy(peer_sender_auth_key, &client_msg[2], 44);
-        *has_peer_sender_auth = true;
-        ESP_LOGI("KEY_DEBUG", "peer_sender_auth_key: len=%d, first4: %02x %02x %02x %02x",
-            key_len, client_msg[2], client_msg[3], client_msg[4], client_msg[5]);
-        ESP_LOGI(TAG, "Sender auth key saved for KEY command");
-    } else {
-        ESP_LOGW(TAG, "Unexpected key_len=%u (expected 44)", key_len);
+    if (cm_offset + 4 > original_len) {
+        ESP_LOGW(TAG, "Confirmation too short");
+        return false;
     }
-
-    // Parse AgentConfirmation fields
-    size_t cm_offset = 2 + key_len;
-
     uint16_t agent_version = (client_msg[cm_offset] << 8) | client_msg[cm_offset + 1];
     cm_offset += 2;
 
@@ -538,19 +528,44 @@ static bool handle_confirmation(const uint8_t *client_msg, uint16_t original_len
     size_t body_alloc_len = 0;
 
     smp_notify_ui_status("Decrypting peer info...");
-    if (ratchet_decrypt_message(client_msg, original_len, cm_offset, &body, &body_len,
-                                &body_alloc_len)) {
-        ESP_LOGI(TAG, "");
-        ESP_LOGI(TAG, "      +----------------------------------------------+");
-        ESP_LOGI(TAG, "      |  [SUCCESS] ConnInfo DECRYPTED! [SUCCESS]          |");
-        ESP_LOGI(TAG, "      +----------------------------------------------+");
-        ESP_LOGI(TAG, "      Plaintext: %zu bytes", body_len);
+    if (!ratchet_decrypt_message(client_msg, original_len, cm_offset, &body, &body_len,
+                                 &body_alloc_len))
+        return false;
 
-        dispatch_body_tag(body, body_len);
-        sodium_memzero(body, body_alloc_len);
-        free(body);
+    ESP_LOGI(TAG, "");
+    ESP_LOGI(TAG, "      +----------------------------------------------+");
+    ESP_LOGI(TAG, "      |  [SUCCESS] ConnInfo DECRYPTED! [SUCCESS]          |");
+    ESP_LOGI(TAG, "      +----------------------------------------------+");
+    ESP_LOGI(TAG, "      Plaintext: %zu bytes", body_len);
+
+    dispatch_body_tag(body, body_len);
+    sodium_memzero(body, body_alloc_len);
+    free(body);
+    return true;
+}
+
+/**
+ * Handle PHConfirmation: extract auth key, parse agent fields,
+ * perform ratchet decrypt, dispatch ConnInfo.
+ */
+static bool handle_confirmation(const uint8_t *client_msg, uint16_t original_len,
+                                 uint8_t *peer_sender_auth_key, bool *has_peer_sender_auth)
+{
+    uint8_t key_len = client_msg[1];
+    ESP_LOGD(TAG, "PHConfirmation: auth key len=%u", key_len);
+
+    // Extract sender auth key for KEY command
+    if (key_len == 44) {
+        memcpy(peer_sender_auth_key, &client_msg[2], 44);
+        *has_peer_sender_auth = true;
+        ESP_LOGI("KEY_DEBUG", "peer_sender_auth_key: len=%d, first4: %02x %02x %02x %02x",
+            key_len, client_msg[2], client_msg[3], client_msg[4], client_msg[5]);
+        ESP_LOGI(TAG, "Sender auth key saved for KEY command");
+    } else {
+        ESP_LOGW(TAG, "Unexpected key_len=%u (expected 44)", key_len);
     }
 
+    confirmation_decrypt(client_msg, original_len, 2 + (size_t)key_len);
     return true;  // Auth key may still be valid even if ratchet failed
 }
 
@@ -740,7 +755,7 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
  * Handle PHEmpty: dispatch A_HELLO and A_MSG (ratchet decrypt).
  */
 static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
-                          contact_t *contact)
+                          contact_t *contact, bool *fast_confirmed)
 {
     ESP_LOGD(TAG, "PHEmpty - AgentMsgEnvelope");
 
@@ -755,7 +770,29 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
     uint16_t agent_ver = (agent[0] << 8) | agent[1];
     char agent_tag = agent[2];
 
-    if (agent_tag == 'H') {
+    if (agent_tag == 'C') {
+        // Confirmation without key (PHEmpty): the peer secured our reply
+        // queue itself with SKEY. Only valid if we created that queue as
+        // sender-securable and our own confirmation is out; otherwise the
+        // queue would stay open to anyone, so it is refused.
+        int idx = s_agent_contact_idx;
+        contact_hs_state_t st = contact_hs_get(idx);
+        if (!(contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE) ||
+            st != CONTACT_HS_CONF_SENT) {
+            ESP_LOGW(TAG, "Confirmation without sender key refused for contact [%d] "
+                     "(reply queue %s, handshake %s)", idx,
+                     (contact_hs_flags(idx) & CONTACT_HS_RQ_SND_SECURE)
+                         ? "sender-securable" : "not sender-securable",
+                     contact_hs_name(st));
+            return false;
+        }
+        ESP_LOGI(TAG, "[FAST] Confirmation without key: peer secured our reply queue (SKEY)");
+        if (!confirmation_decrypt(client_msg, original_len, 1))
+            return false;
+        if (fast_confirmed) *fast_confirmed = true;
+        return true;
+
+    } else if (agent_tag == 'H') {
         // A_HELLO - Connection established!
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "      +----------------------------------------------+");
@@ -838,8 +875,10 @@ bool smp_agent_process_message(
     const uint8_t *plaintext, size_t plaintext_len,
     contact_t *contact,
     uint8_t *peer_sender_auth_key,
-    bool *has_peer_sender_auth)
+    bool *has_peer_sender_auth,
+    bool *fast_confirmed)
 {
+    if (fast_confirmed) *fast_confirmed = false;
     if (plaintext_len < 3) {
         ESP_LOGW(TAG, "Plaintext too short (%zu bytes)", plaintext_len);
         return false;
@@ -856,6 +895,10 @@ bool smp_agent_process_message(
     // unPad: 2-byte length prefix
     uint16_t original_len = (plaintext[0] << 8) | plaintext[1];
     const uint8_t *client_msg = plaintext + 2;
+    if (original_len < 1 || original_len > plaintext_len - 2) {
+        ESP_LOGW(TAG, "unPad: bad length %u of %zu", original_len, plaintext_len);
+        return false;
+    }
 
     ESP_LOGD(TAG, "unPad: originalLength=%u, padding=%zu",
              original_len, plaintext_len - 2 - original_len);
@@ -869,7 +912,7 @@ bool smp_agent_process_message(
                                         peer_sender_auth_key, has_peer_sender_auth);
 
         case AGENT_TAG_EMPTY:
-            return handle_empty(client_msg, original_len, contact);
+            return handle_empty(client_msg, original_len, contact, fast_confirmed);
 
         default:
             ESP_LOGE(TAG, "Unknown PrivHeader: 0x%02x '%c'",

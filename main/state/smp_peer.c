@@ -29,6 +29,7 @@
 #include "smp_tasks.h"    // Session 47: smp_notify_ui_status for connect progress
 #include "smp_servers.h"  // keyHash of known relays
 #include "smp_cmd.h"      // SKEY, SEND head, signed transmission
+#include "smp_contact_hs.h" // is our reply queue sender-securable
 
 // Phone 02a (D.4): e2e_params holds two X448 private keys
 static void e2e_params_free(e2e_params_t *p) {
@@ -300,7 +301,8 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
         reply_queue_t *rq = reply_queue_get(peer_contact_idx);
         if (rq && rq->valid) {
             queue_info_len = reply_queue_encode_info(peer_contact_idx,
-                &agent_conn_info[aci_len], sizeof(agent_conn_info) - (size_t)aci_len);
+                &agent_conn_info[aci_len], sizeof(agent_conn_info) - (size_t)aci_len,
+                (contact_hs_flags(peer_contact_idx) & CONTACT_HS_RQ_SND_SECURE) != 0);
             ESP_LOGI(TAG, "Using per-contact reply queue RQ[%d]", peer_contact_idx);
         } else if (peer_contact_idx > 0) {
             // NEVER use our_queue for non-zero contacts - it sends WRONG queue info!

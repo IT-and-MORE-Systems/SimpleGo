@@ -321,7 +321,7 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
 
 // ============== SMPQueueInfo Encoding ==============
 
-int reply_queue_encode_info(int slot, uint8_t *buf, int max_len)
+int reply_queue_encode_info(int slot, uint8_t *buf, int max_len, bool sender_can_secure)
 {
     reply_queue_t *rq = reply_queue_get(slot);
     if (!rq || !rq->valid) {
@@ -335,57 +335,16 @@ int reply_queue_encode_info(int slot, uint8_t *buf, int max_len)
         return -2;
     }
 
-    // Format identical to queue_encode_info() but using per-contact data:
-    // clientVersion(1B) + smpServer + senderId + dhPublicKey(E2E)
-    //
-    // smpServer = host_len(2B) + host + port_str_len(1B) + port_str
-    //           + key_hash_len(1B) + key_hash(32B)
-    // senderId  = len(1B) + snd_id
-    // dhPublicKey = SPKI(44B) using e2e_public
+    // SMPQueueInfo, client version 4 (smp_cmd.c): server, per-contact
+    // senderId, E2E public key; queue mode 'M' if sender-securable.
+    if (max_len <= 0) return -3;
+    int p = smp_cmd_queue_info(buf, (size_t)max_len, our_queue.server_host,
+                               our_queue.server_port, our_queue.server_key_hash,
+                               rq->snd_id, rq->snd_id_len, rq->e2e_public,
+                               sender_can_secure);
+    if (p < 0) return -3;
 
-    int p = 0;
-
-    // clientVersion = 4 (2-byte BE, matching queue_encode_info)
-    if (p + 1 >= max_len) return -3;
-    buf[p++] = 0x00;
-    buf[p++] = 0x04;
-
-    // smpServer: host count + host
-    int host_len = strlen(our_queue.server_host);
-    if (p + 2 + host_len >= max_len) return -3;
-    buf[p++] = 0x01;              // host count (WAS MISSING!)
-    buf[p++] = (uint8_t)host_len; // 1-byte length (was 2-byte BE)
-    memcpy(&buf[p], our_queue.server_host, host_len);
-    p += host_len;
-
-    // smpServer: port as string
-    char port_str[8];
-    int port_len = snprintf(port_str, sizeof(port_str), "%d", our_queue.server_port);
-    if (p + 1 + port_len >= max_len) return -3;
-    buf[p++] = (uint8_t)port_len;
-    memcpy(&buf[p], port_str, port_len);
-    p += port_len;
-
-    // smpServer: key hash
-    if (p + 1 + 32 >= max_len) return -3;
-    buf[p++] = 32;
-    memcpy(&buf[p], our_queue.server_key_hash, 32);
-    p += 32;
-
-    // senderId (per-contact snd_id)
-    if (p + 1 + rq->snd_id_len >= max_len) return -3;
-    buf[p++] = (uint8_t)rq->snd_id_len;
-    memcpy(&buf[p], rq->snd_id, rq->snd_id_len);
-    p += rq->snd_id_len;
-
-    // dhPublicKey: length prefix + E2E public key as SPKI (per-contact)
-    if (p + 1 + 44 > max_len) return -3;
-    buf[p++] = 44;  // Length prefix (WAS MISSING!)
-    memcpy(&buf[p], X25519_SPKI_HEADER, 12);
-    memcpy(&buf[p + 12], rq->e2e_public, 32);
-    p += 44;
-
-    ESP_LOGI(TAG, "RQ[%d] encode_info: %d bytes (snd_id_len=%d)",
-             slot, p, rq->snd_id_len);
+    ESP_LOGI(TAG, "RQ[%d] encode_info: %d bytes (snd_id_len=%d, mode %s)",
+             slot, p, rq->snd_id_len, sender_can_secure ? "M, sender secures" : "recipient secures");
     return p;
 }

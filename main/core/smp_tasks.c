@@ -423,10 +423,18 @@ static void network_task(void *arg)
                             subscribe_all_contacts(s_ssl, block, s_session_id);
 
                             // Create per-contact reply queue
+                            // From SMP 9 the reply queue is sender-securable (mode M):
+                            // the peer secures it with SKEY, no KEY from us needed.
+                            bool rq_snd_secure = false;
                             int rq_ret = reply_queue_create(s_ssl, block, s_session_id,
-                                                            s_main.version, slot, false, NULL);
+                                                            s_main.version, slot,
+                                                            s_main.version >= SMP_VERSION_SND_SECURE,
+                                                            &rq_snd_secure);
                             if (rq_ret == 0) {
-                                ESP_LOGI(TAG, "NET: Reply queue created for slot [%d]", slot);
+                                ESP_LOGI(TAG, "NET: Reply queue created for slot [%d] (%s)", slot,
+                                         rq_snd_secure ? "sender-securable" : "recipient secures");
+                                if (rq_snd_secure)
+                                    contact_hs_add_flags(slot, CONTACT_HS_RQ_SND_SECURE);
                                 s_rq_save_pending = slot;  // deferred NVS save from app task
                                 // Session 49 Bug #32: Restored subscribe_all after RQ creation
                                 subscribe_all_contacts(s_ssl, block, s_session_id);
@@ -1786,6 +1794,20 @@ static void app_hs_schedule_resume(bool now)
                  (unsigned long)(s_hs_resume_pause_ms / 1000));
 }
 
+static void app_hs_connected(int hs_contact, const char *how)
+{
+    contact_hs_set(hs_contact, CONTACT_HS_DONE, 0);
+    s_active_contact_idx = hs_contact;
+    smp_notify_ui_status("Connected!");
+    ESP_LOGI(TAG_APP, "APP: 42d -- Contact [%d] connected! (%s)", hs_contact, how);
+
+    // Session 47 2d: Notify UI that handshake is fully complete
+    smp_notify_ui_connect_done(hs_contact);
+
+    // Session 49 Bug #32: Re-subscribe after handshake completion
+    app_request_subscribe_all();
+}
+
 static bool app_hs_finish_legacy(int hs_contact, const uint8_t peer_key[CONTACT_HS_PEER_KEY_LEN])
 {
     reply_queue_t *rq = reply_queue_get(hs_contact);
@@ -1836,16 +1858,7 @@ static bool app_hs_finish_legacy(int hs_contact, const uint8_t peer_key[CONTACT_
     vTaskDelay(pdMS_TO_TICKS(1000));
 
     // 4. Connection complete
-    contact_hs_set(hs_contact, CONTACT_HS_DONE, 0);
-    s_active_contact_idx = hs_contact;
-    smp_notify_ui_status("Connected!");
-    ESP_LOGI(TAG_APP, "APP: 42d -- Contact [%d] connected!", hs_contact);
-
-    // Session 47 2d: Notify UI that handshake is fully complete
-    smp_notify_ui_connect_done(hs_contact);
-
-    // Session 49 Bug #32: Re-subscribe after handshake completion
-    app_request_subscribe_all();
+    app_hs_connected(hs_contact, "standard handshake, KEY + HELLO");
     return true;
 }
 
@@ -1945,10 +1958,18 @@ static void app_handle_reply_queue_msg(
         handshake_set_active(hs_contact);
         ESP_LOGI(TAG_APP, "   35a: Active slot set to [%d] BEFORE agent_process", hs_contact);
 
+        bool fast_conf = false;
         smp_agent_process_message(e2e_plain, e2e_plain_len,
                &contacts_db.contacts[hs_contact],
-               s_peer_sender_auth_key, &s_has_peer_sender_auth);
+               s_peer_sender_auth_key, &s_has_peer_sender_auth, &fast_conf);
         free(e2e_plain);
+        if (fast_conf && !is_42d_done(hs_contact)) {
+            // Fast handshake: the peer secured our reply queue with SKEY
+            // and confirmed without a key. No KEY, no HELLO.
+            app_hs_connected(hs_contact, (contact_hs_flags(hs_contact) & CONTACT_HS_FAST_SENT)
+                                         ? "fast handshake, both queues secured by their sender"
+                                         : "peer secured our reply queue, no HELLO needed");
+        }
     } else {
         ESP_LOGE(TAG_APP, "   Reply Queue decrypt failed! ret=%d", e2e_ret);
     }
@@ -2061,7 +2082,7 @@ static void app_handle_contact_queue_msg(
             if (e2e_ret == 0 && e2e_plain) {
                 ESP_LOGI(TAG_APP, "   CQ Full pipeline: Layer 3+2 OK (%zu bytes)", e2e_plain_len);
                 smp_agent_process_message(e2e_plain, e2e_plain_len,
-                    contact, s_peer_sender_auth_key, &s_has_peer_sender_auth);
+                    contact, s_peer_sender_auth_key, &s_has_peer_sender_auth, NULL);
                 free(e2e_plain);
 
                 app_send_ack(contact->recipient_id, contact->recipient_id_len,

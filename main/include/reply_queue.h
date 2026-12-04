@@ -91,11 +91,16 @@ bool reply_queues_init(void);
  * @param ssl         Main SSL context (shared with contact queues)
  * @param block       Scratch buffer, must be >= SMP_BLOCK_SIZE
  * @param session_id  32-byte TLS session ID for SMP signing
+ * @param version     SMP version negotiated on this connection
  * @param slot        Contact index [0..MAX_CONTACTS-1]
+ * @param want_snd_secure  from SMP 9: ask for a sender-securable queue
+ *                    (mode M; the peer secures it with SKEY)
+ * @param snd_secure_out   set to what the relay agreed (false below SMP 9)
  * @return 0 on success, negative on error
  */
 int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
-                       const uint8_t *session_id, int slot);
+                       const uint8_t *session_id, uint16_t version, int slot,
+                       bool want_snd_secure, bool *snd_secure_out);
 
 /**
  * Encode per-contact reply queue as SMPQueueInfo for CONFIRMATION.

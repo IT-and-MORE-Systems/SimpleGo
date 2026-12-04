@@ -10,6 +10,7 @@
 #include "smp_types.h"
 #include "smp_utils.h"
 #include "smp_network.h"
+#include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
 #include <string.h>
 #include <stdio.h>
 #include "esp_log.h"
@@ -400,7 +401,7 @@ void print_invitation_links(const uint8_t *ca_hash, const char *host, int port) 
 // ============== Contact Operations ==============
 
 int add_contact(smp_tls_t *ssl, uint8_t *block,
-                const uint8_t *session_id, const char *name) {
+                const uint8_t *session_id, uint16_t version, const char *name) {
     int slot = -1;
     for (int i = 0; i < MAX_CONTACTS; i++) {
         if (!contacts_db.contacts[i].active) {
@@ -431,68 +432,39 @@ int add_contact(smp_tls_t *ssl, uint8_t *block,
     
     ESP_LOGI(TAG, "      Keys generated!");
     
-    // Build SPKI-encoded keys
-    uint8_t rcv_auth_spki[SPKI_KEY_SIZE];
-    memcpy(rcv_auth_spki, ED25519_SPKI_HEADER, 12);
-    memcpy(rcv_auth_spki + 12, c->rcv_auth_public, 32);
-    
-    uint8_t rcv_dh_spki[SPKI_KEY_SIZE];
-    memcpy(rcv_dh_spki, X25519_SPKI_HEADER, 12);
-    memcpy(rcv_dh_spki + 12, c->rcv_dh_public, 32);
-    
-    // Build NEW command
+    // NEW at the negotiated version (smp_cmd.c). This queue is the contact
+    // address: from SMP 9 it is created with sndSecure 'F' (a contact
+    // queue; senders write to it without securing it).
+    const uint8_t corr = (uint8_t)('0' + slot);
     uint8_t trans_body[256];
-    int pos = 0;
-    
-    trans_body[pos++] = 1;
-    trans_body[pos++] = '0' + slot;
-    trans_body[pos++] = 0;  // Empty entityId
-    
-    trans_body[pos++] = 'N';
-    trans_body[pos++] = 'E';
-    trans_body[pos++] = 'W';
-    trans_body[pos++] = ' ';
-    
-    trans_body[pos++] = SPKI_KEY_SIZE;
-    memcpy(&trans_body[pos], rcv_auth_spki, SPKI_KEY_SIZE);
-    pos += SPKI_KEY_SIZE;
-    
-    trans_body[pos++] = SPKI_KEY_SIZE;
-    memcpy(&trans_body[pos], rcv_dh_spki, SPKI_KEY_SIZE);
-    pos += SPKI_KEY_SIZE;
-    
-    trans_body[pos++] = 'S';  // subMode
-    
-    int trans_body_len = pos;
-    
-    // Sign
+    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+                                          c->rcv_auth_public, c->rcv_dh_public,
+                                          version, false);
+
+    // Sign [32][sessionId][body]; transmission [64][sig][body]
     uint8_t to_sign[1 + 32 + 256];
-    int sign_pos = 0;
-    to_sign[sign_pos++] = 32;
-    memcpy(&to_sign[sign_pos], session_id, 32);
-    sign_pos += 32;
-    memcpy(&to_sign[sign_pos], trans_body, trans_body_len);
-    sign_pos += trans_body_len;
-    
+    int sign_len = trans_body_len < 0 ? -1 :
+        smp_cmd_authorized(to_sign, sizeof(to_sign), session_id,
+                           trans_body, (size_t)trans_body_len);
+    if (sign_len < 0) {
+        ESP_LOGE(TAG, "      [FAIL] NEW does not fit");
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
+    }
     uint8_t signature[crypto_sign_BYTES];
-    crypto_sign_detached(signature, NULL, to_sign, sign_pos, c->rcv_auth_secret);
-    
-    // Build transmission
-    uint8_t transmission[256];
-    int tpos = 0;
-    
-    transmission[tpos++] = crypto_sign_BYTES;
-    memcpy(&transmission[tpos], signature, crypto_sign_BYTES);
-    tpos += crypto_sign_BYTES;
-    
-    // v7: no sessionId on wire (only in signature)
-    memcpy(&transmission[tpos], trans_body, trans_body_len);
-    tpos += trans_body_len;
-    
-    ESP_LOGI(TAG, "      Sending NEW command...");
-    int ret = smp_write_command_block(ssl, block, transmission, tpos);
+    crypto_sign_detached(signature, NULL, to_sign, (unsigned long long)sign_len,
+                         c->rcv_auth_secret);
+
+    uint8_t transmission[1 + crypto_sign_BYTES + 256];
+    int tpos = smp_cmd_transmission(transmission, sizeof(transmission),
+                                    signature, crypto_sign_BYTES,
+                                    trans_body, (size_t)trans_body_len);
+
+    ESP_LOGI(TAG, "      Sending NEW command (SMP v%u)...", version);
+    int ret = tpos < 0 ? -1 : smp_write_command_block(ssl, block, transmission, tpos);
     if (ret != 0) {
         ESP_LOGE(TAG, "      [FAIL] Failed to send NEW");
+        sodium_memzero(c, sizeof(contact_t));
         return -1;
     }
     
@@ -500,63 +472,49 @@ int add_contact(smp_tls_t *ssl, uint8_t *block,
     int content_len = smp_read_block(ssl, block, 15000);
     if (content_len < 0) {
         ESP_LOGE(TAG, "      [FAIL] No response to NEW");
+        sodium_memzero(c, sizeof(contact_t));
         return -1;
     }
     
-    uint8_t *resp = block + 2;
-    
-    for (int i = 0; i < content_len - 3; i++) {
-        if (resp[i] == 'I' && resp[i+1] == 'D' && resp[i+2] == 'S' && resp[i+3] == ' ') {
-            int p = i + 4;
-            
-            if (p < content_len) {
-                c->recipient_id_len = resp[p++];
-                if (c->recipient_id_len > 24) c->recipient_id_len = 24;
-                if (p + c->recipient_id_len <= content_len) {
-                    memcpy(c->recipient_id, &resp[p], c->recipient_id_len);
-                    p += c->recipient_id_len;
-                }
-            }
-            
-            if (p < content_len) {
-                c->sender_id_len = resp[p++];
-                if (c->sender_id_len > 24) c->sender_id_len = 24;
-                if (p + c->sender_id_len <= content_len) {
-                    memcpy(c->sender_id, &resp[p], c->sender_id_len);
-                    p += c->sender_id_len;
-                }
-            }
-            
-            if (p < content_len) {
-                uint8_t srv_dh_len = resp[p++];
-                if (srv_dh_len == 44 && p + srv_dh_len <= content_len) {
-                    memcpy(c->srv_dh_public, &resp[p + 12], 32);
-                    c->have_srv_dh = 1;
-                }
-            }
-            
-            c->active = 1;
-            contacts_db.num_contacts++;
-            // Phone 02a: fresh history salt for the new contact (App Task)
-            smp_history_contact_created((uint8_t)slot);
-            if (!contacts_nvs_deferred) {
-                save_contacts_to_nvs();
-            } else {
-                ESP_LOGI(TAG, "NVS save deferred (PSRAM task)");
-            }
-            
-            ESP_LOGI(TAG, "      [OK] Contact [%d] created!", slot);
-            return slot;
-        }
-        
-        if (resp[i] == 'E' && resp[i+1] == 'R' && resp[i+2] == 'R') {
-            ESP_LOGE(TAG, "      [FAIL] Server error creating contact");
-            return -1;
-        }
+    const uint8_t *cmd;
+    int cmd_len;
+    smp_ids_t ids;
+    if (smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0) {
+        ESP_LOGE(TAG, "      [FAIL] Malformed response to NEW");
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
     }
-    
-    ESP_LOGE(TAG, "      [FAIL] Unexpected response");
-    return -1;
+    if (cmd_len >= 3 && memcmp(cmd, "ERR", 3) == 0) {
+        ESP_LOGE(TAG, "      [FAIL] Server error creating contact: %.*s",
+                 cmd_len < 30 ? cmd_len : 30, cmd);
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
+    }
+    if (smp_cmd_parse_ids(cmd, cmd_len, version, &ids) != 0) {
+        ESP_LOGE(TAG, "      [FAIL] Unexpected response");
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
+    }
+
+    memcpy(c->recipient_id, ids.rcv_id, ids.rcv_id_len);
+    c->recipient_id_len = ids.rcv_id_len;
+    memcpy(c->sender_id, ids.snd_id, ids.snd_id_len);
+    c->sender_id_len = ids.snd_id_len;
+    memcpy(c->srv_dh_public, ids.srv_dh_public, 32);
+    c->have_srv_dh = 1;
+
+    c->active = 1;
+    contacts_db.num_contacts++;
+    // Phone 02a: fresh history salt for the new contact (App Task)
+    smp_history_contact_created((uint8_t)slot);
+    if (!contacts_nvs_deferred) {
+        save_contacts_to_nvs();
+    } else {
+        ESP_LOGI(TAG, "NVS save deferred (PSRAM task)");
+    }
+
+    ESP_LOGI(TAG, "      [OK] Contact [%d] created!", slot);
+    return slot;
 }
 
 bool remove_contact(smp_tls_t *ssl, uint8_t *block,

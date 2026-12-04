@@ -29,6 +29,7 @@
 #include "smp_ratchet.h"  // ratchet_set_active()
 #include "smp_history.h"  // encrypted chat history on SD
 #include "smp_rotation.h" // Session 49: Queue Rotation
+#include "smp_cmd.h"      // NEW/IDS at the negotiated SMP version
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -409,7 +410,7 @@ static void network_task(void *arg)
                         ESP_LOGI(TAG, "NET: Creating contact");
                         contacts_nvs_deferred = true;
                         int slot = add_contact(s_ssl, block, s_session_id,
-                                               cmd->contact_name);
+                                               s_main.version, cmd->contact_name);
                         contacts_nvs_deferred = false;
                         if (slot >= 0) {
                             s_contacts_dirty = true;  // App task will save
@@ -421,7 +422,8 @@ static void network_task(void *arg)
                             subscribe_all_contacts(s_ssl, block, s_session_id);
 
                             // Create per-contact reply queue
-                            int rq_ret = reply_queue_create(s_ssl, block, s_session_id, slot);
+                            int rq_ret = reply_queue_create(s_ssl, block, s_session_id,
+                                                            s_main.version, slot, false, NULL);
                             if (rq_ret == 0) {
                                 ESP_LOGI(TAG, "NET: Reply queue created for slot [%d]", slot);
                                 s_rq_save_pending = slot;  // deferred NVS save from app task
@@ -1136,37 +1138,13 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
     ESP_LOGI(TAG_APP, "[ROT][%d] Sending NEW for %s queue...",
              contact_idx, is_rq ? "Reply" : "Main");
 
-    /* Build NEW command body: corrId + entityId(empty) + "NEW " + keys + subMode */
+    /* NEW at the negotiated version (smp_cmd.c). Rotation queues are
+     * secured by the recipient (QKEY, then KEY): sndSecure 'F' from SMP 9. */
+    const uint8_t corr = 'R';
     uint8_t trans_body[256];
-    int pos = 0;
-
-    trans_body[pos++] = 1;     // corrId length
-    trans_body[pos++] = 'R';   // corrId = 'R' (rotation)
-    trans_body[pos++] = 0;     // entityId = empty (new queue)
-
-    trans_body[pos++] = 'N';
-    trans_body[pos++] = 'E';
-    trans_body[pos++] = 'W';
-    trans_body[pos++] = ' ';
-
-    /* rcvAuthKey = Ed25519 SPKI */
-    trans_body[pos++] = 44;
-    memcpy(&trans_body[pos], ED25519_SPKI_HEADER, 12);
-    pos += 12;
-    memcpy(&trans_body[pos], auth_public, 32);
-    pos += 32;
-
-    /* rcvDhKey = X25519 SPKI */
-    trans_body[pos++] = 44;
-    memcpy(&trans_body[pos], X25519_SPKI_HEADER, 12);
-    pos += 12;
-    memcpy(&trans_body[pos], dh_public, 32);
-    pos += 32;
-
-    /* subMode = 'S' (subscribe immediately) */
-    trans_body[pos++] = 'S';
-
-    int body_len = pos;
+    int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+                                    auth_public, dh_public, s_rot.version, false);
+    if (body_len < 0) return false;
 
     /* Sign: sessionId + body */
     uint8_t to_sign[1 + 32 + 256];
@@ -1210,48 +1188,18 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
         return false;
     }
 
-    uint8_t *resp = block + 2;
-    int p = 0;
-
-    /* Skip transport header: txCount + 2 skip + authLen + corrLen + entLen
-     * NOTE: SMP v7 has NO sessLen field in responses */
-    p++;       // txCount
-    p += 2;    // skip bytes
-    int authLen = resp[p++]; p += authLen;
-    int corrLen = resp[p++]; p += corrLen;
-    int entLen  = resp[p++]; p += entLen;
-
-    /* Check for IDS */
-    if (p + 3 > content_len || resp[p] != 'I' || resp[p+1] != 'D' || resp[p+2] != 'S') {
-        ESP_LOGE(TAG_APP, "[ROT][%d] Expected IDS, got %c%c%c",
-                 contact_idx, resp[p], resp[p+1], resp[p+2]);
+    const uint8_t *cmd;
+    int cmd_len;
+    smp_ids_t ids;
+    if (smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0 ||
+        smp_cmd_parse_ids(cmd, cmd_len, s_rot.version, &ids) != 0) {
+        ESP_LOGE(TAG_APP, "[ROT][%d] Expected IDS", contact_idx);
         heap_caps_free(block);
         return false;
     }
-    p += 3;
-    if (p < content_len && resp[p] == ' ') p++;
-
-    /* Parse: rcvId + sndId + dhKey */
-    uint8_t rcv_id[24], snd_id[24];
-    uint8_t rcv_id_len = resp[p++];
-    if (rcv_id_len > 24) { heap_caps_free(block); return false; }
-    memcpy(rcv_id, &resp[p], rcv_id_len);
-    p += rcv_id_len;
-
-    uint8_t snd_id_len = resp[p++];
-    if (snd_id_len > 24) { heap_caps_free(block); return false; }
-    memcpy(snd_id, &resp[p], snd_id_len);
-    p += snd_id_len;
-
-    uint8_t dh_len = resp[p++];
-    if (dh_len != 44) {
-        ESP_LOGE(TAG_APP, "[ROT][%d] Unexpected DH key length: %d", contact_idx, dh_len);
-        heap_caps_free(block);
-        return false;
-    }
-    /* Skip 12-byte SPKI header, copy 32-byte raw key */
-    uint8_t srv_dh_public[32];
-    memcpy(srv_dh_public, &resp[p + 12], 32);
+    const uint8_t *rcv_id = ids.rcv_id, *snd_id = ids.snd_id;
+    uint8_t rcv_id_len = ids.rcv_id_len, snd_id_len = ids.snd_id_len;
+    const uint8_t *srv_dh_public = ids.srv_dh_public;
 
     heap_caps_free(block);
 

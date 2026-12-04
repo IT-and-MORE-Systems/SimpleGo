@@ -10,6 +10,7 @@
 #include "smp_types.h"
 #include "smp_contacts.h"
 #include "smp_network.h"
+#include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
 #include "smp_crypto.h"
 #include "smp_storage.h"
 #include <string.h>
@@ -127,41 +128,19 @@ bool queue_create(const char *host, int port) {
      * "NEW " + [len]rcvAuthKey(SPKI) + [len]rcvDhKey(SPKI) + subMode
      */
     
+    /* NEW at the negotiated version (smp_cmd.c). This legacy queue is
+     * not advertised as sender-securable: sndSecure 'F' from SMP 9. */
+    const uint8_t corr = '1';
     uint8_t trans_body[256];
-    int pos = 0;
-    
-    // CorrId (use simple "1" like smp_contacts.c does)
-    trans_body[pos++] = 1;    // corrId length
-    trans_body[pos++] = '1';  // corrId value
-    
-    // EntityId = empty for NEW (new queue has no ID yet)
-    trans_body[pos++] = 0;
-    
-    // Command: "NEW "
-    trans_body[pos++] = 'N';
-    trans_body[pos++] = 'E';
-    trans_body[pos++] = 'W';
-    trans_body[pos++] = ' ';
-    
-    // rcvAuthKey = Ed25519 SPKI (44 bytes: 12 header + 32 key)
-    trans_body[pos++] = 44;  // length prefix
-    memcpy(&trans_body[pos], ED25519_SPKI_HEADER, 12);
-    pos += 12;
-    memcpy(&trans_body[pos], our_queue.rcv_auth_public, 32);
-    pos += 32;
-    
-    // rcvDhKey = X25519 SPKI (44 bytes: 12 header + 32 key)
-    trans_body[pos++] = 44;  // length prefix
-    memcpy(&trans_body[pos], X25519_SPKI_HEADER, 12);
-    pos += 12;
-    memcpy(&trans_body[pos], our_queue.rcv_dh_public, 32);
-    pos += 32;
-    
-    // subMode = SMSubscribe = 'S' (we want to subscribe immediately)
-    trans_body[pos++] = 'S';
-    
-    int trans_body_len = pos;
-    ESP_LOGI(TAG, "   [SEND] NEW command body: %d bytes", trans_body_len);
+    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+                                          our_queue.rcv_auth_public, our_queue.rcv_dh_public,
+                                          queue_conn.s.version, false);
+    if (trans_body_len < 0) {
+        ESP_LOGE(TAG, "   [FAIL] NEW does not fit");
+        return false;
+    }
+    ESP_LOGI(TAG, "   [SEND] NEW command body: %d bytes (SMP v%u)", trans_body_len,
+             queue_conn.s.version);
     
     /*
      * Sign: smpEncode(sessionId) + transmission_body
@@ -237,83 +216,32 @@ bool queue_create(const char *host, int port) {
         return false;
     }
     
-    uint8_t *resp = block + 2;
-    
     ESP_LOGI(TAG, "   [RECV] Response (%d bytes)", content_len);
-    
-    /*
-     * Parse response - same format as what we receive in smp_contacts.c
-     * Format (v7): [1][txLen:2][authLen][auth...][corrLen][corr...][entLen][ent...][IDS ...]
-     */
-    
-    int p = 0;
-    
-    // 47d: txCount is a sequence counter, always consume
-    p++;  // txCount
-    p += 2;  // txLen
-    
-    /* Every length is checked against the received data. */
-#define NEED(n) do { if (p + (n) > content_len) goto ids_truncated; } while (0)
-    NEED(1);
-    int authLen = resp[p++];
-    NEED(authLen); p += authLen;
 
-    // SMP v7: no sessionId in the transmission
-    NEED(1);
-    int corrLen = resp[p++];
-    NEED(corrLen); p += corrLen;
-
-    NEED(1);
-    int entLen = resp[p++];
-    NEED(entLen); p += entLen;
-
-    NEED(3);
-    if (resp[p] == 'I' && resp[p+1] == 'D' && resp[p+2] == 'S') {
-        p += 3;  // Skip "IDS"
-        NEED(1);
-        if (resp[p] == ' ') p++;  // Skip space
-
-        /*
-         * Parse IDS response (same as smp_contacts.c):
-         * [rcvIdLen][rcvId...][sndIdLen][sndId...][dhKeyLen][dhKey(SPKI)...]...
-         */
-
-        // rcvId (length-prefixed)
-        NEED(1);
-        our_queue.rcv_id_len = resp[p++];
-        if (our_queue.rcv_id_len > QUEUE_ID_SIZE) {
-            ESP_LOGE(TAG, "   [FAIL] rcvId too long: %d", our_queue.rcv_id_len);
-            free(block);
-            return false;
-        }
-        NEED(our_queue.rcv_id_len);
-        memcpy(our_queue.rcv_id, &resp[p], our_queue.rcv_id_len);
-        p += our_queue.rcv_id_len;
-
-        // sndId (length-prefixed)
-        NEED(1);
-        our_queue.snd_id_len = resp[p++];
-        if (our_queue.snd_id_len > QUEUE_ID_SIZE) {
-            ESP_LOGE(TAG, "   [FAIL] sndId too long: %d", our_queue.snd_id_len);
-            free(block);
-            return false;
-        }
-        NEED(our_queue.snd_id_len);
-        memcpy(our_queue.snd_id, &resp[p], our_queue.snd_id_len);
-        p += our_queue.snd_id_len;
-
-        // rcvPublicDhKey = Server's X25519 SPKI
-        NEED(1);
-        int dhLen = resp[p++];
-        if (dhLen != 44) {
-            ESP_LOGE(TAG, "   [FAIL] Unexpected DH key length: %d", dhLen);
-            free(block);
-            return false;
-        }
-        NEED(dhLen);
-        // Skip SPKI header (12 bytes), copy raw key (32 bytes)
-        memcpy(our_queue.srv_dh_public, &resp[p + 12], 32);
-        p += dhLen;
+    const uint8_t *cmd;
+    int cmd_len;
+    smp_ids_t ids;
+    if (smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0) {
+        ESP_LOGE(TAG, "   [FAIL] Truncated response");
+        free(block);
+        return false;
+    }
+    if (cmd_len >= 3 && memcmp(cmd, "ERR", 3) == 0) {
+        ESP_LOGE(TAG, "   [FAIL] Server error: %.*s", cmd_len < 30 ? cmd_len : 30, cmd);  // public error code
+        free(block);
+        return false;
+    }
+    if (smp_cmd_parse_ids(cmd, cmd_len, queue_conn.s.version, &ids) != 0) {
+        ESP_LOGE(TAG, "   [FAIL] Unexpected response");
+        free(block);
+        return false;
+    }
+    {
+        memcpy(our_queue.rcv_id, ids.rcv_id, ids.rcv_id_len);
+        our_queue.rcv_id_len = ids.rcv_id_len;
+        memcpy(our_queue.snd_id, ids.snd_id, ids.snd_id_len);
+        our_queue.snd_id_len = ids.snd_id_len;
+        memcpy(our_queue.srv_dh_public, ids.srv_dh_public, 32);
 
         // Compute shared secret for message decryption
         if (crypto_box_beforenm(our_queue.shared_secret,
@@ -347,28 +275,7 @@ bool queue_create(const char *host, int port) {
         
         free(block);
         return true;
-        
-    } else if (resp[p] == 'E' && resp[p+1] == 'R' && resp[p+2] == 'R') {
-        // Print full error message
-        printf("      Error: ");
-        for (int i = p; i < content_len && i < p + 40; i++) {
-            char c = resp[i];
-            printf("%c", (c >= 32 && c < 127) ? c : '.');  // log-ok: public server error code
-        }
-        printf("\n");
-        ESP_LOGE(TAG, "   [FAIL] Server error!");
-    } else {
-        ESP_LOGE(TAG, "   [FAIL] Unexpected response");
     }
-    
-    free(block);
-    return false;
-
-ids_truncated:
-#undef NEED
-    ESP_LOGE(TAG, "   [FAIL] Truncated response");
-    free(block);
-    return false;
 }
 
 // ============== Encode Queue Info ==============

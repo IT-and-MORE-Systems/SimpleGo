@@ -19,6 +19,7 @@
 #include "sodium.h"
 #include "smp_tls.h"
 #include "smp_network.h"   // smp_write_command_block, smp_read_block
+#include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
 
 static const char *TAG = "RQ";
 
@@ -185,8 +186,10 @@ int reply_queues_load_all(void)
 // ============== Queue Creation (NEW command on main SSL) ==============
 
 int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
-                       const uint8_t *session_id, int slot)
+                       const uint8_t *session_id, uint16_t version, int slot,
+                       bool want_snd_secure, bool *snd_secure_out)
 {
+    if (snd_secure_out) *snd_secure_out = false;
     if (!reply_queue_db || slot < 0 || slot >= MAX_CONTACTS) {
         ESP_LOGE(TAG, "RQ create: invalid params (slot=%d)", slot);
         return -1;
@@ -211,75 +214,43 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
 
     ESP_LOGI(TAG, "RQ[%d] keypairs generated (auth+DH+E2E)", slot);
 
-    // --- Build NEW command body (SMP v7 format, matching add_contact pattern) ---
-    // Format: corrIdLen(1) + corrId + entityIdLen(0) + "NEW " + authKeyLen + authSPKI + dhKeyLen + dhSPKI + subMode
-
-    // Build auth SPKI (12-byte header + 32-byte raw key = 44 bytes)
-    uint8_t rcv_auth_spki[44];
-    memcpy(rcv_auth_spki, ED25519_SPKI_HEADER, 12);
-    memcpy(rcv_auth_spki + 12, rq->rcv_auth_public, 32);
-
-    // Build DH SPKI
-    uint8_t rcv_dh_spki[44];
-    memcpy(rcv_dh_spki, X25519_SPKI_HEADER, 12);
-    memcpy(rcv_dh_spki + 12, rq->rcv_dh_public, 32);
-
+    // --- NEW at the negotiated version (smp_cmd.c) ---
+    // From SMP 9 the queue can be created sender-securable (mode M): the
+    // peer then secures it itself with SKEY and no KEY is needed here.
+    const uint8_t corr = 'r';
     uint8_t trans_body[256];
-    int pos = 0;
+    int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
+                                          rq->rcv_auth_public, rq->rcv_dh_public,
+                                          version, want_snd_secure);
+    if (trans_body_len < 0) {
+        ESP_LOGE(TAG, "RQ[%d] NEW body does not fit", slot);
+        return -2;
+    }
 
-    // corrId: 1-byte length + simple identifier
-    trans_body[pos++] = 1;
-    trans_body[pos++] = 'r';  // 'r' for reply queue (distinct from add_contact '0'+slot)
+    ESP_LOGI(TAG, "RQ[%d] NEW body: %d bytes (SMP v%u%s)", slot, trans_body_len,
+             version, version >= SMP_VERSION_SND_SECURE
+                      ? (want_snd_secure ? ", sndSecure T" : ", sndSecure F") : "");
 
-    // entityId: empty
-    trans_body[pos++] = 0;
-
-    // Command: "NEW "
-    trans_body[pos++] = 'N';
-    trans_body[pos++] = 'E';
-    trans_body[pos++] = 'W';
-    trans_body[pos++] = ' ';
-
-    // Auth key: length prefix + SPKI (matching add_contact)
-    trans_body[pos++] = SPKI_KEY_SIZE;
-    memcpy(&trans_body[pos], rcv_auth_spki, SPKI_KEY_SIZE);
-    pos += SPKI_KEY_SIZE;
-
-    // DH key: length prefix + SPKI (matching add_contact)
-    trans_body[pos++] = SPKI_KEY_SIZE;
-    memcpy(&trans_body[pos], rcv_dh_spki, SPKI_KEY_SIZE);
-    pos += SPKI_KEY_SIZE;
-
-    // subMode: 'S' (subscribe immediately)
-    trans_body[pos++] = 'S';
-
-    int trans_body_len = pos;
-
-    ESP_LOGI(TAG, "RQ[%d] NEW body: %d bytes", slot, trans_body_len);
-
-    // --- Sign: [sessIdLen=32][sessionId][body] (matching add_contact) ---
+    // --- Sign [32][sessionId][body]; transmission [64][sig][body] ---
     uint8_t to_sign[1 + 32 + 256];
-    int sign_pos = 0;
-    to_sign[sign_pos++] = 32;
-    memcpy(&to_sign[sign_pos], session_id, 32);
-    sign_pos += 32;
-    memcpy(&to_sign[sign_pos], trans_body, trans_body_len);
-    sign_pos += trans_body_len;
-
+    int sign_len = smp_cmd_authorized(to_sign, sizeof(to_sign), session_id,
+                                      trans_body, (size_t)trans_body_len);
+    if (sign_len < 0) {
+        ESP_LOGE(TAG, "RQ[%d] NEW transmission does not fit", slot);
+        return -2;
+    }
     uint8_t signature[crypto_sign_BYTES];
-    crypto_sign_detached(signature, NULL, to_sign, sign_pos, rq->rcv_auth_private);
+    crypto_sign_detached(signature, NULL, to_sign, (unsigned long long)sign_len,
+                         rq->rcv_auth_private);
 
-    // --- Build transmission: [sigLen=64][sig 64B][body] (matching add_contact) ---
-    uint8_t transmission[256];
-    int tpos = 0;
-
-    transmission[tpos++] = crypto_sign_BYTES;
-    memcpy(&transmission[tpos], signature, crypto_sign_BYTES);
-    tpos += crypto_sign_BYTES;
-
-    // v7: no sessionId on wire (only in signature)
-    memcpy(&transmission[tpos], trans_body, trans_body_len);
-    tpos += trans_body_len;
+    uint8_t transmission[1 + crypto_sign_BYTES + 256];
+    int tpos = smp_cmd_transmission(transmission, sizeof(transmission),
+                                    signature, crypto_sign_BYTES,
+                                    trans_body, (size_t)trans_body_len);
+    if (tpos < 0) {
+        ESP_LOGE(TAG, "RQ[%d] NEW transmission does not fit", slot);
+        return -2;
+    }
 
     // --- Send via smp_write_command_block (NOT direct ssl_write!) ---
     ESP_LOGI(TAG, "RQ[%d] Sending NEW command...", slot);
@@ -297,58 +268,30 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
         return -3;
     }
 
-    // Parse IDS using linear scan (matching add_contact pattern)
-    // smp_read_block returns block with [content_len 2B][txCount][txLen 2B][transmission...]
-    // Linear scan is robust regardless of header structure
-    uint8_t *resp = block + 2;
-    int ids_found = 0;
-
-    for (int i = 0; i < content_len - 3; i++) {
-        if (resp[i] == 'I' && resp[i+1] == 'D' && resp[i+2] == 'S' && resp[i+3] == ' ') {
-            int p = i + 4;
-
-            // rcvId: length-prefixed
-            if (p < content_len) {
-                rq->rcv_id_len = resp[p++];
-                if (rq->rcv_id_len > QUEUE_ID_SIZE) rq->rcv_id_len = QUEUE_ID_SIZE;
-                if (p + rq->rcv_id_len <= content_len) {
-                    memcpy(rq->rcv_id, &resp[p], rq->rcv_id_len);
-                    p += rq->rcv_id_len;
-                }
-            }
-
-            // sndId: length-prefixed
-            if (p < content_len) {
-                rq->snd_id_len = resp[p++];
-                if (rq->snd_id_len > QUEUE_ID_SIZE) rq->snd_id_len = QUEUE_ID_SIZE;
-                if (p + rq->snd_id_len <= content_len) {
-                    memcpy(rq->snd_id, &resp[p], rq->snd_id_len);
-                    p += rq->snd_id_len;
-                }
-            }
-
-            // srvDhPub: length-prefixed SPKI (44 = 12 header + 32 key)
-            if (p < content_len) {
-                uint8_t srv_dh_len = resp[p++];
-                if (srv_dh_len == 44 && p + srv_dh_len <= content_len) {
-                    memcpy(rq->srv_dh_public, &resp[p + 12], 32);
-                }
-            }
-
-            ids_found = 1;
-            break;
-        }
-
-        // Check for ERR
-        if (resp[i] == 'E' && resp[i+1] == 'R' && resp[i+2] == 'R') {
-            ESP_LOGE(TAG, "RQ[%d] Server error in IDS response", slot);
-            return -4;
-        }
-    }
-
-    if (!ids_found) {
-        ESP_LOGE(TAG, "RQ[%d] IDS not found in response (%d bytes)", slot, content_len);
+    // --- Parse IDS: bounded, at the negotiated version ---
+    const uint8_t *cmd;
+    int cmd_len;
+    smp_ids_t ids;
+    if (smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0) {
+        ESP_LOGE(TAG, "RQ[%d] malformed response to NEW (%d bytes)", slot, content_len);
         return -4;
+    }
+    if (cmd_len >= 3 && memcmp(cmd, "ERR", 3) == 0) {
+        ESP_LOGE(TAG, "RQ[%d] Server error: %.*s", slot, cmd_len < 30 ? cmd_len : 30, cmd);
+        return -4;
+    }
+    if (smp_cmd_parse_ids(cmd, cmd_len, version, &ids) != 0) {
+        ESP_LOGE(TAG, "RQ[%d] IDS not found or malformed (%d bytes)", slot, cmd_len);
+        return -4;
+    }
+    memcpy(rq->rcv_id, ids.rcv_id, ids.rcv_id_len);
+    rq->rcv_id_len = ids.rcv_id_len;
+    memcpy(rq->snd_id, ids.snd_id, ids.snd_id_len);
+    rq->snd_id_len = ids.snd_id_len;
+    memcpy(rq->srv_dh_public, ids.srv_dh_public, 32);
+    if (snd_secure_out) *snd_secure_out = ids.snd_secure;
+    if (want_snd_secure && !ids.snd_secure && version >= SMP_VERSION_SND_SECURE) {
+        ESP_LOGW(TAG, "RQ[%d] relay did not make the queue sender-securable", slot);
     }
 
     // --- Compute shared secret (rcv_dh_private * srv_dh_public) ---

@@ -23,9 +23,11 @@
 /* SMP transport versions this device speaks: the one place they are set.
  * Every connection reads the relay's range from the server hello and picks
  * the highest common version; without overlap the connection is closed.
- * Version 7 means no sessionId on the wire (it is still signed). */
+ * From 7 the sessionId is signed but not on the wire; from 9 NEW and IDS
+ * carry sndSecure and the sender can secure a queue with SKEY (smp_cmd.h).
+ * Below 9 the device behaves exactly as at 7. */
 #define SMP_CLIENT_VERSION_MIN  7
-#define SMP_CLIENT_VERSION_MAX  7
+#define SMP_CLIENT_VERSION_MAX  9
 
 // X448 key size (for E2E ratchet)
 #define X448_KEY_SIZE       56  // 448 / 8 = 56 bytes

@@ -45,8 +45,9 @@ void list_contacts(void);
 void print_invitation_links(const uint8_t *ca_hash, const char *host, int port);
 
 // Contact operations (require server connection)
+/* NEW for the contact address at the negotiated SMP version. */
 int add_contact(smp_tls_t *ssl, uint8_t *block,
-                const uint8_t *session_id, const char *name);
+                const uint8_t *session_id, uint16_t version, const char *name);
 bool remove_contact(smp_tls_t *ssl, uint8_t *block,
                     const uint8_t *session_id, int index);
 

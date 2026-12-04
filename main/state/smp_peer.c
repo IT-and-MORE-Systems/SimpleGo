@@ -441,6 +441,8 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     // AgentMsgEnvelope (AgentConfirmation)
     memcpy(&plaintext[pp], agent_msg, (size_t)amp);
     pp += amp;
+    free(agent_msg);        // these three were never freed (about 55 KB per call)
+    free(enc_conn_info);
 
     ESP_LOGI(TAG, "   [NOTE] ClientMessage plaintext: %d bytes (PrivHeader + AgentMsg)", pp);
 
@@ -452,9 +454,12 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     // e2eEncConfirmationLength = 15904 bytes
     #define E2E_ENC_CONFIRMATION_LENGTH 15904
     
-    uint8_t *padded = malloc(E2E_ENC_CONFIRMATION_LENGTH);
+    uint8_t *padded = (pp <= E2E_ENC_CONFIRMATION_LENGTH - 2)
+                    ? malloc(E2E_ENC_CONFIRMATION_LENGTH) : NULL;
     if (!padded) {
         ESP_LOGE(TAG, "   [FAIL] Failed to allocate padding buffer!");
+        sodium_memzero(plaintext, (size_t)pp);
+        free(plaintext);
         e2e_params_free(e2e_params);
         free(block);
         return false;
@@ -467,6 +472,8 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     
     // Copy actual plaintext
     memcpy(&padded[2], plaintext, pp);
+    sodium_memzero(plaintext, (size_t)pp);
+    free(plaintext);
     
     // Fill rest with '#' (0x23)
     int pad_start = 2 + pp;

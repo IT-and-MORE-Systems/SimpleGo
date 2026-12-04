@@ -63,8 +63,15 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
 // caller subscribes again so that the relay delivers it again.
 bool smp_contacts_take_lost_msgs(void);
 
-// Subscribe to all contacts
+// Subscribe to all contacts. Skips a queue whose delivered message is not
+// yet ACKed (a SUB would make the relay deliver it again).
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                             const uint8_t *session_id);
+
+// Network Task: a received frame (a MSG marks its queue as pending), an
+// ACK sent (clears it), a new connection (clears all).
+void sub_note_frame(const uint8_t *resp, int content_len);
+void sub_note_ack(const uint8_t *id, uint8_t len);
+void sub_clear_pending(void);
 
 #endif // SMP_CONTACTS_H

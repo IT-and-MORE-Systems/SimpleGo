@@ -591,6 +591,64 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
     return false;
 }
 
+// ============== Messages Delivered, Not Yet ACKed ==============
+/*
+ * A queue that delivered a message on this connection is subscribed. A SUB
+ * on it before the message's ACK makes the relay deliver the message again
+ * (a duplicate, whose second ACK gets ERR NO_MSG), so subscribe_all skips
+ * it. Network Task; cleared for a new connection.
+ */
+#define SUB_PENDING_MAX 8
+#define SUB_ENTITY_MAX  32
+static struct {
+    uint8_t id[SUB_ENTITY_MAX];
+    uint8_t len;
+} s_sub_pending[SUB_PENDING_MAX];
+
+static int sub_pending_find(const uint8_t *id, uint8_t len)
+{
+    for (int i = 0; i < SUB_PENDING_MAX; i++) {
+        if (s_sub_pending[i].len == len && len > 0 &&
+            memcmp(s_sub_pending[i].id, id, len) == 0) return i;
+    }
+    return -1;
+}
+
+void sub_note_frame(const uint8_t *resp, int content_len)
+{
+    /* txCount(1) txLen(2) authLen auth corrLen corr entLen ent command */
+    int p = 3;
+    if (p >= content_len) return;
+    p += 1 + resp[p];
+    if (p >= content_len) return;
+    p += 1 + resp[p];
+    if (p >= content_len) return;
+    uint8_t ent_len = resp[p++];
+    if (ent_len == 0 || ent_len > SUB_ENTITY_MAX || p + ent_len + 4 > content_len) return;
+    const uint8_t *ent = &resp[p];
+    p += ent_len;
+    if (memcmp(&resp[p], "MSG ", 4) != 0) return;
+    if (sub_pending_find(ent, ent_len) >= 0) return;
+    for (int i = 0; i < SUB_PENDING_MAX; i++) {
+        if (s_sub_pending[i].len == 0) {
+            memcpy(s_sub_pending[i].id, ent, ent_len);
+            s_sub_pending[i].len = ent_len;
+            return;
+        }
+    }
+}
+
+void sub_note_ack(const uint8_t *id, uint8_t len)
+{
+    int i = sub_pending_find(id, len);
+    if (i >= 0) memset(&s_sub_pending[i], 0, sizeof(s_sub_pending[i]));
+}
+
+void sub_clear_pending(void)
+{
+    memset(s_sub_pending, 0, sizeof(s_sub_pending));
+}
+
 // ============== Subscribe All ==============
 
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
@@ -606,6 +664,11 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
         contact_t *c = &contacts_db.contacts[i];
         if (contact_hs_flags(i) & CONTACT_HS_CQ_GONE) {
             ESP_LOGW(TAG, "   [%d] address queue deleted on the relay, not subscribed", i);
+            continue;
+        }
+        if (sub_pending_find(c->recipient_id, c->recipient_id_len) >= 0) {
+            ESP_LOGI(TAG, "   [%d] message not yet ACKed: subscribed, no SUB", i);
+            success_count++;
             continue;
         }
         ESP_LOGI(TAG, "   [%d]...", i);
@@ -755,6 +818,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                 } else {
                     // Session 34: FORWARD to App Task instead of discarding!
                     ESP_LOGW("FWD", "Non-matching frame FORWARDED (Contact SUB, attempt %d)", attempt);
+                    sub_note_frame(resp, content_len);
                     if (rentLen >= 4) {
                         // log-ok: 4-byte entity ID prefixes only
                         ESP_LOGW("FWD", "Entity prefix: %02x%02x%02x%02x (expected %02x%02x%02x%02x)",
@@ -821,6 +885,11 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
             continue;
         }
 
+        if (sub_pending_find(rq->rcv_id, (uint8_t)rq->rcv_id_len) >= 0) {
+            ESP_LOGI(TAG, "   [R%d] message not yet ACKed: subscribed, no SUB", rqi);
+            rq_success++;
+            continue;
+        }
         ESP_LOGI(TAG, "   [R%d] Reply Queue (rcvId: %02x%02x%02x%02x...)...",
                  rqi, rq->rcv_id[0], rq->rcv_id[1], rq->rcv_id[2], rq->rcv_id[3]);
 

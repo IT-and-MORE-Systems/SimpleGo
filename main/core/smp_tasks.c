@@ -223,6 +223,7 @@ static int drain_pending_frames(smp_tls_t *ssl, uint8_t *block, int max_rounds)
         }
 
         if (!is_pong) {
+            sub_note_frame(block + 2, content_len);
             BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
                                                content_len + 2,
                                                pdMS_TO_TICKS(100));
@@ -336,6 +337,7 @@ static void network_task(void *arg)
                              s_sock_fd, content_len);
                 }
 
+                sub_note_frame(block + 2, content_len);
                 BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
                                                    content_len + 2,
                                                    pdMS_TO_TICKS(1000));
@@ -397,6 +399,7 @@ static void network_task(void *arg)
                                      cmd->recipient_id, cmd->recipient_id_len,
                                      cmd->msg_id, cmd->msg_id_len,
                                      cmd->rcv_auth_secret);
+                        sub_note_ack(cmd->recipient_id, cmd->recipient_id_len);
                         break;
 
                     case NET_CMD_SUBSCRIBE_ALL:
@@ -979,7 +982,8 @@ static int app_do_reconnect(void)
     s_ssl = s_main.tls;
     s_sock_fd = smp_tls_socket(s_main.tls);
 
-    /* Re-subscribe all contacts */
+    /* Re-subscribe all contacts: a new connection, every queue gets its SUB */
+    sub_clear_pending();
     {
         uint8_t *sblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
         if (sblock) {

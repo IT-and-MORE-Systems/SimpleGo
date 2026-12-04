@@ -105,4 +105,18 @@ int smp_chat_json_escape(const char *s, char *out, size_t cap);
  */
 int smp_chat_conn_info_json(char *out, size_t cap, const char *display_name);
 
+/**
+ * The user data of the device's own short link: the chat's link profile
+ * {"profile":{"displayName":..,"fullName":""},"business":false}.
+ * Returns the length, or -1.
+ */
+int smp_chat_link_user_data_json(char *out, size_t cap, const char *display_name);
+
+/**
+ * The profile display name in a short link's user data (JSON, or 'X' and a
+ * zstd frame). Control characters become spaces; the name is cut to fit
+ * at a character boundary. Returns its length, or -1 if there is none.
+ */
+int smp_chat_link_profile_name(const uint8_t *data, size_t len, char *out, size_t cap);
+
 #endif /* SMP_CHAT_H */

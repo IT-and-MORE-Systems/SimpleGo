@@ -14,6 +14,12 @@
 # test_ratchet_sync  ratchet resync: AgentRatchetKey and EREADY encoding,
 #                 the role rule, and a resync end to end with the device's
 #                 receiving ratchet against its sending ratchet
+# test_short_link  short links: link strings (upstream vectors), preset
+#                 servers, link data decryption and verification, the
+#                 device's own invitation link data, tampering, owners
+#
+# test_short_link needs libsodium sources: SODIUM, the espressif__libsodium
+# component (default: the one idf.py downloads into managed_components/).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -69,4 +75,49 @@ gcc -c -O2 -w -I "$R/components/zstd/include" "$R/components/zstd/zstd.c" -o "$O
 gcc -c -O1 -w "$J/cJSON.c" -o "$OUT/cJSON.o"
 gcc -O1 -Wall -Wextra -I "$R/main/include" -I "$R/components/zstd/include" -I "$J"     "$R/main/protocol/smp_chat.c" "$HERE/test_smp_chat.c" "$OUT/zstd.o" "$OUT/cJSON.o"     -o "$OUT/test_smp_chat"
 
-echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat"
+# libsodium for the host: the parts the short link code uses
+SODIUM="${SODIUM:-$R/managed_components/espressif__libsodium}"
+SS="$SODIUM/libsodium/src/libsodium"
+# only version.h from the component's port headers (its hash headers are
+# for the ESP32 hardware)
+mkdir -p "$OUT/sodium" "$OUT/sodium_inc/sodium"
+cp "$SODIUM/port_include/sodium/version.h" "$OUT/sodium_inc/sodium/"
+SI="-I $OUT/sodium_inc -I $SS/include/sodium -I $SS/include"
+for f in crypto_auth/hmacsha512/auth_hmacsha512 crypto_core/ed25519/ref10/ed25519_ref10 \
+         crypto_core/hsalsa20/core_hsalsa20 crypto_core/hsalsa20/ref2/core_hsalsa20_ref2 \
+         crypto_core/salsa/ref/core_salsa_ref crypto_hash/sha256/hash_sha256 \
+         crypto_hash/sha512/hash_sha512 crypto_hash/sha256/cp/hash_sha256_cp \
+         crypto_hash/sha512/cp/hash_sha512_cp crypto_kdf/hkdf/kdf_hkdf_sha512 \
+         crypto_stream/chacha20/stream_chacha20 crypto_stream/chacha20/ref/chacha20_ref \
+         randombytes/sysrandom/randombytes_sysrandom crypto_scalarmult/crypto_scalarmult \
+         crypto_scalarmult/curve25519/scalarmult_curve25519 \
+         crypto_scalarmult/curve25519/ref10/x25519_ref10 \
+         crypto_onetimeauth/crypto_onetimeauth crypto_onetimeauth/poly1305/donna/poly1305_donna \
+         crypto_onetimeauth/poly1305/onetimeauth_poly1305 crypto_secretbox/crypto_secretbox \
+         crypto_secretbox/crypto_secretbox_easy \
+         crypto_secretbox/xsalsa20poly1305/secretbox_xsalsa20poly1305 \
+         crypto_sign/crypto_sign crypto_sign/ed25519/sign_ed25519 \
+         crypto_sign/ed25519/ref10/keypair crypto_sign/ed25519/ref10/open \
+         crypto_sign/ed25519/ref10/sign crypto_stream/salsa20/ref/salsa20_ref \
+         crypto_stream/salsa20/stream_salsa20 crypto_stream/xsalsa20/stream_xsalsa20 \
+         crypto_verify/verify randombytes/internal/randombytes_internal_random \
+         randombytes/randombytes sodium/codecs sodium/core sodium/runtime sodium/utils; do
+    # shellcheck disable=SC2086
+    gcc -c -O1 -w -DSODIUM_STATIC -DCONFIGURED -DNATIVE_LITTLE_ENDIAN -DHAVE_INLINE_ASM=0 \
+        $SI "$SS/$f.c" -o "$OUT/sodium/$(echo "$f" | tr / _).o"
+done
+rm -f "$OUT/libsodium_host.a"
+ar rcs "$OUT/libsodium_host.a" "$OUT"/sodium/*.o
+
+WF="-DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS -I $R/components/wolfssl/include -I $W"
+# shellcheck disable=SC2086
+gcc -c -O1 -w $WF "$W/wolfcrypt/src/sha3.c" -o "$OUT/sha3.o"
+gcc -c -O1 -w "$HERE/host_port.c" -o "$OUT/host_port.o"
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" \
+    -I "$R/components/zstd/include" -I "$J" \
+    "$R/main/protocol/smp_short_link.c" "$R/main/protocol/smp_chat.c" "$HERE/test_short_link.c" \
+    "$OUT/sha3.o" "$OUT/host_port.o" "$OUT/zstd.o" "$OUT/cJSON.o" "$HERE/sodium_host_stub.c" \
+    "$OUT/libsodium_host.a" -o "$OUT/test_short_link" -ladvapi32
+
+echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link"

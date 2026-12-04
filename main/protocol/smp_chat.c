@@ -143,6 +143,83 @@ static const cJSON *jobj(const cJSON *obj, const char *key)
     return cJSON_IsObject(v) ? v : NULL;
 }
 
+/* ============================================================
+ * Short link user data
+ * ============================================================ */
+
+int smp_chat_link_user_data_json(char *out, size_t cap, const char *display_name)
+{
+    static const char pre[] = "{\"profile\":{\"displayName\":\"";
+    static const char post[] = "\",\"fullName\":\"\"},\"business\":false}";
+    if (!out) return -1;
+    if (cap < sizeof(pre) + sizeof(post)) { if (cap) out[0] = '\0'; return -1; }
+    memcpy(out, pre, sizeof(pre) - 1);
+    size_t n = sizeof(pre) - 1;
+    int e = smp_chat_json_escape(display_name, out + n, cap - n - (sizeof(post) - 1));
+    if (e < 0) { out[0] = '\0'; return -1; }
+    n += (size_t)e;
+    memcpy(out + n, post, sizeof(post));
+    return (int)(n + sizeof(post) - 1);
+}
+
+/* Copy at most cap - 1 bytes of s, cut at a UTF-8 character boundary, and
+ * replace control characters with spaces. */
+static void copy_name(const char *s, char *out, size_t cap)
+{
+    size_t n = strlen(s);
+    if (n > cap - 1) {
+        n = cap - 1;
+        while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
+    }
+    for (size_t i = 0; i < n; i++)
+        out[i] = ((uint8_t)s[i] < 0x20 || s[i] == 0x7F) ? ' ' : s[i];
+    out[n] = '\0';
+}
+
+int smp_chat_link_profile_name(const uint8_t *data, size_t len, char *out, size_t cap)
+{
+    if (!out || cap == 0) return -1;
+    out[0] = '\0';
+    if (!data || len == 0) return -1;
+    uint8_t *buf = NULL;
+    size_t buf_len = 0;
+    const char *json = (const char *)data;
+    size_t json_len = len;
+    if (data[0] == 'X') {
+        unsigned long long fsz = ZSTD_getFrameContentSize(data + 1, len - 1);
+        if (fsz == ZSTD_CONTENTSIZE_UNKNOWN || fsz == ZSTD_CONTENTSIZE_ERROR ||
+            fsz == 0 || fsz > CHAT_MAX_DECOMPRESSED)
+            return -1;
+        buf_len = (size_t)fsz;
+        buf = s_alloc(buf_len);
+        if (!buf) return -1;
+        size_t got = ZSTD_decompress(buf, buf_len, data + 1, len - 1);
+        if (ZSTD_isError(got) || got != buf_len) {
+            wipe(buf, buf_len);
+            s_free(buf);
+            return -1;
+        }
+        json = (const char *)buf;
+        json_len = buf_len;
+    }
+    int ret = -1;
+    cJSON *root = cJSON_ParseWithLength(json, json_len);
+    if (root) {
+        const cJSON *prof = cJSON_GetObjectItemCaseSensitive(root, "profile");
+        const cJSON *dn = cJSON_IsObject(prof) ? cJSON_GetObjectItemCaseSensitive(prof, "displayName") : NULL;
+        if (cJSON_IsString(dn) && dn->valuestring && dn->valuestring[0]) {
+            copy_name(dn->valuestring, out, cap);
+            ret = (int)strlen(out);
+        }
+        cJSON_Delete(root);
+    }
+    if (buf) {
+        wipe(buf, buf_len);
+        s_free(buf);
+    }
+    return ret;
+}
+
 static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
 {
     chat_event_t ev = {

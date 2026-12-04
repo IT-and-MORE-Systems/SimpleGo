@@ -87,7 +87,7 @@ bool load_contacts_from_nvs(void) {
         return false;
     }
 
-    // Session 33: Try per-contact keys first ("cnt_00" to "cnt_7f")
+    // Session 33: per-contact keys ("cnt_00" to "cnt_7f")
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err != ESP_OK) {
@@ -119,38 +119,6 @@ bool load_contacts_from_nvs(void) {
                      contacts_db.contacts[i].recipient_id[1],
                      contacts_db.contacts[i].recipient_id[2],
                      contacts_db.contacts[i].recipient_id[3]);
-        }
-    }
-
-    // Fallback: Try legacy blob format for backward compatibility
-    if (!found_any) {
-        size_t legacy_size = sizeof(uint8_t) + (10 * sizeof(contact_t));  // Old MAX=10
-        uint8_t *legacy_buf = heap_caps_malloc(legacy_size, MALLOC_CAP_SPIRAM);
-        if (legacy_buf) {
-            size_t loaded_size = legacy_size;
-            err = nvs_get_blob(handle, "contacts", legacy_buf, &loaded_size);
-            if (err == ESP_OK && loaded_size == legacy_size) {
-                uint8_t old_count = legacy_buf[0];
-                contact_t *old_contacts = (contact_t *)(legacy_buf + 1);
-                if (old_count > 0 && old_count <= 10) {
-                    ESP_LOGI(TAG, "NVS: Migrating %d contacts from legacy blob", old_count);
-                    for (int i = 0; i < old_count && i < 10; i++) {
-                        memcpy(&contacts_db.contacts[i], &old_contacts[i], sizeof(contact_t));
-                        if (contacts_db.contacts[i].active) {
-                            contacts_db.num_contacts++;
-                        }
-                    }
-                    found_any = true;
-                    // Save in new format immediately
-                    nvs_close(handle);
-                    heap_caps_free(legacy_buf);
-                    save_contacts_to_nvs();  // Writes per-contact keys
-                    ESP_LOGI(TAG, "NVS: Migration complete! %d contacts in new format",
-                             contacts_db.num_contacts);
-                    return true;
-                }
-            }
-            heap_caps_free(legacy_buf);
         }
     }
 

@@ -959,18 +959,12 @@ bool handshake_load_state(void) {
     snprintf(key, sizeof(key), "hand_%02x", active_handshake_idx);
 
     if (!smp_storage_exists(key)) {
-        // Fallback to legacy key "hand_00" for backward compatibility
-        if (active_handshake_idx == 0 && smp_storage_exists("hand_00")) {
-            snprintf(key, sizeof(key), "hand_00");
-            ESP_LOGI(TAG, "handshake_load_state: using legacy key 'hand_00'");
-        } else {
-            // Nothing stored: a new contact. Start the message chain from
-            // zero (the slot may hold the counter of a deleted contact).
-            handshake_state.msg_id = 0;
-            sodium_memzero(handshake_state.prev_msg_hash, 32);
-            ESP_LOGI(TAG, "handshake_load_state: '%s' not found", key);
-            return false;
-        }
+        // Nothing stored: a new contact. Start the message chain from
+        // zero (the slot may hold the counter of a deleted contact).
+        handshake_state.msg_id = 0;
+        sodium_memzero(handshake_state.prev_msg_hash, 32);
+        ESP_LOGI(TAG, "handshake_load_state: '%s' not found", key);
+        return false;
     }
 
     handshake_persist_t data;

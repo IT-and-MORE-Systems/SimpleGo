@@ -1085,19 +1085,12 @@ bool peer_save_state(uint8_t contact_idx) {
 }
 
 bool peer_load_state(uint8_t contact_idx) {
-    // Dynamic NVS key per contact (was hardcoded "peer_00")
     char key[12];
     snprintf(key, sizeof(key), "peer_%02x", contact_idx);
 
     if (!smp_storage_exists(key)) {
-        // Backward compat: try legacy "peer_00" for slot 0
-        if (contact_idx == 0 && smp_storage_exists("peer_00")) {
-            snprintf(key, sizeof(key), "peer_00");
-            ESP_LOGI(TAG, "peer_load_state: using legacy key 'peer_00'");
-        } else {
-            ESP_LOGI(TAG, "peer_load_state: '%s' not found", key);
-            return false;
-        }
+        ESP_LOGI(TAG, "peer_load_state: '%s' not found", key);
+        return false;
     }
 
     size_t loaded_len = 0;

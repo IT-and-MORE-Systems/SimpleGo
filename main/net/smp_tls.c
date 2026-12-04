@@ -90,6 +90,7 @@ struct smp_tls {
     bool ca_pinned;          /* the verify callback accepted the CA */
     bool leaf_verified;      /* wolfSSL verified the leaf against it */
     smp_tls_reason_t reason;
+    uint16_t smp_version;    /* SMP version agreed on this connection */
 };
 
 static bool s_wolfssl_ready;
@@ -389,6 +390,14 @@ int smp_tls_binding(const smp_tls_t *t, uint8_t out[SMP_TLS_BINDING_LEN]) {
 
 int smp_tls_socket(const smp_tls_t *t) {
     return t ? t->sock : -1;
+}
+
+void smp_tls_set_smp_version(smp_tls_t *t, uint16_t version) {
+    if (t) t->smp_version = version;
+}
+
+uint16_t smp_tls_smp_version(const smp_tls_t *t) {
+    return t ? t->smp_version : 0;
 }
 
 void smp_tls_close(smp_tls_t *t) {

@@ -119,7 +119,7 @@ Two non-obvious protocol details that took significant effort to discover and ar
 | Phase | What happens |
 |-------|-------------|
 | 1. TLS Connect | TCP connect, TLS 1.3 handshake, ALPN `smp/1`. mbedTLS verifies server certificate via key hash pinning. |
-| 2. SMP Handshake | Server sends version range and public key. Client responds with own key and auth. Version negotiation picks the highest version both sides speak, SMP v7 to v9. |
+| 2. SMP Handshake | Server sends version range and public key. Client responds with own key and auth. Version negotiation picks the highest version both sides speak, SMP v15 to v23. |
 | 3. Subscribe | For each contact: SUB command. `NEW` already creates the queue subscribed. SUB is a noop but re-delivers the last unACKed message. `subscribe_all_contacts()` iterates all 128 slots. |
 | 4. Message Loop | Decrypt MSG frames (all 3 message layers), parse JSON, write SD history, update UI, send ACK. |
 | 5. Keep-Alive | **Missing: PING command not yet implemented.** Without keep-alive, server drops subscription after timeout. Scheduled for next session. |

@@ -40,7 +40,8 @@ int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
 int smp_response_command(const uint8_t *content, int content_len,
                          const uint8_t **cmd, int *cmd_len);
 
-/* true if the first transmission's command is "OK". */
+/* true if the first transmission's command is "OK" (or "SOK", the reply
+ * to SUB from v16). */
 bool smp_response_is_ok(const uint8_t *content, int content_len);
 
 // Certificate parsing (bounded; returns -1 if no complete certificate)

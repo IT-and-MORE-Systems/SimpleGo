@@ -2305,7 +2305,12 @@ void smp_app_run(QueueHandle_t kbd_queue)
         }
 
         // Command dispatch
-        if (p + 1 < content_len && resp[p] == 'O' && resp[p+1] == 'K') {
+        /* The command of this (first) transmission ends with it. */
+        int tx_end = 3 + ((resp[1] << 8) | resp[2]);
+        if (tx_end > content_len) tx_end = content_len;
+        int cmd_len = tx_end > p ? tx_end - p : 0;
+
+        if (smp_cmd_is_ok(&resp[p], cmd_len)) {
             ESP_LOGI(TAG_APP, "APP: OK [%d]%s", (contact ? (int)(contact - contacts_db.contacts) : -1),
                      is_reply_queue ? " reply_q" : "");
         }

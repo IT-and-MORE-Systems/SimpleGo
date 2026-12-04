@@ -4,8 +4,9 @@
  * negotiated SMP version (see smp_cmd.h). Pure functions.
  *
  * Byte layouts: simplexmq protocol/simplex-messaging.md at v6.0.0
- * (SMP 9: "create", "queueIds", "sndSecure") and at v7.0.1 (transmission,
- * queue URI "k=s" / "q=m").
+ * (SMP 9: "create", "queueIds", "sndSecure"), at v7.0.1 (queue URI "k=s" /
+ * "q=m") and at v7.1.0 (SMP 15 to 23: "create", "queueIds", transmission,
+ * handshake, error types).
  *
  * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -65,7 +66,17 @@ int smp_cmd_new_body(uint8_t *out, size_t cap,
     put(&w, "NEW ", 4);
     put_spki(&w, ED25519_SPKI, rcv_auth_ed25519);
     put_spki(&w, X25519_SPKI, rcv_dh_x25519);
-    if (version >= SMP_VERSION_SND_SECURE) {
+    if (version >= SMP_VERSION_QUEUE_MODE) {
+        put_u8(&w, '0');                    /* basicAuth: none */
+        put_u8(&w, 'S');                    /* subscribeMode: subscribe */
+        if (snd_secure) {
+            put(&w, "1M0", 3);              /* Just (QRMessaging Nothing) */
+        } else {
+            put_u8(&w, '0');                /* queueReqData: Nothing */
+        }
+        if (version >= SMP_VERSION_NTF_CREDS)
+            put_u8(&w, '0');                /* ntfCreds: Nothing */
+    } else if (version >= SMP_VERSION_SND_SECURE) {
         put_u8(&w, '0');                    /* basicAuth: none */
         put_u8(&w, 'S');                    /* subscribeMode: subscribe */
         put_u8(&w, snd_secure ? 'T' : 'F'); /* sndSecure */
@@ -73,6 +84,20 @@ int smp_cmd_new_body(uint8_t *out, size_t cap,
         put_u8(&w, 'S');                    /* v6..v8: no basicAuth, no sndSecure */
     }
     return done(&w);
+}
+
+/* Maybe shortString at *p: '0', or '1' length bytes. */
+static int skip_maybe_short(const uint8_t *cmd, int cmd_len, int *p, bool *present) {
+    if (*p >= cmd_len) return -1;
+    if (cmd[*p] == '0') { (*p)++; *present = false; return 0; }
+    if (cmd[*p] != '1') return -1;
+    (*p)++;
+    if (*p >= cmd_len) return -1;
+    int len = cmd[(*p)++];
+    if (len > cmd_len - *p) return -1;
+    *p += len;
+    *present = true;
+    return 0;
 }
 
 int smp_cmd_parse_ids(const uint8_t *cmd, int cmd_len, uint16_t version,
@@ -99,7 +124,43 @@ int smp_cmd_parse_ids(const uint8_t *cmd, int cmd_len, uint16_t version,
     memcpy(out->srv_dh_public, &cmd[p + 12], 32);
     p += dh_len;
 
-    if (version >= SMP_VERSION_SND_SECURE) {
+    if (version >= SMP_VERSION_QUEUE_MODE) {
+        /* queueMode: '0' | '1' ('M' | 'C') */
+        if (p >= cmd_len) return -1;
+        if (cmd[p] == '1') {
+            if (p + 1 >= cmd_len || (cmd[p + 1] != 'M' && cmd[p + 1] != 'C')) return -1;
+            out->queue_mode = (char)cmd[p + 1];
+            p += 2;
+        } else if (cmd[p] == '0') {
+            p++;
+        } else {
+            return -1;
+        }
+        out->snd_secure = out->queue_mode == 'M';
+        /* linkId */
+        if (skip_maybe_short(cmd, cmd_len, &p, &out->has_link_id) != 0) return -1;
+        /* serviceId */
+        if (version >= SMP_VERSION_SERVICE &&
+            skip_maybe_short(cmd, cmd_len, &p, &out->has_service_id) != 0) return -1;
+        /* serverNtfCreds: notifierId srvNtfDh */
+        if (version >= SMP_VERSION_NTF_CREDS) {
+            if (p >= cmd_len) return -1;
+            if (cmd[p] == '1') {
+                p++;
+                for (int f = 0; f < 2; f++) {
+                    if (p >= cmd_len) return -1;
+                    int len = cmd[p++];
+                    if (len > cmd_len - p) return -1;
+                    p += len;
+                }
+                out->has_ntf_creds = true;
+            } else if (cmd[p] == '0') {
+                p++;
+            } else {
+                return -1;
+            }
+        }
+    } else if (version >= SMP_VERSION_SND_SECURE) {
         if (p >= cmd_len) return -1;
         if (cmd[p] == 'T') out->snd_secure = true;
         else if (cmd[p] == 'F') out->snd_secure = false;
@@ -157,6 +218,121 @@ int smp_cmd_transmission(uint8_t *out, size_t cap,
     if (sig_len) put(&w, sig, sig_len);
     put(&w, body, body_len);
     return done(&w);
+}
+
+int smp_cmd_wire_transmission(uint8_t *out, size_t cap,
+                              const uint8_t *trans, size_t trans_len,
+                              uint16_t version) {
+    if (!out || !trans || trans_len < 1) return -1;
+    size_t auth_end = 1 + (size_t)trans[0];
+    if (auth_end > trans_len) return -1;
+    wr_t w = { out, cap, 0, false };
+    put(&w, trans, auth_end);
+    if (trans[0] > 0 && version >= SMP_VERSION_SERVICE)
+        put_u8(&w, '0');                    /* service signature: Nothing */
+    put(&w, trans + auth_end, trans_len - auth_end);
+    return done(&w);
+}
+
+int smp_cmd_client_hello(uint8_t *out, size_t cap, uint16_t version,
+                         const uint8_t key_hash[32]) {
+    if (!out || !key_hash) return -1;
+    wr_t w = { out, cap, 0, false };
+    put_u8(&w, (uint8_t)(version >> 8));
+    put_u8(&w, (uint8_t)(version & 0xFF));
+    put_short(&w, key_hash, 32);
+    put_u8(&w, 'F');                        /* proxyServer: False */
+    if (version >= SMP_VERSION_SERVICE)
+        put_u8(&w, '0');                    /* clientService: Nothing */
+    return done(&w);
+}
+
+bool smp_cmd_send_fits(size_t msg_body_len) {
+    return msg_body_len <= SMP_MAX_SEND_BODY;
+}
+
+static bool is_word(const uint8_t *cmd, int cmd_len, const char *w) {
+    int n = (int)strlen(w);
+    return cmd_len == n && memcmp(cmd, w, (size_t)n) == 0;
+}
+
+static bool has_prefix(const uint8_t *cmd, int cmd_len, const char *w) {
+    int n = (int)strlen(w);
+    return cmd_len >= n && memcmp(cmd, w, (size_t)n) == 0;
+}
+
+smp_resp_kind_t smp_cmd_resp_kind(const uint8_t *cmd, int cmd_len) {
+    if (!cmd || cmd_len <= 0) return SMP_RESP_UNKNOWN;
+    if (is_word(cmd, cmd_len, "OK"))     return SMP_RESP_OK;
+    if (has_prefix(cmd, cmd_len, "SOK ")) return SMP_RESP_SOK;
+    if (has_prefix(cmd, cmd_len, "IDS ")) return SMP_RESP_IDS;
+    if (has_prefix(cmd, cmd_len, "MSG ")) return SMP_RESP_MSG;
+    if (is_word(cmd, cmd_len, "END"))    return SMP_RESP_END;
+    if (is_word(cmd, cmd_len, "DELD"))   return SMP_RESP_DELD;
+    if (has_prefix(cmd, cmd_len, "ERR ")) return SMP_RESP_ERR;
+    if (is_word(cmd, cmd_len, "PONG"))   return SMP_RESP_PONG;
+    return SMP_RESP_UNKNOWN;
+}
+
+bool smp_cmd_is_ok(const uint8_t *cmd, int cmd_len) {
+    smp_resp_kind_t k = smp_cmd_resp_kind(cmd, cmd_len);
+    if (k == SMP_RESP_OK) return true;
+    /* "SOK " Maybe serviceId: '0', or '1' shortString */
+    return k == SMP_RESP_SOK && cmd_len >= 5 && (cmd[4] == '0' || cmd[4] == '1');
+}
+
+/* Find "key": in s[0..n) and return the offset of its value, or -1. */
+static int json_value(const uint8_t *s, int n, const char *key) {
+    int kl = (int)strlen(key);
+    for (int i = 0; i + kl + 3 <= n; i++) {
+        if (s[i] == '"' && memcmp(s + i + 1, key, (size_t)kl) == 0 && s[i + 1 + kl] == '"') {
+            int j = i + 2 + kl;
+            while (j < n && s[j] == ' ') j++;
+            if (j < n && s[j] == ':') {
+                j++;
+                while (j < n && s[j] == ' ') j++;
+                return j;
+            }
+        }
+    }
+    return -1;
+}
+
+int smp_cmd_parse_err(const uint8_t *cmd, int cmd_len, smp_err_t *out) {
+    if (!out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (smp_cmd_resp_kind(cmd, cmd_len) != SMP_RESP_ERR) return -1;
+    const uint8_t *e = cmd + 4;
+    int n = cmd_len - 4;
+
+    int t = 0;
+    for (int i = 0; i < n && t < (int)sizeof(out->text) - 1 && e[i] >= 0x20 && e[i] < 0x7F; i++)
+        out->text[t++] = (char)e[i];
+    out->text[t] = '\0';
+
+    if (has_prefix(e, n, "AUTH") && (n == 4 || e[4] == ' ')) {
+        out->kind = SMP_ERR_AUTH;
+    } else if (has_prefix(e, n, "QUOTA") && (n == 5 || e[5] == ' ')) {
+        out->kind = SMP_ERR_QUOTA;
+    } else if (has_prefix(e, n, "PROXY ")) {
+        out->kind = SMP_ERR_PROXY;
+    } else if (has_prefix(e, n, "BLOCKED ")) {
+        out->kind = SMP_ERR_BLOCKED;
+        const uint8_t *b = e + 8;
+        int bn = n - 8;
+        out->blocked_spam = has_prefix(b, bn, "reason=spam");
+        int v = json_value(b, bn, "ttl");
+        if (v >= 0 && v < bn && b[v] >= '0' && b[v] <= '9') {
+            int64_t ttl = 0;
+            for (int i = v; i < bn && b[i] >= '0' && b[i] <= '9' && ttl < (INT64_MAX / 10 - 9); i++)
+                ttl = ttl * 10 + (b[i] - '0');
+            out->has_ttl = true;
+            out->ttl_s = ttl;
+        }
+    } else {
+        out->kind = SMP_ERR_OTHER;
+    }
+    return 0;
 }
 
 int smp_cmd_priv_header(uint8_t *out, size_t cap,

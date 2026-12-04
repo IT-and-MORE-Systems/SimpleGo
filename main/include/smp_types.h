@@ -23,11 +23,10 @@
 /* SMP transport versions this device speaks: the one place they are set.
  * Every connection reads the relay's range from the server hello and picks
  * the highest common version; without overlap the connection is closed.
- * From 7 the sessionId is signed but not on the wire; from 9 NEW and IDS
- * carry sndSecure and the sender can secure a queue with SKEY (smp_cmd.h).
- * Below 9 the device behaves exactly as at 7. */
-#define SMP_CLIENT_VERSION_MIN  7
-#define SMP_CLIENT_VERSION_MAX  9
+ * The range of the current SimpleX clients (simplexmq 7.1): 15 to 23.
+ * What changes with the version is in smp_cmd.h. */
+#define SMP_CLIENT_VERSION_MIN  15
+#define SMP_CLIENT_VERSION_MAX  23
 
 // X448 key size (for E2E ratchet)
 #define X448_KEY_SIZE       56  // 448 / 8 = 56 bytes

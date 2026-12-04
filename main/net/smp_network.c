@@ -8,6 +8,7 @@
 
 #include "smp_network.h"
 #include "smp_types.h"
+#include "smp_cmd.h"
 #include <string.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
@@ -157,7 +158,7 @@ bool smp_response_is_ok(const uint8_t *content, int content_len) {
     const uint8_t *cmd;
     int cmd_len;
     if (smp_response_command(content, content_len, &cmd, &cmd_len) != 0) return false;
-    return cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K';
+    return smp_cmd_is_ok(cmd, cmd_len);
 }
 
 static int write_block(smp_tls_t *ssl, const uint8_t *block) {
@@ -191,32 +192,31 @@ int smp_write_handshake_block(smp_tls_t *ssl, uint8_t *block,
 
 int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
                              const uint8_t *transmission, size_t trans_len) {
-    if (!transmission || trans_len > SMP_BLOCK_SIZE - 5) {
+    if (!transmission || trans_len > SMP_BLOCK_SIZE - 6) {
         ESP_LOGE(TAG, "Transmission does not fit a block: %d bytes", (int)trans_len);
         return -1;
     }
     memset(block, '#', SMP_BLOCK_SIZE);
-    
-    int pos = 0;
-    
-    // originalLength = 1 (txCount) + 2 (txLen) + trans_len
-    uint16_t orig_len = 1 + 2 + trans_len;
-    block[pos++] = (orig_len >> 8) & 0xFF;
-    block[pos++] = orig_len & 0xFF;
-    
-    // transmissionCount = 1
-    block[pos++] = 1;
-    
-    // transmissionLength
-    block[pos++] = (trans_len >> 8) & 0xFF;
-    block[pos++] = trans_len & 0xFF;
-    
-    // transmission data
-    memcpy(&block[pos], transmission, trans_len);
-    
-    ESP_LOGD("SMP_NET", "BLOCK OUT content_len=%d, tx_len=%d",
-             (block[0]<<8)|block[1], (int)trans_len);
-    
+
+    /* [contentLen:2][count=1][txLen:2][transmission], the transmission in
+     * the wire form of this connection's version (service signature from
+     * v16, smp_cmd.c). */
+    int wire_len = smp_cmd_wire_transmission(block + 5, SMP_BLOCK_SIZE - 5,
+                                             transmission, trans_len,
+                                             smp_tls_smp_version(ssl));
+    if (wire_len < 0) {
+        ESP_LOGE(TAG, "Transmission malformed or too large: %d bytes", (int)trans_len);
+        return -1;
+    }
+    uint16_t orig_len = (uint16_t)(1 + 2 + wire_len);
+    block[0] = (orig_len >> 8) & 0xFF;
+    block[1] = orig_len & 0xFF;
+    block[2] = 1;
+    block[3] = (wire_len >> 8) & 0xFF;
+    block[4] = wire_len & 0xFF;
+
+    ESP_LOGD(TAG, "BLOCK OUT content_len=%d, tx_len=%d", (int)orig_len, wire_len);
+
     return write_block(ssl, block);
 }
 
@@ -411,15 +411,17 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
         goto fail;
     }
     out->version = hi;
+    smp_tls_set_smp_version(out->tls, out->version);
 
-    /* Client hello (v7): version, keyHash. From v14 a proxyServer byte
-     * follows; not sent while the device announces 7. */
-    uint8_t client_hello[2 + 1 + 32];
-    client_hello[0] = (uint8_t)(out->version >> 8);
-    client_hello[1] = (uint8_t)(out->version & 0xFF);
-    client_hello[2] = 32;
-    memcpy(&client_hello[3], key_hash, 32);
-    if (smp_write_handshake_block(out->tls, block, client_hello, sizeof(client_hello)) != 0) {
+    /* Client hello: version, keyHash, proxyServer 'F', from v16
+     * clientService '0' (smp_cmd.c). Anything the server hello carries
+     * after the certificate chain (server information from v21 relays)
+     * is not read. */
+    uint8_t client_hello[40];
+    int hello_len = smp_cmd_client_hello(client_hello, sizeof(client_hello),
+                                         out->version, key_hash);
+    if (hello_len < 0 ||
+        smp_write_handshake_block(out->tls, block, client_hello, (size_t)hello_len) != 0) {
         ESP_LOGE(TAG, "Relay %s: client hello not sent", host);
         err = SMP_CONN_ERR_IO;
         goto fail;

@@ -185,6 +185,152 @@ static void test_retry(void) {
           "retry after a version refusal: 5 min at once");
 }
 
+/* SMP 15..23 (simplexmq protocol/simplex-messaging.md at v7.1.0:
+ * "create", "queueIds", transmission, handshake; Protocol.hs encoders). */
+static void test_new_v15(void) {
+    uint8_t out[256], exp[256];
+    size_t n = new_prefix(exp, CORR, 24);
+    memcpy(exp + n, "0S1M0", 5); n += 5;
+    int r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 15, true);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v15 mode M: ... '0' 'S' '1' 'M' '0'");
+    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 16, true);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v16 mode M: same as v15");
+    exp[n++] = '0';
+    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 17, true);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v17 mode M: ... '1' 'M' '0' ntfCreds '0'");
+    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 23, true);
+    check(r == (int)n && r == 126 && memcmp(out, exp, n) == 0, "NEW v23 mode M: as v17 (126 bytes)");
+
+    n = new_prefix(exp, CORR, 24);
+    memcpy(exp + n, "0S0", 3); n += 3;
+    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 15, false);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v15 no mode: ... '0' 'S' '0'");
+    exp[n++] = '0';
+    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 18, false);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v18 no mode: ... '0' 'S' '0' '0'");
+    r = smp_cmd_new_body(out, 125, CORR, 24, AUTH, DH, 23, true);
+    check(r == -1, "NEW v23 into 125 bytes: refused");
+}
+
+static void test_ids_v15(void) {
+    uint8_t b[200];
+    smp_ids_t o;
+    int n = ids(b, 24, 24, 44, "1M0");
+    check(smp_cmd_parse_ids(b, n, 15, &o) == 0 && o.snd_secure && o.queue_mode == 'M' &&
+          !o.has_link_id, "IDS v15 ... '1' 'M' '0': mode M, no link");
+    n = ids(b, 24, 24, 44, "1C1\x03" "abc");
+    check(smp_cmd_parse_ids(b, n, 15, &o) == 0 && !o.snd_secure && o.queue_mode == 'C' &&
+          o.has_link_id, "IDS v15 ... '1' 'C' linkId: mode C");
+    n = ids(b, 24, 24, 44, "00");
+    check(smp_cmd_parse_ids(b, n, 15, &o) == 0 && !o.snd_secure && o.queue_mode == 0,
+          "IDS v15 ... '0' '0': no mode");
+    n = ids(b, 24, 24, 44, "1M0");
+    check(smp_cmd_parse_ids(b, n, 16, &o) == -1, "IDS v16 without serviceId: refused");
+    n = ids(b, 24, 24, 44, "1M00");
+    check(smp_cmd_parse_ids(b, n, 16, &o) == 0 && o.snd_secure && !o.has_service_id,
+          "IDS v16 ... serviceId '0'");
+    check(smp_cmd_parse_ids(b, n, 17, &o) == -1, "IDS v17 without serverNtfCreds: refused");
+    n = ids(b, 24, 24, 44, "1M000");
+    check(smp_cmd_parse_ids(b, n, 17, &o) == 0 && o.snd_secure && !o.has_ntf_creds,
+          "IDS v17 ... serverNtfCreds '0'");
+    check(smp_cmd_parse_ids(b, n, 23, &o) == 0 && o.snd_secure, "IDS v23: as v17");
+    /* serverNtfCreds present: notifierId(24) srvNtfDh(44 SPKI) */
+    n = ids(b, 24, 24, 44, "1M001");
+    b[n++] = 24; memcpy(b + n, QID, 24); n += 24;
+    b[n++] = 44; memcpy(b + n, X_HDR, 12); memcpy(b + n + 12, DH, 32); n += 44;
+    check(smp_cmd_parse_ids(b, n, 17, &o) == 0 && o.has_ntf_creds, "IDS v17 with serverNtfCreds");
+    check(smp_cmd_parse_ids(b, n - 1, 17, &o) == -1, "IDS v17 cut inside srvNtfDh: refused");
+    n = ids(b, 24, 24, 44, "1X00");
+    check(smp_cmd_parse_ids(b, n, 16, &o) == -1, "IDS v16 with queue mode 'X': refused");
+    n = ids(b, 24, 24, 44, "1M1\x05" "ab");
+    check(smp_cmd_parse_ids(b, n, 15, &o) == -1, "IDS v15 linkId longer than the rest: refused");
+    n = ids(b, 24, 24, 44, "T");
+    check(smp_cmd_parse_ids(b, n, 15, &o) == -1, "IDS v15 with the v9 'T': refused");
+    n = ids(b, 24, 24, 44, "1M000xyz");
+    check(smp_cmd_parse_ids(b, n, 17, &o) == 0 && o.snd_secure, "IDS v17 with trailing bytes: ignored");
+}
+
+static void test_hello(void) {
+    uint8_t out[64];
+    int r = smp_cmd_client_hello(out, sizeof(out), 15, KH);
+    check(r == 36 && out[0] == 0 && out[1] == 15 && out[2] == 32 && memcmp(out + 3, KH, 32) == 0 &&
+          out[35] == 'F', "client hello v15: ver keyHash proxyServer 'F'");
+    r = smp_cmd_client_hello(out, sizeof(out), 23, KH);
+    check(r == 37 && out[0] == 0 && out[1] == 23 && out[35] == 'F' && out[36] == '0',
+          "client hello v23: ... 'F' clientService '0'");
+    r = smp_cmd_client_hello(out, 36, 16, KH);
+    check(r == -1, "client hello v16 into 36 bytes: refused");
+}
+
+static void test_wire(void) {
+    uint8_t body[60], sig[64], tr[200], w[200];
+    memset(body, 0xab, sizeof(body));
+    memset(sig, 0x5c, sizeof(sig));
+    int tn = smp_cmd_transmission(tr, sizeof(tr), sig, 64, body, sizeof(body));
+    int r = smp_cmd_wire_transmission(w, sizeof(w), tr, (size_t)tn, 16);
+    check(r == tn + 1 && w[0] == 64 && memcmp(w + 1, sig, 64) == 0 && w[65] == '0' &&
+          memcmp(w + 66, body, 60) == 0, "wire v16, signed: [64][sig] '0' [body]");
+    r = smp_cmd_wire_transmission(w, sizeof(w), tr, (size_t)tn, 15);
+    check(r == tn && memcmp(w, tr, (size_t)tn) == 0, "wire v15, signed: unchanged");
+    tn = smp_cmd_transmission(tr, sizeof(tr), NULL, 0, body, sizeof(body));
+    r = smp_cmd_wire_transmission(w, sizeof(w), tr, (size_t)tn, 23);
+    check(r == tn && memcmp(w, tr, (size_t)tn) == 0, "wire v23, unsigned: [0][body], no service byte");
+    tr[0] = 200;
+    r = smp_cmd_wire_transmission(w, sizeof(w), tr, 61, 23);
+    check(r == -1, "wire: authorization longer than the transmission: refused");
+    tn = smp_cmd_transmission(tr, sizeof(tr), sig, 64, body, sizeof(body));
+    r = smp_cmd_wire_transmission(w, (size_t)tn, tr, (size_t)tn, 23);
+    check(r == -1, "wire v23 into the unsigned size: refused");
+    check(smp_cmd_send_fits(16048) && !smp_cmd_send_fits(16049), "SEND body limit 16048");
+}
+
+static void test_responses(void) {
+    struct { const char *c; int len; smp_resp_kind_t k; bool ok; const char *name; } c[] = {
+        { "OK", 2, SMP_RESP_OK, true, "OK" },
+        { "SOK 0", 5, SMP_RESP_SOK, true, "SOK 0 (reply to SUB, v16+)" },
+        { "SOK 1\x03" "abc", 9, SMP_RESP_SOK, true, "SOK with serviceId" },
+        { "SOK", 3, SMP_RESP_UNKNOWN, false, "SOK without field: not OK" },
+        { "OKX", 3, SMP_RESP_UNKNOWN, false, "OKX: not OK" },
+        { "DELD", 4, SMP_RESP_DELD, false, "DELD" },
+        { "END", 3, SMP_RESP_END, false, "END" },
+        { "ERR AUTH", 8, SMP_RESP_ERR, false, "ERR AUTH" },
+        { "MSG \x18", 5, SMP_RESP_MSG, false, "MSG" },
+        { "PONG", 4, SMP_RESP_PONG, false, "PONG" },
+        { "IDS \x18", 5, SMP_RESP_IDS, false, "IDS" },
+    };
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        const uint8_t *b = (const uint8_t *)c[i].c;
+        char name[80];
+        snprintf(name, sizeof(name), "response kind: %s", c[i].name);
+        check(smp_cmd_resp_kind(b, c[i].len) == c[i].k && smp_cmd_is_ok(b, c[i].len) == c[i].ok, name);
+    }
+
+    smp_err_t e;
+    const char *a = "ERR AUTH";
+    check(smp_cmd_parse_err((const uint8_t *)a, 8, &e) == 0 && e.kind == SMP_ERR_AUTH &&
+          strcmp(e.text, "AUTH") == 0, "ERR AUTH: auth");
+    const char *b1 = "ERR BLOCKED reason=spam";
+    check(smp_cmd_parse_err((const uint8_t *)b1, (int)strlen(b1), &e) == 0 && e.kind == SMP_ERR_BLOCKED &&
+          e.blocked_spam && !e.has_ttl, "ERR BLOCKED reason=spam");
+    const char *b2 = "ERR BLOCKED reason=content,notice={\"ttl\":86400}";
+    check(smp_cmd_parse_err((const uint8_t *)b2, (int)strlen(b2), &e) == 0 && e.kind == SMP_ERR_BLOCKED &&
+          !e.blocked_spam && e.has_ttl && e.ttl_s == 86400, "ERR BLOCKED with notice ttl (v18)");
+    const char *b3 = "ERR BLOCKED reason=content,notice={}";
+    check(smp_cmd_parse_err((const uint8_t *)b3, (int)strlen(b3), &e) == 0 && e.kind == SMP_ERR_BLOCKED &&
+          !e.has_ttl, "ERR BLOCKED with notice without ttl");
+    const char *p1 = "ERR PROXY BROKER TIMEOUT";
+    check(smp_cmd_parse_err((const uint8_t *)p1, (int)strlen(p1), &e) == 0 && e.kind == SMP_ERR_PROXY,
+          "ERR PROXY ...: proxy");
+    const char *q1 = "ERR QUOTA";
+    check(smp_cmd_parse_err((const uint8_t *)q1, 9, &e) == 0 && e.kind == SMP_ERR_QUOTA, "ERR QUOTA");
+    const char *o1 = "ERR CMD SYNTAX";
+    check(smp_cmd_parse_err((const uint8_t *)o1, 14, &e) == 0 && e.kind == SMP_ERR_OTHER &&
+          strcmp(e.text, "CMD SYNTAX") == 0, "ERR CMD SYNTAX: other, text kept");
+    const char *o2 = "ERR AUTHX";
+    check(smp_cmd_parse_err((const uint8_t *)o2, 9, &e) == 0 && e.kind == SMP_ERR_OTHER, "ERR AUTHX: not AUTH");
+    check(smp_cmd_parse_err((const uint8_t *)"OK", 2, &e) == -1, "OK is not an ERR");
+}
+
 int main(void) {
     for (int i = 0; i < 32; i++) { AUTH[i] = (uint8_t)(0xA0 + i); DH[i] = (uint8_t)(0x10 + i);
                                    SID[i] = (uint8_t)(0x70 + i); KH[i] = (uint8_t)(0xC0 + i); }
@@ -196,6 +342,11 @@ int main(void) {
     test_queue_info();
     test_uri();
     test_retry();
+    test_new_v15();
+    test_ids_v15();
+    test_hello();
+    test_wire();
+    test_responses();
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
 }

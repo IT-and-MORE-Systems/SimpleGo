@@ -84,6 +84,11 @@ int smp_tls_binding(const smp_tls_t *t, uint8_t out[SMP_TLS_BINDING_LEN]);
 
 int smp_tls_socket(const smp_tls_t *t);
 
+/* The SMP version agreed on this connection (set by smp_server_connect,
+ * read by the block writer, which encodes transmissions for it). */
+void smp_tls_set_smp_version(smp_tls_t *t, uint16_t version);
+uint16_t smp_tls_smp_version(const smp_tls_t *t);
+
 /* Send close_notify, free everything and close the socket. NULL is fine. */
 void smp_tls_close(smp_tls_t *t);
 

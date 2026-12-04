@@ -18,19 +18,30 @@
 /* SMP versions that change what the device sends or reads. */
 #define SMP_VERSION_AUTH_CMDS   7   /* sessionId signed, not on the wire */
 #define SMP_VERSION_SND_SECURE  9   /* NEW and IDS carry sndSecure; SKEY */
+#define SMP_VERSION_QUEUE_MODE 15   /* NEW queueReqData, IDS queueMode + linkId */
+#define SMP_VERSION_SERVICE    16   /* hello clientService, service signature
+                                     * after each authorisation, IDS serviceId,
+                                     * SUB answered with SOK */
+#define SMP_VERSION_NTF_CREDS  17   /* NEW ntfCreds, IDS serverNtfCreds */
 
 #define SMP_SPKI_LEN    44          /* 12-byte X.509 header + 32-byte key */
 #define SMP_QUEUE_ID_MAX 24
 #define SMP_CORR_ID_LEN 24
+#define SMP_MSG_ID_MAX  32          /* a relay's msgId: at least 24 bytes */
+
+/* Largest message body of SEND (everything after "SEND F "). */
+#define SMP_MAX_SEND_BODY 16048
 
 /**
  * Body of a NEW command (what is signed after the sessionId):
  *   corrId entityId(empty) "NEW " rcvAuthKey rcvDhKey tail
  * tail below v9: subscribeMode 'S';
  * tail from v9:  basicAuth '0' (none), subscribeMode 'S', sndSecure 'T'/'F'.
- * sndSecure 'T' lets the sender secure the queue with SKEY (mode M);
- * 'F' at v9..14 creates a queue the server treats as a contact queue,
- * on which KEY and unauthorised SEND keep working.
+ * tail from v15: basicAuth '0', subscribeMode 'S', queueReqData:
+ *                '1' 'M' '0' (messaging queue without link data: the sender
+ *                secures it with SKEY) or '0' (no mode: senders write to it
+ *                without securing it, the contact address);
+ * from v17 ntfCreds '0' (no notifier) follows.
  * corr_len may be 1..24. Returns the body length or -1 if it does not fit.
  */
 int smp_cmd_new_body(uint8_t *out, size_t cap,
@@ -45,14 +56,23 @@ typedef struct {
     uint8_t snd_id[SMP_QUEUE_ID_MAX];
     uint8_t snd_id_len;
     uint8_t srv_dh_public[32];   /* raw X25519 key from the SPKI */
-    bool snd_secure;             /* v9+: the relay agreed to mode M */
+    bool snd_secure;             /* the relay made the queue mode M */
+    char queue_mode;             /* v15+: 'M', 'C' or 0 (none) */
+    bool has_link_id;            /* v15+: a short-link id was returned */
+    bool has_service_id;         /* v16+: queue associated with a service */
+    bool has_ntf_creds;          /* v17+: notifier credentials returned */
 } smp_ids_t;
 
 /**
  * Parse an IDS response. cmd/cmd_len is the command part of the
  * transmission (smp_response_command()), starting with "IDS ".
  *   v7, v8: "IDS " rcvId sndId srvDh
- *   v9+:    "IDS " rcvId sndId srvDh sndSecure('T'/'F')
+ *   v9..14: "IDS " rcvId sndId srvDh sndSecure('T'/'F')
+ *   v15:    "IDS " rcvId sndId srvDh queueMode linkId
+ *   v16:    ... serviceId
+ *   v17+:   ... serverNtfCreds
+ * where queueMode = '0' | '1' ('M'|'C'), linkId and serviceId = '0' | '1'
+ * shortString, serverNtfCreds = '0' | '1' notifierId srvNtfDh.
  * Every length is checked. Bytes after the fields of this version are
  * ignored. Returns 0, or -1 if malformed or not IDS.
  */
@@ -92,10 +112,76 @@ int smp_cmd_authorized(uint8_t *out, size_t cap,
  * A transmission from v7: authorization (length-prefixed signature, or a
  * single 0 for none) followed by the body; the sessionId is not sent.
  * sig may be NULL (sig_len 0). Returns the length or -1.
+ * From v16 the wire form also carries the service signature; the block
+ * writer adds it (smp_cmd_wire_transmission), so callers build this form.
  */
 int smp_cmd_transmission(uint8_t *out, size_t cap,
                          const uint8_t *sig, uint8_t sig_len,
                          const uint8_t *body, size_t body_len);
+
+/**
+ * The transmission as it goes on the wire at this version. From v16 a
+ * non-empty authorization is followed by the optional service signature;
+ * a client that is not a service sends '0' (Nothing). An empty
+ * authorization is followed by nothing. Below v16 the bytes are copied.
+ * Returns the length or -1 (malformed authorization, does not fit).
+ */
+int smp_cmd_wire_transmission(uint8_t *out, size_t cap,
+                              const uint8_t *trans, size_t trans_len,
+                              uint16_t version);
+
+/**
+ * Client hello: smpVersion(2) keyHash(shortString) proxyServer 'F'
+ * (end-user client), from v16 clientService '0' (not a service). No
+ * clientKey: transport block encryption stays off. Returns the length
+ * (36 or 37) or -1.
+ */
+int smp_cmd_client_hello(uint8_t *out, size_t cap, uint16_t version,
+                         const uint8_t key_hash[32]);
+
+/** true if a message body of this length fits one SEND. */
+bool smp_cmd_send_fits(size_t msg_body_len);
+
+/* Kind of a relay response or event (the command part of a transmission). */
+typedef enum {
+    SMP_RESP_UNKNOWN = 0,
+    SMP_RESP_OK,        /* "OK" */
+    SMP_RESP_SOK,       /* "SOK " serviceId: SUB accepted, v16+ */
+    SMP_RESP_IDS,
+    SMP_RESP_MSG,
+    SMP_RESP_END,       /* subscription moved to another connection */
+    SMP_RESP_DELD,      /* the queue was deleted, v10+ */
+    SMP_RESP_ERR,
+    SMP_RESP_PONG,
+} smp_resp_kind_t;
+
+smp_resp_kind_t smp_cmd_resp_kind(const uint8_t *cmd, int cmd_len);
+
+/** true for "OK" and for "SOK" with its serviceId (the reply to SUB). */
+bool smp_cmd_is_ok(const uint8_t *cmd, int cmd_len);
+
+typedef enum {
+    SMP_ERR_OTHER = 0,
+    SMP_ERR_AUTH,       /* no such queue, or not allowed */
+    SMP_ERR_BLOCKED,    /* the queue was blocked by the relay operator */
+    SMP_ERR_PROXY,      /* proxy error (the device never asks for one) */
+    SMP_ERR_QUOTA,      /* the peer's queue is full */
+} smp_err_kind_t;
+
+typedef struct {
+    smp_err_kind_t kind;
+    char text[40];               /* printable start of the error, for logs */
+    bool blocked_spam;           /* BLOCKED reason=spam (else content) */
+    bool has_ttl;                /* BLOCKED notice with a ttl (v18+) */
+    int64_t ttl_s;               /* seconds the block lasts */
+} smp_err_t;
+
+/**
+ * Parse "ERR " type. BLOCKED: "BLOCKED reason=spam|content" optionally
+ * followed by ",notice={...}" with a "ttl" in seconds. Returns 0, or -1
+ * if cmd is not an ERR.
+ */
+int smp_cmd_parse_err(const uint8_t *cmd, int cmd_len, smp_err_t *out);
 
 /**
  * Private header of an SMP confirmation (ClientMessage):

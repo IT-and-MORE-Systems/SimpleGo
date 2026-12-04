@@ -1657,7 +1657,7 @@ SMP PING/PONG (Application level):
 ### 29.6 Current Architecture (End of Session 31)
 
 ```
-Boot → WiFi → TLS → SMP Handshake (v7 to v9) → Subscribe → Tasks
+Boot → WiFi → TLS → SMP Handshake (v15 to v23) → Subscribe → Tasks
 
 Network Task (Core 0, PSRAM):
  - SSL read loop (1s timeout)

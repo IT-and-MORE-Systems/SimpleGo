@@ -529,6 +529,17 @@ int add_contact(smp_tls_t *ssl, uint8_t *block,
     return slot;
 }
 
+/* The command of the first transmission, at offset cmd_off of a received
+ * block's content, is OK or (from SMP 16) SOK. Bounded by that
+ * transmission's length, so a second, batched transmission is not read. */
+static bool sub_reply_ok(const uint8_t *resp, int content_len, int cmd_off) {
+    if (content_len < 3) return false;
+    int end = 3 + ((resp[1] << 8) | resp[2]);
+    if (end > content_len) end = content_len;
+    if (cmd_off < 0 || cmd_off > end) return false;
+    return smp_cmd_is_ok(resp + cmd_off, end - cmd_off);
+}
+
 bool remove_contact(smp_tls_t *ssl, uint8_t *block,
                     const uint8_t *session_id, int index) {
     if (index < 0 || index >= MAX_CONTACTS || !contacts_db.contacts[index].active) {
@@ -591,7 +602,7 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
             int rcorrLen = resp[rp++]; rp += rcorrLen;
             int rentLen = resp[rp++]; rp += rentLen;
             
-            if (rp + 1 < content_len && resp[rp] == 'O' && resp[rp+1] == 'K') {
+            if (sub_reply_ok(resp, content_len, rp)) {
                 c->active = 0;
                 sodium_memzero(c, sizeof(contact_t));
                 contact_delete_local_state(index);
@@ -716,8 +727,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                 int cmd_bytes = content_len - rp;
                 ESP_LOGW(TAG, "       [attempt %d] ent_match=%d, cmd_offset=%d, cmd_bytes=%d", 
                          attempt, is_our_response, rp, cmd_bytes);
-                if (is_our_response && rp + 1 < content_len && 
-                    resp[rp] == 'O' && resp[rp+1] == 'K') {
+                if (is_our_response && sub_reply_ok(resp, content_len, rp)) {
                     ESP_LOGI(TAG, "       [OK] Subscribed! (attempt %d)", attempt);
                     success_count++;
                     sub_ok = true;
@@ -897,8 +907,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                     memcmp(&rq_resp[rrp], rq->rcv_id, rq_entLen) == 0);
                 rrp += rq_entLen;
 
-                if (is_our_rq && rrp + 1 < rq_content_len &&
-                    rq_resp[rrp] == 'O' && rq_resp[rrp+1] == 'K') {
+                if (is_our_rq && sub_reply_ok(rq_resp, rq_content_len, rrp)) {
                     ESP_LOGI(TAG, "       RQ[%d] subscribed!", rqi);
                     rq_sub_ok = true;
                     rq_success++;

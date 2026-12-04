@@ -1759,7 +1759,10 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
 static void app_hs_connected(int hs_contact, const char *how)
 {
     contact_hs_set(hs_contact, CONTACT_HS_DONE, 0);
-    s_active_contact_idx = hs_contact;
+    /* The active contact stays the chat the user has open (set by the UI):
+     * a contact that connects meanwhile must not get the text typed there,
+     * nor take its incoming messages off the screen. Sending switches the
+     * ratchet per contact (peer_prepare_for_contact). */
     smp_notify_ui_status("Connected!");
     ESP_LOGI(TAG_APP, "APP: 42d -- Contact [%d] connected! (%s)", hs_contact, how);
 

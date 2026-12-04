@@ -82,6 +82,52 @@ bool smp_chat_wants_receipt(chat_ev_type_t type)
 }
 
 /* ============================================================
+ * JSON the device writes
+ * ============================================================ */
+
+int smp_chat_json_escape(const char *s, char *out, size_t cap)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (!out || cap == 0) return -1;
+    size_t n = 0;
+    for (const unsigned char *c = (const unsigned char *)(s ? s : ""); *c; c++) {
+        char esc[6];
+        size_t k;
+        if (*c == '"' || *c == '\\') {
+            esc[0] = '\\'; esc[1] = (char)*c; k = 2;
+        } else if (*c == '\n') {
+            esc[0] = '\\'; esc[1] = 'n'; k = 2;
+        } else if (*c < 0x20) {
+            esc[0] = '\\'; esc[1] = 'u'; esc[2] = '0'; esc[3] = '0';
+            esc[4] = hex[*c >> 4]; esc[5] = hex[*c & 0x0F]; k = 6;
+        } else {
+            esc[0] = (char)*c; k = 1;
+        }
+        if (k >= cap - n) { out[0] = '\0'; return -1; }
+        memcpy(out + n, esc, k);
+        n += k;
+    }
+    out[n] = '\0';
+    return (int)n;
+}
+
+int smp_chat_conn_info_json(char *out, size_t cap, const char *display_name)
+{
+    static const char pre[] = "{\"v\":\"1-16\",\"event\":\"x.info\",\"params\":"
+                              "{\"profile\":{\"displayName\":\"";
+    static const char post[] = "\",\"fullName\":\"\"}}}";
+    if (!out) return -1;
+    if (cap < sizeof(pre) + sizeof(post)) { if (cap) out[0] = '\0'; return -1; }
+    memcpy(out, pre, sizeof(pre) - 1);
+    size_t n = sizeof(pre) - 1;
+    int e = smp_chat_json_escape(display_name, out + n, cap - n - (sizeof(post) - 1));
+    if (e < 0) { out[0] = '\0'; return -1; }
+    n += (size_t)e;
+    memcpy(out + n, post, sizeof(post));
+    return (int)(n + sizeof(post) - 1);
+}
+
+/* ============================================================
  * One JSON chat message
  * ============================================================ */
 

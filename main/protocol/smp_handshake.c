@@ -22,6 +22,7 @@
 #include "sodium.h"
 #include "smp_storage.h"
 #include "smp_chat_rx.h"      // chat message ids
+#include "smp_chat.h"         // JSON escaping of the text
 
 static const char *TAG = "SMP_HAND";
 
@@ -149,22 +150,10 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     if (pre_len <= 0 || p + pre_len > max_len) return -1;
     memcpy(&output[p], pre, (size_t)pre_len);
     p += pre_len;
-    for (const unsigned char *c = (const unsigned char *)message; *c; c++) {
-        char esc[8];
-        int n;
-        if (*c == '"' || *c == '\\') {
-            esc[0] = '\\'; esc[1] = (char)*c; n = 2;
-        } else if (*c == '\n') {
-            esc[0] = '\\'; esc[1] = 'n'; n = 2;
-        } else if (*c < 0x20) {
-            n = snprintf(esc, sizeof(esc), "\\u%04x", *c);
-        } else {
-            esc[0] = (char)*c; n = 1;
-        }
-        if (p + n > max_len) return -1;
-        memcpy(&output[p], esc, (size_t)n);
-        p += n;
-    }
+    int room = max_len - p - ((int)sizeof(post) - 1);
+    int esc_len = room > 0 ? smp_chat_json_escape(message, (char *)&output[p], (size_t)room) : -1;
+    if (esc_len < 0) return -1;
+    p += esc_len;
     if (p + (int)sizeof(post) - 1 > max_len) return -1;
     memcpy(&output[p], post, sizeof(post) - 1);
     p += sizeof(post) - 1;

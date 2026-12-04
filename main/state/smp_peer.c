@@ -29,6 +29,7 @@
 #include "smp_servers.h"  // keyHash of known relays
 #include "smp_cmd.h"      // SKEY, SEND head, signed transmission
 #include "smp_contact_hs.h" // is our reply queue sender-securable
+#include "smp_chat.h"       // connInfo JSON with the escaped profile name
 
 // Phone 02a (D.4): e2e_params holds two X448 private keys
 static void e2e_params_free(e2e_params_t *p) {
@@ -382,11 +383,14 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     char display_name[32];
     storage_get_display_name(display_name, sizeof(display_name));
 
-    char conn_info_buf[256];
-    snprintf(conn_info_buf, sizeof(conn_info_buf),
-        "{\"v\":\"1-16\",\"event\":\"x.info\",\"params\":{\"profile\":{\"displayName\":\"%s\",\"fullName\":\"\"}}}",
-        display_name);
-    const char *conn_info_json = conn_info_buf;    int json_len = (int)strlen(conn_info_json);
+    /* The name is escaped: a quote in it must not break the peer's x.info */
+    char conn_info_buf[320];
+    int json_len = smp_chat_conn_info_json(conn_info_buf, sizeof(conn_info_buf), display_name);
+    if (json_len < 0) {
+        ESP_LOGE(TAG, "[FAIL] ConnInfo does not fit");
+        return false;
+    }
+    const char *conn_info_json = conn_info_buf;
 
     ESP_LOGI(TAG, "   [INFO] ConnInfo JSON (%d bytes)", json_len);
 

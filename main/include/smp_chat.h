@@ -91,4 +91,18 @@ const char *smp_chat_reaction_mark(char code);
 /** Sets the allocator of the JSON parser (the device: PSRAM). */
 void smp_chat_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *));
 
+/**
+ * Write s as the inside of a JSON string: '"' and '\' escaped, newline as
+ * \n, other control characters as \u00XX; UTF-8 is copied. out is
+ * NUL-terminated. Returns the length (without the NUL), or -1 if it does
+ * not fit (out is then empty).
+ */
+int smp_chat_json_escape(const char *s, char *out, size_t cap);
+
+/**
+ * The device's connInfo: an x.info chat message with its profile
+ * (display name escaped, empty full name). Returns the length, or -1.
+ */
+int smp_chat_conn_info_json(char *out, size_t cap, const char *display_name);
+
 #endif /* SMP_CHAT_H */

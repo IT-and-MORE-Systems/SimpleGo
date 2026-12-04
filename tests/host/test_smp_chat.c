@@ -269,6 +269,26 @@ int main(void)
         CHECK(dec_s(arr) == -1, "256 messages refused");
     }
 
+    /* 12. The device's own profile in its connInfo: the name is escaped,
+     * so a quote or backslash in it does not break the peer's x.info */
+    {
+        static char ci[320];
+        int n = smp_chat_conn_info_json(ci, sizeof(ci), "Bob \"B\" \\ 1\n\x01");
+        r = n > 0 ? dec((const uint8_t *)ci, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].type == CHAT_EV_PROFILE &&
+              strcmp(g_ev[0].name, "Bob \"B\" \\ 1\n\x01") == 0, "own name with quote round trip");
+        CHECK(strstr(ci, "\\\"B\\\" \\\\ 1\\n\\u0001") != NULL, "own name escaped");
+        n = smp_chat_conn_info_json(ci, sizeof(ci), "");
+        CHECK(n > 0 && strstr(ci, "\"displayName\":\"\",\"fullName\":\"\"}}}") != NULL &&
+              dec((const uint8_t *)ci, (size_t)n) == 1, "empty own name");
+        char small[60];
+        CHECK(smp_chat_conn_info_json(small, sizeof(small), "Alice") == -1 && small[0] == '\0',
+              "connInfo too small refused");
+        char e[8];
+        CHECK(smp_chat_json_escape("ab\"", e, 4) == -1 && smp_chat_json_escape("ab", e, 3) == 2,
+              "escape bounds");
+    }
+
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
 }

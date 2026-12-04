@@ -60,7 +60,8 @@ static connect_state_t s_connect[128] = {0};
 
 /* Row styling */
 #define ROW_GAP         2
-#define BTN_W           100
+#define BTN_W           78
+#define BTN_GAP         2
 
 /* ============== State ============== */
 
@@ -84,6 +85,7 @@ static lv_timer_t *s_rot_refresh_tmr = NULL;
 
 static void on_bar_back(lv_event_t *e);
 static void on_bar_new(lv_event_t *e);
+static void on_bar_join(lv_event_t *e);
 static void on_bar_search(lv_event_t *e);
 static void on_search_cancel(lv_event_t *e);
 static void on_search_input_changed(lv_event_t *e);
@@ -184,6 +186,39 @@ static void create_bar_separator(lv_obj_t *parent, lv_coord_t x)
 
 /* ============== Bottom Bar (37d: proper buttons + search) ============== */
 
+/* One button of the bottom bar: index 0..3, BTN_W wide */
+static void add_bar_button(int index, const char *text, lv_event_cb_t cb)
+{
+    lv_obj_t *btn = lv_btn_create(bottom_bar);
+    lv_obj_set_size(btn, BTN_W, BAR_H);
+    lv_obj_set_pos(btn, index * (BTN_W + BTN_GAP), 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_20, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(btn, 0, 0);
+    lv_obj_set_style_radius(btn, 0, 0);
+    lv_obj_set_style_shadow_width(btn, 0, 0);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, text);
+    lv_obj_set_style_text_color(lbl, UI_COLOR_PRIMARY, 0);
+    lv_obj_set_style_text_font(lbl, UI_FONT, 0);
+    lv_obj_center(lbl);
+    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+    if (index > 0) create_bar_separator(bottom_bar, index * (BTN_W + BTN_GAP) - 2);
+}
+
+/* Back | Search | Join | New */
+static void add_bar_buttons(void)
+{
+    add_bar_button(0, LV_SYMBOL_LEFT " Back", on_bar_back);
+    add_bar_button(1, "Search", on_bar_search);
+    add_bar_button(2, "Join", on_bar_join);
+    add_bar_button(3, "New " LV_SYMBOL_RIGHT, on_bar_new);
+}
+
+
 static void create_bottom_bar(lv_obj_t *parent)
 {
     bottom_bar = lv_obj_create(parent);
@@ -197,63 +232,7 @@ static void create_bottom_bar(lv_obj_t *parent)
     lv_obj_set_style_border_opa(bottom_bar, (lv_opa_t)38, 0);
     lv_obj_set_style_border_side(bottom_bar, LV_BORDER_SIDE_TOP, 0);
 
-    /* --- Back Button (left) --- */
-    lv_obj_t *back_btn = lv_btn_create(bottom_bar);
-    lv_obj_set_size(back_btn, BTN_W, BAR_H);
-    lv_obj_align(back_btn, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_style_bg_opa(back_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(back_btn, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(back_btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(back_btn, 0, 0);
-    lv_obj_set_style_radius(back_btn, 0, 0);
-    lv_obj_set_style_shadow_width(back_btn, 0, 0);
-
-    lv_obj_t *back_lbl = lv_label_create(back_btn);
-    lv_label_set_text(back_lbl, LV_SYMBOL_LEFT " Back");
-    lv_obj_set_style_text_color(back_lbl, UI_COLOR_PRIMARY, 0);
-    lv_obj_set_style_text_font(back_lbl, UI_FONT, 0);
-    lv_obj_center(back_lbl);
-    lv_obj_add_event_cb(back_btn, on_bar_back, LV_EVENT_CLICKED, NULL);
-
-    create_bar_separator(bottom_bar, BTN_W + 3);
-
-    /* --- Search Button (center) --- */
-    lv_obj_t *search_btn = lv_btn_create(bottom_bar);
-    lv_obj_set_size(search_btn, BTN_W, BAR_H);
-    lv_obj_align(search_btn, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_bg_opa(search_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(search_btn, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(search_btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(search_btn, 0, 0);
-    lv_obj_set_style_radius(search_btn, 0, 0);
-    lv_obj_set_style_shadow_width(search_btn, 0, 0);
-
-    lv_obj_t *search_lbl = lv_label_create(search_btn);
-    lv_label_set_text(search_lbl, LV_SYMBOL_LIST " Search");
-    lv_obj_set_style_text_color(search_lbl, UI_COLOR_PRIMARY, 0);
-    lv_obj_set_style_text_font(search_lbl, UI_FONT, 0);
-    lv_obj_center(search_lbl);
-    lv_obj_add_event_cb(search_btn, on_bar_search, LV_EVENT_CLICKED, NULL);
-
-    create_bar_separator(bottom_bar, UI_SCREEN_W - BTN_W - 3);
-
-    /* --- New Button (right) --- */
-    lv_obj_t *new_btn = lv_btn_create(bottom_bar);
-    lv_obj_set_size(new_btn, BTN_W, BAR_H);
-    lv_obj_align(new_btn, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_set_style_bg_opa(new_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(new_btn, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(new_btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(new_btn, 0, 0);
-    lv_obj_set_style_radius(new_btn, 0, 0);
-    lv_obj_set_style_shadow_width(new_btn, 0, 0);
-
-    lv_obj_t *new_lbl = lv_label_create(new_btn);
-    lv_label_set_text(new_lbl, "New " LV_SYMBOL_RIGHT);
-    lv_obj_set_style_text_color(new_lbl, UI_COLOR_PRIMARY, 0);
-    lv_obj_set_style_text_font(new_lbl, UI_FONT, 0);
-    lv_obj_center(new_lbl);
-    lv_obj_add_event_cb(new_btn, on_bar_new, LV_EVENT_CLICKED, NULL);
+    add_bar_buttons();
 }
 
 /* ============== Inline Search (37d v2) ============== */
@@ -319,63 +298,7 @@ static void rebuild_bottom_bar(void)
 
     lv_obj_clean(bottom_bar);
 
-    /* --- Back Button (left) --- */
-    lv_obj_t *back_btn = lv_btn_create(bottom_bar);
-    lv_obj_set_size(back_btn, BTN_W, BAR_H);
-    lv_obj_align(back_btn, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_style_bg_opa(back_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(back_btn, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(back_btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(back_btn, 0, 0);
-    lv_obj_set_style_radius(back_btn, 0, 0);
-    lv_obj_set_style_shadow_width(back_btn, 0, 0);
-
-    lv_obj_t *back_lbl = lv_label_create(back_btn);
-    lv_label_set_text(back_lbl, LV_SYMBOL_LEFT " Back");
-    lv_obj_set_style_text_color(back_lbl, UI_COLOR_PRIMARY, 0);
-    lv_obj_set_style_text_font(back_lbl, UI_FONT, 0);
-    lv_obj_center(back_lbl);
-    lv_obj_add_event_cb(back_btn, on_bar_back, LV_EVENT_CLICKED, NULL);
-
-    create_bar_separator(bottom_bar, BTN_W + 3);
-
-    /* --- Search Button (center) --- */
-    lv_obj_t *search_btn = lv_btn_create(bottom_bar);
-    lv_obj_set_size(search_btn, BTN_W, BAR_H);
-    lv_obj_align(search_btn, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_bg_opa(search_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(search_btn, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(search_btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(search_btn, 0, 0);
-    lv_obj_set_style_radius(search_btn, 0, 0);
-    lv_obj_set_style_shadow_width(search_btn, 0, 0);
-
-    lv_obj_t *search_lbl = lv_label_create(search_btn);
-    lv_label_set_text(search_lbl, LV_SYMBOL_LIST " Search");
-    lv_obj_set_style_text_color(search_lbl, UI_COLOR_PRIMARY, 0);
-    lv_obj_set_style_text_font(search_lbl, UI_FONT, 0);
-    lv_obj_center(search_lbl);
-    lv_obj_add_event_cb(search_btn, on_bar_search, LV_EVENT_CLICKED, NULL);
-
-    create_bar_separator(bottom_bar, UI_SCREEN_W - BTN_W - 3);
-
-    /* --- New Button (right) --- */
-    lv_obj_t *new_btn = lv_btn_create(bottom_bar);
-    lv_obj_set_size(new_btn, BTN_W, BAR_H);
-    lv_obj_align(new_btn, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_set_style_bg_opa(new_btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(new_btn, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(new_btn, UI_COLOR_PRIMARY, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(new_btn, 0, 0);
-    lv_obj_set_style_radius(new_btn, 0, 0);
-    lv_obj_set_style_shadow_width(new_btn, 0, 0);
-
-    lv_obj_t *new_lbl = lv_label_create(new_btn);
-    lv_label_set_text(new_lbl, "New " LV_SYMBOL_RIGHT);
-    lv_obj_set_style_text_color(new_lbl, UI_COLOR_PRIMARY, 0);
-    lv_obj_set_style_text_font(new_lbl, UI_FONT, 0);
-    lv_obj_center(new_lbl);
-    lv_obj_add_event_cb(new_btn, on_bar_new, LV_EVENT_CLICKED, NULL);
+    add_bar_buttons();
 
     /* Un-hide all rows */
     filter_contact_list("");
@@ -470,6 +393,14 @@ static void on_bar_new(lv_event_t *e)
     if (ret == 0) {
         ui_manager_show_screen(UI_SCREEN_CONNECT, LV_SCR_LOAD_ANIM_NONE);
     }
+}
+
+static void on_bar_join(lv_event_t *e)
+{
+    (void)e;
+    if (ui_contacts_popup_active()) return;
+    if (search_active) rebuild_bottom_bar();
+    ui_manager_show_screen(UI_SCREEN_JOIN, LV_SCR_LOAD_ANIM_NONE);
 }
 
 static void on_contact_click(lv_event_t *e)

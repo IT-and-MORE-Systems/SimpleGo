@@ -17,6 +17,9 @@ extern "C" {
 
 lv_obj_t *ui_connect_create(void);
 void ui_connect_set_invite_link(const char *link);
+/** The full contact link: the alternative to the short link shown (the
+ *  only link if there is no short one). */
+void ui_connect_set_full_link(const char *link);
 void ui_connect_set_status(const char *text);  // Session 33 Phase 4A
 
 /** 36d: Reset QR code and status for clean state */

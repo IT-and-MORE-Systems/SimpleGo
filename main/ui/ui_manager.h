@@ -25,6 +25,7 @@ typedef enum {
     UI_SCREEN_SETTINGS,
     UI_SCREEN_NAME_SETUP,
     UI_SCREEN_LOCK,
+    UI_SCREEN_JOIN,
     UI_SCREEN_COUNT
 } ui_screen_t;
 

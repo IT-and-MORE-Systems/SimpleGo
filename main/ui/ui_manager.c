@@ -12,6 +12,7 @@
 #include "ui_chat.h"
 #include "ui_contacts.h"
 #include "ui_connect.h"
+#include "ui_join.h"
 #include "ui_settings.h"
 #include "ui_name_setup.h"
 #include "ui_lock.h"
@@ -77,6 +78,7 @@ static const screen_create_fn screen_creators[UI_SCREEN_COUNT] = {
     [UI_SCREEN_SETTINGS]  = ui_settings_create,
     [UI_SCREEN_NAME_SETUP] = ui_name_setup_create,
     [UI_SCREEN_LOCK]       = ui_lock_create,
+    [UI_SCREEN_JOIN]       = ui_join_create,
 };
 
 static void nav_stack_push(ui_screen_t screen)
@@ -198,6 +200,7 @@ void ui_manager_show_screen(ui_screen_t screen, lv_scr_load_anim_t anim)
             /* Null dangling pointers BEFORE destroying LVGL objects */
             if (prev == UI_SCREEN_CHAT) ui_chat_cleanup();
             if (prev == UI_SCREEN_CONNECT) ui_connect_cleanup();
+            if (prev == UI_SCREEN_JOIN) ui_join_cleanup();
             if (prev == UI_SCREEN_LOCK) {
                 if (s_matrix_mode) ui_screensaver_cleanup();
                 else ui_lock_cleanup();
@@ -286,6 +289,7 @@ void ui_manager_go_back(void)
             /* Null dangling pointers BEFORE destroying LVGL objects */
             if (old == UI_SCREEN_CHAT) ui_chat_cleanup();
             if (old == UI_SCREEN_CONNECT) ui_connect_cleanup();
+            if (old == UI_SCREEN_JOIN) ui_join_cleanup();
             if (old == UI_SCREEN_LOCK) {
                 if (s_matrix_mode) ui_screensaver_cleanup();
                 else ui_lock_cleanup();

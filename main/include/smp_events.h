@@ -63,7 +63,14 @@ typedef struct {
     uint8_t rcv_auth_secret[64];
     // For NET_CMD_ADD_CONTACT:
     char contact_name[32];
+    uint8_t add_mode;                // NET_ADD_INVITE or NET_ADD_JOIN
+    char profile_name[32];           // NET_ADD_INVITE: our name for the link data
     // NET_CMD_SUBSCRIBE_ALL needs no extra data
 } net_cmd_t;
+
+/* NET_CMD_ADD_CONTACT: a new invitation shown as QR code (our short link,
+ * the full contact link as fallback), or the queues for joining a link. */
+#define NET_ADD_INVITE 0
+#define NET_ADD_JOIN   1
 
 #endif // SMP_EVENTS_H

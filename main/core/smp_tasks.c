@@ -32,6 +32,10 @@
 #include "smp_cmd.h"      // NEW/IDS at the negotiated SMP version
 #include "smp_contact_hs.h" // handshake state per contact (NVS)
 #include "smp_chat_rx.h"    // chat messages: display text, PSRAM parser
+#include "smp_chat.h"       // link user data (profile JSON)
+#include "smp_invite.h"     // our one-time invitations, joining short links
+#include "smp_short_link.h" // short link strings
+#include "smp_x448.h"       // X448 keys of our invitations
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -243,6 +247,138 @@ static int drain_pending_frames(smp_tls_t *ssl, uint8_t *block, int max_rounds)
     return drained;
 }
 
+/* Joins: the slot the Network Task created for the pending join (App Task
+ * continues it), -2 if creating it failed, -1 none. */
+static volatile int s_join_slot = -1;
+
+/*
+ * Network Task: a new contact. Our address queue (its full contact link is
+ * the fallback the apps still accept) and a sender-securable reply queue.
+ * NET_ADD_INVITE: the reply queue carries the link data of our one-time
+ * invitation; the QR code shows its short link. NET_ADD_JOIN: no QR code,
+ * the App Task continues with the link being joined.
+ */
+static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
+{
+    bool join = cmd->add_mode == NET_ADD_JOIN;
+    ESP_LOGI(TAG, "NET: Creating contact (%s)", join ? "join" : "invitation");
+    contacts_nvs_deferred = true;
+    int slot = add_contact(s_ssl, block, s_session_id, s_main.version, cmd->contact_name);
+    contacts_nvs_deferred = false;
+    if (slot < 0) {
+        ESP_LOGE(TAG, "NET: Failed to create contact");
+        smp_notify_ui_status("Contact creation failed");
+        if (join) s_join_slot = -2;
+        return;
+    }
+    contact_hs_begin(slot, 0);       // waiting for invitation
+    if (!join) {
+        s_handshake_contact_idx = slot;  // Track for 42d
+    }
+    // Session 47 2d: Reset scanned notification for this slot
+    s_scanned_notified[slot / 8] &= ~(1 << (slot % 8));
+    ESP_LOGI(TAG, "NET: Contact created in slot [%d]", slot);
+    // Session 49 Bug #32: Restored subscribe_all after contact creation
+    subscribe_all_contacts(s_ssl, block, s_session_id);
+
+    /* Our one-time invitation: X448 keys and link data */
+    e2e_params_t *keys = NULL;
+    reply_queue_link_t link;
+    char *user_data = NULL;
+    int ud_len = -1;
+    if (!join) {
+        keys = heap_caps_calloc(1, sizeof(*keys), MALLOC_CAP_8BIT);
+        user_data = heap_caps_malloc(512, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (keys && user_data && e2e_generate_params(keys))
+            ud_len = smp_chat_link_user_data_json(user_data, 512, cmd->profile_name);
+        memset(&link, 0, sizeof(link));
+        link.e2e_key1 = keys ? keys->key1.public_key : NULL;
+        link.e2e_key2 = keys ? keys->key2.public_key : NULL;
+        link.user_data = (const uint8_t *)user_data;
+        link.user_data_len = ud_len > 0 ? (size_t)ud_len : 0;
+    }
+
+    // Create per-contact reply queue, sender-securable
+    // (mode M): the peer secures it with SKEY.
+    bool rq_snd_secure = false;
+    bool has_link = false;
+    int rq_ret = -1;
+    if (!join && ud_len > 0) {
+        rq_ret = reply_queue_create_link(s_ssl, block, s_session_id, s_main.version, slot, &link);
+        has_link = rq_ret == 0;
+        rq_snd_secure = has_link;
+        if (!has_link)
+            ESP_LOGW(TAG, "NET: reply queue with link data failed (%d): full link only", rq_ret);
+    }
+    if (!has_link) {
+        rq_ret = reply_queue_create(s_ssl, block, s_session_id, s_main.version, slot, true,
+                                    &rq_snd_secure);
+    }
+    if (rq_ret == 0) {
+        ESP_LOGI(TAG, "NET: Reply queue created for slot [%d] (%s)", slot,
+                 rq_snd_secure ? "sender-securable" : "recipient secures");
+        if (rq_snd_secure)
+            contact_hs_add_flags(slot, CONTACT_HS_RQ_SND_SECURE);
+        if (has_link) {
+            invite_keys_stage(slot, keys);
+            contact_hs_add_flags(slot, CONTACT_HS_INVITER);
+        }
+        s_rq_save_pending = slot;  // deferred NVS save from app task
+        // Session 49 Bug #32: Restored subscribe_all after RQ creation
+        subscribe_all_contacts(s_ssl, block, s_session_id);
+    } else {
+        ESP_LOGE(TAG, "NET: Reply queue creation FAILED for [%d]! ret=%d", slot, rq_ret);
+    }
+    if (keys) {
+        sodium_memzero(keys, sizeof(*keys));
+        free(keys);
+    }
+    if (user_data) heap_caps_free(user_data);
+    /* App task saves reply queue, handshake state and
+     * contact list, in that order, in one pass. */
+    s_contacts_dirty = true;
+
+    if (join) {
+        s_join_slot = rq_ret == 0 ? slot : -2;
+        sodium_memzero(&link, sizeof(link));
+        return;
+    }
+
+    // Show QR for new contact: the short link, the full contact link as
+    // the alternative
+    char *full = heap_caps_malloc(1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char short_link[256];
+    bool have_full = full && get_invite_link_for_slot(slot, home_relay.key_hash,
+                                                      home_relay.host, home_relay.port,
+                                                      full, 1024);
+    bool have_short = has_link &&
+        sl_format_invitation(home_relay.host, home_relay.port, home_relay.key_hash,
+                             link.link_id, link.link_key, short_link, sizeof(short_link)) > 0;
+    sodium_memzero(&link, sizeof(link));
+    if (have_short) {
+        smp_notify_ui_show_qr(short_link);
+        if (have_full) smp_notify_ui_show_qr_full(full);
+    } else if (have_full) {
+        smp_notify_ui_show_qr_full(full);   /* the only link, not cut to an event's size */
+    }
+    if (have_short || have_full) {
+        smp_notify_ui_status("Scan to connect");
+#if CONFIG_SIMPLEGO_TEST_LOG_INVITE
+        // Test builds only: the link is a capability, never log it
+        // in a normal build. printf (no tag) for clean copy-paste.
+        printf("\n========== INVITE LINK (TEST BUILD) ==========\n");
+        if (have_short) printf("%s\n", short_link);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
+        if (have_full) printf("%s\n", full);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
+        printf("==============================================\n\n");
+#endif
+    }
+    sodium_memzero(short_link, sizeof(short_link));
+    if (full) {
+        sodium_memzero(full, 1024);
+        heap_caps_free(full);
+    }
+}
+
 static void network_task(void *arg)
 {
     ESP_LOGI(TAG, "Network task running on core %d", xPortGetCoreID());
@@ -414,65 +550,9 @@ static void network_task(void *arg)
                         s_subscribe_all_pending = false;  // Bug #30: reset dedup guard
                         break;
 
-                    case NET_CMD_ADD_CONTACT: {
-                        ESP_LOGI(TAG, "NET: Creating contact");
-                        contacts_nvs_deferred = true;
-                        int slot = add_contact(s_ssl, block, s_session_id,
-                                               s_main.version, cmd->contact_name);
-                        contacts_nvs_deferred = false;
-                        if (slot >= 0) {
-                            contact_hs_begin(slot, 0);       // waiting for invitation
-                            s_handshake_contact_idx = slot;  // Track for 42d
-                            // Session 47 2d: Reset scanned notification for this slot
-                            s_scanned_notified[slot / 8] &= ~(1 << (slot % 8));
-                            ESP_LOGI(TAG, "NET: Contact created in slot [%d]", slot);
-                            // Session 49 Bug #32: Restored subscribe_all after contact creation
-                            subscribe_all_contacts(s_ssl, block, s_session_id);
-
-                            // Create per-contact reply queue, sender-securable
-                            // (mode M): the peer secures it with SKEY.
-                            bool rq_snd_secure = false;
-                            int rq_ret = reply_queue_create(s_ssl, block, s_session_id,
-                                                            s_main.version, slot, true,
-                                                            &rq_snd_secure);
-                            if (rq_ret == 0) {
-                                ESP_LOGI(TAG, "NET: Reply queue created for slot [%d] (%s)", slot,
-                                         rq_snd_secure ? "sender-securable" : "recipient secures");
-                                if (rq_snd_secure)
-                                    contact_hs_add_flags(slot, CONTACT_HS_RQ_SND_SECURE);
-                                s_rq_save_pending = slot;  // deferred NVS save from app task
-                                // Session 49 Bug #32: Restored subscribe_all after RQ creation
-                                subscribe_all_contacts(s_ssl, block, s_session_id);
-                            } else {
-                                ESP_LOGE(TAG, "NET: Reply queue creation FAILED for [%d]! ret=%d", slot, rq_ret);
-                            }
-                            /* App task saves reply queue, handshake state and
-                             * contact list, in that order, in one pass. */
-                            s_contacts_dirty = true;
-
-                            // Show QR for new contact
-                            char invite[1024];
-                            if (get_invite_link_for_slot(slot,
-                                    home_relay.key_hash,
-                                    home_relay.host,
-                                    home_relay.port,
-                                    invite, sizeof(invite))) {
-                                smp_notify_ui_show_qr(invite);
-                                smp_notify_ui_status("Scan to connect");
-#if CONFIG_SIMPLEGO_TEST_LOG_INVITE
-                                // Test builds only: the link is a capability, never log it
-                                // in a normal build. printf (no tag) for clean copy-paste.
-                                printf("\n========== INVITE LINK (TEST BUILD) ==========\n");
-                                printf("%s\n", invite);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
-                                printf("==============================================\n\n");
-#endif
-                            }
-                        } else {
-                            ESP_LOGE(TAG, "NET: Failed to create contact");
-                            smp_notify_ui_status("Contact creation failed");
-                        }
+                    case NET_CMD_ADD_CONTACT:
+                        net_add_contact(block, cmd);
                         break;
-                    }
 
                 }
             } else {
@@ -596,7 +676,10 @@ int smp_request_add_contact(const char *name)
 
     net_cmd_t cmd = {0};
     cmd.cmd = NET_CMD_ADD_CONTACT;
+    cmd.add_mode = NET_ADD_INVITE;
     strncpy(cmd.contact_name, name, sizeof(cmd.contact_name) - 1);
+    /* our name for the link data (NVS: read here, not on the Network Task) */
+    storage_get_display_name(cmd.profile_name, sizeof(cmd.profile_name));
 
     if (!app_to_net_buf) {
         ESP_LOGE(TAG_APP, "APP: Task infrastructure not ready - cannot add contact yet");
@@ -907,6 +990,7 @@ static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
     ESP_LOGI(TAG_APP, "App logic running on main task, core %d", xPortGetCoreID());
     log_heap("app_run");
 
+    invite_init();   /* invitation and join state, in PSRAM */
     chat_rx_init();
     esp_err_t hist_ret = smp_history_init();
     if (hist_ret != ESP_OK)
@@ -1553,6 +1637,222 @@ static void app_rotation_step(void)
     }
 }
 
+// ============== Short links: QR alternative, joins, inviter retries ==============
+
+static void app_hs_connected(int hs_contact, const char *how);
+
+#define QR_FULL_MAX   1024
+#define LINK_TEXT_MAX 1024
+
+static char *s_qr_full;               /* PSRAM: full contact link of the invitation */
+static portMUX_TYPE s_qr_full_lock = portMUX_INITIALIZER_UNLOCKED;
+static char *s_link_text;             /* PSRAM: the link the user entered */
+static volatile bool s_link_fetch_req = false;
+static volatile bool s_link_join_req = false;
+static volatile bool s_link_cancel_req = false;
+static int64_t s_inviter_retry_at_us = 0;
+
+void smp_notify_ui_show_qr_full(const char *link)
+{
+    if (!link) return;
+    if (!s_qr_full) s_qr_full = heap_caps_calloc(1, QR_FULL_MAX, MALLOC_CAP_SPIRAM);
+    if (!s_qr_full) return;
+    size_t n = strlen(link);
+    if (n >= QR_FULL_MAX) return;
+    taskENTER_CRITICAL(&s_qr_full_lock);
+    memcpy(s_qr_full, link, n + 1);
+    taskEXIT_CRITICAL(&s_qr_full_lock);
+    if (!app_to_ui_queue) return;
+    ui_event_t evt = {0};
+    evt.type = UI_EVT_SHOW_QR_FULL;
+    xQueueSend(app_to_ui_queue, &evt, 0);
+}
+
+size_t smp_get_qr_full(char *out, size_t cap)
+{
+    if (!out || cap == 0) return 0;
+    out[0] = '\0';
+    if (!s_qr_full) return 0;
+    taskENTER_CRITICAL(&s_qr_full_lock);
+    size_t n = strnlen(s_qr_full, QR_FULL_MAX);
+    if (n < cap) memcpy(out, s_qr_full, n + 1);
+    else n = 0;
+    sodium_memzero(s_qr_full, QR_FULL_MAX);   /* handed over */
+    taskEXIT_CRITICAL(&s_qr_full_lock);
+    return n;
+}
+
+static void notify_link(ui_event_type_t type, const char *text, int arg)
+{
+    if (!app_to_ui_queue) return;
+    ui_event_t evt = {0};
+    evt.type = type;
+    evt.contact_idx = arg;
+    if (text) snprintf(evt.text, sizeof(evt.text), "%s", text);
+    xQueueSend(app_to_ui_queue, &evt, pdMS_TO_TICKS(100));
+}
+
+int smp_request_link_fetch(const char *text)
+{
+    if (!text || s_link_fetch_req || s_link_join_req) return -1;
+    if (!s_link_text) s_link_text = heap_caps_calloc(1, LINK_TEXT_MAX, MALLOC_CAP_SPIRAM);
+    if (!s_link_text) return -1;
+    size_t n = strlen(text);
+    if (n == 0 || n >= LINK_TEXT_MAX) return -1;
+    memcpy(s_link_text, text, n + 1);
+    s_link_fetch_req = true;
+    return 0;
+}
+
+void smp_request_link_join(void) { s_link_join_req = true; }
+
+void smp_request_link_cancel(void) { s_link_cancel_req = true; }
+
+/* The contact of a failed join: gone again (as an aborted invitation) */
+static void app_join_drop_contact(int slot)
+{
+    if (slot < 0 || slot >= MAX_CONTACTS || !contacts_db.contacts[slot].active) return;
+    contacts_db.contacts[slot].active = false;
+    if (contacts_db.num_contacts > 0) contacts_db.num_contacts--;
+    s_pending_delete_slot = slot;
+}
+
+static void app_link_work(void)
+{
+    if (s_link_cancel_req) {
+        s_link_cancel_req = false;
+        if (invite_join_stage() == INVITE_JOIN_PREVIEW) invite_join_forget();
+    }
+
+    if (s_link_fetch_req) {
+        char name[32] = "", err[64] = "", type = 0;
+        bool ok = invite_link_fetch(s_link_text, strnlen(s_link_text, LINK_TEXT_MAX),
+                                    name, sizeof(name), &type, err, sizeof(err));
+        sodium_memzero(s_link_text, LINK_TEXT_MAX);
+        s_link_fetch_req = false;
+        if (ok) notify_link(UI_EVT_LINK_PREVIEW, name, type);
+        else notify_link(UI_EVT_LINK_ERROR, err, 0);
+    }
+
+    if (s_link_join_req) {
+        s_link_join_req = false;
+        if (invite_join_stage() != INVITE_JOIN_PREVIEW) {
+            notify_link(UI_EVT_LINK_ERROR, "No link to join", 0);
+        } else {
+            net_cmd_t cmd = {0};
+            cmd.cmd = NET_CMD_ADD_CONTACT;
+            cmd.add_mode = NET_ADD_JOIN;
+            snprintf(cmd.contact_name, sizeof(cmd.contact_name), "%s", invite_join_name());
+            invite_join_set_creating();
+            s_join_slot = -1;
+            if (!app_to_net_buf ||
+                xRingbufferSend(app_to_net_buf, &cmd, sizeof(cmd), pdMS_TO_TICKS(2000)) != pdTRUE) {
+                invite_join_forget();
+                notify_link(UI_EVT_LINK_ERROR, "Device busy, try again", 0);
+            } else {
+                smp_notify_ui_status("Creating contact...");
+            }
+        }
+    }
+
+    /* The Network Task created the join's contact: continue once it is saved */
+    int js = s_join_slot;
+    if (js != -1 && !s_contacts_dirty) {
+        s_join_slot = -1;
+        char err[64] = "";
+        char type = invite_join_type();
+        char name[32];
+        snprintf(name, sizeof(name), "%s", invite_join_name());
+        if (js < 0) {
+            invite_join_forget();
+            notify_link(UI_EVT_LINK_ERROR, "Contact not created", 0);
+        } else if (invite_join_continue(js, err, sizeof(err))) {
+            char msg[96];
+            if (type == 'i')
+                snprintf(msg, sizeof(msg), "Connecting to %s...", name);
+            else
+                snprintf(msg, sizeof(msg), "Request sent. %s must accept it.", name);
+            notify_link(UI_EVT_LINK_DONE, msg, js);
+        } else {
+            app_join_drop_contact(js);
+            notify_link(UI_EVT_LINK_ERROR, err, 0);
+        }
+    }
+}
+
+/* Inviting party: our confirmation that did not reach the joining party's
+ * relay is sent again, every 30 s. */
+static void app_inviter_retry_due(void)
+{
+    if (esp_timer_get_time() < s_inviter_retry_at_us) return;
+    s_inviter_retry_at_us = esp_timer_get_time() + 30LL * 1000000;
+    for (int i = contact_hs_find(CONTACT_HS_CONF_RECEIVED, 0); i >= 0;
+         i = contact_hs_find(CONTACT_HS_CONF_RECEIVED, i + 1)) {
+        if (!contacts_db.contacts[i].active) continue;
+        if (invite_retry_confirmation(i))
+            app_hs_connected(i, "fast handshake as the inviting party, retried");
+    }
+}
+
+#if CONFIG_SIMPLEGO_TEST_LINK_PASTE
+#include "driver/usb_serial_jtag.h"
+/* Test builds only: "link <link>" and "join" lines on the serial console
+ * drive the Join screen. The link is not logged. */
+static void app_test_serial_poll(QueueHandle_t kbd_queue)
+{
+    static bool inited = false;
+    static char line[300];
+    static size_t n = 0;
+    /* The T-Deck's USB port is the chip's USB Serial/JTAG (the secondary
+     * console): its driver is needed to read from it. */
+    if (!inited) {
+        inited = true;
+        if (!usb_serial_jtag_is_driver_installed()) {
+            usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+            usb_serial_jtag_driver_install(&cfg);
+        }
+    }
+    uint8_t c;
+    while (usb_serial_jtag_read_bytes(&c, 1, 0) == 1) {
+        if (c != '\r' && c != '\n') {
+            if (n < sizeof(line) - 1) line[n++] = (char)c;
+            continue;
+        }
+        line[n] = '\0';
+        if (n > 5 && strncmp(line, "link ", 5) == 0) {
+            ESP_LOGI(TAG_APP, "TEST: link entered over serial");
+            notify_link(UI_EVT_LINK_PASTE, line + 5, 0);
+        } else if (strcmp(line, "join") == 0) {
+            ESP_LOGI(TAG_APP, "TEST: join confirmed over serial");
+            notify_link(UI_EVT_LINK_CONFIRM, NULL, 0);
+        } else if (strcmp(line, "invite") == 0) {
+            /* as the New button: a new one-time invitation */
+            ESP_LOGI(TAG_APP, "TEST: new invitation over serial");
+            smp_request_add_contact("Test invite");
+        } else if (n > 6 && strncmp(line, "msg ", 4) == 0 && kbd_queue) {
+            /* "msg N text": send text to contact N, as typed in its chat */
+            char *end = NULL;
+            long idx = strtol(line + 4, &end, 10);
+            if (end && *end == ' ' && idx >= 0 && idx < MAX_CONTACTS) {
+                char msg[256] = {0};
+                snprintf(msg, sizeof(msg), "%s", end + 1);
+                smp_set_active_contact((int)idx);
+                ESP_LOGI(TAG_APP, "TEST: message to contact [%ld] over serial", idx);
+                xQueueSend(kbd_queue, msg, 0);
+                sodium_memzero(msg, sizeof(msg));
+                /* the keyboard queue reads the active contact when it
+                 * sends: no second line before this one is sent */
+                sodium_memzero(line, sizeof(line));
+                n = 0;
+                return;
+            }
+        }
+        sodium_memzero(line, sizeof(line));
+        n = 0;
+    }
+}
+#endif
+
 static void app_process_deferred_work(void)
 {
     /* Session 48: Auto-reconnect with exponential backoff */
@@ -1614,7 +1914,10 @@ static void app_process_deferred_work(void)
         save_contacts_to_nvs();
     }
     contact_hs_flush();
+    invite_keys_flush();
 
+    app_link_work();
+    app_inviter_retry_due();
     app_invitation_retry_due();
     if (smp_contacts_take_lost_msgs()) {
         ESP_LOGW(TAG_APP, "APP: a message of a SUB reply was dropped, subscribing again");
@@ -1768,6 +2071,9 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
 static void app_hs_connected(int hs_contact, const char *how)
 {
     contact_hs_set(hs_contact, CONTACT_HS_DONE, 0);
+    /* Joined over the full link: the keys for a short link join are not
+     * needed any more. */
+    invite_keys_delete(hs_contact);
     /* The active contact stays the chat the user has open (set by the UI):
      * a contact that connects meanwhile must not get the text typed there,
      * nor take its incoming messages off the screen. Sending switches the
@@ -2007,6 +2313,9 @@ void smp_app_run(QueueHandle_t kbd_queue)
     while (1) {
         app_process_deferred_work();
         app_process_keyboard_queue(kbd_queue);
+#if CONFIG_SIMPLEGO_TEST_LINK_PASTE
+        app_test_serial_poll(kbd_queue);
+#endif
 
         /* Fix 3: Restore Reply Queue subscriptions after rotation completes.
          * During rotation, RQ SUBs are skipped (SRAM conservation).

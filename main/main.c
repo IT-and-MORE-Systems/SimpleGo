@@ -70,6 +70,7 @@
 #include "ui_manager.h"
 #include "ui_splash.h"
 #include "ui/screens/ui_connect.h"
+#include "ui_join.h"           // joining short links
 #include "ui_chat.h"
 #include "ui_contacts.h"       // Auftrag 2a: live refresh on incoming message
 #include "ui_main.h"           // Auftrag 2a: live refresh on incoming message
@@ -305,6 +306,49 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 if (ui_manager_get_current() == UI_SCREEN_CONTACTS) {
                     ui_contacts_refresh();
                 }
+                break;
+            case UI_EVT_SHOW_QR_FULL: {
+                /* the full contact link: alternative to the short link,
+                 * or the only link if the short one was not made */
+                char *full = heap_caps_malloc(1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (full && smp_get_qr_full(full, 1024) > 0) {
+                    if (ui_manager_get_current() != UI_SCREEN_LOCK &&
+                        ui_manager_get_current() != UI_SCREEN_CONNECT)
+                        ui_manager_show_screen(UI_SCREEN_CONNECT, LV_SCR_LOAD_ANIM_NONE);
+                    ui_connect_set_full_link(full);
+                }
+                if (full) {
+                    sodium_memzero(full, 1024);
+                    heap_caps_free(full);
+                }
+                break;
+            }
+            case UI_EVT_LINK_PREVIEW:
+                ui_join_show_preview(evt.text, (char)evt.contact_idx);
+                break;
+            case UI_EVT_LINK_ERROR:
+                ui_join_show_error(evt.text);
+                break;
+            case UI_EVT_LINK_DONE:
+                ui_join_show_done(evt.text);
+                if (ui_manager_get_current() == UI_SCREEN_CONTACTS) ui_contacts_refresh();
+                break;
+            case UI_EVT_LINK_PASTE:
+                /* test builds: as if typed on the Join screen. A typed key
+                 * also leaves the lock screen (any key unlocks). */
+                ESP_LOGI("UI", "LINK_PASTE on screen %d", (int)ui_manager_get_current());
+                lv_display_trigger_activity(NULL);
+                if (ui_manager_get_current() == UI_SCREEN_LOCK) ui_manager_unlock();
+                if (ui_manager_get_current() != UI_SCREEN_LOCK) {
+                    if (ui_manager_get_current() != UI_SCREEN_JOIN)
+                        ui_manager_show_screen(UI_SCREEN_JOIN, LV_SCR_LOAD_ANIM_NONE);
+                    ui_join_paste(evt.text);
+                }
+                sodium_memzero(evt.text, sizeof(evt.text));
+                break;
+            case UI_EVT_LINK_CONFIRM:
+                lv_display_trigger_activity(NULL);
+                ui_join_confirm();
                 break;
             case UI_EVT_CONNECT_DONE:
                 ESP_LOGI("UI", "CONNECT_DONE: contact [%d] - handshake complete", evt.contact_idx);

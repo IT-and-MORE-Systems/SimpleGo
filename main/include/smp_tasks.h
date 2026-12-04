@@ -107,6 +107,12 @@ typedef enum {
     UI_EVT_CONNECT_SCANNED, // Session 47 2d: First reply queue MSG received (someone scanned QR)
     UI_EVT_CONNECT_NAME,    // Session 47 2d: Peer display name received during handshake
     UI_EVT_CONNECT_DONE,    // Session 47 2d: Contact fully connected (42d complete)
+    UI_EVT_SHOW_QR_FULL,    // The full contact link of the invitation (smp_get_qr_full)
+    UI_EVT_LINK_PREVIEW,    // Link data fetched: text = profile name, contact_idx = 'i' or 'a'
+    UI_EVT_LINK_ERROR,      // Joining a link failed: text = message
+    UI_EVT_LINK_DONE,       // Joining a link: confirmation or request sent, text = message
+    UI_EVT_LINK_PASTE,      // Test builds: a link from the serial console, text = link
+    UI_EVT_LINK_CONFIRM,    // Test builds: confirm the preview from the serial console
 } ui_event_type_t;
 
 /** Delivery status for outgoing messages */
@@ -139,6 +145,24 @@ void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t statu
 
 /** Show QR code on connect screen */
 void smp_notify_ui_show_qr(const char *invite_link);
+
+/** The full contact link of the invitation shown, as the alternative to
+ *  its short link (kept in PSRAM: longer than a UI event's text). */
+void smp_notify_ui_show_qr_full(const char *link);
+
+/** UI task: copy the full contact link (UI_EVT_SHOW_QR_FULL). Returns its
+ *  length, 0 if there is none. */
+size_t smp_get_qr_full(char *out, size_t cap);
+
+/** Joining a short link (App Task): fetch and verify its link data; the
+ *  UI gets UI_EVT_LINK_PREVIEW or UI_EVT_LINK_ERROR. Returns -1 if busy. */
+int smp_request_link_fetch(const char *text);
+
+/** The user confirmed the preview: join (UI_EVT_LINK_DONE or _ERROR). */
+void smp_request_link_join(void);
+
+/** The user left the preview: forget the link. */
+void smp_request_link_cancel(void);
 
 /** Update status text on connect screen */
 void smp_notify_ui_status(const char *status_text);

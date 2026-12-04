@@ -52,4 +52,17 @@ menu "Debug Options"
             No other key, secret, plaintext or name is logged at any log
             level; tools/check_secret_logs.py enforces this.
 
+    config SIMPLEGO_TEST_LINK_PASTE
+        bool "Accept a link to join over the serial console (test builds only)"
+        default n
+        help
+            Test builds only. A line "link <SimpleX link>" on the serial
+            console enters that link on the Join screen and fetches it, as
+            if it was typed; a line "join" confirms the preview shown; a line
+            "msg N text" sends the text to contact N as if typed in its
+            chat; a line "invite" makes a new invitation as the New button
+            does. Lets tests join links, make invitations and send messages
+            from a PC without the keyboard.
+            Never enable this in a build that is given to anyone.
+
 endmenu

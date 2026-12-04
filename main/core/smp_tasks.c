@@ -1050,21 +1050,28 @@ static int app_do_reconnect(void)
      * queue (set on queue creation and by rotation), else the one in the
      * server list. No keyHash, no connection. */
     uint8_t key_hash[32] = {0};
-    if (!sodium_is_zero(our_queue.server_key_hash, 32)) {
+    const char *host = our_queue.server_host;
+    int port = our_queue.server_port;
+    if (smp_servers_test_relay_set()) {
+        /* Test builds: back to the test relay the boot connected to. */
+        smp_server_t *t = smp_servers_get_active();
+        host = t->host;
+        port = t->port;
+        memcpy(key_hash, t->key_hash, 32);
+    } else if (!sodium_is_zero(our_queue.server_key_hash, 32)) {
         memcpy(key_hash, our_queue.server_key_hash, 32);
     } else {
         smp_server_t *srv = smp_servers_find_by_host(our_queue.server_host);
         if (srv) memcpy(key_hash, srv->key_hash, 32);
     }
 
-    ESP_LOGI(TAG_APP, "RECONNECT: %s:%d...", our_queue.server_host, our_queue.server_port);
+    ESP_LOGI(TAG_APP, "RECONNECT: %s:%d...", host, port);
     uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
     if (!hblock) {
         ESP_LOGE(TAG_APP, "RECONNECT: block alloc failed");
         return SMP_CONN_ERR_IO;
     }
-    int rc = smp_server_connect(our_queue.server_host, our_queue.server_port,
-                                key_hash, hblock, &s_main);
+    int rc = smp_server_connect(host, port, key_hash, hblock, &s_main);
     heap_caps_free(hblock);
     if (rc != SMP_CONN_OK) {
         ESP_LOGE(TAG_APP, "RECONNECT: %s", smp_conn_strerror(rc));

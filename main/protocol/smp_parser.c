@@ -22,6 +22,7 @@
 #include "smp_tasks.h"    // Session 47: smp_notify_ui_status for connect progress
 #include "sodium.h"
 #include "smp_contact_hs.h" // handshake state per contact
+#include "smp_cmd.h"        // smp_uri_sender_can_secure()
 
 static const char *TAG = "SMP_PARS";
 
@@ -343,7 +344,12 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                             
                             // Parse SMP server info
                             char *smp_start = strstr(full_uri, "smp://");
+                            pending_peer_snd_secure = smp_start &&
+                                smp_uri_sender_can_secure(smp_start, strlen(smp_start));
                             if (smp_start) {
+                                ESP_LOGI(TAG, "      Peer queue mode: %s",
+                                         pending_peer_snd_secure ? "sender can secure (q=m/k=s)"
+                                                                 : "recipient secures (KEY)");
                                 char *at = strchr(smp_start, '@');
                                 char *slash = at ? strchr(at, '/') : NULL;
                                 char *hash = slash ? strchr(slash, '#') : NULL;
@@ -467,17 +473,18 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 ESP_LOGI(TAG, "      Auto-connecting to peer...");
                                 smp_notify_ui_status("Connecting to peer...");
                                 
-                                bool sent = false;
+                                bool sent = false, fast = false;
                                 if (peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash)) {
                                     smp_notify_ui_status("Key exchange...");
                                     // Switch ratchet to this contact's slot
                                     ratchet_set_active(inv_idx);
                                     ESP_LOGI(TAG, "      Ratchet slot -> [%d] for X3DH + encrypt", inv_idx);
-                                    sent = send_agent_confirmation(contact, inv_idx);
+                                    sent = send_agent_confirmation(contact, inv_idx, &fast);
                                     peer_disconnect();
                                 }
                                 if (sent) {
-                                    contact_hs_set(inv_idx, CONTACT_HS_CONF_SENT, 0);
+                                    contact_hs_set(inv_idx, CONTACT_HS_CONF_SENT,
+                                                   fast ? CONTACT_HS_FAST_SENT : 0);
                                 } else {
                                     ESP_LOGW(TAG, "      Confirmation for contact [%d] not sent, invitation kept", inv_idx);
                                     smp_notify_ui_status("Peer unreachable, retrying...");

@@ -16,6 +16,9 @@
 // ============== Global Declarations ==============
 
 extern peer_queue_t pending_peer;
+/* The pending peer queue is sender-securable ("q=m"/"k=s" in its URI):
+ * set by the invitation parser, read by send_agent_confirmation(). */
+extern bool pending_peer_snd_secure;
 extern peer_connection_t peer_conn;
 
 /**
@@ -29,8 +32,10 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32]);
 // Disconnect from peer
 void peer_disconnect(void);
 
-// Send AgentConfirmation to peer
-bool send_agent_confirmation(contact_t *contact, int contact_idx);
+// Send AgentConfirmation to peer. With a sender-securable peer queue on an
+// SMP 9+ relay the queue is secured first with SKEY and the confirmation
+// carries no key (fast handshake); *fast_out (may be NULL) tells which.
+bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out);
 
 // Send HELLO to peer contact
 bool peer_send_hello(contact_t *contact);

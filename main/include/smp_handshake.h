@@ -225,6 +225,14 @@ void handshake_set_active(uint8_t idx);
 bool handshake_save_state(void);
 
 /**
+ * After our confirmation was accepted: the peer counts it as our message
+ * 1, with the hash of conn_info (the AgentConnInfoReply body that was
+ * ratchet-encrypted). Sets msg_id 1 and that hash for the active slot and
+ * saves them, so the next message is 2 and chains correctly.
+ */
+bool handshake_set_confirmation_sent(const uint8_t *conn_info, size_t conn_info_len);
+
+/**
  * Load handshake send-state from NVS.
  * Restores msg_id and prev_msg_hash so next send has correct sequence.
  *

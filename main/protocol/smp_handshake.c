@@ -1391,6 +1391,16 @@ bool handshake_save_state(void) {
     return true;
 }
 
+bool handshake_set_confirmation_sent(const uint8_t *conn_info, size_t conn_info_len) {
+    if (!handshake_array || !conn_info) return false;
+    /* The peer's agent records our confirmation as our message 1 and the
+     * SHA-256 of its decrypted body (AgentConnInfoReply) as the start of
+     * the hash chain. Our first A_MSG (HELLO, receipt or chat) is 2. */
+    handshake_state.msg_id = 1;
+    mbedtls_sha256(conn_info, conn_info_len, handshake_state.prev_msg_hash, 0);
+    return handshake_save_state();
+}
+
 bool handshake_load_state(void) {
     if (!handshake_array) return false;
 
@@ -1403,6 +1413,10 @@ bool handshake_load_state(void) {
             snprintf(key, sizeof(key), "hand_00");
             ESP_LOGI(TAG, "handshake_load_state: using legacy key 'hand_00'");
         } else {
+            // Nothing stored: a new contact. Start the message chain from
+            // zero (the slot may hold the counter of a deleted contact).
+            handshake_state.msg_id = 0;
+            sodium_memzero(handshake_state.prev_msg_hash, 32);
             ESP_LOGI(TAG, "handshake_load_state: '%s' not found", key);
             return false;
         }

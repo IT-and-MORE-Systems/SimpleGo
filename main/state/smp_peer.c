@@ -765,6 +765,10 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
                     ESP_LOGW(TAG, "   [WARN]  No peer DH key available, skipping HELLO");
                 }
 
+                // The peer counts this confirmation as our message 1:
+                // our next message is 2, chained to its body's hash.
+                handshake_set_confirmation_sent(agent_conn_info, (size_t)aci_len);
+
                 // Persist peer state after successful handshake
                 peer_save_state(peer_contact_idx >= 0 ? (uint8_t)peer_contact_idx : 0);
                 if (fast_out) *fast_out = fast;

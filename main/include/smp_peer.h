@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "smp_types.h"
+#include "smp_cmd.h"
 
 // ============== Global Declarations ==============
 
@@ -38,6 +39,37 @@ void peer_disconnect(void);
 // Send AgentConfirmation to peer. With a sender-securable peer queue the queue is secured first with SKEY and the confirmation
 // carries no key (fast handshake); *fast_out (may be NULL) tells which.
 bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out);
+
+/* The pending peer queue is secured with our sender key already (LKEY of a
+ * one-time short link): the next send_agent_confirmation() sends no SKEY.
+ * Reset by that call. */
+extern bool pending_peer_secured;
+
+/**
+ * Inviter side: our confirmation to the joining party's queue in
+ * pending_peer (SKEY, then AgentConfirmation without e2e params whose
+ * AgentConnInfo is ratchet-encrypted). The ratchet must have decrypted the
+ * joining party's confirmation. True when the relay accepted it.
+ */
+bool peer_send_inviter_confirmation(contact_t *contact, int contact_idx,
+                                    uint16_t agent_version);
+
+/**
+ * Contact request: send an AgentInvitation envelope to a contact address
+ * queue on the open peer connection (one-time DH key, SEND not signed).
+ */
+bool peer_send_invitation(const uint8_t *queue_id, int queue_id_len,
+                          const uint8_t queue_dh[32], const uint8_t *env, size_t env_len);
+
+/**
+ * Short link data from the open peer connection: LKEY signed with auth (a
+ * one-time invitation; secures the queue with that key) or, auth_pub NULL,
+ * LGET (an address). out points into block (SMP_BLOCK_SIZE). Returns 0, -3
+ * if the relay refused with ERR AUTH (link used or gone), -2 for another
+ * refusal, -1 if there was no answer.
+ */
+int peer_link_data(uint8_t *block, const uint8_t *link_id, uint8_t link_id_len,
+                   const uint8_t *auth_pub, const uint8_t *auth_priv, smp_lnk_t *out);
 
 // true if the last confirmation was refused by the peer's relay for good
 // (ERR AUTH: no such queue, ERR BLOCKED): retrying the invitation is useless.

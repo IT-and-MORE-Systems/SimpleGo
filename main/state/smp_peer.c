@@ -43,6 +43,8 @@ static const char *TAG = "SMP_PEER";
 
 /* e2eEncConfirmationLength: a confirmation is padded to this size */
 #define E2E_ENC_CONFIRMATION_LENGTH 15904
+/* e2eEncConnInfoLength: the ratchet pads a ConnInfo to this size */
+#define E2E_ENC_CONN_INFO_LENGTH 14832
 
 // ============== Global Definitions ==============
 
@@ -351,499 +353,405 @@ static bool peer_send_skey(uint8_t *block, const uint8_t *snd_id, uint8_t snd_id
     return false;
 }
 
-bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out) {
-    if (fast_out) *fast_out = false;
-    s_conf_err_set = false;
-    if (!peer_state.connected || !pending_peer.valid || !pending_peer.has_dh) {
-        ESP_LOGE(TAG, "[FAIL] Cannot send CONF: not ready");
-        return false;
-    }
-
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "|  [SEND] SENDING AGENT CONFIRMATION (v0.1.14 Format)              |");
-    ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "   To queue: %02x%02x%02x%02x... (%d bytes)",
-             pending_peer.queue_id[0], pending_peer.queue_id[1],
-             pending_peer.queue_id[2], pending_peer.queue_id[3],
-             pending_peer.queue_id_len);
-
-    uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
-    if (!block) return false;
-
-    // Fast handshake only: the peer's queue must be sender-securable, we
-    // secure it ourselves with SKEY before the confirmation (see below).
-    if (!pending_peer_snd_secure) {
-        ESP_LOGE(TAG, "[FAIL] Peer queue is not sender-securable (no q=m): not supported");
-        free(block);
-        return false;
-    }
-
-    // ========== Build connInfo (ChatMessage JSON) ==========
-    char display_name[32];
-    storage_get_display_name(display_name, sizeof(display_name));
-
-    /* The name is escaped: a quote in it must not break the peer's x.info */
-    char conn_info_buf[320];
-    int json_len = smp_chat_conn_info_json(conn_info_buf, sizeof(conn_info_buf), display_name);
-    if (json_len < 0) {
-        ESP_LOGE(TAG, "[FAIL] ConnInfo does not fit");
-        return false;
-    }
-    const char *conn_info_json = conn_info_buf;
-
-    ESP_LOGI(TAG, "   [INFO] ConnInfo JSON (%d bytes)", json_len);
-
-    // ========== Build AgentConnInfoReply ==========
-    // Format: 'D' + smpQueues (NonEmpty SMPQueueInfo) + connInfo (Tail)
-    uint8_t agent_conn_info[512];
-    int aci_len = 0;
-
-    // Tag = 'D' for AgentConnInfoReply (joining party sends this)
-    agent_conn_info[aci_len++] = 'D';
-
-    // smpQueues = NonEmpty list with 1 element
-    agent_conn_info[aci_len++] = 0x01;  // 1 queue in list
-
-    int queue_info_len = -1;
-
-    // Use explicit contact_idx from caller, NOT pointer arithmetic!
-    int peer_contact_idx = contact_idx;
-    if (peer_contact_idx < 0 || peer_contact_idx >= MAX_CONTACTS ||
-        !contacts_db.contacts[peer_contact_idx].active) {
-        ESP_LOGE(TAG, "[FAIL] Invalid contact_idx %d", contact_idx);
-        free(block);
-        return false;
-    }
-
-    // Our reply queue for this contact; without it there is nothing to offer.
-    reply_queue_t *rq = reply_queue_get(peer_contact_idx);
-    if (!rq || !rq->valid) {
-        ESP_LOGE(TAG, "[FAIL] RQ[%d] not valid: cannot send confirmation", peer_contact_idx);
-        free(block);
-        return false;
-    }
-    queue_info_len = reply_queue_encode_info(peer_contact_idx,
-        &agent_conn_info[aci_len], sizeof(agent_conn_info) - (size_t)aci_len,
-        (contact_hs_flags(peer_contact_idx) & CONTACT_HS_RQ_SND_SECURE) != 0);
-    if (queue_info_len < 0) {
-        ESP_LOGE(TAG, "[FAIL] Failed to encode queue info!");
-        free(block);
-        return false;
-    }
-    aci_len += queue_info_len;
-    // connInfo = JSON tail (no extra length prefix here)
-        memcpy(&agent_conn_info[aci_len], conn_info_json, (size_t)json_len);
-        aci_len += json_len;
-
-        ESP_LOGI(TAG, "   [PKG] AgentConnInfoReply: %d bytes (tag='D' + queue + JSON)", aci_len);
-
-    // ========== Generate E2E Ratchet Parameters ==========
-    e2e_params_t *e2e_params = (e2e_params_t *)heap_caps_malloc(sizeof(e2e_params_t), MALLOC_CAP_8BIT);
-    if (!e2e_params) {
-        ESP_LOGE(TAG, "[FAIL] Failed to allocate e2e_params!");
-        free(block);
-        return false;
-    }
-
-    if (!e2e_generate_params(e2e_params)) {
-        ESP_LOGE(TAG, "[FAIL] Failed to generate E2E params!");
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-
-    // Encode E2E params (SndE2ERatchetParams format)
-    uint8_t e2e_encoded[1800];
-    int e2e_len = e2e_encode_params(e2e_params, e2e_encoded);
-    ESP_LOGI(TAG, "   [LOCK] E2E params: %d bytes", e2e_len);
-
-    // ========== X3DH + Ratchet Encryption ==========
-    // Set active ratchet/handshake slot BEFORE X3DH
-    // Without this, Contact 2's ratchet overwrites Contact 1's rat_00!
-    if (peer_contact_idx >= 0) {
-        ratchet_set_active((uint8_t)peer_contact_idx);
-        handshake_set_active((uint8_t)peer_contact_idx);
-        ESP_LOGI(TAG, "[SYNC] Set active ratchet+handshake to slot [%d]", peer_contact_idx);
-    }
-
-    if (!pending_peer.has_e2e) {
-        ESP_LOGE(TAG, "[FAIL] No E2E keys from peer!");
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-
-    // X3DH sender
-    smp_notify_ui_status("X3DH key agreement...");
-    if (!ratchet_x3dh_sender(pending_peer.e2e_key1, pending_peer.e2e_key2, &e2e_params->key1, &e2e_params->key2)) {
-        ESP_LOGE(TAG, "[FAIL] X3DH failed!");
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-
-    // Ratchet init (global state)
-    if (!ratchet_init_sender(pending_peer.e2e_key2, &e2e_params->key2)) {
-        ESP_LOGE(TAG, "[FAIL] Ratchet init failed!");
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-
-    // Encrypt AgentConnInfo with ratchet
-    #define ENC_CONN_INFO_SIZE (1 + 123 + 16 + 14832 + 100)  // ~15072 bytes
-    uint8_t *enc_conn_info = malloc(ENC_CONN_INFO_SIZE);
-    if (!enc_conn_info) {
-        ESP_LOGE(TAG, "[FAIL] Failed to allocate enc_conn_info!");
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-    size_t enc_conn_info_len = 0;
-
-    if (ratchet_encrypt(agent_conn_info, (size_t)aci_len, enc_conn_info, &enc_conn_info_len, 14832) != 0) {
-        ESP_LOGE(TAG, "[FAIL] Ratchet encrypt failed!");
-        free(enc_conn_info);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-
-    // BUG #19 FIX: Removed debug self-decrypt test that was here.
-    // ratchet_decrypt() has side effects (DH ratchet step) that corrupted
-    // header_key_recv, root_key, chain_key_recv, and dh_peer when called
-    // on our own message. The DH key in our header (dh_self) differs from
-    // dh_peer, triggering a spurious ratchet step that overwrote the keys
-    // needed to decrypt incoming messages from the peer.
-
-    ESP_LOGI(TAG, "   [SEC] encConnInfo encrypted: %d bytes", (int)enc_conn_info_len);
-    smp_notify_ui_status("Sending confirmation...");
-
-    // ========== Build AgentConfirmation ==========
-    uint8_t *agent_msg = malloc(20000);
-    if (!agent_msg) {
-        ESP_LOGE(TAG, "[FAIL] Failed to allocate agent_msg!");
-        free(enc_conn_info);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
+/* Buffers of a few KB and more go to PSRAM: internal RAM is short. */
+static void *big_alloc(size_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
 }
-    int amp = 0;
 
-    // agentVersion: the agreed version (2 bytes Big Endian)
-    agent_msg[amp++] = (uint8_t)(pending_peer_agent_version >> 8);
-    agent_msg[amp++] = (uint8_t)(pending_peer_agent_version & 0xFF);
+/*
+ * Send one agent envelope to a peer queue over the open peer connection:
+ * ClientMessage (PrivHeader PHEmpty + envelope), padded to the confirmation
+ * length, crypto_box with our DH key and the queue's, PubHeader with our DH
+ * public key (client version 4), SEND signed with sign_priv (NULL: not
+ * signed, a contact request to an address). Returns true on OK.
+ */
+static bool peer_send_envelope(uint8_t *block, const uint8_t *queue_id, int queue_id_len,
+                               const uint8_t peer_dh[32], const uint8_t our_dh_secret[32],
+                               const uint8_t our_dh_public[32], const uint8_t *sign_priv,
+                               const uint8_t *env, size_t env_len)
+{
+    const size_t hdr_len = 2 + 1 + 1 + 44;
+    const size_t cm_cap = hdr_len + 24 + E2E_ENC_CONFIRMATION_LENGTH + crypto_box_MACBYTES;
+    const size_t sb_cap = cm_cap + 128;
+    bool ok = false;
 
-    // Type = 'C' (Confirmation)
-    agent_msg[amp++] = 'C';
-
-    // Maybe tag for E2E params: ASCII '1' or '0'
-    agent_msg[amp++] = '1';
-
-    // E2E params first
-    memcpy(&agent_msg[amp], e2e_encoded, (size_t)e2e_len);
-    amp += e2e_len;
-
-    // encConnInfo after params (Tail = no length prefix!)
-    memcpy(&agent_msg[amp], enc_conn_info, enc_conn_info_len);
-    amp += (int)enc_conn_info_len;
-
-    ESP_LOGI(TAG, "    [MSG] AgentConfirmation: %d bytes", amp);
-
-    // ========== Build ClientMessage Plaintext ==========
-    // PrivHeader '_' (PHEmpty): the queue is secured with SKEY first
-    uint8_t *plaintext = malloc(20000);
-    if (!plaintext) {
-        ESP_LOGE(TAG, "[FAIL] Failed to allocate plaintext!");
-        free(agent_msg);
-        free(enc_conn_info);
-        e2e_params_free(e2e_params);
-        free(block);
+    if (queue_id_len <= 0 || queue_id_len > 32 || 1 + env_len > E2E_ENC_CONFIRMATION_LENGTH - 2)
         return false;
+
+    uint8_t *padded = big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
+    uint8_t *client_msg = big_alloc(cm_cap);
+    uint8_t *send_body = big_alloc(sb_cap);
+    uint8_t *transmission = big_alloc(sb_cap + 1 + crypto_sign_BYTES);
+    if (!padded || !client_msg || !send_body || !transmission) {
+        ESP_LOGE(TAG, "   [FAIL] Out of memory for the envelope");
+        goto out;
     }
-    int pp = 0;
 
-    // Per-contact sender key for SKEY + SEND signing (rq checked above)
-    /* Session 50: After rotation, use old auth keys for peer-send */
-    uint8_t *sender_auth_public = rq->has_peer_auth
-                                ? rq->peer_auth_public : rq->rcv_auth_public;
-    uint8_t *sender_auth_private = rq->has_peer_auth
-                                 ? rq->peer_auth_private : rq->rcv_auth_private;
+    /* unpadded length (2 bytes BE), PHEmpty '_', the envelope, '#' fill */
+    size_t pp = 1 + env_len;
+    padded[0] = (uint8_t)(pp >> 8);
+    padded[1] = (uint8_t)pp;
+    int ph = smp_cmd_priv_header_empty(&padded[2], 1);
+    if (ph != 1) goto out;
+    memcpy(&padded[3], env, env_len);
+    memset(&padded[2 + pp], '#', E2E_ENC_CONFIRMATION_LENGTH - 2 - pp);
 
-    // Fast handshake: secure the peer's queue with SKEY. Without it there
-    // is no confirmation (the standard one with 'K' is not used any more).
-    ESP_LOGI(TAG, "   [FAST] SKEY (SMP v%u)", peer_state.s.version);
-    bool fast = peer_send_skey(block, pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len,
-                               sender_auth_public, sender_auth_private);
-    ESP_LOGI(TAG, "   [FAST] %s", fast ? "SKEY accepted" : "SKEY failed");
-
-    // PrivHeader '_' (PHEmpty): we already secured the queue
-    int ph_len = fast ? smp_cmd_priv_header_empty(&plaintext[pp], 20000 - (size_t)pp) : -1;
-    if (ph_len < 0) {
-        free(plaintext);
-        free(agent_msg);
-        free(enc_conn_info);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-    pp += ph_len;
-
-    // AgentMsgEnvelope (AgentConfirmation)
-    memcpy(&plaintext[pp], agent_msg, (size_t)amp);
-    pp += amp;
-    free(agent_msg);        // these three were never freed (about 55 KB per call)
-    free(enc_conn_info);
-
-    ESP_LOGI(TAG, "   [NOTE] ClientMessage plaintext: %d bytes (PrivHeader + AgentMsg)", pp);
-
-    // ========== Encrypt with Peer's DH Key (crypto_box) ==========
-    uint8_t nonce[24];
-    esp_fill_random(nonce, 24);
-
-    // Build PADDED plaintext with SimpleX padding scheme
-    // e2eEncConfirmationLength = 15904 bytes
-    
-    uint8_t *padded = (pp <= E2E_ENC_CONFIRMATION_LENGTH - 2)
-                    ? malloc(E2E_ENC_CONFIRMATION_LENGTH) : NULL;
-    if (!padded) {
-        ESP_LOGE(TAG, "   [FAIL] Failed to allocate padding buffer!");
-        sodium_memzero(plaintext, (size_t)pp);
-        free(plaintext);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-    
-    // 2-Byte Length Prefix (Big Endian) - message length
-    uint16_t msg_len = pp;  // pp = plaintext length
-    padded[0] = (msg_len >> 8) & 0xFF;  // High byte
-    padded[1] = msg_len & 0xFF;         // Low byte
-    
-    // Copy actual plaintext
-    memcpy(&padded[2], plaintext, pp);
-    sodium_memzero(plaintext, (size_t)pp);
-    free(plaintext);
-    
-    // Fill rest with '#' (0x23)
-    int pad_start = 2 + pp;
-    memset(&padded[pad_start], '#', E2E_ENC_CONFIRMATION_LENGTH - pad_start);
-    
-    int padded_len = E2E_ENC_CONFIRMATION_LENGTH;
-
-// crypto_box with PADDED plaintext
-    uint8_t *encrypted = malloc(24 + E2E_ENC_CONFIRMATION_LENGTH + crypto_box_MACBYTES);
-    if (!encrypted) {
-        ESP_LOGE(TAG, "   [FAIL] Failed to allocate encrypted buffer!");
-        free(padded);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-    memcpy(encrypted, nonce, 24);
-    if (crypto_box_easy(&encrypted[24], padded, (unsigned long long)padded_len, nonce,
-                        pending_peer.dh_public, contact->rcv_dh_secret) != 0) {
-        ESP_LOGE(TAG, "   [FAIL] Encryption failed!");
-        free(padded);
-        free(encrypted);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-    
-    free(padded);  // free after successful encryption
-
-    // IMPORTANT: encrypted_len must use padded_len!
-    int encrypted_len = 24 + padded_len + crypto_box_MACBYTES;
-    ESP_LOGI(TAG, "   [LOCK] Encrypted: %d bytes (nonce + ciphertext + MAC)", encrypted_len);
-
-    // ========== Wrap in SMP ClientMsgEnvelope ==========
-    // PubHeader = [Version (2B BE)][Maybe '1'][len=44][X25519 SPKI]
-    // Body = [nonce+ciphertext+mac]
-    uint8_t *client_msg = malloc(24 + E2E_ENC_CONFIRMATION_LENGTH + crypto_box_MACBYTES + 100);
-    if (!client_msg) {
-        ESP_LOGE(TAG, "   [FAIL] Failed to allocate client_msg buffer!");
-        free(encrypted);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
-    int cmp = 0;
-
-    // SMP client version 4
+    /* ClientMsgEnvelope: PubHeader, nonce, box */
+    size_t cmp = 0;
     client_msg[cmp++] = 0x00;
     client_msg[cmp++] = 0x04;
-
-    // Maybe tag: ASCII '1'
     client_msg[cmp++] = '1';
-
-    // LENGTH PREFIX for 44-byte X25519 SPKI - FIX
-    client_msg[cmp++] = 44;  // 0x2C
-
-    // X25519 DH public key SPKI
+    client_msg[cmp++] = 44;
     memcpy(&client_msg[cmp], X25519_SPKI_HEADER, 12);
     cmp += 12;
-    memcpy(&client_msg[cmp], contact->rcv_dh_public, 32);
+    memcpy(&client_msg[cmp], our_dh_public, 32);
     cmp += 32;
-
-    // Encrypted body
-    // Nonce (24 bytes) sent separately, not part of encrypted body
-    memcpy(&client_msg[cmp], nonce, 24);
+    uint8_t *nonce = &client_msg[cmp];
+    esp_fill_random(nonce, 24);
     cmp += 24;
-
-    // Ciphertext + MAC (without the first 24 nonce bytes)
-    memcpy(&client_msg[cmp], &encrypted[24], (size_t)(encrypted_len - 24));
-    cmp += (encrypted_len - 24);
-
-    ESP_LOGI(TAG, "   [PKG] Client message: %d bytes (PubHeader + encrypted)", cmp);
-
-    #define SEND_BUFFER_SIZE (E2E_ENC_CONFIRMATION_LENGTH + 200)
-    uint8_t *send_body = malloc(SEND_BUFFER_SIZE);
-    if (!send_body) {
-        ESP_LOGE(TAG, "   [FAIL] Failed to allocate send_body!");
-        free(client_msg);
-        free(encrypted);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
+    if (crypto_box_easy(&client_msg[cmp], padded, E2E_ENC_CONFIRMATION_LENGTH, nonce,
+                        peer_dh, our_dh_secret) != 0) {
+        ESP_LOGE(TAG, "   [FAIL] Encryption failed");
+        goto out;
     }
-    int sbp = 0;
+    cmp += E2E_ENC_CONFIRMATION_LENGTH + crypto_box_MACBYTES;
 
-    // corrId(24 random) entityId(peer queue) "SEND T "
-    {
-        uint8_t corr[SMP_CORR_ID_LEN];
-        esp_fill_random(corr, sizeof(corr));
-        sbp = smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr,
-                                pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len, true);
-        if (sbp < 0 || !smp_cmd_send_fits((size_t)cmp) ||
-            (size_t)sbp + (size_t)cmp > SEND_BUFFER_SIZE) {
-            ESP_LOGE(TAG, "   [FAIL] SEND does not fit (%d bytes)", cmp);
-            free(send_body);
-            free(client_msg);
-            free(encrypted);
-            e2e_params_free(e2e_params);
-            free(block);
-            return false;
-        }
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
+    int sbp = smp_cmd_send_head(send_body, sb_cap, corr, queue_id, (uint8_t)queue_id_len, true);
+    if (sbp < 0 || !smp_cmd_send_fits(cmp) || (size_t)sbp + cmp > sb_cap) {
+        ESP_LOGE(TAG, "   [FAIL] SEND does not fit (%u bytes)", (unsigned)cmp);
+        goto out;
     }
+    memcpy(&send_body[sbp], client_msg, cmp);
+    sbp += (int)cmp;
 
-    // MsgBody (no length prefix for SEND)
-    memcpy(&send_body[sbp], client_msg, (size_t)cmp);
-    sbp += cmp;
-
-    ESP_LOGI(TAG, "   [MAIL] SEND body: %d bytes", sbp);
-
-    // ========== Build Transmission ==========
-    uint8_t *transmission = malloc(SEND_BUFFER_SIZE + 100);
-    if (!transmission) {
-        ESP_LOGE(TAG, "   [FAIL] Failed to allocate transmission!");
-        free(send_body);
-        free(client_msg);
-        free(encrypted);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
-    }
     int tp;
-    {
-        // The queue is secured with our key: SEND must be signed with it.
-        // Signed bytes [32][sessionId][body]; on the wire [64][sig][body].
-        uint8_t *to_sign = heap_caps_malloc(1 + 32 + (size_t)sbp, MALLOC_CAP_SPIRAM);
+    if (sign_priv) {
+        /* Signed bytes [32][sessionId][body]; on the wire [64][sig][body]. */
+        uint8_t *to_sign = big_alloc(1 + 32 + (size_t)sbp);
         int sign_len = to_sign ? smp_cmd_authorized(to_sign, 1 + 32 + (size_t)sbp,
                                                     peer_state.s.session_id,
                                                     send_body, (size_t)sbp) : -1;
         uint8_t sig[crypto_sign_BYTES];
         if (sign_len > 0)
-            crypto_sign_detached(sig, NULL, to_sign, (unsigned long long)sign_len,
-                                 sender_auth_private);
-        if (to_sign) heap_caps_free(to_sign);
-        tp = sign_len > 0 ? smp_cmd_transmission(transmission, SEND_BUFFER_SIZE + 100,
+            crypto_sign_detached(sig, NULL, to_sign, (unsigned long long)sign_len, sign_priv);
+        free(to_sign);
+        tp = sign_len > 0 ? smp_cmd_transmission(transmission, sb_cap + 1 + crypto_sign_BYTES,
                                                  sig, crypto_sign_BYTES,
                                                  send_body, (size_t)sbp) : -1;
+    } else {
+        tp = smp_cmd_transmission(transmission, sb_cap + 1 + crypto_sign_BYTES,
+                                  NULL, 0, send_body, (size_t)sbp);
     }
     if (tp < 0) {
         ESP_LOGE(TAG, "   [FAIL] Transmission does not fit");
-        free(transmission);
-        free(send_body);
-        free(client_msg);
-        free(encrypted);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
+        goto out;
     }
 
-    ESP_LOGI(TAG, "   [NET] Transmission: %d bytes", tp);
-
-    // ========== Send ==========
-    int ret = smp_write_command_block(peer_state.s.tls, block, transmission, tp);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "   [FAIL] Send failed!");
-        free(transmission);
-        free(send_body);
-        free(client_msg);
-        free(encrypted);
-        e2e_params_free(e2e_params);
-        free(block);
-        return false;
+    if (smp_write_command_block(peer_state.s.tls, block, transmission, (size_t)tp) != 0) {
+        ESP_LOGE(TAG, "   [FAIL] Send failed");
+        goto out;
     }
-
-    ESP_LOGI(TAG, "   [SEND] SEND command sent! Waiting for response...");
-
-    // Wait for response
     int content_len = smp_read_block(peer_state.s.tls, block, 10000);
-    if (content_len >= 0) {
-        uint8_t *resp = block + 2;
-
-        ESP_LOGI(TAG, "   [RECV] Response (%d bytes)", content_len);
-
-        const uint8_t *cmd;
-        int cmd_len;
-        if (smp_response_command(resp, content_len, &cmd, &cmd_len) == 0) {
-            if (cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K') {
-                ESP_LOGI(TAG, "");
-                ESP_LOGI(TAG, "+----------------------------------------+");
-                ESP_LOGI(TAG, "|   [SUCCESS] CONFIRMATION ACCEPTED BY SERVER! [SUCCESS]            |");
-                ESP_LOGI(TAG, "|                                                              |");
-                ESP_LOGI(TAG, "|   Server accepted our message.                               |");
-                ESP_LOGI(TAG, "|   Now waiting for SimpleX App to process it...               |");
-                ESP_LOGI(TAG, "+----------------------------------------+");
-
-                smp_notify_ui_status("Waiting for peer...");
-
-                // The peer counts this confirmation as our message 1:
-                // our next message is 2, chained to its body's hash.
-                handshake_set_confirmation_sent(agent_conn_info, (size_t)aci_len);
-
-                // Persist peer state after successful handshake
-                peer_save_state(peer_contact_idx >= 0 ? (uint8_t)peer_contact_idx : 0);
-                if (fast_out) *fast_out = true;
-                ESP_LOGI(TAG, "   Handshake: fast (SKEY, no KEY from the peer needed)");
-
-                free(transmission);
-                free(send_body);
-                free(client_msg);
-                free(encrypted);
-                e2e_params_free(e2e_params);
-                free(block);
-                return true;
-
-            } else {
-                ESP_LOGE(TAG, "   [FAIL] Confirmation refused");
-                conf_note_error(cmd, cmd_len);
-            }
-        }
-    } else {
+    const uint8_t *cmd;
+    int cmd_len;
+    if (content_len < 0 || smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0) {
         ESP_LOGW(TAG, "   [WARN] No response received (timeout or error)");
+        goto out;
+    }
+    if (cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K') {
+        ok = true;
+    } else {
+        ESP_LOGE(TAG, "   [FAIL] Refused by the relay");
+        conf_note_error(cmd, cmd_len);
     }
 
-    free(transmission);
-    free(send_body);
+out:
+    if (padded) {
+        sodium_memzero(padded, E2E_ENC_CONFIRMATION_LENGTH);
+        free(padded);
+    }
     free(client_msg);
-    free(encrypted);
-    e2e_params_free(e2e_params);
+    free(send_body);
+    free(transmission);
+    return ok;
+}
+
+/* Our confirmation to pending_peer: secure its queue with our sender key
+ * (SKEY; skipped when LKEY of a short link already did), then send the
+ * envelope signed with that key. */
+static bool peer_send_confirmation_env(contact_t *contact, int idx,
+                                       const uint8_t *env, size_t env_len, bool secured)
+{
+    reply_queue_t *rq = reply_queue_get(idx);
+    if (!rq || !rq->valid) {
+        ESP_LOGE(TAG, "[FAIL] RQ[%d] not valid: cannot send confirmation", idx);
+        return false;
+    }
+    /* Session 50: After rotation, use old auth keys for peer-send */
+    const uint8_t *auth_pub = rq->has_peer_auth ? rq->peer_auth_public : rq->rcv_auth_public;
+    const uint8_t *auth_priv = rq->has_peer_auth ? rq->peer_auth_private : rq->rcv_auth_private;
+
+    uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
+    if (!block) return false;
+
+    bool ok = true;
+    if (secured) {
+        ESP_LOGI(TAG, "   [FAST] Queue secured with LKEY already: no SKEY");
+    } else {
+        ESP_LOGI(TAG, "   [FAST] SKEY (SMP v%u)", peer_state.s.version);
+        ok = peer_send_skey(block, pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len,
+                            auth_pub, auth_priv);
+        ESP_LOGI(TAG, "   [FAST] %s", ok ? "SKEY accepted" : "SKEY failed");
+    }
+    if (ok) {
+        smp_notify_ui_status("Sending confirmation...");
+        ok = peer_send_envelope(block, pending_peer.queue_id, pending_peer.queue_id_len,
+                                pending_peer.dh_public, contact->rcv_dh_secret,
+                                contact->rcv_dh_public, auth_priv, env, env_len);
+    }
     free(block);
-    return false;
+    return ok;
+}
+
+/* The connInfo of our confirmations: x.info with our profile name. */
+static int conn_info_json(char *out, size_t cap)
+{
+    char display_name[32];
+    storage_get_display_name(display_name, sizeof(display_name));
+    /* The name is escaped: a quote in it must not break the peer's x.info */
+    return smp_chat_conn_info_json(out, cap, display_name);
+}
+
+bool pending_peer_secured = false;
+
+bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out) {
+    if (fast_out) *fast_out = false;
+    s_conf_err_set = false;
+    bool secured = pending_peer_secured;
+    pending_peer_secured = false;
+    if (!peer_state.connected || !pending_peer.valid || !pending_peer.has_dh) {
+        ESP_LOGE(TAG, "[FAIL] Cannot send CONF: not ready");
+        return false;
+    }
+    if (contact_idx < 0 || contact_idx >= MAX_CONTACTS ||
+        !contacts_db.contacts[contact_idx].active) {
+        ESP_LOGE(TAG, "[FAIL] Invalid contact_idx %d", contact_idx);
+        return false;
+    }
+    // Fast handshake only: the peer's queue must be sender-securable, we
+    // secure it ourselves with SKEY before the confirmation (or LKEY did).
+    if (!pending_peer_snd_secure) {
+        ESP_LOGE(TAG, "[FAIL] Peer queue is not sender-securable (no q=m): not supported");
+        return false;
+    }
+    if (!pending_peer.has_e2e) {
+        ESP_LOGE(TAG, "[FAIL] No E2E keys from peer!");
+        return false;
+    }
+
+    ESP_LOGI(TAG, "[SEND] Agent confirmation to queue %02x%02x%02x%02x... (%d bytes)",
+             pending_peer.queue_id[0], pending_peer.queue_id[1],
+             pending_peer.queue_id[2], pending_peer.queue_id[3], pending_peer.queue_id_len);
+
+    // ========== AgentConnInfoReply: 'D' + NonEmpty SMPQueueInfo + connInfo ==========
+    char conn_info[320];
+    int json_len = conn_info_json(conn_info, sizeof(conn_info));
+    if (json_len < 0) {
+        ESP_LOGE(TAG, "[FAIL] ConnInfo does not fit");
+        return false;
+    }
+    uint8_t agent_conn_info[512];
+    int aci_len = 0;
+    agent_conn_info[aci_len++] = 'D';
+    agent_conn_info[aci_len++] = 0x01;  // 1 queue in list
+    int qi_len = reply_queue_encode_info(contact_idx, &agent_conn_info[aci_len],
+        (int)sizeof(agent_conn_info) - aci_len,
+        (contact_hs_flags(contact_idx) & CONTACT_HS_RQ_SND_SECURE) != 0);
+    if (qi_len < 0 || aci_len + qi_len + json_len > (int)sizeof(agent_conn_info)) {
+        ESP_LOGE(TAG, "[FAIL] Failed to encode queue info!");
+        return false;
+    }
+    aci_len += qi_len;
+    memcpy(&agent_conn_info[aci_len], conn_info, (size_t)json_len);
+    aci_len += json_len;
+
+    // ========== E2E ratchet parameters, X3DH, ratchet ==========
+    e2e_params_t *e2e_params = heap_caps_malloc(sizeof(e2e_params_t), MALLOC_CAP_8BIT);
+    uint8_t *agent_msg = big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
+    bool ok = false;
+    if (!e2e_params || !agent_msg) goto done;
+    if (!e2e_generate_params(e2e_params)) {
+        ESP_LOGE(TAG, "[FAIL] Failed to generate E2E params!");
+        goto done;
+    }
+    uint8_t e2e_encoded[1800];
+    int e2e_len = e2e_encode_params(e2e_params, e2e_encoded);
+
+    // Set the active ratchet/handshake slot before X3DH
+    ratchet_set_active((uint8_t)contact_idx);
+    handshake_set_active((uint8_t)contact_idx);
+
+    smp_notify_ui_status("X3DH key agreement...");
+    if (!ratchet_x3dh_sender(pending_peer.e2e_key1, pending_peer.e2e_key2,
+                             &e2e_params->key1, &e2e_params->key2) ||
+        !ratchet_init_sender(pending_peer.e2e_key2, &e2e_params->key2)) {
+        ESP_LOGE(TAG, "[FAIL] X3DH or ratchet init failed!");
+        goto done;
+    }
+
+    // ========== AgentConfirmation: version 'C' '1' e2eParams encConnInfo ==========
+    size_t amp = 0;
+    agent_msg[amp++] = (uint8_t)(pending_peer_agent_version >> 8);
+    agent_msg[amp++] = (uint8_t)(pending_peer_agent_version & 0xFF);
+    agent_msg[amp++] = 'C';
+    agent_msg[amp++] = '1';
+    memcpy(&agent_msg[amp], e2e_encoded, (size_t)e2e_len);
+    amp += (size_t)e2e_len;
+    size_t enc_len = 0;
+    if (ratchet_encrypt(agent_conn_info, (size_t)aci_len, &agent_msg[amp], &enc_len,
+                        E2E_ENC_CONN_INFO_LENGTH) != 0 ||
+        amp + enc_len > E2E_ENC_CONFIRMATION_LENGTH) {
+        ESP_LOGE(TAG, "[FAIL] Ratchet encrypt failed!");
+        goto done;
+    }
+    amp += enc_len;
+
+    if (peer_send_confirmation_env(contact, contact_idx, agent_msg, amp, secured)) {
+        ESP_LOGI(TAG, "[SUCCESS] Confirmation accepted by the relay");
+        smp_notify_ui_status("Waiting for peer...");
+        // The peer counts this confirmation as our message 1:
+        // our next message is 2, chained to its body's hash.
+        handshake_set_confirmation_sent(agent_conn_info, (size_t)aci_len);
+        peer_save_state((uint8_t)contact_idx);
+        if (fast_out) *fast_out = true;
+        ok = true;
+    }
+
+done:
+    if (e2e_params) e2e_params_free(e2e_params);
+    if (agent_msg) {
+        sodium_memzero(agent_msg, E2E_ENC_CONFIRMATION_LENGTH);
+        free(agent_msg);
+    }
+    sodium_memzero(agent_conn_info, sizeof(agent_conn_info));
+    return ok;
+}
+
+bool peer_send_inviter_confirmation(contact_t *contact, int contact_idx,
+                                    uint16_t agent_version)
+{
+    s_conf_err_set = false;
+    if (!peer_state.connected || !pending_peer.valid || !pending_peer.has_dh ||
+        !pending_peer_snd_secure) {
+        ESP_LOGE(TAG, "[FAIL] Cannot send our confirmation: peer queue not ready");
+        return false;
+    }
+    char conn_info[320];
+    int json_len = conn_info_json(conn_info, sizeof(conn_info));
+    if (json_len < 0) return false;
+
+    /* AgentConnInfo: 'I' + connInfo */
+    uint8_t body[1 + 320];
+    body[0] = 'I';
+    memcpy(&body[1], conn_info, (size_t)json_len);
+    size_t body_len = 1 + (size_t)json_len;
+
+    uint8_t *agent_msg = big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
+    if (!agent_msg) return false;
+    bool ok = false;
+
+    /* AgentConfirmation without e2e params: version 'C' '0' encConnInfo,
+     * encrypted with the ratchet the joining party's confirmation started */
+    ratchet_set_active((uint8_t)contact_idx);
+    handshake_set_active((uint8_t)contact_idx);
+    size_t amp = 0;
+    agent_msg[amp++] = (uint8_t)(agent_version >> 8);
+    agent_msg[amp++] = (uint8_t)(agent_version & 0xFF);
+    agent_msg[amp++] = 'C';
+    agent_msg[amp++] = '0';
+    size_t enc_len = 0;
+    if (ratchet_encrypt(body, body_len, &agent_msg[amp], &enc_len,
+                        E2E_ENC_CONN_INFO_LENGTH) != 0 ||
+        amp + enc_len > E2E_ENC_CONFIRMATION_LENGTH) {
+        ESP_LOGE(TAG, "[FAIL] Ratchet encrypt failed!");
+        goto done;
+    }
+    amp += enc_len;
+
+    if (peer_send_confirmation_env(contact, contact_idx, agent_msg, amp, false)) {
+        ESP_LOGI(TAG, "[SUCCESS] Our confirmation accepted by the relay");
+        handshake_set_confirmation_sent(body, body_len);
+        peer_save_state((uint8_t)contact_idx);
+        ok = true;
+    }
+
+done:
+    sodium_memzero(agent_msg, E2E_ENC_CONFIRMATION_LENGTH);
+    free(agent_msg);
+    sodium_memzero(body, sizeof(body));
+    return ok;
+}
+
+bool peer_send_invitation(const uint8_t *queue_id, int queue_id_len,
+                          const uint8_t queue_dh[32], const uint8_t *env, size_t env_len)
+{
+    s_conf_err_set = false;
+    if (!peer_state.connected) return false;
+    uint8_t eph_pub[32], eph_sec[32];
+    crypto_box_keypair(eph_pub, eph_sec);
+    uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
+    bool ok = block && peer_send_envelope(block, queue_id, queue_id_len, queue_dh,
+                                          eph_sec, eph_pub, NULL, env, env_len);
+    free(block);
+    sodium_memzero(eph_sec, sizeof(eph_sec));
+    return ok;
+}
+
+int peer_link_data(uint8_t *block, const uint8_t *link_id, uint8_t link_id_len,
+                   const uint8_t *auth_pub, const uint8_t *auth_priv, smp_lnk_t *out)
+{
+    if (!peer_state.connected || !block || !out) return -1;
+    uint8_t corr[SMP_CORR_ID_LEN];
+    esp_fill_random(corr, sizeof(corr));
+    uint8_t body[128];
+    int body_len = auth_pub
+        ? smp_cmd_lkey_body(body, sizeof(body), corr, link_id, link_id_len, auth_pub)
+        : smp_cmd_lget_body(body, sizeof(body), corr, link_id, link_id_len);
+    if (body_len < 0) return -1;
+
+    uint8_t trans[1 + crypto_sign_BYTES + 128];
+    int tlen;
+    if (auth_pub) {
+        uint8_t to_sign[1 + 32 + 128];
+        int sign_len = smp_cmd_authorized(to_sign, sizeof(to_sign), peer_state.s.session_id,
+                                          body, (size_t)body_len);
+        if (sign_len < 0) return -1;
+        uint8_t sig[crypto_sign_BYTES];
+        crypto_sign_detached(sig, NULL, to_sign, (unsigned long long)sign_len, auth_priv);
+        tlen = smp_cmd_transmission(trans, sizeof(trans), sig, crypto_sign_BYTES,
+                                    body, (size_t)body_len);
+    } else {
+        tlen = smp_cmd_transmission(trans, sizeof(trans), NULL, 0, body, (size_t)body_len);
+    }
+    if (tlen < 0) return -1;
+    if (smp_write_command_block(peer_state.s.tls, block, trans, (size_t)tlen) != 0) return -1;
+
+    int content_len = smp_read_block(peer_state.s.tls, block, 15000);
+    const uint8_t *cmd;
+    int cmd_len;
+    if (content_len < 0 || smp_response_command(block + 2, content_len, &cmd, &cmd_len) != 0)
+        return -1;
+    if (smp_cmd_parse_lnk(cmd, cmd_len, out) == 0) return 0;
+    smp_err_t err;
+    if (smp_cmd_parse_err(cmd, cmd_len, &err) == 0) {
+        ESP_LOGW(TAG, "   [WARN] link data refused: ERR %s", err.code);
+        return err.kind == SMP_ERR_AUTH ? -3 : -2;
+    }
+    return -2;
 }
 
 // ============== Send Chat Message ==============

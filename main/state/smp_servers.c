@@ -359,6 +359,10 @@ static bool test_relay_active(void) {
 #endif
 }
 
+bool smp_servers_test_relay_set(void) {
+    return test_relay_active();
+}
+
 // ============== Public API: Active Server ==============
 
 smp_server_t *smp_servers_get_active(void) {

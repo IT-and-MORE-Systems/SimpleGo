@@ -702,7 +702,11 @@ void app_main(void) {
             // Queues live on our_queue.server_host - we MUST connect there,
             // regardless of what the user selected as "active server".
             // The user-selected server only applies to fresh starts (no contacts).
-            if (our_queue.server_host[0] != '\0') {
+            // A test relay (CONFIG_SIMPLEGO_TEST_RELAY) wins: it exists to
+            // aim the main connection at a lab relay or a MITM proxy.
+            if (smp_servers_test_relay_set()) {
+                ESP_LOGW(TAG, "Test relay set: not switching to the queue server");
+            } else if (our_queue.server_host[0] != '\0') {
                 smp_server_t *queue_srv = smp_servers_find_by_host(our_queue.server_host);
                 if (queue_srv) {
                     s_active_server = queue_srv;

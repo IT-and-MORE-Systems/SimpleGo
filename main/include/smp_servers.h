@@ -69,6 +69,8 @@ void smp_servers_save(void);
 
 // Active server (radio-button model: exactly one at a time)
 smp_server_t *smp_servers_get_active(void);
+// Test builds: true if CONFIG_SIMPLEGO_TEST_RELAY replaces the active relay
+bool smp_servers_test_relay_set(void);
 int smp_servers_get_active_index(void);
 void smp_servers_set_active(int index);
 

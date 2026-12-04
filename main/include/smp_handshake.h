@@ -16,19 +16,6 @@
 #include "smp_types.h"
 
 /**
- * Send SKEY command to secure peer's queue
- * (must be called BEFORE AgentConfirmation)
- */
-bool send_skey_command(
-    mbedtls_ssl_context *ssl,
-    uint8_t *block,
-    const uint8_t *session_id,
-    const uint8_t *peer_queue_id,
-    int peer_queue_id_len,
-    const uint8_t *our_auth_public
-);
-
-/**
  * Send HELLO message to complete the connection handshake.
  *
  * @param ssl               TLS context for peer connection

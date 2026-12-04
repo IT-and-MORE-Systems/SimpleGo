@@ -275,7 +275,9 @@ SimpleGo ships with 21 preset SMP relay servers from three operators:
 
 Single active server model with radio-button selection. Server switching triggers live Queue Rotation - contacts are migrated to the new server without disconnection or message loss. No reboot required.
 
-Server identity is verified via SHA-256 key hash pinning at four TLS connection points (SEC-07).
+Every relay connection (main server, contact servers, reconnect, queue rotation) goes through one routine that authenticates the server before any SMP command is sent: TLS 1.3 only, the certificate chain must be [leaf, CA] with the SHA-256 of the CA certificate equal to the key hash in the server address, the leaf must be signed by that CA, the server must prove its key (CertificateVerify), and the SMP session must be bound to that TLS connection. A server without a known key hash is not contacted.
+
+Versions up to v0.2.1-beta compared the key hash with the certificate the server sent, without checking that the server holds the matching key, and skipped the check for contacts without a stored key hash. A network attacker could intercept those connections. See the release notes of the next version.
 
 ---
 
@@ -358,7 +360,7 @@ Beta software under active development. Core messaging is functional and tested 
 | Encrypted SD card storage (AES-256-GCM) | Working |
 | Screen lock (configurable timeout) | Working |
 | NVS encryption (eFuse HMAC, Vault mode) | Working |
-| TLS fingerprint verification (SEC-07) | Working |
+| Relay authentication (TLS 1.3, pinned CA, session binding) | Working |
 | Cross-platform build (Windows + Linux) | Working |
 | Web Serial Installer | Working |
 | IoT sensor channels | Design phase |

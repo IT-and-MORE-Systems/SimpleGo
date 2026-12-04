@@ -49,6 +49,7 @@ idf_component_register(
         esp_timer
         lvgl
         zstd
+        json
         sdmmc
         fatfs
         vfs

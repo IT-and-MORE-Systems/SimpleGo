@@ -21,6 +21,7 @@
 #include "mbedtls/sha256.h"
 #include "sodium.h"
 #include "smp_storage.h"
+#include "smp_chat_rx.h"      // chat message ids
 
 static const char *TAG = "SMP_HAND";
 
@@ -100,6 +101,12 @@ void handshake_set_active(uint8_t idx) {
  *   [N]      'M'     A_MSG tag
  *   [N+1..]  text    msgBody (UTF-8)
  */
+static char s_last_chat_msg_id[17];
+
+const char *handshake_last_chat_msg_id(void) {
+    return s_last_chat_msg_id;
+}
+
 static int build_chat_message(const char *message, uint8_t *output, int max_len) {
     int p = 0;
     
@@ -130,15 +137,18 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     // aMessage = A_MSG = 'M' + msgBody (ChatMessage JSON)
     output[p++] = 'M';
     
-    // msgBody = ChatMessage JSON format
-    // Same format as x.info but with x.msg.new event
-    // The text is JSON-escaped; nothing is written past max_len.
-    static const char pre[] =
-        "{\"v\":\"1\",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":\"text\",\"text\":\"";
+    // msgBody = ChatMessage JSON format, with a random msgId the peer's
+    // reactions refer to. The text is JSON-escaped; nothing is written
+    // past max_len.
+    chat_rx_new_msg_id(s_last_chat_msg_id);
+    char pre[128];
+    int pre_len = snprintf(pre, sizeof(pre),
+        "{\"v\":\"1-16\",\"msgId\":\"%s\",\"event\":\"x.msg.new\","
+        "\"params\":{\"content\":{\"type\":\"text\",\"text\":\"", s_last_chat_msg_id);
     static const char post[] = "\"}}}";
-    if (p + (int)sizeof(pre) - 1 > max_len) return -1;
-    memcpy(&output[p], pre, sizeof(pre) - 1);
-    p += sizeof(pre) - 1;
+    if (pre_len <= 0 || p + pre_len > max_len) return -1;
+    memcpy(&output[p], pre, (size_t)pre_len);
+    p += pre_len;
     for (const unsigned char *c = (const unsigned char *)message; *c; c++) {
         char esc[8];
         int n;
@@ -515,8 +525,8 @@ bool send_chat_message(
     
     handshake_state.ratchet = ratchet;
     
-    // Build A_MSG plaintext
-    uint8_t msg_plain[512];
+    // Build A_MSG plaintext (msgId and JSON escaping included)
+    uint8_t msg_plain[1024];
     int msg_plain_len = build_chat_message(message, msg_plain, sizeof(msg_plain));
     if (msg_plain_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build A_MSG!");

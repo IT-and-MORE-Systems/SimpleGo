@@ -9,6 +9,8 @@
 #                 tls_client HOST PORT KEYHASH_B64URL [flip]
 # test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, authorised
 #                 SEND, private header, queue info, queue URI mode, retry)
+# test_smp_chat   chat message bodies: JSON, JSON batch, compressed batch
+#                 ('X', zstd), the events the device handles, limits
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -57,4 +59,9 @@ gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
 
 gcc -O1 -Wall -Wextra -I "$R/main/include" "$R/main/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
 
-echo "built: $OUT/test_pq_commit $OUT/tls_client $OUT/test_smp_cmd"
+J="$IDF_PATH/components/json/cJSON"
+gcc -c -O2 -w -I "$R/components/zstd/include" "$R/components/zstd/zstd.c" -o "$OUT/zstd.o"
+gcc -c -O1 -w "$J/cJSON.c" -o "$OUT/cJSON.o"
+gcc -O1 -Wall -Wextra -I "$R/main/include" -I "$R/components/zstd/include" -I "$J"     "$R/main/protocol/smp_chat.c" "$HERE/test_smp_chat.c" "$OUT/zstd.o" "$OUT/cJSON.o"     -o "$OUT/test_smp_chat"
+
+echo "built: $OUT/test_pq_commit $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat"

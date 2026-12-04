@@ -35,6 +35,9 @@
  * @param message           UTF-8 message text to send
  * @return true on success
  */
+/** The chat message id (msgId) of the last message built for sending. */
+const char *handshake_last_chat_msg_id(void);
+
 bool send_chat_message(
     smp_tls_t *ssl,
     uint8_t *block,

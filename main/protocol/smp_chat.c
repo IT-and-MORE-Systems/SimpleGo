@@ -1,0 +1,336 @@
+/**
+ * SimpleGo - smp_chat.c
+ * Decoder for chat message bodies (see smp_chat.h). Pure code: cJSON and
+ * zstd only, so the host tests run it as it is.
+ *
+ * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+
+#include "smp_chat.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "zstd.h"
+
+static void *(*s_alloc)(size_t) = malloc;
+static void (*s_free)(void *) = free;
+
+void smp_chat_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *))
+{
+    s_alloc = alloc_fn ? alloc_fn : malloc;
+    s_free = free_fn ? free_fn : free;
+    cJSON_Hooks hooks = { .malloc_fn = s_alloc, .free_fn = s_free };
+    cJSON_InitHooks(&hooks);
+}
+
+/* Chat text is private: buffers are wiped before they are freed */
+static void wipe(void *p, size_t n)
+{
+    volatile uint8_t *v = (volatile uint8_t *)p;
+    while (n--) *v++ = 0;
+}
+
+/* ============================================================
+ * Reactions
+ * ============================================================ */
+
+static const struct {
+    const char *utf8;
+    char code;
+    const char *mark;
+} s_reactions[] = {
+    { "\xF0\x9F\x91\x8D", CHAT_REACT_THUMBS_UP,   "+1" },
+    { "\xF0\x9F\x91\x8E", CHAT_REACT_THUMBS_DOWN, "-1" },
+    { "\xF0\x9F\x98\x80", CHAT_REACT_SMILE,       ":)" },
+    { "\xF0\x9F\x98\x82", CHAT_REACT_LAUGH,       ":D" },
+    { "\xF0\x9F\x98\xA2", CHAT_REACT_CRY,         ":(" },
+    { "\xE2\x9D\xA4",     CHAT_REACT_HEART,       "<3" },
+    { "\xF0\x9F\x9A\x80", CHAT_REACT_ROCKET,      "^" },
+    { "\xE2\x9C\x85",     CHAT_REACT_CHECK,       "ok" },
+};
+
+char smp_chat_reaction_code(const char *emoji)
+{
+    if (!emoji) return CHAT_REACT_OTHER;
+    for (size_t i = 0; i < sizeof(s_reactions) / sizeof(s_reactions[0]); i++) {
+        size_t n = strlen(s_reactions[i].utf8);
+        /* The heart may carry the emoji variation selector after it */
+        if (strncmp(emoji, s_reactions[i].utf8, n) == 0 &&
+            (emoji[n] == '\0' || strcmp(&emoji[n], "\xEF\xB8\x8F") == 0)) {
+            return s_reactions[i].code;
+        }
+    }
+    return CHAT_REACT_OTHER;
+}
+
+const char *smp_chat_reaction_mark(char code)
+{
+    for (size_t i = 0; i < sizeof(s_reactions) / sizeof(s_reactions[0]); i++) {
+        if (s_reactions[i].code == code) return s_reactions[i].mark;
+    }
+    return "*";
+}
+
+bool smp_chat_wants_receipt(chat_ev_type_t type)
+{
+    /* x.msg.new, x.grp.inv and x.call.inv, as in the apps */
+    return type == CHAT_EV_TEXT || type == CHAT_EV_FILE ||
+           type == CHAT_EV_GROUP_INV || type == CHAT_EV_CALL;
+}
+
+/* ============================================================
+ * One JSON chat message
+ * ============================================================ */
+
+static const char *jstr(const cJSON *obj, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(v) && v->valuestring ? v->valuestring : NULL;
+}
+
+static const cJSON *jobj(const cJSON *obj, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsObject(v) ? v : NULL;
+}
+
+static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
+{
+    chat_event_t ev = {
+        .type = CHAT_EV_IGNORED,
+        .event = "",
+        .text = "",
+        .name = "",
+        .reaction = CHAT_REACT_OTHER,
+    };
+    if (!cJSON_IsObject(msg)) {
+        cb(&ev, ctx);
+        return;
+    }
+    const char *event = jstr(msg, "event");
+    const cJSON *params = jobj(msg, "params");
+    ev.event = event ? event : "";
+    ev.msg_id = jstr(msg, "msgId");
+
+    if (!event || !params) {
+        cb(&ev, ctx);
+        return;
+    }
+
+    if (strcmp(event, "x.msg.new") == 0) {
+        const cJSON *content = jobj(params, "content");
+        const char *text = content ? jstr(content, "text") : NULL;
+        const cJSON *file = jobj(params, "file");
+        ev.text = text ? text : "";
+        if (file) {
+            const char *fname = jstr(file, "fileName");
+            const cJSON *fsize = cJSON_GetObjectItemCaseSensitive(file, "fileSize");
+            ev.type = CHAT_EV_FILE;
+            ev.name = fname ? fname : "";
+            ev.size = cJSON_IsNumber(fsize) && fsize->valuedouble > 0
+                    ? (uint64_t)fsize->valuedouble : 0;
+        } else {
+            ev.type = CHAT_EV_TEXT;
+        }
+    } else if (strcmp(event, "x.file") == 0) {
+        const cJSON *file = jobj(params, "file");
+        if (file) {
+            const char *fname = jstr(file, "fileName");
+            const cJSON *fsize = cJSON_GetObjectItemCaseSensitive(file, "fileSize");
+            ev.type = CHAT_EV_FILE;
+            ev.name = fname ? fname : "";
+            ev.size = cJSON_IsNumber(fsize) && fsize->valuedouble > 0
+                    ? (uint64_t)fsize->valuedouble : 0;
+        }
+    } else if (strcmp(event, "x.msg.update") == 0) {
+        const cJSON *content = jobj(params, "content");
+        const char *text = content ? jstr(content, "text") : NULL;
+        ev.ref_id = jstr(params, "msgId");
+        if (ev.ref_id && text) {
+            ev.type = CHAT_EV_UPDATE;
+            ev.text = text;
+        }
+    } else if (strcmp(event, "x.msg.del") == 0) {
+        ev.ref_id = jstr(params, "msgId");
+        if (ev.ref_id) ev.type = CHAT_EV_DELETE;
+    } else if (strcmp(event, "x.msg.react") == 0) {
+        const cJSON *reaction = jobj(params, "reaction");
+        const cJSON *add = cJSON_GetObjectItemCaseSensitive(params, "add");
+        ev.ref_id = jstr(params, "msgId");
+        if (ev.ref_id && reaction && cJSON_IsBool(add)) {
+            const char *rtype = jstr(reaction, "type");
+            ev.type = CHAT_EV_REACT;
+            ev.add = cJSON_IsTrue(add);
+            ev.reaction = rtype && strcmp(rtype, "emoji") == 0
+                        ? smp_chat_reaction_code(jstr(reaction, "emoji"))
+                        : CHAT_REACT_OTHER;
+        }
+    } else if (strcmp(event, "x.info") == 0) {
+        const cJSON *profile = jobj(params, "profile");
+        const char *name = profile ? jstr(profile, "displayName") : NULL;
+        if (name && name[0]) {
+            ev.type = CHAT_EV_PROFILE;
+            ev.name = name;
+        }
+    } else if (strcmp(event, "x.call.inv") == 0) {
+        ev.type = CHAT_EV_CALL;
+        ev.call_id = jstr(params, "callId");
+    } else if (strcmp(event, "x.grp.inv") == 0) {
+        const cJSON *inv = jobj(params, "groupInvitation");
+        const cJSON *gp = inv ? jobj(inv, "groupProfile") : NULL;
+        const char *name = gp ? jstr(gp, "displayName") : NULL;
+        ev.type = CHAT_EV_GROUP_INV;
+        ev.name = name ? name : "";
+    } else if (strcmp(event, "x.direct.del") == 0) {
+        ev.type = CHAT_EV_CONTACT_DEL;
+    }
+    /* Everything else: x.info.probe*, x.ok, x.call.offer/answer/extra/end,
+     * x.file.*, x.msg.file.descr, other x.grp.*, unknown: ignored */
+    cb(&ev, ctx);
+}
+
+/* ============================================================
+ * Bodies
+ * ============================================================ */
+
+typedef struct {
+    chat_event_cb cb;
+    void *ctx;
+    int count;
+} decode_t;
+
+static int decode_json(const char *s, size_t n, decode_t *d)
+{
+    cJSON *root = cJSON_ParseWithLength(s, n);
+    if (!root) return -1;
+    int rc = 0;
+    if (cJSON_IsArray(root)) {
+        int items = cJSON_GetArraySize(root);
+        if (d->count + items > CHAT_MAX_BATCH) {
+            rc = -1;
+        } else {
+            const cJSON *it;
+            cJSON_ArrayForEach(it, root) {
+                d->count++;
+                emit_json(it, d->cb, d->ctx);
+            }
+        }
+    } else if (cJSON_IsObject(root)) {
+        if (d->count + 1 > CHAT_MAX_BATCH) {
+            rc = -1;
+        } else {
+            d->count++;
+            emit_json(root, d->cb, d->ctx);
+        }
+    } else {
+        rc = -1;
+    }
+    cJSON_Delete(root);
+    return rc;
+}
+
+/* An uncompressed body: '{', '[' or a group or file element */
+static int decode_plain(const uint8_t *s, size_t n, decode_t *d)
+{
+    if (n == 0) return -1;
+    switch (s[0]) {
+        case '{':
+        case '[':
+            return decode_json((const char *)s, n, d);
+        case '=':   /* binary batch (groups) */
+        case '/':   /* signed element (groups) */
+        case '>':   /* forwarded element (groups) */
+        case 'F':   /* file chunk (inline file transfer) */
+            if (d->count + 1 > CHAT_MAX_BATCH) return -1;
+            d->count++;
+            {
+                chat_event_t ev = {
+                    .type = CHAT_EV_IGNORED, .event = "", .text = "", .name = "",
+                    .reaction = CHAT_REACT_OTHER,
+                };
+                d->cb(&ev, d->ctx);
+            }
+            return 0;
+        default:
+            return -1;
+    }
+}
+
+static int decode_compressed(const uint8_t *s, size_t n, decode_t *d)
+{
+    if (n < 1) return -1;
+    uint8_t items = s[0];
+    if (items == 0) return -1;
+
+    /* Pass 1: bounds and decompressed sizes */
+    size_t p = 1, total = 0;
+    for (uint8_t i = 0; i < items; i++) {
+        if (p + 1 > n) return -1;
+        uint8_t tag = s[p++];
+        size_t len, sz;
+        if (tag == '0') {
+            if (p + 1 > n) return -1;
+            len = s[p++];
+            sz = len;
+        } else if (tag == '1') {
+            if (p + 2 > n) return -1;
+            len = ((size_t)s[p] << 8) | s[p + 1];
+            p += 2;
+            if (p + len > n) return -1;
+            unsigned long long fsz = ZSTD_getFrameContentSize(&s[p], len);
+            if (fsz == ZSTD_CONTENTSIZE_UNKNOWN || fsz == ZSTD_CONTENTSIZE_ERROR ||
+                fsz > CHAT_MAX_DECOMPRESSED) {
+                return -1;
+            }
+            sz = (size_t)fsz;
+        } else {
+            return -1;
+        }
+        if (p + len > n) return -1;
+        p += len;
+        total += sz;
+        if (total > CHAT_MAX_DECOMPRESSED) return -1;
+    }
+    if (p != n) return -1;
+
+    /* Pass 2: decompress and decode each item */
+    p = 1;
+    for (uint8_t i = 0; i < items; i++) {
+        uint8_t tag = s[p++];
+        int rc;
+        if (tag == '0') {
+            size_t len = s[p++];
+            rc = decode_plain(&s[p], len, d);
+            p += len;
+        } else {
+            size_t len = ((size_t)s[p] << 8) | s[p + 1];
+            p += 2;
+            size_t sz = (size_t)ZSTD_getFrameContentSize(&s[p], len);
+            uint8_t *buf = s_alloc(sz ? sz : 1);
+            if (!buf) return -1;
+            size_t got = ZSTD_decompress(buf, sz, &s[p], len);
+            if (ZSTD_isError(got) || got != sz) {
+                rc = -1;
+            } else {
+                rc = decode_plain(buf, got, d);
+            }
+            wipe(buf, sz);
+            s_free(buf);
+            p += len;
+        }
+        if (rc < 0) return -1;
+    }
+    return 0;
+}
+
+int smp_chat_decode(const uint8_t *body, size_t len, chat_event_cb cb, void *ctx)
+{
+    if (!body || len == 0 || !cb) return -1;
+    decode_t d = { .cb = cb, .ctx = ctx, .count = 0 };
+    int rc = body[0] == 'X' ? decode_compressed(body + 1, len - 1, &d)
+                            : decode_plain(body, len, &d);
+    return rc < 0 ? -1 : d.count;
+}

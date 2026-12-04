@@ -1,0 +1,274 @@
+/*
+ * Host test for main/protocol/smp_chat.c: chat message bodies as the
+ * newest apps send them (JSON, JSON batch, compressed batch) and the
+ * events the device handles.
+ *
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "smp_chat.h"
+#include "zstd.h"
+
+static int g_fail = 0;
+
+#define CHECK(cond, name) do { \
+    if (cond) { printf("ok   %s\n", name); } \
+    else { printf("FAIL %s\n", name); g_fail++; } \
+} while (0)
+
+/* Events of the last decode, copied */
+#define MAXEV 300
+typedef struct {
+    chat_ev_type_t type;
+    char event[32];
+    char msg_id[40];
+    char ref_id[40];
+    char text[256];
+    char name[64];
+    unsigned long long size;
+    char reaction;
+    int add;
+    char call_id[40];
+} ev_t;
+static ev_t g_ev[MAXEV];
+static int g_n;
+
+static void cpy(char *dst, size_t cap, const char *src)
+{
+    if (!src) { dst[0] = '\0'; return; }
+    snprintf(dst, cap, "%s", src);
+}
+
+static void cb(const chat_event_t *e, void *ctx)
+{
+    (void)ctx;
+    if (g_n >= MAXEV) { g_n++; return; }
+    ev_t *v = &g_ev[g_n++];
+    memset(v, 0, sizeof(*v));
+    v->type = e->type;
+    cpy(v->event, sizeof(v->event), e->event);
+    cpy(v->msg_id, sizeof(v->msg_id), e->msg_id ? e->msg_id : "(null)");
+    cpy(v->ref_id, sizeof(v->ref_id), e->ref_id ? e->ref_id : "(null)");
+    cpy(v->text, sizeof(v->text), e->text);
+    cpy(v->name, sizeof(v->name), e->name);
+    v->size = (unsigned long long)e->size;
+    v->reaction = e->reaction;
+    v->add = e->add;
+    cpy(v->call_id, sizeof(v->call_id), e->call_id ? e->call_id : "(null)");
+}
+
+static int dec(const void *b, size_t n)
+{
+    g_n = 0;
+    return smp_chat_decode((const uint8_t *)b, n, cb, NULL);
+}
+
+static int dec_s(const char *s) { return dec(s, strlen(s)); }
+
+/* 'X' body builder */
+typedef struct { uint8_t b[200000]; size_t n; uint8_t count; } xb_t;
+static void xb_init(xb_t *x) { x->b[0] = 'X'; x->b[1] = 0; x->n = 2; x->count = 0; }
+static void xb_pass(xb_t *x, const char *s)
+{
+    size_t l = strlen(s);
+    x->b[x->n++] = '0';
+    x->b[x->n++] = (uint8_t)l;
+    memcpy(&x->b[x->n], s, l);
+    x->n += l;
+    x->b[1] = ++x->count;
+}
+static void xb_zstd(xb_t *x, const void *s, size_t l, int with_size)
+{
+    size_t cap = ZSTD_compressBound(l);
+    uint8_t *c = malloc(cap);
+    ZSTD_CCtx *cc = ZSTD_createCCtx();
+    ZSTD_CCtx_setParameter(cc, ZSTD_c_compressionLevel, 3);
+    ZSTD_CCtx_setParameter(cc, ZSTD_c_contentSizeFlag, with_size);
+    size_t cl;
+    if (with_size) {
+        cl = ZSTD_compress2(cc, c, cap, s, l);
+    } else {
+        /* Streaming without a pledged size: no content size in the frame */
+        ZSTD_inBuffer in = { s, l, 0 };
+        ZSTD_outBuffer out = { c, cap, 0 };
+        ZSTD_compressStream2(cc, &out, &in, ZSTD_e_end);
+        cl = out.pos;
+    }
+    ZSTD_freeCCtx(cc);
+    x->b[x->n++] = '1';
+    x->b[x->n++] = (uint8_t)(cl >> 8);
+    x->b[x->n++] = (uint8_t)cl;
+    memcpy(&x->b[x->n], c, cl);
+    x->n += cl;
+    x->b[1] = ++x->count;
+    free(c);
+}
+
+static xb_t g_x;
+static char g_big[80000];
+
+int main(void)
+{
+    int r;
+
+    /* 1. One JSON message, escapes and UTF-8 */
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"AAECAwQFBgcICQoL\",\"event\":\"x.msg.new\","
+              "\"params\":{\"content\":{\"type\":\"text\",\"text\":\"Hi \\\"you\\\"\\n\\u00e4\"}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_TEXT &&
+          strcmp(g_ev[0].msg_id, "AAECAwQFBgcICQoL") == 0 &&
+          strcmp(g_ev[0].text, "Hi \"you\"\n\xC3\xA4") == 0, "text message, escapes, msgId");
+    CHECK(smp_chat_wants_receipt(g_ev[0].type), "text wants a receipt");
+
+    /* 2. JSON batch: new, update, delete */
+    r = dec_s("[{\"v\":\"1-22\",\"msgId\":\"m1\",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":\"text\",\"text\":\"a\"}}},"
+              "{\"v\":\"1-22\",\"msgId\":\"m2\",\"event\":\"x.msg.update\",\"params\":{\"msgId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"b\"}}},"
+              "{\"v\":\"1-22\",\"msgId\":\"m3\",\"event\":\"x.msg.del\",\"params\":{\"msgId\":\"m1\"}}]");
+    CHECK(r == 3 && g_ev[0].type == CHAT_EV_TEXT && g_ev[1].type == CHAT_EV_UPDATE &&
+          strcmp(g_ev[1].ref_id, "m1") == 0 && strcmp(g_ev[1].text, "b") == 0 &&
+          g_ev[2].type == CHAT_EV_DELETE && strcmp(g_ev[2].ref_id, "m1") == 0,
+          "JSON batch: new, update, delete");
+    CHECK(!smp_chat_wants_receipt(CHAT_EV_UPDATE) && !smp_chat_wants_receipt(CHAT_EV_DELETE) &&
+          !smp_chat_wants_receipt(CHAT_EV_REACT) && !smp_chat_wants_receipt(CHAT_EV_PROFILE),
+          "update, delete, react, profile want no receipt");
+
+    /* 3. Compressed batch, passthrough item: reaction added and removed */
+    xb_init(&g_x);
+    xb_pass(&g_x, "{\"v\":\"1-22\",\"event\":\"x.msg.react\",\"params\":{\"msgId\":\"m1\","
+                  "\"reaction\":{\"type\":\"emoji\",\"emoji\":\"\xF0\x9F\x91\x8D\"},\"add\":true}}");
+    xb_pass(&g_x, "{\"v\":\"1-22\",\"event\":\"x.msg.react\",\"params\":{\"msgId\":\"m1\","
+                  "\"reaction\":{\"type\":\"emoji\",\"emoji\":\"\xF0\x9F\x91\x8D\"},\"add\":false}}");
+    r = dec(g_x.b, g_x.n);
+    CHECK(r == 2 && g_ev[0].type == CHAT_EV_REACT && g_ev[0].reaction == CHAT_REACT_THUMBS_UP &&
+          g_ev[0].add == 1 && g_ev[1].add == 0 && strcmp(g_ev[1].ref_id, "m1") == 0,
+          "X passthrough: reaction add and remove");
+
+    /* 4. Compressed batch, zstd item: large profile (picture) */
+    {
+        int n = snprintf(g_big, sizeof(g_big),
+                         "{\"v\":\"1-22\",\"event\":\"x.info\",\"params\":{\"profile\":"
+                         "{\"displayName\":\"Alice\",\"fullName\":\"\",\"image\":\"data:image/jpg;base64,");
+        for (int i = 0; i < 12000; i++) g_big[n++] = "ABCDEFGHabcdefgh0123+/"[(i * 7) % 22];
+        n += snprintf(&g_big[n], sizeof(g_big) - n, "\"}}}");
+        xb_init(&g_x);
+        xb_zstd(&g_x, g_big, (size_t)n, 1);
+        r = dec(g_x.b, g_x.n);
+        CHECK(r == 1 && g_ev[0].type == CHAT_EV_PROFILE && strcmp(g_ev[0].name, "Alice") == 0,
+              "X zstd: large x.info gives the display name");
+    }
+
+    /* 5. Mixed compressed batch: passthrough plus zstd JSON array */
+    {
+        char arr[4000];
+        int n = snprintf(arr, sizeof(arr), "[");
+        for (int i = 0; i < 20; i++) {
+            n += snprintf(&arr[n], sizeof(arr) - n,
+                          "%s{\"v\":\"1-22\",\"msgId\":\"id%02d\",\"event\":\"x.msg.new\","
+                          "\"params\":{\"content\":{\"type\":\"text\",\"text\":\"message number %d\"}}}",
+                          i ? "," : "", i, i);
+        }
+        n += snprintf(&arr[n], sizeof(arr) - n, "]");
+        xb_init(&g_x);
+        xb_pass(&g_x, "{\"v\":\"1-22\",\"event\":\"x.info.probe\",\"params\":{\"probe\":\"abc\"}}");
+        xb_zstd(&g_x, arr, (size_t)n, 1);
+        r = dec(g_x.b, g_x.n);
+        CHECK(r == 21 && g_ev[0].type == CHAT_EV_IGNORED && g_ev[20].type == CHAT_EV_TEXT &&
+              strcmp(g_ev[20].text, "message number 19") == 0 && strcmp(g_ev[20].msg_id, "id19") == 0,
+              "X mixed: probe ignored, zstd array of 20 messages");
+    }
+
+    /* 6. File (picture) */
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"f1\",\"event\":\"x.msg.new\",\"params\":{\"content\":"
+              "{\"type\":\"image\",\"text\":\"look\",\"image\":\"data:image/jpg;base64,AAAA\"},"
+              "\"file\":{\"fileName\":\"IMG_1.jpg\",\"fileSize\":123456,\"fileDigest\":\"x\"}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && strcmp(g_ev[0].name, "IMG_1.jpg") == 0 &&
+          g_ev[0].size == 123456ULL && strcmp(g_ev[0].text, "look") == 0 &&
+          strcmp(g_ev[0].msg_id, "f1") == 0, "file: name, size, caption");
+
+    /* 7. Call invitation, then call signalling ignored */
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"c1\",\"event\":\"x.call.inv\",\"params\":{\"callId\":\"Y2FsbA==\","
+              "\"invitation\":{\"callType\":{\"media\":\"audio\",\"capabilities\":{\"encryption\":true}}}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_CALL && strcmp(g_ev[0].call_id, "Y2FsbA==") == 0 &&
+          smp_chat_wants_receipt(CHAT_EV_CALL), "call invitation with call id");
+    r = dec_s("{\"v\":\"1-22\",\"event\":\"x.call.end\",\"params\":{\"callId\":\"Y2FsbA==\"}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_IGNORED, "call end ignored");
+
+    /* 8. Group invitation */
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"g1\",\"event\":\"x.grp.inv\",\"params\":{\"groupInvitation\":"
+              "{\"fromMember\":{\"memberId\":\"AQ==\",\"memberRole\":\"admin\"},"
+              "\"groupProfile\":{\"displayName\":\"Team\",\"fullName\":\"\"}}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_GROUP_INV && strcmp(g_ev[0].name, "Team") == 0,
+          "group invitation with group name");
+
+    /* 9. Ignored and contact deleted */
+    r = dec_s("{\"v\":\"1-22\",\"event\":\"x.some.future\",\"params\":{}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_IGNORED, "unknown event ignored");
+    r = dec_s("{\"v\":\"1-22\",\"event\":\"x.info.probe.check\",\"params\":{\"probeHash\":\"aa\"}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_IGNORED, "probe check ignored");
+    r = dec_s("{\"v\":\"1-22\",\"event\":\"x.direct.del\",\"params\":{}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_CONTACT_DEL, "contact deleted");
+    r = dec_s("{\"v\":\"1-22\",\"event\":\"x.msg.update\",\"params\":{\"content\":{\"type\":\"text\",\"text\":\"b\"}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_IGNORED, "update without msgId ignored");
+    r = dec("=\x01\x00\x02{}", 6);
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_IGNORED, "binary batch (groups) ignored");
+
+    /* 10. Reaction codes and marks */
+    CHECK(smp_chat_reaction_code("\xE2\x9D\xA4\xEF\xB8\x8F") == CHAT_REACT_HEART &&
+          smp_chat_reaction_code("\xE2\x9D\xA4") == CHAT_REACT_HEART &&
+          strcmp(smp_chat_reaction_mark(CHAT_REACT_HEART), "<3") == 0, "heart with and without VS16");
+    CHECK(smp_chat_reaction_code("\xF0\x9F\x8D\x95") == CHAT_REACT_OTHER &&
+          strcmp(smp_chat_reaction_mark(CHAT_REACT_OTHER), "*") == 0 &&
+          smp_chat_reaction_code(NULL) == CHAT_REACT_OTHER, "unknown emoji");
+
+    /* 11. Malformed and over the limits */
+    CHECK(dec("", 0) == -1, "empty body refused");
+    CHECK(dec_s("{\"v\":\"1\",\"event\":") == -1, "truncated JSON refused");
+    CHECK(dec_s("hello") == -1, "unknown prefix refused");
+    CHECK(dec("X\x02" "0\x02{}", 6) == -1, "X count larger than items refused");
+    CHECK(dec("X\x01" "0\x05{}", 5) == -1, "X item longer than body refused");
+    CHECK(dec("X\x01" "2\x02{}", 6) == -1, "X unknown item tag refused");
+    CHECK(dec("X\x00", 2) == -1, "X empty list refused");
+    CHECK(dec("X\x01" "0\x02{}" "zz", 8) == -1, "X trailing bytes refused");
+    {
+        int n = snprintf(g_big, sizeof(g_big), "{\"v\":\"1\",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":\"text\",\"text\":\"");
+        while (n < 2000) g_big[n++] = 'a';
+        n += snprintf(&g_big[n], sizeof(g_big) - n, "\"}}}");
+        xb_init(&g_x);
+        xb_zstd(&g_x, g_big, (size_t)n, 0);
+        CHECK(dec(g_x.b, g_x.n) == -1, "X zstd without content size refused");
+
+        memset(g_big, 'a', 70000);
+        g_big[0] = '{';
+        xb_init(&g_x);
+        xb_zstd(&g_x, g_big, 70000, 1);
+        CHECK(dec(g_x.b, g_x.n) == -1, "X zstd over 65536 refused");
+
+        xb_init(&g_x);
+        xb_zstd(&g_x, g_big, 40000, 1);
+        xb_zstd(&g_x, g_big, 40000, 1);
+        CHECK(dec(g_x.b, g_x.n) == -1, "X zstd sum over 65536 refused");
+
+        /* zstd item whose frame is cut */
+        xb_init(&g_x);
+        xb_zstd(&g_x, g_big, 3000, 1);
+        g_x.b[4] = (uint8_t)(g_x.b[4] - 1);   /* length one less */
+        g_x.n -= 1;
+        CHECK(dec(g_x.b, g_x.n) == -1, "X zstd cut frame refused");
+    }
+    {
+        /* 255 messages accepted, 256 refused */
+        static char arr[20000];
+        int n = snprintf(arr, sizeof(arr), "[");
+        for (int i = 0; i < 255; i++) n += snprintf(&arr[n], sizeof(arr) - n, "%s{}", i ? "," : "");
+        snprintf(&arr[n], sizeof(arr) - n, "]");
+        CHECK(dec_s(arr) == 255, "255 messages accepted");
+        arr[n] = '\0';
+        n += snprintf(&arr[n], sizeof(arr) - n, ",{}]");
+        CHECK(dec_s(arr) == -1, "256 messages refused");
+    }
+
+    printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
+    return g_fail ? 1 : 0;
+}

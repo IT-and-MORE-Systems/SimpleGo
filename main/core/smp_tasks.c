@@ -31,6 +31,7 @@
 #include "smp_rotation.h" // Session 49: Queue Rotation
 #include "smp_cmd.h"      // NEW/IDS at the negotiated SMP version
 #include "smp_contact_hs.h" // handshake state per contact (NVS)
+#include "smp_chat_rx.h"    // chat messages: display text, PSRAM parser
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -896,6 +897,7 @@ static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
     ESP_LOGI(TAG_APP, "App logic running on main task, core %d", xPortGetCoreID());
     log_heap("app_run");
 
+    chat_rx_init();
     esp_err_t hist_ret = smp_history_init();
     if (hist_ret != ESP_OK)
         ESP_LOGW(TAG_APP, "History init failed -- SD not available?");
@@ -1656,6 +1658,9 @@ static void app_process_deferred_work(void)
             int loaded = 0;
             esp_err_t err = smp_history_load_recent(
                 (uint8_t)slot, smp_history_batch, HISTORY_MAX_LOAD, &loaded);
+            for (int i = 0; err == ESP_OK && i < loaded; i++) {
+                chat_rx_display_text(&smp_history_batch[i]);
+            }
 
             ui_event_t evt = {0};
             evt.type = UI_EVT_HISTORY_BATCH;
@@ -1710,6 +1715,9 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
                 .timestamp = time(NULL),
                 .text_len = (uint16_t)strlen(kbd_msg),
             };
+            /* The chat message id: the peer's reactions refer to it */
+            snprintf(hist_msg.msg_id, sizeof(hist_msg.msg_id), "%s",
+                     handshake_last_chat_msg_id());
             if (hist_msg.text_len > HISTORY_MAX_TEXT)
                 hist_msg.text_len = HISTORY_MAX_TEXT;
             memcpy(hist_msg.text, kbd_msg, hist_msg.text_len);

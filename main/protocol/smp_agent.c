@@ -15,7 +15,6 @@
 #include "smp_ratchet.h"
 #include "smp_peer.h"
 #include "mbedtls/sha256.h"
-#include "zstd.h"
 #include "sodium.h"
 #include "smp_tasks.h"  // Session 32: UI notification
 #include "smp_contacts.h"  // 35e: contacts_db for contact_idx computation
@@ -24,6 +23,7 @@
 #include <time.h>          // Session 37: time(NULL) for history timestamps
 
 #include "smp_contact_hs.h"  // fast handshake: is the PHEmpty confirmation allowed
+#include "smp_chat_rx.h"     // chat message bodies: messages, edits, profile, calls
 
 static const char *TAG = "SMP_AGENT";
 
@@ -329,145 +329,14 @@ static void handle_conninfo_reply(const uint8_t *body, size_t body_len)
 }
 
 /**
- * Handle 'I' tag (ConnInfo): Zstd decompress and log JSON.
+ * Handle 'I' tag (AgentConnInfo): the peer's profile (x.info), plain or
+ * compressed ('X'), read by the chat decoder.
  */
 static void handle_conninfo(const uint8_t *body, size_t body_len)
 {
-    ESP_LOGI(TAG, "Tag: 'I' = AgentMessage INFO (peer ConnInfo)");
-
-    // Search for Zstd magic bytes (0x28B52FFD)
-    int zstd_offset = -1;
-    for (int i = 1; i < 16 && i + 3 < (int)body_len; i++) {
-        if (body[i] == 0x28 && body[i + 1] == 0xb5 &&
-            body[i + 2] == 0x2f && body[i + 3] == 0xfd) {
-            zstd_offset = i;
-            break;
-        }
-    }
-
-    if (zstd_offset < 0) {
-        ESP_LOGW(TAG, "No Zstd magic in first 16 bytes - trying raw body");
-
-        // === Auftrag 35g Bug E Fallback: try displayName from raw body ===
-        // Search body as string (may contain JSON without Zstd compression)
-        char raw_search[256];
-        size_t search_len = (body_len > 255) ? 255 : body_len;
-        memcpy(raw_search, body, search_len);
-        raw_search[search_len] = '\0';
-
-        char *dn_raw = strstr(raw_search, "\"displayName\":\"");
-        if (dn_raw) {
-            dn_raw += 15;
-            char *dn_raw_end = strchr(dn_raw, '"');
-            if (dn_raw_end && (dn_raw_end - dn_raw) > 0 && (dn_raw_end - dn_raw) < 31) {
-                char peer_name[32];
-                int name_len = (int)(dn_raw_end - dn_raw);
-                memcpy(peer_name, dn_raw, name_len);
-                peer_name[name_len] = '\0';
-
-                if (s_agent_contact_idx >= 0 && s_agent_contact_idx < MAX_CONTACTS &&
-                    contacts_db.contacts[s_agent_contact_idx].active) {
-                    strncpy(contacts_db.contacts[s_agent_contact_idx].name, peer_name, 31);
-                    contacts_db.contacts[s_agent_contact_idx].name[31] = '\0';
-
-                    ESP_LOGI(TAG, "Bug E FIX (raw): Contact [%d] name updated",
-                             s_agent_contact_idx);
-
-                    save_contact_single(s_agent_contact_idx);
-
-                    // Session 47 2d: Show name received in status
-                    smp_notify_ui_status("Name received!");
-
-                    smp_notify_ui_contact(peer_name);
-
-                    // Session 47 2d: Notify UI of peer name for connection progress
-                    smp_notify_ui_connect_name(s_agent_contact_idx, peer_name);
-                }
-                sodium_memzero(peer_name, sizeof(peer_name));
-            }
-        }
-        sodium_memzero(raw_search, sizeof(raw_search));
-        return;
-    }
-
-    const uint8_t *zstd_frame = &body[zstd_offset];
-    size_t zstd_frame_len = body_len - zstd_offset;
-
-    unsigned long long decomp_size = ZSTD_getFrameContentSize(zstd_frame, zstd_frame_len);
-    if (decomp_size == ZSTD_CONTENTSIZE_UNKNOWN) {
-        decomp_size = 16384;
-    } else if (decomp_size == ZSTD_CONTENTSIZE_ERROR) {
-        ESP_LOGE(TAG, "Zstd: not valid compressed data");
-        return;
-    }
-
-    if (decomp_size >= 65536) {
-        ESP_LOGE(TAG, "Zstd: decompressed size too large (%llu)", decomp_size);
-        return;
-    }
-
-    size_t json_buf_size = (size_t)decomp_size + 1;
-    char *json_buf = (char *)malloc(json_buf_size);
-    if (!json_buf) {
-        ESP_LOGE(TAG, "malloc json_buf failed");
-        return;
-    }
-
-    size_t result = ZSTD_decompress(json_buf, decomp_size, zstd_frame, zstd_frame_len);
-    if (ZSTD_isError(result)) {
-        ESP_LOGE(TAG, "Zstd decompress failed: %s", ZSTD_getErrorName(result));
-        sodium_memzero(json_buf, json_buf_size);
-        free(json_buf);
-        return;
-    }
-
-    json_buf[result] = '\0';
-
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "      +----------------------------------------------+");
-    ESP_LOGI(TAG, "      |  [OK] ConnInfo JSON DECOMPRESSED!               |");
-    ESP_LOGI(TAG, "      +----------------------------------------------+");
-    ESP_LOGI(TAG, "      Decompressed: %zu bytes", result);
+    ESP_LOGI(TAG, "Tag: 'I' = AgentMessage INFO (peer ConnInfo, %zu bytes)", body_len - 1);
     smp_notify_ui_status("Peer info received!");
-
-    // === Auftrag 35g Bug E Fix: Extract displayName and update contact ===
-    char *dn = strstr(json_buf, "\"displayName\":\"");
-    if (dn) {
-        dn += 15;  // Skip past "displayName":"
-        char *dn_end = strchr(dn, '"');
-        if (dn_end && (dn_end - dn) > 0 && (dn_end - dn) < 31) {
-            char peer_name[32];
-            int name_len = (int)(dn_end - dn);
-            memcpy(peer_name, dn, name_len);
-            peer_name[name_len] = '\0';
-
-            // Update contact in PSRAM
-            if (s_agent_contact_idx >= 0 && s_agent_contact_idx < MAX_CONTACTS &&
-                contacts_db.contacts[s_agent_contact_idx].active) {
-                strncpy(contacts_db.contacts[s_agent_contact_idx].name, peer_name, 31);
-                contacts_db.contacts[s_agent_contact_idx].name[31] = '\0';
-
-                ESP_LOGI(TAG, "Bug E FIX: Contact [%d] name updated",
-                         s_agent_contact_idx);
-
-                // Persist to NVS
-                save_contact_single(s_agent_contact_idx);
-
-                // Session 47 2d: Show name received in status
-                smp_notify_ui_status("Name received!");
-
-                // Update UI chat header
-                smp_notify_ui_contact(peer_name);
-
-                // Session 47 2d: Notify UI of peer name for connection progress
-                smp_notify_ui_connect_name(s_agent_contact_idx, peer_name);
-            }
-            sodium_memzero(peer_name, sizeof(peer_name));
-        }
-    }
-
-    sodium_memzero(json_buf, json_buf_size);
-    free(json_buf);
+    chat_rx_conn_info(s_agent_contact_idx, body + 1, body_len - 1);
 }
 
 /**
@@ -483,7 +352,7 @@ static void dispatch_body_tag(const uint8_t *body, size_t body_len)
             handle_conninfo_reply(body, body_len);
             break;
         case 'I':
-            if (body_len > 6) handle_conninfo(body, body_len);
+            if (body_len > 1) handle_conninfo(body, body_len);
             break;
         default:
             ESP_LOGW(TAG, "Unknown body tag: 0x%02X '%c'",
@@ -549,74 +418,25 @@ static bool confirmation_decrypt(const uint8_t *client_msg, uint16_t original_le
 // ============================================================================
 
 /**
- * Extract chat text from ratchet-decrypted A_MSG body.
- * Parses: AgentMessage 'M' -> JSON -> "text":"..."
+ * Handle a ratchet-decrypted AgentMessage 'M': the chat message body, a
+ * receipt or a queue rotation message. Returns true if the sender
+ * expects a delivery receipt.
  */
-static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_idx)
+static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_idx)
 {
-    if (body_len < 11 || body[0] != 'M') return;
+    if (body_len < 11 || body[0] != 'M') return false;
 
     uint8_t pmh_len = body[9];
     int inner_off = 10 + pmh_len;
 
-    if (inner_off >= (int)body_len) return;
+    if (inner_off >= (int)body_len) return false;
 
     uint8_t inner_tag = body[inner_off];
 
     if (inner_tag == 'M') {
-        // A_MSG body -> JSON with chat text
-        int json_off = inner_off + 1;
-        int json_len = (int)body_len - json_off;
-
-        char *json = malloc(json_len + 1);
-        if (!json) return;
-
-        memcpy(json, &body[json_off], json_len);
-        json[json_len] = '\0';
-
-        /* The peer deleted the contact (it deletes its queues next). */
-        if (strstr(json, "\"event\":\"x.direct.del\"")) {
-            smp_contact_problem(contact_idx, CONTACT_HS_PEER_GONE, NULL);
-        }
-
-        char *tk = strstr(json, "\"text\":\"");
-        if (tk) {
-            char *text_start = tk + 8;
-            char *text_end = strchr(text_start, '"');
-            if (text_end) {
-                *text_end = '\0';
-                int msg_bytes = (int)(text_end - text_start);
-                ESP_LOGI(TAG, "");
-                ESP_LOGI(TAG, "      +----------------------------------------------+");
-                ESP_LOGI(TAG, "      |  [SUCCESS] ESP32 RECEIVED MESSAGE! [SUCCESS]       |");
-                ESP_LOGI(TAG, "      |                                              |");
-                ESP_LOGI(TAG, "      |  [MSG] %d bytes (text not logged)", msg_bytes);
-                ESP_LOGI(TAG, "      |                                              |");
-                ESP_LOGI(TAG, "      |  🏆 BIDIRECTIONAL CHAT ON ESP32! 🏆           |");
-                ESP_LOGI(TAG, "      +----------------------------------------------+");
-                // Session 32: Push to display
-                smp_notify_ui_message(text_start, false, 0, contact_idx);
-
-                // Session 37: Save received message to encrypted SD history
-                {
-                    history_message_t hist_msg = {
-                        .direction = HISTORY_DIR_RECEIVED,
-                        .delivery_status = 0,
-                        .timestamp = time(NULL),
-                        .text_len = (uint16_t)strlen(text_start),
-                    };
-                    if (hist_msg.text_len > HISTORY_MAX_TEXT)
-                        hist_msg.text_len = HISTORY_MAX_TEXT;
-                    memcpy(hist_msg.text, text_start, hist_msg.text_len);
-                    hist_msg.text[hist_msg.text_len] = '\0';
-                    smp_history_append((uint8_t)contact_idx, &hist_msg);
-                    sodium_memzero(&hist_msg, sizeof(hist_msg));
-                }
-            }
-        }
-        sodium_memzero(json, (size_t)json_len + 1);
-        free(json);
-
+        // A_MSG: the chat message body (JSON, JSON batch or compressed)
+        return chat_rx_msg_body(contact_idx, &body[inner_off + 1],
+                                body_len - (size_t)inner_off - 1);
     } else if (inner_tag == 'H') {
         ESP_LOGD(TAG, "HELLO inside ratchet (late)");
 
@@ -624,7 +444,7 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
         // Session 32: Delivery Receipt ('V' = RCVD)
         // Format: 'V' + count(1) + [msg_id(8B BE) + hash_len(1) + hash(N)]...
         int voff = inner_off + 1;
-        if (voff >= (int)body_len) return;
+        if (voff >= (int)body_len) return false;
 
         uint8_t receipt_count = body[voff++];
         ESP_LOGI(TAG, "");
@@ -729,6 +549,7 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
                 break;
         }
     }
+    return false;
 }
 
 /**
@@ -799,7 +620,7 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
 
         if (ratchet_decrypt_message(erm, erm_len, 0, &body, &body_len, &body_alloc_len)) {
             ESP_LOGD(TAG, "Ratchet decrypt OK (%zu bytes)", body_len);
-            extract_chat_text(body, body_len, s_agent_contact_idx);
+            bool wants_receipt = extract_chat_text(body, body_len, s_agent_contact_idx);
             
             // Auftrag 49b: Trigger delivery receipt for chat messages
             // Parse peer's sndMsgId and send receipt for ✓✓
@@ -810,10 +631,9 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
                     peer_snd_msg_id = (peer_snd_msg_id << 8) | body[i];
                 }
                 
-                // Check inner tag: only send receipt for actual chat messages ('M'), not HELLO ('H')
-                uint8_t pmh_len = body[9];
-                int inner_off = 10 + pmh_len;
-                if (inner_off < (int)body_len && body[inner_off] == 'M') {
+                // A receipt only where the apps expect one: a new message,
+                // a call or a group invitation (not edits, reactions, profiles)
+                if (wants_receipt) {
                     // Compute SHA256 hash of the decrypted body
                     uint8_t msg_hash[32];
                     mbedtls_sha256(body, body_len, msg_hash, 0);

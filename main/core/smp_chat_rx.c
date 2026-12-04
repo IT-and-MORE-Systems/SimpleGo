@@ -1,0 +1,413 @@
+/**
+ * SimpleGo - smp_chat_rx.c
+ * The device's side of the chat messages a contact sends (see
+ * smp_chat_rx.h). The decoding itself is in smp_chat.c.
+ *
+ * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+
+#include "smp_chat_rx.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "sodium.h"
+
+#include "smp_chat.h"
+#include "smp_contact_hs.h"
+#include "smp_contacts.h"
+#include "smp_entropy.h"
+#include "smp_history.h"
+#include "smp_peer.h"
+#include "smp_tasks.h"
+#include "smp_types.h"
+
+static const char *TAG = "CHAT_RX";
+
+static void *psram_alloc(size_t n)
+{
+    return heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+}
+
+void chat_rx_init(void)
+{
+    /* A large profile parses into many small nodes: keep them out of the
+     * internal heap */
+    smp_chat_set_allocator(psram_alloc, heap_caps_free);
+}
+
+void chat_rx_new_msg_id(char out[17])
+{
+    uint8_t id[12];
+    smp_entropy_fill(id, sizeof(id));
+    sodium_bin2base64(out, 17, id, sizeof(id), sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+}
+
+/* ============================================================
+ * Helpers
+ * ============================================================ */
+
+/* Copy UTF-8 text into dst (cap bytes with NUL): control characters
+ * become spaces, a cut never splits a character. */
+static void copy_clean(char *dst, size_t cap, const char *src)
+{
+    size_t o = 0;
+    const unsigned char *s = (const unsigned char *)(src ? src : "");
+    while (*s) {
+        size_t n = 1;
+        if (*s >= 0xF0) n = 4;
+        else if (*s >= 0xE0) n = 3;
+        else if (*s >= 0xC0) n = 2;
+        if (o + n >= cap) break;
+        for (size_t i = 0; i < n; i++) {
+            if (!s[i]) { dst[o] = '\0'; return; }
+        }
+        if (n == 1 && *s < 0x20) {
+            dst[o++] = ' ';
+        } else {
+            memcpy(&dst[o], s, n);
+            o += n;
+        }
+        s += n;
+    }
+    dst[o] = '\0';
+}
+
+static void format_size(char *out, size_t cap, uint64_t size)
+{
+    if (size < 1024) {
+        snprintf(out, cap, "%u bytes", (unsigned)size);
+    } else if (size < 1024ULL * 1024) {
+        snprintf(out, cap, "%u KB", (unsigned)((size + 512) / 1024));
+    } else {
+        uint64_t tenths = (size * 10 + 512 * 1024) / (1024 * 1024);
+        snprintf(out, cap, "%u.%u MB", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+    }
+}
+
+/* A message or a device line: into the chat and the SD history */
+static void store_received(int idx, const char *text, const char *msg_id, uint8_t flags)
+{
+    history_message_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
+    if (!m) {
+        ESP_LOGE(TAG, "No memory for a message of contact [%d]", idx);
+        return;
+    }
+    m->direction = HISTORY_DIR_RECEIVED;
+    m->timestamp = time(NULL);
+    m->flags = flags;
+    size_t len = strlen(text);
+    if (len > HISTORY_MAX_TEXT - 1) len = HISTORY_MAX_TEXT - 1;
+    memcpy(m->text, text, len);
+    m->text_len = (uint16_t)len;
+    if (msg_id && strlen(msg_id) < HISTORY_MSG_ID_MAX) {
+        strcpy(m->msg_id, msg_id);
+    }
+    smp_notify_ui_message(m->text, false, 0, idx);
+    smp_history_append((uint8_t)idx, m);
+    sodium_memzero(m, sizeof(*m));
+    heap_caps_free(m);
+}
+
+/* ============================================================
+ * Changes to stored messages
+ * ============================================================ */
+
+typedef struct {
+    const char *text;
+    char reaction;
+    bool add;
+} change_t;
+
+static bool apply_update(history_message_t *m, void *ctx)
+{
+    const change_t *c = ctx;
+    /* The peer edits only its own messages, and not deleted ones */
+    if (m->direction != HISTORY_DIR_RECEIVED || (m->flags & HISTORY_FLAG_DELETED)) return false;
+    size_t len = strlen(c->text);
+    if (len > HISTORY_MAX_TEXT - 1) len = HISTORY_MAX_TEXT - 1;
+    sodium_memzero(m->text, sizeof(m->text));
+    memcpy(m->text, c->text, len);
+    m->text_len = (uint16_t)len;
+    m->flags |= HISTORY_FLAG_EDITED;
+    return true;
+}
+
+static bool apply_delete(history_message_t *m, void *ctx)
+{
+    (void)ctx;
+    if (m->direction != HISTORY_DIR_RECEIVED || (m->flags & HISTORY_FLAG_DELETED)) return false;
+    sodium_memzero(m->text, sizeof(m->text));
+    m->text_len = 0;
+    m->reactions[0] = '\0';
+    m->flags = (uint8_t)((m->flags & HISTORY_FLAG_INFO) | HISTORY_FLAG_DELETED);
+    return true;
+}
+
+static bool apply_react(history_message_t *m, void *ctx)
+{
+    const change_t *c = ctx;
+    if (m->flags & HISTORY_FLAG_DELETED) return false;
+    char *at = strchr(m->reactions, c->reaction);
+    size_t n = strlen(m->reactions);
+    if (c->add) {
+        if (at || n + 1 >= HISTORY_REACT_MAX) return false;
+        m->reactions[n] = c->reaction;
+        m->reactions[n + 1] = '\0';
+    } else {
+        if (!at) return false;
+        memmove(at, at + 1, strlen(at + 1) + 1);
+    }
+    return true;
+}
+
+static void change_stored(int idx, const char *ref_id, history_update_fn fn,
+                          change_t *c, const char *what)
+{
+    esp_err_t err = smp_history_update_by_id((uint8_t)idx, ref_id, fn, c);
+    if (err == ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "%s for a message contact [%d] has not stored, ignored", what, idx);
+        return;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "%s for contact [%d] not stored: %s", what, idx, esp_err_to_name(err));
+        return;
+    }
+    ESP_LOGI(TAG, "%s applied for contact [%d]", what, idx);
+    /* The open chat shows it: reload it from the history */
+    if (smp_get_active_contact() == idx) {
+        smp_request_load_history(idx);
+    }
+}
+
+/* ============================================================
+ * Profile
+ * ============================================================ */
+
+static void set_peer_name(int idx, const char *display_name, bool handshake)
+{
+    if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts[idx].active) return;
+    char name[sizeof(contacts_db.contacts[0].name)];
+    copy_clean(name, sizeof(name), display_name);
+    if (!name[0]) return;
+
+    contact_t *c = &contacts_db.contacts[idx];
+    bool changed = strcmp(c->name, name) != 0;
+    if (changed) {
+        memcpy(c->name, name, sizeof(c->name));
+        save_contact_single(idx);
+        ESP_LOGI(TAG, "Contact [%d] name updated from the peer's profile", idx);
+    }
+    if (handshake) {
+        smp_notify_ui_status("Name received!");
+        smp_notify_ui_contact(name);
+        smp_notify_ui_connect_name(idx, name);
+    } else if (changed && smp_get_active_contact() == idx) {
+        smp_notify_ui_contact(name);
+    }
+    sodium_memzero(name, sizeof(name));
+}
+
+/* ============================================================
+ * Calls
+ * ============================================================ */
+
+static bool call_id_ok(const char *id)
+{
+    if (!id || !id[0] || strlen(id) > 64) return false;
+    for (const char *p = id; *p; p++) {
+        char ch = *p;
+        bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                  (ch >= '0' && ch <= '9') || ch == '+' || ch == '/' ||
+                  ch == '=' || ch == '-' || ch == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* The device has no calls: end the call so the caller's app stops ringing */
+static void decline_call(int idx, const char *call_id)
+{
+    if (!call_id_ok(call_id)) {
+        ESP_LOGW(TAG, "Call from contact [%d] without a usable call id, not declined", idx);
+        return;
+    }
+    char msg_id[17];
+    chat_rx_new_msg_id(msg_id);
+    char json[160];
+    int n = snprintf(json, sizeof(json),
+                     "M{\"v\":\"1-16\",\"msgId\":\"%s\",\"event\":\"x.call.end\","
+                     "\"params\":{\"callId\":\"%s\"}}", msg_id, call_id);
+    if (n <= 0 || n >= (int)sizeof(json)) return;
+    bool ok = peer_send_raw_agent_msg(&contacts_db.contacts[idx], (const uint8_t *)json, n,
+                                      "x.call.end");
+    ESP_LOGI(TAG, "Call from contact [%d] declined: %s", idx, ok ? "sent" : "send failed");
+}
+
+/* ============================================================
+ * Events
+ * ============================================================ */
+
+typedef struct {
+    int idx;
+    bool receipt;
+    bool handshake;   /* the confirmation's connInfo */
+} rx_ctx_t;
+
+static void on_event(const chat_event_t *ev, void *vctx)
+{
+    rx_ctx_t *rx = vctx;
+    int idx = rx->idx;
+    if (smp_chat_wants_receipt(ev->type)) rx->receipt = true;
+
+    switch (ev->type) {
+    case CHAT_EV_TEXT:
+        if (rx->handshake) break;
+        ESP_LOGI(TAG, "Message from contact [%d]: %u bytes (text not logged)",
+                 idx, (unsigned)strlen(ev->text));
+        store_received(idx, ev->text, ev->msg_id, 0);
+        break;
+
+    case CHAT_EV_FILE: {
+        if (rx->handshake) break;
+        char name[64], size[24];
+        char *line = heap_caps_malloc(HISTORY_MAX_TEXT, MALLOC_CAP_SPIRAM);
+        if (!line) break;
+        copy_clean(name, sizeof(name), ev->name[0] ? ev->name : "file");
+        format_size(size, sizeof(size), ev->size);
+        int n = snprintf(line, HISTORY_MAX_TEXT,
+                         "File received: %s, %s. Files are not supported on this device yet.",
+                         name, size);
+        if (ev->text[0] && n > 0 && n < HISTORY_MAX_TEXT - 2) {
+            /* The caption stays with the line */
+            snprintf(&line[n], HISTORY_MAX_TEXT - n, "\n%s", ev->text);
+        }
+        ESP_LOGI(TAG, "File offered by contact [%d], not downloaded", idx);
+        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO);
+        sodium_memzero(line, HISTORY_MAX_TEXT);
+        heap_caps_free(line);
+        break;
+    }
+
+    case CHAT_EV_UPDATE: {
+        change_t c = { .text = ev->text };
+        change_stored(idx, ev->ref_id, apply_update, &c, "Edit");
+        break;
+    }
+
+    case CHAT_EV_DELETE:
+        change_stored(idx, ev->ref_id, apply_delete, NULL, "Deletion");
+        break;
+
+    case CHAT_EV_REACT: {
+        change_t c = { .reaction = ev->reaction, .add = ev->add };
+        change_stored(idx, ev->ref_id, apply_react, &c,
+                      ev->add ? "Reaction" : "Reaction removal");
+        break;
+    }
+
+    case CHAT_EV_PROFILE:
+        set_peer_name(idx, ev->name, rx->handshake);
+        break;
+
+    case CHAT_EV_CALL:
+        if (rx->handshake) break;
+        ESP_LOGI(TAG, "Call from contact [%d]", idx);
+        store_received(idx, "Call not supported on this device", ev->msg_id, HISTORY_FLAG_INFO);
+        decline_call(idx, ev->call_id);
+        break;
+
+    case CHAT_EV_GROUP_INV: {
+        if (rx->handshake) break;
+        char who[sizeof(contacts_db.contacts[0].name)];
+        char line[128];
+        copy_clean(who, sizeof(who), contacts_db.contacts[idx].name);
+        snprintf(line, sizeof(line),
+                 "Group invitation from %s. Groups are not supported on this device yet.", who);
+        ESP_LOGI(TAG, "Group invitation from contact [%d]", idx);
+        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO);
+        break;
+    }
+
+    case CHAT_EV_CONTACT_DEL:
+        /* The peer deleted the contact (it deletes its queues next) */
+        smp_contact_problem(idx, CONTACT_HS_PEER_GONE, NULL);
+        break;
+
+    case CHAT_EV_IGNORED:
+    default:
+        ESP_LOGD(TAG, "Event %s from contact [%d] ignored", ev->event, idx);
+        break;
+    }
+}
+
+bool chat_rx_msg_body(int contact_idx, const uint8_t *body, size_t len)
+{
+    if (contact_idx < 0 || contact_idx >= MAX_CONTACTS) return false;
+    rx_ctx_t rx = { .idx = contact_idx };
+    int n = smp_chat_decode(body, len, on_event, &rx);
+    if (n < 0) {
+        ESP_LOGW(TAG, "Message body of contact [%d] not readable (%u bytes), ignored",
+                 contact_idx, (unsigned)len);
+    } else if (n > 1) {
+        ESP_LOGI(TAG, "Batch of %d messages from contact [%d]", n, contact_idx);
+    }
+    return rx.receipt;
+}
+
+void chat_rx_conn_info(int contact_idx, const uint8_t *info, size_t len)
+{
+    if (contact_idx < 0 || contact_idx >= MAX_CONTACTS) return;
+    rx_ctx_t rx = { .idx = contact_idx, .handshake = true };
+    if (smp_chat_decode(info, len, on_event, &rx) < 0) {
+        ESP_LOGW(TAG, "Profile of contact [%d] not readable (%u bytes)",
+                 contact_idx, (unsigned)len);
+    }
+}
+
+/* ============================================================
+ * Display
+ * ============================================================ */
+
+void chat_rx_display_text(history_message_t *m)
+{
+    if (m->flags & HISTORY_FLAG_DELETED) {
+        static const char del[] = "Message deleted";
+        sodium_memzero(m->text, sizeof(m->text));
+        memcpy(m->text, del, sizeof(del));
+        m->text_len = sizeof(del) - 1;
+        return;
+    }
+    char suffix[80];
+    size_t s = 0;
+    suffix[0] = '\0';
+    if (m->flags & HISTORY_FLAG_EDITED) {
+        s += (size_t)snprintf(&suffix[s], sizeof(suffix) - s, " (edited)");
+    }
+    if (m->reactions[0]) {
+        s += (size_t)snprintf(&suffix[s], sizeof(suffix) - s, "  [");
+        for (const char *r = m->reactions; *r && s < sizeof(suffix) - 8; r++) {
+            s += (size_t)snprintf(&suffix[s], sizeof(suffix) - s, "%s%s",
+                                  r == m->reactions ? "" : " ", smp_chat_reaction_mark(*r));
+        }
+        s += (size_t)snprintf(&suffix[s], sizeof(suffix) - s, "]");
+    }
+    if (!s) return;
+
+    /* The bubble shows HISTORY_DISPLAY_TEXT bytes: shorten the text so the
+     * marks stay visible, at a character boundary */
+    size_t keep = m->text_len;
+    size_t room = HISTORY_DISPLAY_TEXT - 1 - s;
+    if (keep > room) {
+        keep = room - 3;
+        while (keep > 0 && ((unsigned char)m->text[keep] & 0xC0) == 0x80) keep--;
+        memcpy(&m->text[keep], "...", 3);
+        keep += 3;
+    }
+    memcpy(&m->text[keep], suffix, s + 1);
+    m->text_len = (uint16_t)(keep + s);
+}

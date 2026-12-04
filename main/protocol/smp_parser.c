@@ -345,8 +345,8 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 smp_uri_sender_can_secure(smp_start, strlen(smp_start));
                             if (smp_start) {
                                 ESP_LOGI(TAG, "      Peer queue mode: %s",
-                                         pending_peer_snd_secure ? "sender can secure (q=m/k=s)"
-                                                                 : "recipient secures (KEY)");
+                                         pending_peer_snd_secure ? "sender can secure (q=m)"
+                                                                 : "no q=m (not supported)");
                                 char *at = strchr(smp_start, '@');
                                 char *slash = at ? strchr(at, '/') : NULL;
                                 char *hash = slash ? strchr(slash, '#') : NULL;

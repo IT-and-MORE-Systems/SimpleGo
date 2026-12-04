@@ -5,7 +5,7 @@
  *
  * Byte layouts: simplexmq protocol/simplex-messaging.md at v7.1.0
  * (SMP 15 to 23: "create", "queueIds", transmission, handshake, error
- * types) and at v7.0.1 (queue URI "k=s" / "q=m").
+ * types) and at v7.0.1 (queue URI "q=m").
  *
  * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -377,7 +377,7 @@ bool smp_uri_sender_can_secure(const char *uri, size_t len) {
         /* a nested link starts a different queue */
         if (len - i >= 6 && memcmp(uri + i, "smp://", 6) == 0) break;
         if (len - i >= 8 && memcmp(uri + i, "simplex:", 8) == 0) break;
-        if (param_at(uri, len, i, "q=m") || param_at(uri, len, i, "k=s")) return true;
+        if (param_at(uri, len, i, "q=m")) return true;
     }
     return false;
 }

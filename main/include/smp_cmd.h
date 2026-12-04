@@ -201,7 +201,7 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
 
 /**
  * true if the query of an SMP queue URI says the sender can secure the
- * queue: "q=m" (current) or "k=s" (sndSecure, SMP 9 links). uri is the
+ * queue: "q=m" (queue mode messaging). uri is the
  * decoded queue URI starting at "smp://"; only its query, up to the end
  * or the next nested "simplex:"/"smp://" link, is read.
  */

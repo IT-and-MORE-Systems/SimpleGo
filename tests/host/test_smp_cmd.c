@@ -101,8 +101,8 @@ static void test_queue_info(void) {
 
 static void test_uri(void) {
     struct { const char *u; bool want; const char *name; } c[] = {
-        { "smp://hash@relay:5233/QID#/?v=1-4&dh=MCowBQYDK2VuAyEA&q=m&k=s", true,  "URI q=m&k=s: sender can secure" },
-        { "smp://hash@relay:5233/QID#/?v=1-4&dh=MCowBQYDK2VuAyEA&k=s",     true,  "URI k=s (SMP 9 link): sender can secure" },
+        { "smp://hash@relay:5233/QID#/?v=1-4&dh=MCowBQYDK2VuAyEA&q=m",     true,  "URI q=m: sender can secure" },
+        { "smp://hash@relay:5233/QID#/?v=1-4&dh=MCowBQYDK2VuAyEA&k=s",     false, "URI k=s alone (old sndSecure link): no" },
         { "smp://hash@relay:5233/QID#/?v=1-4&q=m&dh=MCow&e2e=v=2-3&x3dh=a,b", true, "URI q=m before dh, e2e after" },
         { "smp://hash@relay:5233/QID#/?v=1-4&dh=MCowBQYDK2VuAyEA&q=c",     false, "URI q=c (contact queue): no" },
         { "smp://hash@relay:5233/QID#/?v=1-4&dh=MCowBQYDK2VuAyEA",         false, "URI without mode: no" },

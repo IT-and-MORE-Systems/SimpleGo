@@ -12,8 +12,10 @@
 #include <stdbool.h>
 #include "smp_types.h"
 
-// Parse agent message (after SMP decryption)
-void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len);
+// Parse agent message (after SMP decryption). Answers an invitation with
+// our confirmation. Returns -1 if an invitation could not be answered
+// (the caller then leaves it unacknowledged on the relay), else 0.
+int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len);
 
 // Message type constants
 #define AGENT_MSG_CONFIRMATION  'C'

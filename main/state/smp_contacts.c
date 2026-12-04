@@ -243,7 +243,7 @@ void contact_delete_local_state(int idx)
     snprintf(nkey, sizeof(nkey), "rat_%02u", (unsigned)idx);
     smp_storage_delete(nkey);
 
-    static const char *const hex_prefixes[] = {"peer_", "hand_", "rq_"};
+    static const char *const hex_prefixes[] = {"peer_", "hand_", "rq_", "hs_"};
     for (size_t k = 0; k < sizeof(hex_prefixes) / sizeof(hex_prefixes[0]); k++) {
         snprintf(nkey, sizeof(nkey), "%s%02x", hex_prefixes[k], idx);
         smp_storage_delete(nkey);

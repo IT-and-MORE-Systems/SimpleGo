@@ -21,6 +21,7 @@
 #include "smp_ratchet.h"
 #include "smp_tasks.h"    // Session 47: smp_notify_ui_status for connect progress
 #include "sodium.h"
+#include "smp_contact_hs.h" // handshake state per contact
 
 static const char *TAG = "SMP_PARS";
 
@@ -192,7 +193,8 @@ static void parse_e2e_params(const char *uri) {
 
 // ============== Agent Message Parsing ==============
 
-void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len) {
+int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len) {
+    int result = 0;
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "   🔬 AGENT MESSAGE ANALYSIS:");
     
@@ -229,7 +231,7 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
     
     if (sender_key_offset < 0) {
         ESP_LOGW(TAG, "      [WARN] No X25519 SPKI found in message!");
-        return;
+        return 0;
     }
     
     int after_key_offset = sender_key_offset + 44;
@@ -444,7 +446,14 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                             pending_peer.valid = (strlen(pending_peer.host) > 0 && 
                                                   pending_peer.queue_id_len > 0);
                             
-                            if (pending_peer.valid && pending_peer.has_dh) {
+                            int inv_idx = (int)(contact - contacts_db.contacts);
+                            contact_hs_state_t inv_st = contact_hs_get(inv_idx);
+                            if (inv_st >= CONTACT_HS_CONF_SENT) {
+                                /* Redelivered (reset before the ACK) or a second
+                                 * join: our confirmation is already out. */
+                                ESP_LOGW(TAG, "      Invitation for contact [%d] already answered (%s), not sent again",
+                                         inv_idx, contact_hs_name(inv_st));
+                            } else if (pending_peer.valid && pending_peer.has_dh) {
                                 ESP_LOGI(TAG, "");
                                 ESP_LOGI(TAG, "      +----------------------------------------+");
                                 if (pending_peer.has_e2e) {
@@ -458,14 +467,21 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                                 ESP_LOGI(TAG, "      Auto-connecting to peer...");
                                 smp_notify_ui_status("Connecting to peer...");
                                 
+                                bool sent = false;
                                 if (peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash)) {
                                     smp_notify_ui_status("Key exchange...");
                                     // Switch ratchet to this contact's slot
-                                    int contact_idx = (int)(contact - contacts_db.contacts);
-                                    ratchet_set_active(contact_idx);
-                                    ESP_LOGI(TAG, "      Ratchet slot -> [%d] for X3DH + encrypt", contact_idx);
-                                    send_agent_confirmation(contact, contact_idx);
+                                    ratchet_set_active(inv_idx);
+                                    ESP_LOGI(TAG, "      Ratchet slot -> [%d] for X3DH + encrypt", inv_idx);
+                                    sent = send_agent_confirmation(contact, inv_idx);
                                     peer_disconnect();
+                                }
+                                if (sent) {
+                                    contact_hs_set(inv_idx, CONTACT_HS_CONF_SENT, 0);
+                                } else {
+                                    ESP_LOGW(TAG, "      Confirmation for contact [%d] not sent, invitation kept", inv_idx);
+                                    smp_notify_ui_status("Peer unreachable, retrying...");
+                                    result = -1;
                                 }
                             }
 
@@ -494,6 +510,7 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
     }
     
     ESP_LOGI(TAG, "");
+    return result;
 }
 
 // ============== NEW: Parse AgentConfirmation for Reply Queue E2E Key ==============

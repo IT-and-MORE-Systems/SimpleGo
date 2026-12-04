@@ -593,10 +593,12 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
 
 // ============== Messages Delivered, Not Yet ACKed ==============
 /*
- * A queue that delivered a message on this connection is subscribed. A SUB
- * on it before the message's ACK makes the relay deliver the message again
- * (a duplicate, whose second ACK gets ERR NO_MSG), so subscribe_all skips
- * it. Network Task; cleared for a new connection.
+ * A queue whose message reached the App Task on this connection is
+ * subscribed. A SUB on it before the message's ACK makes the relay deliver
+ * the message again (a duplicate, whose second ACK gets ERR NO_MSG), so
+ * subscribe_all skips it. Noted only when the frame was handed to the App
+ * Task: a frame lost on the way (ring buffer not ready at boot) needs the
+ * SUB, which delivers it again. Network Task; cleared for a new connection.
  */
 #define SUB_PENDING_MAX 8
 #define SUB_ENTITY_MAX  32
@@ -811,7 +813,6 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                 memmove(&fwd[5], tx2_ptr, tx2_data_len);
 
                                 ESP_LOGW("BATCH", "Forwarding TX2 MSG (%d bytes) to App Task", tx2_data_len);
-                                sub_note_frame(fwd + 2, tx2_total);
                                 if (net_to_app_buf) {
                                     BaseType_t sent = xRingbufferSend(net_to_app_buf, fwd,
                                                                        tx2_total + 2,
@@ -819,6 +820,8 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                     if (sent != pdTRUE) {
                                         s_msgs_lost = true;
                                         ESP_LOGE("BATCH", "Ring buffer full, TX2 MSG lost!");
+                                    } else {
+                                        sub_note_frame(fwd + 2, tx2_total);
                                     }
                                 } else {
                                     s_msgs_lost = true;
@@ -834,7 +837,6 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                 } else {
                     // Session 34: FORWARD to App Task instead of discarding!
                     ESP_LOGW("FWD", "Non-matching frame FORWARDED (Contact SUB, attempt %d)", attempt);
-                    sub_note_frame(resp, content_len);
                     if (rentLen >= 4) {
                         // log-ok: 4-byte entity ID prefixes only
                         ESP_LOGW("FWD", "Entity prefix: %02x%02x%02x%02x (expected %02x%02x%02x%02x)",
@@ -849,6 +851,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                                      content_len + 2,
                                                      pdMS_TO_TICKS(500));
                     }
+                    if (fwd_ok == pdTRUE) sub_note_frame(resp, content_len);
                     if (fwd_ok != pdTRUE) {
                         s_msgs_lost = true;
                         ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
@@ -861,13 +864,13 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
             } else {
                 // Session 34: Forward unexpected format frames too
                 ESP_LOGW("FWD", "Unexpected format frame FORWARDED (Contact SUB, attempt %d)", attempt);
-                sub_note_frame(resp, content_len);
                 BaseType_t fwd_ok = pdFALSE;
                 if (net_to_app_buf) {
                     fwd_ok = xRingbufferSend(net_to_app_buf, block,
                                                  content_len + 2,
                                                  pdMS_TO_TICKS(500));
                 }
+                if (fwd_ok == pdTRUE) sub_note_frame(resp, content_len);
                 if (fwd_ok != pdTRUE) {
                     s_msgs_lost = true;
                     ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
@@ -1000,12 +1003,13 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                 fwd[4] = tx2_data_len & 0xFF;
                                 memmove(&fwd[5], tx2_ptr, tx2_data_len);
                                 ESP_LOGW("BATCH", "RQ[%d] TX2 MSG (%d bytes) forwarded", rqi, tx2_data_len);
-                                sub_note_frame(fwd + 2, tx2_total);
                                 if (net_to_app_buf) {
                                     if (xRingbufferSend(net_to_app_buf, fwd, tx2_total + 2,
                                                         pdMS_TO_TICKS(1000)) != pdTRUE) {
                                         s_msgs_lost = true;
                                         ESP_LOGE("BATCH", "RQ[%d] ring buffer full, TX2 MSG lost!", rqi);
+                                    } else {
+                                        sub_note_frame(fwd + 2, tx2_total);
                                     }
                                 } else {
                                     s_msgs_lost = true;
@@ -1018,13 +1022,13 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                 } else {
                     // Session 34: Forward instead of discard
                     ESP_LOGW("FWD", "RQ[%d] Non-matching frame FORWARDED (attempt %d)", rqi, attempt);
-                    sub_note_frame(rq_resp, rq_content_len);
                     BaseType_t fwd_ok = pdFALSE;
                     if (net_to_app_buf) {
                         fwd_ok = xRingbufferSend(net_to_app_buf, block,
                                                      rq_content_len + 2,
                                                      pdMS_TO_TICKS(500));
                     }
+                    if (fwd_ok == pdTRUE) sub_note_frame(rq_resp, rq_content_len);
                     if (fwd_ok != pdTRUE) {
                         s_msgs_lost = true;
                         ESP_LOGE("FWD", "Ring buffer %s, frame lost!",

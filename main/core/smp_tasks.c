@@ -223,12 +223,13 @@ static int drain_pending_frames(smp_tls_t *ssl, uint8_t *block, int max_rounds)
         }
 
         if (!is_pong) {
-            sub_note_frame(block + 2, content_len);
             BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
                                                content_len + 2,
                                                pdMS_TO_TICKS(100));
             if (sent != pdTRUE) {
                 ESP_LOGW(TAG, "DRAIN: Ring buffer full, frame dropped!");
+            } else {
+                sub_note_frame(block + 2, content_len);  /* only a delivered MSG is pending */
             }
         }
 
@@ -341,12 +342,13 @@ static void network_task(void *arg)
                              s_sock_fd, content_len);
                 }
 
-                sub_note_frame(block + 2, content_len);
                 BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
                                                    content_len + 2,
                                                    pdMS_TO_TICKS(1000));
                 if (sent != pdTRUE) {
                     ESP_LOGW(TAG, "Network task: Ring buffer full, frame dropped!");
+                } else {
+                    sub_note_frame(block + 2, content_len);  /* only a delivered MSG is pending */
                 }
             }
         } else if (content_len == -2) {

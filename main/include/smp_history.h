@@ -55,7 +55,7 @@
  * Delivery status tracking:
  *   last_delivered_idx = highest msg_index with confirmed delivery receipt.
  *   On load, all SENT messages with index <= last_delivered_idx get
- *   delivery_status = 1 (vv). Records are never rewritten; only the
+ *   delivery_status = 1 (vv). Receipts never rewrite records; only the
  *   unencrypted header is modified.
  *
  * rec_format and salt use bytes that older firmware wrote as zero:
@@ -87,11 +87,22 @@ typedef struct __attribute__((packed)) {
  * UI truncation to HISTORY_DISPLAY_TEXT (512) happens in the bubble layer,
  * NOT here. Full text is preserved in the PSRAM cache for future use.
  */
+/* Message flags (record extension, see below) */
+#define HISTORY_FLAG_EDITED   0x01   /* text replaced by the sender (x.msg.update) */
+#define HISTORY_FLAG_DELETED  0x02   /* deleted by the sender (x.msg.del), text removed */
+#define HISTORY_FLAG_INFO     0x04   /* a line of the device (file, call, group), not a message */
+
+#define HISTORY_MSG_ID_MAX    32     /* the chat message id (base64url text) + NUL */
+#define HISTORY_REACT_MAX     32     /* the peer's reactions: emoji, space separated + NUL */
+
 typedef struct {
     uint8_t   direction;       // HISTORY_DIR_SENT or HISTORY_DIR_RECEIVED
     uint8_t   delivery_status; // HISTORY_STATUS_SENT/DELIVERED/FAILED/PENDING
     int64_t   timestamp;       // Unix timestamp (seconds)
     uint16_t  text_len;        // length of text in bytes
+    uint8_t   flags;           // HISTORY_FLAG_*
+    char      msg_id[HISTORY_MSG_ID_MAX];     // chat message id, "" if none
+    char      reactions[HISTORY_REACT_MAX];   // the peer's reactions, "" if none
     char      text[HISTORY_MAX_TEXT];  // UTF-8 message text
 } history_message_t;
 
@@ -118,6 +129,13 @@ typedef struct {
  * Plaintext payload (v1 files, legacy only): direction(1) + timestamp(8) + text_len(2) + text(N)
  * Plaintext payload (v2 files and all v3 records):
  *   direction(1) + delivery_status(1) + timestamp(8) + text_len(2) + text(N)
+ *   [extension, v3 records since Phone 07, only when a field is set:
+ *    'E' flags(1) id_len(1) msg_id(id_len) react_len(1) reactions(react_len)]
+ * Readers ignore bytes after the text they do not know, so older records
+ * simply have no extension.
+ *
+ * A record is rewritten only by smp_history_update_by_id() (edit, delete,
+ * reaction): with the same record index and a fresh nonce.
  */
 
 // --- Public API (all called from App Task ONLY) ---
@@ -154,6 +172,16 @@ esp_err_t smp_history_mark_read(uint8_t slot);
  * Safe to call repeatedly -- header-only update, no GCM nonce reuse.
  */
 esp_err_t smp_history_update_delivered(uint8_t slot, uint16_t msg_index);
+
+/**
+ * Change the newest message with this chat message id: fn gets the stored
+ * message and changes it in place; returning false leaves the record as
+ * it is. The record is rewritten with the same index and a fresh nonce.
+ * Returns ESP_ERR_NOT_FOUND if no message carries the id.
+ */
+typedef bool (*history_update_fn)(history_message_t *m, void *ctx);
+esp_err_t smp_history_update_by_id(uint8_t slot, const char *msg_id,
+                                   history_update_fn fn, void *ctx);
 
 /** Delete the history file and the contact salt of a slot. Called during contact delete. */
 esp_err_t smp_history_delete(uint8_t slot);

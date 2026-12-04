@@ -424,8 +424,17 @@ static bool confirmation_decrypt(const uint8_t *client_msg, uint16_t original_le
 // ============================================================================
 
 /* The peer's last sndMsgId per contact: EREADY carries it (the apps do not
- * act on the value). */
-static uint64_t s_last_ext_snd_id[MAX_CONTACTS];
+ * act on the value). PSRAM, allocated on first use: internal RAM is short. */
+static uint64_t *s_last_ext_snd_id;
+
+static uint64_t *last_ext_snd_ids(void)
+{
+    if (!s_last_ext_snd_id) {
+        s_last_ext_snd_id = heap_caps_calloc(MAX_CONTACTS, sizeof(uint64_t),
+                                             MALLOC_CAP_SPIRAM);
+    }
+    return s_last_ext_snd_id;
+}
 
 static void rks_key(int idx, char *key, size_t len)
 {
@@ -456,7 +465,8 @@ static void ratchet_key_mark(int idx, const uint8_t hash[RATCHET_SYNC_HASH_LEN])
 static void send_eready(contact_t *contact, int idx)
 {
     uint8_t m[9];
-    ratchet_eready_encode(m, s_last_ext_snd_id[idx]);
+    uint64_t *ids = last_ext_snd_ids();
+    ratchet_eready_encode(m, ids ? ids[idx] : 0);
     if (!peer_send_raw_agent_msg(contact, m, sizeof(m), "EREADY"))
         ESP_LOGW(TAG, "EREADY to contact [%d] not sent", idx);
 }
@@ -779,7 +789,8 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
                 for (int i = 1; i <= 8; i++) {
                     peer_snd_msg_id = (peer_snd_msg_id << 8) | body[i];
                 }
-                s_last_ext_snd_id[s_agent_contact_idx] = peer_snd_msg_id;
+                uint64_t *ids = last_ext_snd_ids();
+                if (ids) ids[s_agent_contact_idx] = peer_snd_msg_id;
             }
 
             bool wants_receipt = extract_chat_text(body, body_len, s_agent_contact_idx,

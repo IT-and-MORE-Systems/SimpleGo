@@ -359,6 +359,74 @@ static void test_agent_version(void) {
     }
 }
 
+/* SMPQueueInfo of the peer (AgentConnInfoReply 'D'): our encoder's output,
+ * several hosts with an onion one first, empty port, sndSecure 'T', and
+ * malformed inputs. */
+static void test_parse_queue_info(void) {
+    uint8_t b[256];
+    smp_queue_info_t qi;
+    size_t used = 0;
+    for (int i = 0; i < 24; i++) QID[i] = (uint8_t)(0x40 + i);
+    for (int i = 0; i < 32; i++) { DH[i] = (uint8_t)(0x90 + i); KH[i] = (uint8_t)(0x10 + i); }
+
+    int n = smp_cmd_queue_info(b, sizeof(b), "smp7.simplex.im", 5223, KH, QID, 24, DH, true);
+    memcpy(b + n, "{\"v\":1}", 7);
+    check(n > 0 && smp_cmd_parse_queue_info(b, (size_t)n + 7, &qi, &used) == 0 &&
+          used == (size_t)n && qi.client_version == 4 &&
+          strcmp(qi.host, "smp7.simplex.im") == 0 && qi.port == 5223 &&
+          memcmp(qi.key_hash, KH, 32) == 0 && qi.snd_id_len == 24 &&
+          memcmp(qi.snd_id, QID, 24) == 0 && memcmp(qi.dh_public, DH, 32) == 0 &&
+          qi.mode == 'M', "queue info: round trip, mode M, connInfo follows");
+
+    n = smp_cmd_queue_info(b, sizeof(b), "relay.example", 443, KH, QID, 24, DH, false);
+    memcpy(b + n, "X\x28\xb5", 3);
+    check(smp_cmd_parse_queue_info(b, (size_t)n + 3, &qi, &used) == 0 && used == (size_t)n &&
+          qi.port == 443 && qi.mode == 0, "queue info: no mode before compressed connInfo");
+
+    /* hand-built: version 3, onion host first, empty port, sndSecure 'T' */
+    size_t k = 0;
+    const char *onion = "abcdefghijklmnop.onion", *dns = "smp.example.org";
+    b[k++] = 0; b[k++] = 3; b[k++] = 2;
+    b[k++] = (uint8_t)strlen(onion); memcpy(b + k, onion, strlen(onion)); k += strlen(onion);
+    b[k++] = (uint8_t)strlen(dns); memcpy(b + k, dns, strlen(dns)); k += strlen(dns);
+    b[k++] = 0;
+    b[k++] = 32; memcpy(b + k, KH, 32); k += 32;
+    b[k++] = 24; memcpy(b + k, QID, 24); k += 24;
+    b[k++] = 44; memcpy(b + k, X_HDR, 12); k += 12; memcpy(b + k, DH, 32); k += 32;
+    b[k++] = 'T';
+    check(smp_cmd_parse_queue_info(b, k, &qi, &used) == 0 && used == k &&
+          strcmp(qi.host, dns) == 0 && qi.port == 5223 && qi.mode == 'M',
+          "queue info: onion host skipped, default port, sndSecure");
+
+    uint8_t c[256];
+    memcpy(c, b, k);
+    c[k - 1 - 32 - 12 + 1] ^= 1;   /* inside the SPKI header */
+    check(smp_cmd_parse_queue_info(c, k, &qi, NULL) == -1, "queue info: bad DH key header refused");
+    memcpy(c, b, k);
+    c[1] = 1;
+    check(smp_cmd_parse_queue_info(c, k, &qi, NULL) == -1, "queue info: legacy version 1 refused");
+    check(smp_cmd_parse_queue_info(b, k - 20, &qi, NULL) == -1, "queue info: truncated refused");
+
+    /* only onion hosts */
+    k = 0;
+    b[k++] = 0; b[k++] = 4; b[k++] = 1;
+    b[k++] = (uint8_t)strlen(onion); memcpy(b + k, onion, strlen(onion)); k += strlen(onion);
+    b[k++] = 0;
+    b[k++] = 32; memcpy(b + k, KH, 32); k += 32;
+    b[k++] = 24; memcpy(b + k, QID, 24); k += 24;
+    b[k++] = 44; memcpy(b + k, X_HDR, 12); k += 12; memcpy(b + k, DH, 32); k += 32;
+    check(smp_cmd_parse_queue_info(b, k, &qi, NULL) == -1, "queue info: onion-only server refused");
+
+    /* port with a letter, key hash of the wrong length */
+    n = smp_cmd_queue_info(b, sizeof(b), "relay.example", 443, KH, QID, 24, DH, true);
+    memcpy(c, b, (size_t)n);
+    c[2 + 1 + 1 + 13 + 1] = 'x';
+    check(smp_cmd_parse_queue_info(c, (size_t)n, &qi, NULL) == -1, "queue info: bad port refused");
+    memcpy(c, b, (size_t)n);
+    c[2 + 1 + 1 + 13 + 1 + 3] = 31;
+    check(smp_cmd_parse_queue_info(c, (size_t)n, &qi, NULL) == -1, "queue info: key hash length refused");
+}
+
 int main(void) {
     for (int i = 0; i < 32; i++) { AUTH[i] = (uint8_t)(0xA0 + i); DH[i] = (uint8_t)(0x10 + i);
                                    SID[i] = (uint8_t)(0x70 + i); KH[i] = (uint8_t)(0xC0 + i); }
@@ -371,6 +439,7 @@ int main(void) {
     test_new_v15();
     test_ids_v15();
     test_short_links();
+    test_parse_queue_info();
     test_hello();
     test_wire();
     test_responses();

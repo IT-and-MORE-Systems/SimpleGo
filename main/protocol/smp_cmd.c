@@ -438,6 +438,75 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
     return done(&w);
 }
 
+int smp_cmd_parse_queue_info(const uint8_t *p, size_t n, smp_queue_info_t *out,
+                             size_t *used) {
+    if (!p || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    size_t o = 0;
+    if (n < 3) return -1;
+    out->client_version = (uint16_t)((p[0] << 8) | p[1]);
+    if (out->client_version < 2) return -1;      /* legacy server encoding */
+    o = 2;
+
+    uint8_t hosts = p[o++];
+    if (hosts == 0) return -1;
+    for (uint8_t h = 0; h < hosts; h++) {
+        if (o >= n) return -1;
+        uint8_t hl = p[o++];
+        if (hl == 0 || o + hl > n) return -1;
+        const char *hs = (const char *)&p[o];
+        bool onion = hl >= 6 && memcmp(hs + hl - 6, ".onion", 6) == 0;
+        if (!out->host[0] && !onion && hl < sizeof(out->host)) {
+            memcpy(out->host, hs, hl);
+            out->host[hl] = '\0';
+        }
+        o += hl;
+    }
+    if (!out->host[0]) return -1;
+
+    /* port: decimal digits, empty for the default */
+    if (o >= n) return -1;
+    uint8_t pl = p[o++];
+    if (pl > 5 || o + pl > n) return -1;
+    uint32_t port = 0;
+    for (uint8_t k = 0; k < pl; k++) {
+        uint8_t c = p[o + k];
+        if (c < '0' || c > '9') return -1;
+        port = port * 10 + (uint32_t)(c - '0');
+    }
+    if (pl == 0) port = 5223;
+    if (port == 0 || port > 65535) return -1;
+    out->port = (uint16_t)port;
+    o += pl;
+
+    if (o >= n || p[o] != 32 || o + 1 + 32 > n) return -1;
+    memcpy(out->key_hash, &p[o + 1], 32);
+    o += 1 + 32;
+
+    if (o >= n) return -1;
+    uint8_t sl = p[o++];
+    if (sl == 0 || sl > SMP_QUEUE_ID_MAX || o + sl > n) return -1;
+    memcpy(out->snd_id, &p[o], sl);
+    out->snd_id_len = sl;
+    o += sl;
+
+    if (o >= n || p[o] != 44 || o + 1 + 44 > n) return -1;
+    if (memcmp(&p[o + 1], X25519_SPKI, 12) != 0) return -1;
+    memcpy(out->dh_public, &p[o + 13], 32);
+    o += 1 + 44;
+
+    /* queueMode (client version 4) or sndSecure (version 3), if present */
+    if (o < n) {
+        switch (p[o]) {
+        case 'M': case 'T': out->mode = 'M'; o++; break;
+        case 'C': case 'F': out->mode = 'C'; o++; break;
+        default: break;
+        }
+    }
+    if (used) *used = o;
+    return 0;
+}
+
 /* true if s[0..len) at position i starts query parameter "name=value",
  * i.e. is preceded by '?' or '&' and followed by '&', '#', ' ' or end. */
 static bool param_at(const char *s, size_t len, size_t i, const char *nv) {

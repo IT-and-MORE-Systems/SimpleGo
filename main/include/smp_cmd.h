@@ -260,6 +260,27 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
                        const uint8_t *snd_id, uint8_t snd_id_len,
                        const uint8_t dh_x25519[32], bool sender_can_secure);
 
+/* SMPQueueInfo of the peer (AgentConnInfoReply 'D'). */
+typedef struct {
+    uint16_t client_version;
+    char     host[64];              /* the first host that is not an onion address */
+    uint16_t port;                  /* 5223 if the server leaves it out */
+    uint8_t  key_hash[32];
+    uint8_t  snd_id[SMP_QUEUE_ID_MAX];
+    uint8_t  snd_id_len;
+    uint8_t  dh_public[32];         /* X25519 E2E key of the queue */
+    char     mode;                  /* 'M' sender can secure, 'C' contact, 0 none */
+} smp_queue_info_t;
+
+/**
+ * Parse an SMPQueueInfo (client version 2 or later):
+ *   clientVersion(2) hosts(count, shortString each) port keyHash senderId
+ *   dhPublicKey [queueMode 'M' | 'C' | sndSecure 'T' | 'F']
+ * *used (may be NULL) is set to the bytes read. Returns 0 or -1.
+ */
+int smp_cmd_parse_queue_info(const uint8_t *p, size_t n, smp_queue_info_t *out,
+                             size_t *used);
+
 /**
  * true if the query of an SMP queue URI says the sender can secure the
  * queue: "q=m" (queue mode messaging). uri is the

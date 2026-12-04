@@ -44,7 +44,8 @@ static bool rd_large(rd_t *r)
     return true;
 }
 
-int ratchet_key_parse(const uint8_t *p, size_t n, ratchet_key_msg_t *out)
+int ratchet_e2e_params_parse(const uint8_t *p, size_t n, ratchet_e2e_params_t *out,
+                             size_t *used)
 {
     memset(out, 0, sizeof(*out));
     rd_t r = { p, n, 0 };
@@ -54,28 +55,44 @@ int ratchet_key_parse(const uint8_t *p, size_t n, ratchet_key_msg_t *out)
     r.o = 2;
     if (!rd_key(&r, out->k1) || !rd_key(&r, out->k2)) return -1;
 
-    /* kem: Maybe ARKEMParams */
-    if (r.o >= n) return -1;
-    uint8_t m = p[r.o++];
-    if (m == '1') {
+    /* kem: Maybe ARKEMParams, from e2e version 3 on */
+    if (out->e2e_version >= 3) {
         if (r.o >= n) return -1;
-        uint8_t s = p[r.o++];
-        if (s == 'P') {
-            if (!rd_large(&r)) return -1;
-        } else if (s == 'A') {
-            if (!rd_large(&r) || !rd_large(&r)) return -1;
-        } else {
+        uint8_t m = p[r.o++];
+        if (m == '1') {
+            if (r.o >= n) return -1;
+            uint8_t s = p[r.o++];
+            if (s == 'P') {
+                if (!rd_large(&r)) return -1;
+            } else if (s == 'A') {
+                if (!rd_large(&r) || !rd_large(&r)) return -1;
+            } else {
+                return -1;
+            }
+            out->has_kem = true;
+        } else if (m != '0') {
             return -1;
         }
-        out->has_kem = true;
-    } else if (m != '0') {
-        return -1;
     }
+    if (used) *used = r.o;
+    return 0;
+}
+
+int ratchet_key_parse(const uint8_t *p, size_t n, ratchet_key_msg_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    ratchet_e2e_params_t e;
+    size_t o = 0;
+    if (ratchet_e2e_params_parse(p, n, &e, &o) != 0) return -1;
+    out->e2e_version = e.e2e_version;
+    memcpy(out->k1, e.k1, sizeof(out->k1));
+    memcpy(out->k2, e.k2, sizeof(out->k2));
+    out->has_kem = e.has_kem;
 
     /* info (Tail): 'R' + Maybe answeredKeyHash; anything else is no answer */
-    if (r.o + 3 + RATCHET_SYNC_HASH_LEN <= n && p[r.o] == 'R' && p[r.o + 1] == '1' &&
-        p[r.o + 2] == RATCHET_SYNC_HASH_LEN) {
-        memcpy(out->answered_hash, &p[r.o + 3], RATCHET_SYNC_HASH_LEN);
+    if (o + 3 + RATCHET_SYNC_HASH_LEN <= n && p[o] == 'R' && p[o + 1] == '1' &&
+        p[o + 2] == RATCHET_SYNC_HASH_LEN) {
+        memcpy(out->answered_hash, &p[o + 3], RATCHET_SYNC_HASH_LEN);
         out->has_answer = true;
     }
     return 0;

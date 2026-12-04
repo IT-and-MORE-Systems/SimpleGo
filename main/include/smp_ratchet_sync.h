@@ -44,6 +44,22 @@ typedef struct {
     uint8_t answered_hash[RATCHET_SYNC_HASH_LEN];
 } ratchet_key_msg_t;
 
+/* E2E ratchet parameters of the sender (SndE2ERatchetParams), as in an
+ * AgentRatchetKey or an AgentConfirmation of the joining party. */
+typedef struct {
+    uint16_t e2e_version;
+    uint8_t k1[RATCHET_SYNC_KEY_LEN];
+    uint8_t k2[RATCHET_SYNC_KEY_LEN];
+    bool has_kem;                        /* a KEM key or ciphertext is offered */
+} ratchet_e2e_params_t;
+
+/**
+ * Parse e2eParams: e2eVersion(2) k1 k2 [kem (version 3 on)]. *used (may
+ * be NULL) is set to the bytes read. Returns 0, or -1 if malformed.
+ */
+int ratchet_e2e_params_parse(const uint8_t *p, size_t n, ratchet_e2e_params_t *out,
+                             size_t *used);
+
 /**
  * Parse an AgentRatchetKey after agentVersion and 'R'. Returns 0, or -1 if
  * the keys are malformed (a malformed info counts as no answer, as in the

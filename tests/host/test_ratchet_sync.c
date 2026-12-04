@@ -92,6 +92,23 @@ static void test_messages(void)
     CHECK(ratchet_key_parse(app, a, &m) == 0 && m.has_kem && !m.has_answer &&
           memcmp(m.k2, k2, 56) == 0, "parse: app key with a proposed KEM key");
     CHECK(ratchet_key_parse(app, a - 3, &m) == -1, "parse: truncated KEM key refused");
+    /* The same e2eParams as in the joining party's AgentConfirmation:
+     * the encrypted ConnInfo follows them */
+    {
+        ratchet_e2e_params_t ep;
+        size_t used = 0;
+        CHECK(ratchet_e2e_params_parse(app, a, &ep, &used) == 0 && used == a - 2 &&
+              ep.e2e_version == 3 && ep.has_kem && memcmp(ep.k1, k1, 56) == 0 &&
+              memcmp(ep.k2, k2, 56) == 0, "e2e params: KEM proposal, bytes used");
+        uint8_t v2[2 + 138 + 4];
+        v2[0] = 0; v2[1] = 2;
+        memcpy(&v2[2], env + 5, 138);
+        memcpy(&v2[140], "\x00\x03xy", 4);
+        CHECK(ratchet_e2e_params_parse(v2, sizeof(v2), &ep, &used) == 0 && used == 140 &&
+              !ep.has_kem, "e2e params: version 2 has no KEM field");
+        CHECK(ratchet_e2e_params_parse(app, 2 + 138, &ep, &used) == -1,
+              "e2e params: version 3 without KEM field refused");
+    }
     app[2 + 138 + 1] = 'X';
     CHECK(ratchet_key_parse(app, a, &m) == -1, "parse: unknown KEM tag refused");
 

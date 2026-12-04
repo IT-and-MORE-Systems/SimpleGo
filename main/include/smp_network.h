@@ -33,7 +33,7 @@ int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
 /**
  * The command of the first transmission in a received block. content and
  * content_len are what smp_read_block() gives (block + 2, its result).
- * SMP v7 layout: [count][transLen:2][authLen][auth][corrLen][corrId]
+ * Layout: [count][transLen:2][authLen][auth][corrLen][corrId]
  * [entLen][entityId][command]; there is no sessionId. Returns 0 and sets
  * *cmd and *cmd_len (bounded by transLen), or -1 if the block is malformed.
  */

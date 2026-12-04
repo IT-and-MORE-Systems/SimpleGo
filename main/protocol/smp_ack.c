@@ -60,7 +60,7 @@ bool smp_send_ack(smp_tls_t *ssl, uint8_t *block,
     uint8_t sig[crypto_sign_BYTES];
     crypto_sign_detached(sig, NULL, to_sign, sp, rcv_auth_secret);
 
-    // Build transport frame v7: [sigLen][signature][body] (no sessionId on wire)
+    // Build transport frame: [sigLen][signature][body] (no sessionId on wire)
     uint8_t transport[192];
     int tp = 0;
     transport[tp++] = crypto_sign_BYTES;

@@ -493,7 +493,7 @@ bool send_hello_message(
     memcpy(&transmission[tp], signature, 64);
     tp += 64;
     
-    // SMP v7: the sessionId is signed but not sent; the body follows
+    // the sessionId is signed but not sent; the body follows
     memcpy(&transmission[tp], authorized + 33, ap - 33);
     tp += ap - 33;
     
@@ -727,7 +727,7 @@ static bool encrypt_and_send_agent_msg(
     ESP_LOGD(TAG, "   [%s] Signed SEND (%d bytes)", label, ap);
     
     // 6. Transmission = [sigLen][signature][send_body]
-    //    SMP v7: the sessionId is signed but not sent
+    //    the sessionId is signed but not sent
     uint8_t *transmission = malloc(SEND_BUFFER_SIZE);
     if (!transmission) {
         free(authorized);
@@ -1267,7 +1267,7 @@ bool handshake_retry_send(smp_tls_t *ssl, uint8_t *block,
 
     ESP_LOGI(TAG, "Retrying failed send: %zu bytes", s_retry.transmission_len);
 
-    // Transmission layout (SMP v7):
+    // Transmission layout:
     //   [0]      sigLen = 64 (0x40)
     //   [1-64]   signature over [0x20][sessionId][send_body]
     //   [65+]    send_body (corrId + entityId + SEND + encrypted msg)

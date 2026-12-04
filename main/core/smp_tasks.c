@@ -306,7 +306,7 @@ static void network_task(void *arg)
                         int authLen = resp[p++];
                         if (p + authLen <= content_len) {
                             p += authLen;
-                            // v7: no sessLen
+                            // no sessionId in a response
                             if (p < content_len) {
                                 int corrLen = resp[p++];
                                 if (p + corrLen <= content_len) {
@@ -429,13 +429,11 @@ static void network_task(void *arg)
                             // Session 49 Bug #32: Restored subscribe_all after contact creation
                             subscribe_all_contacts(s_ssl, block, s_session_id);
 
-                            // Create per-contact reply queue
-                            // From SMP 9 the reply queue is sender-securable (mode M):
-                            // the peer secures it with SKEY, no KEY from us needed.
+                            // Create per-contact reply queue, sender-securable
+                            // (mode M): the peer secures it with SKEY.
                             bool rq_snd_secure = false;
                             int rq_ret = reply_queue_create(s_ssl, block, s_session_id,
-                                                            s_main.version, slot,
-                                                            s_main.version >= SMP_VERSION_SND_SECURE,
+                                                            s_main.version, slot, true,
                                                             &rq_snd_secure);
                             if (rq_ret == 0) {
                                 ESP_LOGI(TAG, "NET: Reply queue created for slot [%d] (%s)", slot,
@@ -554,7 +552,7 @@ static void network_task(void *arg)
                         crypto_sign_detached(key_sig, NULL, key_sign, ks,
                                              key_auth_private);
 
-                        // Build transmission: sigLen + sig + body (v7: no sessionId on wire)
+                        // Build transmission: sigLen + sig + body (the sessionId is signed, not sent)
                         uint8_t key_trans[256];
                         int kt = 0;
                         key_trans[kt++] = 64;  // sigLen
@@ -1175,7 +1173,7 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
              contact_idx, is_rq ? "Reply" : "Main");
 
     /* NEW at the negotiated version (smp_cmd.c). Rotation queues are
-     * secured by the recipient (QKEY, then KEY): sndSecure 'F' from SMP 9. */
+     * secured by the recipient (QKEY, then KEY): no queue mode. */
     const uint8_t corr = 'R';
     uint8_t trans_body[256];
     int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
@@ -1195,7 +1193,7 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
     crypto_sign_detached(signature, NULL, to_sign, sp, auth_private);
 
     /* Build transmission: sigLen + sig + body
-     * NOTE: SMP v7 signs WITH sessionId but does NOT put it on the wire.
+     * The sessionId is signed but not put on the wire.
      * This matches the KEY command format in network_task. */
     uint8_t transmission[256];
     int tp = 0;
@@ -1310,7 +1308,7 @@ static bool app_rotation_send_key(int contact_idx)
     memcpy(&body[bp], rd->peer_sender_key, 44);
     bp += 44;
 
-    /* Sign: [sessIdLen=32][sessionId] + body (SMP v7: sign with sessId, don't put on wire) */
+    /* Sign: [sessIdLen=32][sessionId] + body (signed, not sent) */
     uint8_t to_sign[1 + 32 + 128];
     int sp = 0;
     to_sign[sp++] = 32;
@@ -1322,7 +1320,7 @@ static bool app_rotation_send_key(int contact_idx)
     uint8_t signature[64];
     crypto_sign_detached(signature, NULL, to_sign, sp, rd->new_rcv_auth_private);
 
-    /* Build transmission: sigLen + sig + body (v7: no sessionId on wire) */
+    /* Build transmission: sigLen + sig + body (the sessionId is signed, not sent) */
     uint8_t transmission[256];
     int tp = 0;
     transmission[tp++] = 64;

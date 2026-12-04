@@ -15,10 +15,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* SMP versions that change what the device sends or reads. */
-#define SMP_VERSION_AUTH_CMDS   7   /* sessionId signed, not on the wire */
-#define SMP_VERSION_SND_SECURE  9   /* NEW and IDS carry sndSecure; SKEY */
-#define SMP_VERSION_QUEUE_MODE 15   /* NEW queueReqData, IDS queueMode + linkId */
+/* SMP versions inside the device's range (15 to 23, smp_types.h) that
+ * change what it sends or reads. At 15: NEW queueReqData, IDS queueMode
+ * and linkId, SKEY, the sessionId signed but not on the wire. */
 #define SMP_VERSION_SERVICE    16   /* hello clientService, service signature
                                      * after each authorisation, IDS serviceId,
                                      * SUB answered with SOK */
@@ -35,9 +34,7 @@
 /**
  * Body of a NEW command (what is signed after the sessionId):
  *   corrId entityId(empty) "NEW " rcvAuthKey rcvDhKey tail
- * tail below v9: subscribeMode 'S';
- * tail from v9:  basicAuth '0' (none), subscribeMode 'S', sndSecure 'T'/'F'.
- * tail from v15: basicAuth '0', subscribeMode 'S', queueReqData:
+ * tail: basicAuth '0' (none), subscribeMode 'S', queueReqData:
  *                '1' 'M' '0' (messaging queue without link data: the sender
  *                secures it with SKEY) or '0' (no mode: senders write to it
  *                without securing it, the contact address);
@@ -66,8 +63,6 @@ typedef struct {
 /**
  * Parse an IDS response. cmd/cmd_len is the command part of the
  * transmission (smp_response_command()), starting with "IDS ".
- *   v7, v8: "IDS " rcvId sndId srvDh
- *   v9..14: "IDS " rcvId sndId srvDh sndSecure('T'/'F')
  *   v15:    "IDS " rcvId sndId srvDh queueMode linkId
  *   v16:    ... serviceId
  *   v17+:   ... serverNtfCreds
@@ -80,7 +75,7 @@ int smp_cmd_parse_ids(const uint8_t *cmd, int cmd_len, uint16_t version,
                       smp_ids_t *out);
 
 /**
- * Body of SKEY (sender secures the queue, v9+):
+ * Body of SKEY (sender secures the queue):
  *   corrId(24) entityId(senderId) "SKEY " senderAuthKey
  * The key is the Ed25519 sender key as SPKI. The transmission must be
  * signed with that same key. Returns the length or -1.
@@ -101,7 +96,7 @@ int smp_cmd_send_head(uint8_t *out, size_t cap,
                       bool notification);
 
 /**
- * The signed bytes from v7: smpEncode(sessionId) followed by the body,
+ * The signed bytes: smpEncode(sessionId) followed by the body,
  * i.e. [32][sessionId][body]. Returns the length or -1.
  */
 int smp_cmd_authorized(uint8_t *out, size_t cap,
@@ -109,8 +104,8 @@ int smp_cmd_authorized(uint8_t *out, size_t cap,
                        const uint8_t *body, size_t body_len);
 
 /**
- * A transmission from v7: authorization (length-prefixed signature, or a
- * single 0 for none) followed by the body; the sessionId is not sent.
+ * A transmission: authorization (length-prefixed signature, or a single 0
+ * for none) followed by the body; the sessionId is not sent.
  * sig may be NULL (sig_len 0). Returns the length or -1.
  * From v16 the wire form also carries the service signature; the block
  * writer adds it (smp_cmd_wire_transmission), so callers build this form.

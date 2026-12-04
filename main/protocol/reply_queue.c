@@ -215,7 +215,7 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
     ESP_LOGI(TAG, "RQ[%d] keypairs generated (auth+DH+E2E)", slot);
 
     // --- NEW at the negotiated version (smp_cmd.c) ---
-    // From SMP 9 the queue can be created sender-securable (mode M): the
+    // The queue is created sender-securable (mode M): the
     // peer then secures it itself with SKEY and no KEY is needed here.
     const uint8_t corr = 'r';
     uint8_t trans_body[256];
@@ -227,9 +227,8 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
         return -2;
     }
 
-    ESP_LOGI(TAG, "RQ[%d] NEW body: %d bytes (SMP v%u%s)", slot, trans_body_len,
-             version, version >= SMP_VERSION_SND_SECURE
-                      ? (want_snd_secure ? ", sndSecure T" : ", sndSecure F") : "");
+    ESP_LOGI(TAG, "RQ[%d] NEW body: %d bytes (SMP v%u, %s)", slot, trans_body_len,
+             version, want_snd_secure ? "mode M" : "no mode");
 
     // --- Sign [32][sessionId][body]; transmission [64][sig][body] ---
     uint8_t to_sign[1 + 32 + 256];
@@ -290,7 +289,7 @@ int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
     rq->snd_id_len = ids.snd_id_len;
     memcpy(rq->srv_dh_public, ids.srv_dh_public, 32);
     if (snd_secure_out) *snd_secure_out = ids.snd_secure;
-    if (want_snd_secure && !ids.snd_secure && version >= SMP_VERSION_SND_SECURE) {
+    if (want_snd_secure && !ids.snd_secure) {
         ESP_LOGW(TAG, "RQ[%d] relay did not make the queue sender-securable", slot);
     }
 

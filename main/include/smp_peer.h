@@ -32,8 +32,7 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32]);
 // Disconnect from peer
 void peer_disconnect(void);
 
-// Send AgentConfirmation to peer. With a sender-securable peer queue on an
-// SMP 9+ relay the queue is secured first with SKEY and the confirmation
+// Send AgentConfirmation to peer. With a sender-securable peer queue the queue is secured first with SKEY and the confirmation
 // carries no key (fast handshake); *fast_out (may be NULL) tells which.
 bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out);
 

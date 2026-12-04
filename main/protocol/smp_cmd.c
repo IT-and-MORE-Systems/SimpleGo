@@ -3,10 +3,9 @@
  * SMP command encoders and response decoders that depend on the
  * negotiated SMP version (see smp_cmd.h). Pure functions.
  *
- * Byte layouts: simplexmq protocol/simplex-messaging.md at v6.0.0
- * (SMP 9: "create", "queueIds", "sndSecure"), at v7.0.1 (queue URI "k=s" /
- * "q=m") and at v7.1.0 (SMP 15 to 23: "create", "queueIds", transmission,
- * handshake, error types).
+ * Byte layouts: simplexmq protocol/simplex-messaging.md at v7.1.0
+ * (SMP 15 to 23: "create", "queueIds", transmission, handshake, error
+ * types) and at v7.0.1 (queue URI "k=s" / "q=m").
  *
  * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -66,23 +65,15 @@ int smp_cmd_new_body(uint8_t *out, size_t cap,
     put(&w, "NEW ", 4);
     put_spki(&w, ED25519_SPKI, rcv_auth_ed25519);
     put_spki(&w, X25519_SPKI, rcv_dh_x25519);
-    if (version >= SMP_VERSION_QUEUE_MODE) {
-        put_u8(&w, '0');                    /* basicAuth: none */
-        put_u8(&w, 'S');                    /* subscribeMode: subscribe */
-        if (snd_secure) {
-            put(&w, "1M0", 3);              /* Just (QRMessaging Nothing) */
-        } else {
-            put_u8(&w, '0');                /* queueReqData: Nothing */
-        }
-        if (version >= SMP_VERSION_NTF_CREDS)
-            put_u8(&w, '0');                /* ntfCreds: Nothing */
-    } else if (version >= SMP_VERSION_SND_SECURE) {
-        put_u8(&w, '0');                    /* basicAuth: none */
-        put_u8(&w, 'S');                    /* subscribeMode: subscribe */
-        put_u8(&w, snd_secure ? 'T' : 'F'); /* sndSecure */
+    put_u8(&w, '0');                        /* basicAuth: none */
+    put_u8(&w, 'S');                        /* subscribeMode: subscribe */
+    if (snd_secure) {
+        put(&w, "1M0", 3);                  /* Just (QRMessaging Nothing) */
     } else {
-        put_u8(&w, 'S');                    /* v6..v8: no basicAuth, no sndSecure */
+        put_u8(&w, '0');                    /* queueReqData: Nothing */
     }
+    if (version >= SMP_VERSION_NTF_CREDS)
+        put_u8(&w, '0');                    /* ntfCreds: Nothing */
     return done(&w);
 }
 
@@ -124,47 +115,40 @@ int smp_cmd_parse_ids(const uint8_t *cmd, int cmd_len, uint16_t version,
     memcpy(out->srv_dh_public, &cmd[p + 12], 32);
     p += dh_len;
 
-    if (version >= SMP_VERSION_QUEUE_MODE) {
-        /* queueMode: '0' | '1' ('M' | 'C') */
+    /* queueMode: '0' | '1' ('M' | 'C') */
+    if (p >= cmd_len) return -1;
+    if (cmd[p] == '1') {
+        if (p + 1 >= cmd_len || (cmd[p + 1] != 'M' && cmd[p + 1] != 'C')) return -1;
+        out->queue_mode = (char)cmd[p + 1];
+        p += 2;
+    } else if (cmd[p] == '0') {
+        p++;
+    } else {
+        return -1;
+    }
+    out->snd_secure = out->queue_mode == 'M';
+    /* linkId */
+    if (skip_maybe_short(cmd, cmd_len, &p, &out->has_link_id) != 0) return -1;
+    /* serviceId */
+    if (version >= SMP_VERSION_SERVICE &&
+        skip_maybe_short(cmd, cmd_len, &p, &out->has_service_id) != 0) return -1;
+    /* serverNtfCreds: notifierId srvNtfDh */
+    if (version >= SMP_VERSION_NTF_CREDS) {
         if (p >= cmd_len) return -1;
         if (cmd[p] == '1') {
-            if (p + 1 >= cmd_len || (cmd[p + 1] != 'M' && cmd[p + 1] != 'C')) return -1;
-            out->queue_mode = (char)cmd[p + 1];
-            p += 2;
+            p++;
+            for (int f = 0; f < 2; f++) {
+                if (p >= cmd_len) return -1;
+                int len = cmd[p++];
+                if (len > cmd_len - p) return -1;
+                p += len;
+            }
+            out->has_ntf_creds = true;
         } else if (cmd[p] == '0') {
             p++;
         } else {
             return -1;
         }
-        out->snd_secure = out->queue_mode == 'M';
-        /* linkId */
-        if (skip_maybe_short(cmd, cmd_len, &p, &out->has_link_id) != 0) return -1;
-        /* serviceId */
-        if (version >= SMP_VERSION_SERVICE &&
-            skip_maybe_short(cmd, cmd_len, &p, &out->has_service_id) != 0) return -1;
-        /* serverNtfCreds: notifierId srvNtfDh */
-        if (version >= SMP_VERSION_NTF_CREDS) {
-            if (p >= cmd_len) return -1;
-            if (cmd[p] == '1') {
-                p++;
-                for (int f = 0; f < 2; f++) {
-                    if (p >= cmd_len) return -1;
-                    int len = cmd[p++];
-                    if (len > cmd_len - p) return -1;
-                    p += len;
-                }
-                out->has_ntf_creds = true;
-            } else if (cmd[p] == '0') {
-                p++;
-            } else {
-                return -1;
-            }
-        }
-    } else if (version >= SMP_VERSION_SND_SECURE) {
-        if (p >= cmd_len) return -1;
-        if (cmd[p] == 'T') out->snd_secure = true;
-        else if (cmd[p] == 'F') out->snd_secure = false;
-        else return -1;
     }
     return 0;
 }

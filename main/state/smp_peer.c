@@ -193,7 +193,7 @@ static bool peer_prepare_for_contact(contact_t *contact) {
 // ============== AgentConfirmation ==============
 
 /* Fast handshake, sending side: secure the peer's queue with our sender
- * key (SKEY, SMP 9+). The command is signed with that same key. Returns
+ * key (SKEY). The command is signed with that same key. Returns
  * true on OK. The relay accepts SKEY again with the same key, so a retry
  * after a reset is harmless. */
 static bool peer_send_skey(uint8_t *block, const uint8_t *snd_id, uint8_t snd_id_len,
@@ -253,7 +253,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
 
-    // Fast handshake (SMP 9+): if the peer's queue is sender-securable, we
+    // Fast handshake: if the peer's queue is sender-securable, we
     // secure it ourselves with SKEY before the confirmation (see below).
     // Otherwise the confirmation carries our key and the peer uses KEY.
 
@@ -474,21 +474,17 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
         }
     }
 
-    // Fast handshake: the peer's queue is sender-securable (q=m / k=s)
-    // and the relay speaks SMP 9+. On any SKEY failure we fall back to the
-    // standard confirmation, which still works on such a queue.
+    // Fast handshake: the peer's queue is sender-securable (q=m / k=s).
+    // On any SKEY failure we fall back to the standard confirmation, which
+    // still works on such a queue.
     bool fast = false;
     if (pending_peer_snd_secure) {
-        if (peer_state.s.version >= SMP_VERSION_SND_SECURE) {
-            ESP_LOGI(TAG, "   [FAST] Peer queue is sender-securable: SKEY (SMP v%u)",
-                     peer_state.s.version);
-            fast = peer_send_skey(block, pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len,
-                                  sender_auth_public, sender_auth_private);
-            ESP_LOGI(TAG, "   [FAST] %s", fast ? "SKEY accepted, fast handshake"
-                                              : "SKEY failed, standard handshake");
-        } else {
-            ESP_LOGI(TAG, "   Peer relay speaks SMP v%u: standard handshake", peer_state.s.version);
-        }
+        ESP_LOGI(TAG, "   [FAST] Peer queue is sender-securable: SKEY (SMP v%u)",
+                 peer_state.s.version);
+        fast = peer_send_skey(block, pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len,
+                              sender_auth_public, sender_auth_private);
+        ESP_LOGI(TAG, "   [FAST] %s", fast ? "SKEY accepted, fast handshake"
+                                          : "SKEY failed, standard handshake");
     }
 
     // PrivHeader: 'K' + our sender key (PHConfirmation, the peer secures
@@ -681,7 +677,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
                                                  sig, crypto_sign_BYTES,
                                                  send_body, (size_t)sbp) : -1;
     } else {
-        // Unsecured queue: no authorization. SMP v7+: the sessionId is not sent.
+        // Unsecured queue: no authorization. The sessionId is not sent.
         tp = smp_cmd_transmission(transmission, SEND_BUFFER_SIZE + 100,
                                   NULL, 0, send_body, (size_t)sbp);
     }

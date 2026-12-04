@@ -445,8 +445,8 @@ int add_contact(smp_tls_t *ssl, uint8_t *block,
     ESP_LOGI(TAG, "      Keys generated!");
     
     // NEW at the negotiated version (smp_cmd.c). This queue is the contact
-    // address: from SMP 9 it is created with sndSecure 'F' (a contact
-    // queue; senders write to it without securing it).
+    // address: it is created without a queue mode (senders write to it
+    // without securing it).
     const uint8_t corr = (uint8_t)('0' + slot);
     uint8_t trans_body[256];
     int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), &corr, 1,
@@ -580,7 +580,7 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
     memcpy(&del_trans[dtp], del_sig, crypto_sign_BYTES);
     dtp += crypto_sign_BYTES;
     
-    // v7: no sessionId on wire (only in signature)
+    // the sessionId is signed but not on the wire
     memcpy(&del_trans[dtp], del_body, dp);
     dtp += dp;
     
@@ -598,7 +598,7 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
             rp++;
             rp += 2;
             int rauthLen = resp[rp++]; rp += rauthLen;
-            // v7: no sessLen in response
+            // no sessionId in a response
             int rcorrLen = resp[rp++]; rp += rcorrLen;
             int rentLen = resp[rp++]; rp += rentLen;
             
@@ -669,7 +669,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
         memcpy(&sub_trans[sub_tpos], sub_sig, crypto_sign_BYTES);
         sub_tpos += crypto_sign_BYTES;
         
-        // v7: no sessionId on wire (only in signature)
+        // the sessionId is signed but not on the wire
         memcpy(&sub_trans[sub_tpos], sub_body, sub_body_len);
         sub_tpos += sub_body_len;
         
@@ -704,7 +704,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                 rp++;
                 rp += 2;
                 int rauthLen = resp[rp++]; rp += rauthLen;
-                // v7: no sessLen in response
+                // no sessionId in a response
                 int rcorrLen = resp[rp++];
                 // T6-Diag3: Log corrId content
                 ESP_LOGW(TAG, "       [attempt %d] corrLen=%d, entLen after corr", attempt, rcorrLen);

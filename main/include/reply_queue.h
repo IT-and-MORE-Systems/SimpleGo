@@ -93,9 +93,9 @@ bool reply_queues_init(void);
  * @param session_id  32-byte TLS session ID for SMP signing
  * @param version     SMP version negotiated on this connection
  * @param slot        Contact index [0..MAX_CONTACTS-1]
- * @param want_snd_secure  from SMP 9: ask for a sender-securable queue
+ * @param want_snd_secure  ask for a sender-securable queue
  *                    (mode M; the peer secures it with SKEY)
- * @param snd_secure_out   set to what the relay agreed (false below SMP 9)
+ * @param snd_secure_out   set to what the relay agreed
  * @return 0 on success, negative on error
  */
 int reply_queue_create(smp_tls_t *ssl, uint8_t *block,

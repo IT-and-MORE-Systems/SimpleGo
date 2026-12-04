@@ -1,7 +1,7 @@
-/* Host test (Phone 05): SMP command encoding by version, against the byte
- * layouts of simplexmq protocol/simplex-messaging.md (v6.0.0 for SMP 9:
- * "create", "queueIds", "sndSecure"; v7.0.1 for the transmission and the
- * queue URI) and Agent/Protocol.hs (SMPQueueInfo, PrivHeader).
+/* Host test (Phone 05, Phone 06): SMP command encoding by version, against
+ * the byte layouts of simplexmq protocol/simplex-messaging.md (v7.1.0 for
+ * SMP 15 to 23; v7.0.1 for the queue URI) and Agent/Protocol.hs
+ * (SMPQueueInfo, PrivHeader).
  *
  * Build: see build.sh. Prints one line per case and PASS or FAIL. */
 #include "smp_cmd.h"
@@ -32,33 +32,6 @@ static size_t new_prefix(uint8_t *e, const uint8_t *corr, uint8_t corr_len) {
     return n;
 }
 
-static void test_new(void) {
-    uint8_t out[256], exp[256];
-    const uint8_t c1 = 'C';
-
-    size_t n = new_prefix(exp, &c1, 1);
-    exp[n++] = 'S';
-    int r = smp_cmd_new_body(out, sizeof(out), &c1, 1, AUTH, DH, 7, true);
-    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v7: ... rcvDh 'S' (sndSecure ignored)");
-    r = smp_cmd_new_body(out, sizeof(out), &c1, 1, AUTH, DH, 8, true);
-    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v8: same as v7");
-
-    n = new_prefix(exp, &c1, 1);
-    memcpy(exp + n, "0ST", 3); n += 3;
-    r = smp_cmd_new_body(out, sizeof(out), &c1, 1, AUTH, DH, 9, true);
-    check(r == (int)n && r == 100 && memcmp(out, exp, n) == 0, "NEW v9 mode M: ... '0' 'S' 'T' (100 bytes)");
-
-    n = new_prefix(exp, CORR, 24);
-    memcpy(exp + n, "0SF", 3); n += 3;
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 24, AUTH, DH, 9, false);
-    check(r == (int)n && memcmp(out, exp, n) == 0, "NEW v9 not securable, 24-byte corrId: ... '0' 'S' 'F'");
-
-    r = smp_cmd_new_body(out, 99, &c1, 1, AUTH, DH, 9, true);
-    check(r == -1, "NEW v9 into 99 bytes: refused");
-    r = smp_cmd_new_body(out, sizeof(out), CORR, 25, AUTH, DH, 9, true);
-    check(r == -1, "NEW with 25-byte corrId: refused");
-}
-
 static int ids(uint8_t *b, uint8_t rl, uint8_t sl, uint8_t dl, const char *tail) {
     int n = 0;
     memcpy(b, "IDS ", 4); n = 4;
@@ -67,33 +40,6 @@ static int ids(uint8_t *b, uint8_t rl, uint8_t sl, uint8_t dl, const char *tail)
     b[n++] = dl; memcpy(b + n, X_HDR, 12); memcpy(b + n + 12, DH, 32); n += dl;
     if (tail) { memcpy(b + n, tail, strlen(tail)); n += (int)strlen(tail); }
     return n;
-}
-
-static void test_ids(void) {
-    uint8_t b[128];
-    smp_ids_t o;
-    int n = ids(b, 24, 24, 44, NULL);
-    check(smp_cmd_parse_ids(b, n, 7, &o) == 0 && o.rcv_id_len == 24 && o.snd_id_len == 24 &&
-          memcmp(o.srv_dh_public, DH, 32) == 0 && !o.snd_secure, "IDS v7: rcvId sndId srvDh");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == -1, "IDS v9 without sndSecure: refused");
-    n = ids(b, 24, 24, 44, "T");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == 0 && o.snd_secure, "IDS v9 ... 'T': sender can secure");
-    check(smp_cmd_parse_ids(b, n, 7, &o) == 0 && !o.snd_secure, "IDS v7 with a trailing byte: ignored");
-    n = ids(b, 16, 24, 44, "F");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == 0 && !o.snd_secure && o.rcv_id_len == 16, "IDS v9 ... 'F', 16-byte rcvId");
-    n = ids(b, 24, 24, 44, "X");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == -1, "IDS v9 with sndSecure 'X': refused");
-    n = ids(b, 24, 24, 44, "T");
-    check(smp_cmd_parse_ids(b, n - 2, 9, &o) == -1, "IDS cut inside srvDh: refused");
-    check(smp_cmd_parse_ids(b, 20, 9, &o) == -1, "IDS cut inside rcvId: refused");
-    n = ids(b, 0, 24, 44, "T");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == -1, "IDS with empty rcvId: refused");
-    n = ids(b, 25, 24, 44, "T");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == -1, "IDS with 25-byte rcvId: refused");
-    n = ids(b, 24, 24, 43, "T");
-    check(smp_cmd_parse_ids(b, n, 9, &o) == -1, "IDS with 43-byte srvDh: refused");
-    memcpy(b, "ERR AUTH", 8);
-    check(smp_cmd_parse_ids(b, 8, 9, &o) == -1, "ERR AUTH is not IDS");
 }
 
 static void test_skey_send(void) {
@@ -335,8 +281,6 @@ int main(void) {
     for (int i = 0; i < 32; i++) { AUTH[i] = (uint8_t)(0xA0 + i); DH[i] = (uint8_t)(0x10 + i);
                                    SID[i] = (uint8_t)(0x70 + i); KH[i] = (uint8_t)(0xC0 + i); }
     for (int i = 0; i < 24; i++) { CORR[i] = (uint8_t)(0x30 + i); QID[i] = (uint8_t)(0x50 + i); }
-    test_new();
-    test_ids();
     test_skey_send();
     test_priv_header();
     test_queue_info();

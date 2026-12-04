@@ -235,7 +235,7 @@ void ui_contacts_popup_show_info(lv_obj_t *screen, int idx)
     lv_obj_set_pos(s2, 20, y); y += line_h;
 
     lv_obj_t *s3 = lv_label_create(popup_overlay);
-    lv_label_set_text(s3, "Protocol    SimpleX SMP v7");
+    lv_label_set_text(s3, "Protocol    SimpleX SMP v15-23");
     lv_obj_set_style_text_color(s3, UI_COLOR_TEXT_DIM, 0);
     lv_obj_set_style_text_font(s3, UI_FONT_SM, 0);
     lv_obj_set_pos(s3, 20, y); y += line_h;

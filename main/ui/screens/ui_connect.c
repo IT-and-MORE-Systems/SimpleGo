@@ -13,6 +13,7 @@
 #include "lvgl.h"
 #include "esp_log.h"
 #include "sodium.h"
+#include "esp_heap_caps.h"
 #include <string.h>
 
 static const char *TAG = "UI_CONNECT";
@@ -23,13 +24,15 @@ static lv_obj_t *placeholder = NULL;
 static lv_obj_t *status_lbl = NULL;
 
 /* The link of the open invitation, kept while the screen is rebuilt (the
- * lock deletes it): RAM only, wiped when the invitation is scanned,
- * given up or replaced. Same size as the UI event that brings it. */
-static char s_link[256];
+ * lock deletes it): RAM only (PSRAM, allocated on first use), wiped when
+ * the invitation is scanned, given up or replaced. Same size as the UI
+ * event that brings it. */
+#define LINK_MAX 256
+static char *s_link;
 
 static void forget_link(void)
 {
-    sodium_memzero(s_link, sizeof(s_link));
+    if (s_link) sodium_memzero(s_link, LINK_MAX);
 }
 
 static void on_back(lv_event_t *e)
@@ -88,7 +91,7 @@ lv_obj_t *ui_connect_create(void)
     lv_obj_add_event_cb(back, on_back, LV_EVENT_CLICKED, NULL);
 
     /* Rebuilt after the lock: show the open invitation again */
-    if (s_link[0]) {
+    if (s_link && s_link[0]) {
         if (smp_get_pending_contact_slot() >= 0) {
             ui_connect_set_invite_link(s_link);
         } else {
@@ -106,7 +109,8 @@ void ui_connect_set_invite_link(const char *link) {
     if (link != s_link) {
         /* kept also while the screen is gone (locked), for its rebuild */
         forget_link();
-        if (link_chars < sizeof(s_link)) memcpy(s_link, link, link_chars + 1);
+        if (!s_link) s_link = heap_caps_calloc(1, LINK_MAX, MALLOC_CAP_SPIRAM);
+        if (s_link && link_chars < LINK_MAX) memcpy(s_link, link, link_chars + 1);
     }
     if (!qr_code) return;
     ESP_LOGI(TAG, "Setting QR code for link (%d chars)", (int)link_chars);

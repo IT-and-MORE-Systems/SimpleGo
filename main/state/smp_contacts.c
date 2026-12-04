@@ -600,13 +600,27 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
  */
 #define SUB_PENDING_MAX 8
 #define SUB_ENTITY_MAX  32
-static struct {
+typedef struct {
     uint8_t id[SUB_ENTITY_MAX];
     uint8_t len;
-} s_sub_pending[SUB_PENDING_MAX];
+} sub_pending_t;
+
+/* PSRAM, allocated on first use: internal RAM is short. NULL (no memory)
+ * only means every queue gets its SUB, as before. */
+static sub_pending_t *s_sub_pending;
+
+static sub_pending_t *sub_pending_table(void)
+{
+    if (!s_sub_pending) {
+        s_sub_pending = heap_caps_calloc(SUB_PENDING_MAX, sizeof(sub_pending_t),
+                                         MALLOC_CAP_SPIRAM);
+    }
+    return s_sub_pending;
+}
 
 static int sub_pending_find(const uint8_t *id, uint8_t len)
 {
+    if (!s_sub_pending) return -1;
     for (int i = 0; i < SUB_PENDING_MAX; i++) {
         if (s_sub_pending[i].len == len && len > 0 &&
             memcmp(s_sub_pending[i].id, id, len) == 0) return i;
@@ -629,6 +643,7 @@ void sub_note_frame(const uint8_t *resp, int content_len)
     p += ent_len;
     if (memcmp(&resp[p], "MSG ", 4) != 0) return;
     if (sub_pending_find(ent, ent_len) >= 0) return;
+    if (!sub_pending_table()) return;
     for (int i = 0; i < SUB_PENDING_MAX; i++) {
         if (s_sub_pending[i].len == 0) {
             memcpy(s_sub_pending[i].id, ent, ent_len);
@@ -646,7 +661,7 @@ void sub_note_ack(const uint8_t *id, uint8_t len)
 
 void sub_clear_pending(void)
 {
-    memset(s_sub_pending, 0, sizeof(s_sub_pending));
+    if (s_sub_pending) memset(s_sub_pending, 0, SUB_PENDING_MAX * sizeof(sub_pending_t));
 }
 
 // ============== Subscribe All ==============

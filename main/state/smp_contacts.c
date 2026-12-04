@@ -811,6 +811,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                 memmove(&fwd[5], tx2_ptr, tx2_data_len);
 
                                 ESP_LOGW("BATCH", "Forwarding TX2 MSG (%d bytes) to App Task", tx2_data_len);
+                                sub_note_frame(fwd + 2, tx2_total);
                                 if (net_to_app_buf) {
                                     BaseType_t sent = xRingbufferSend(net_to_app_buf, fwd,
                                                                        tx2_total + 2,
@@ -860,6 +861,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
             } else {
                 // Session 34: Forward unexpected format frames too
                 ESP_LOGW("FWD", "Unexpected format frame FORWARDED (Contact SUB, attempt %d)", attempt);
+                sub_note_frame(resp, content_len);
                 BaseType_t fwd_ok = pdFALSE;
                 if (net_to_app_buf) {
                     fwd_ok = xRingbufferSend(net_to_app_buf, block,
@@ -998,6 +1000,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                                 fwd[4] = tx2_data_len & 0xFF;
                                 memmove(&fwd[5], tx2_ptr, tx2_data_len);
                                 ESP_LOGW("BATCH", "RQ[%d] TX2 MSG (%d bytes) forwarded", rqi, tx2_data_len);
+                                sub_note_frame(fwd + 2, tx2_total);
                                 if (net_to_app_buf) {
                                     if (xRingbufferSend(net_to_app_buf, fwd, tx2_total + 2,
                                                         pdMS_TO_TICKS(1000)) != pdTRUE) {
@@ -1015,6 +1018,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                 } else {
                     // Session 34: Forward instead of discard
                     ESP_LOGW("FWD", "RQ[%d] Non-matching frame FORWARDED (attempt %d)", rqi, attempt);
+                    sub_note_frame(rq_resp, rq_content_len);
                     BaseType_t fwd_ok = pdFALSE;
                     if (net_to_app_buf) {
                         fwd_ok = xRingbufferSend(net_to_app_buf, block,

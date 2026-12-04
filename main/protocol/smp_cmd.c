@@ -289,9 +289,9 @@ int smp_cmd_parse_err(const uint8_t *cmd, int cmd_len, smp_err_t *out) {
     int n = cmd_len - 4;
 
     int t = 0;
-    for (int i = 0; i < n && t < (int)sizeof(out->text) - 1 && e[i] >= 0x20 && e[i] < 0x7F; i++)
-        out->text[t++] = (char)e[i];
-    out->text[t] = '\0';
+    for (int i = 0; i < n && t < (int)sizeof(out->code) - 1 && e[i] >= 0x20 && e[i] < 0x7F; i++)
+        out->code[t++] = (char)e[i];
+    out->code[t] = '\0';
 
     if (has_prefix(e, n, "AUTH") && (n == 4 || e[4] == ' ')) {
         out->kind = SMP_ERR_AUTH;

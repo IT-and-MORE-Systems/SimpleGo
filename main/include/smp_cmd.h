@@ -166,7 +166,7 @@ typedef enum {
 
 typedef struct smp_err_s {
     smp_err_kind_t kind;
-    char text[40];               /* printable start of the error, for logs */
+    char code[40];               /* printable start of the error (its type), for logs */
     bool blocked_spam;           /* BLOCKED reason=spam (else content) */
     bool has_ttl;                /* BLOCKED notice with a ttl (v18+) */
     int64_t ttl_s;               /* seconds the block lasts */

@@ -218,7 +218,7 @@ static void log_response_error(const uint8_t *resp, int content_len, const char 
         return;
     }
     s_has_last_send_err = true;
-    ESP_LOGE(TAG, "   [STOP] [%s] Server Error: ERR %s", label, s_last_send_err.text);
+    ESP_LOGE(TAG, "   [STOP] [%s] Server Error: ERR %s", label, s_last_send_err.code);
 }
 
 // ============== Shared Encrypt+Send Pipeline ==============

@@ -2124,7 +2124,7 @@ void smp_app_run(QueueHandle_t kbd_queue)
             smp_err_t err;
             smp_cmd_parse_err(&resp[p], cmd_len, &err);
             int idx = contact_idx >= 0 ? contact_idx : rq_contact;
-            ESP_LOGE(TAG_APP, "APP: ERR %s [%d]%s", err.text, idx, is_reply_queue ? " reply_q" : "");
+            ESP_LOGE(TAG_APP, "APP: ERR %s [%d]%s", err.code, idx, is_reply_queue ? " reply_q" : "");
             if (idx >= 0 && err.kind == SMP_ERR_BLOCKED) {
                 smp_contact_problem(idx, CONTACT_HS_BLOCKED, &err);
             } else if (idx >= 0 && err.kind == SMP_ERR_AUTH && !smp_servers_test_relay_set()) {

@@ -252,7 +252,7 @@ static void test_responses(void) {
     smp_err_t e;
     const char *a = "ERR AUTH";
     check(smp_cmd_parse_err((const uint8_t *)a, 8, &e) == 0 && e.kind == SMP_ERR_AUTH &&
-          strcmp(e.text, "AUTH") == 0, "ERR AUTH: auth");
+          strcmp(e.code, "AUTH") == 0, "ERR AUTH: auth");
     const char *b1 = "ERR BLOCKED reason=spam";
     check(smp_cmd_parse_err((const uint8_t *)b1, (int)strlen(b1), &e) == 0 && e.kind == SMP_ERR_BLOCKED &&
           e.blocked_spam && !e.has_ttl, "ERR BLOCKED reason=spam");
@@ -269,7 +269,7 @@ static void test_responses(void) {
     check(smp_cmd_parse_err((const uint8_t *)q1, 9, &e) == 0 && e.kind == SMP_ERR_QUOTA, "ERR QUOTA");
     const char *o1 = "ERR CMD SYNTAX";
     check(smp_cmd_parse_err((const uint8_t *)o1, 14, &e) == 0 && e.kind == SMP_ERR_OTHER &&
-          strcmp(e.text, "CMD SYNTAX") == 0, "ERR CMD SYNTAX: other, text kept");
+          strcmp(e.code, "CMD SYNTAX") == 0, "ERR CMD SYNTAX: other, text kept");
     const char *o2 = "ERR AUTHX";
     check(smp_cmd_parse_err((const uint8_t *)o2, 9, &e) == 0 && e.kind == SMP_ERR_OTHER, "ERR AUTHX: not AUTH");
     check(smp_cmd_parse_err((const uint8_t *)"OK", 2, &e) == -1, "OK is not an ERR");

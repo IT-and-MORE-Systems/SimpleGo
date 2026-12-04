@@ -228,7 +228,7 @@ static void conf_note_error(const uint8_t *cmd, int cmd_len)
 {
     if (smp_cmd_parse_err(cmd, cmd_len, &s_conf_err) == 0) {
         s_conf_err_set = true;
-        ESP_LOGW(TAG, "   [WARN] relay error: ERR %s", s_conf_err.text);
+        ESP_LOGW(TAG, "   [WARN] relay error: ERR %s", s_conf_err.code);
     }
 }
 

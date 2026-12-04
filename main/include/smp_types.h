@@ -20,6 +20,13 @@
 #define NVS_NAMESPACE       "simplego"
 #define SPKI_KEY_SIZE       44  // 12 header + 32 key
 
+/* SMP transport versions this device speaks: the one place they are set.
+ * Every connection reads the relay's range from the server hello and picks
+ * the highest common version; without overlap the connection is closed.
+ * Version 7 means no sessionId on the wire (it is still signed). */
+#define SMP_CLIENT_VERSION_MIN  7
+#define SMP_CLIENT_VERSION_MAX  7
+
 // X448 key size (for E2E ratchet)
 #define X448_KEY_SIZE       56  // 448 / 8 = 56 bytes
 

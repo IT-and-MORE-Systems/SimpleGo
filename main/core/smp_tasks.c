@@ -1214,7 +1214,7 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
     int p = 0;
 
     /* Skip transport header: txCount + 2 skip + authLen + corrLen + entLen
-     * NOTE: SMP v7 has NO sessLen field in responses (unlike queue_create's v6) */
+     * NOTE: SMP v7 has NO sessLen field in responses */
     p++;       // txCount
     p += 2;    // skip bytes
     int authLen = resp[p++]; p += authLen;

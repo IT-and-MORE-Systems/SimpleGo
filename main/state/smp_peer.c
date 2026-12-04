@@ -591,13 +591,8 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     }
     int tp = 0;
 
-    // No auth signature for SEND
+    // No auth signature for SEND. SMP v7: the sessionId is not sent.
     transmission[tp++] = 0;
-
-    // SessionId (length-prefixed)
-    transmission[tp++] = 32;
-    memcpy(&transmission[tp], peer_state.session_id, 32);
-    tp += 32;
 
     // Body
     memcpy(&transmission[tp], send_body, (size_t)sbp);
@@ -627,21 +622,10 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
 
         ESP_LOGI(TAG, "   [RECV] Response (%d bytes)", content_len);
 
-        // Parse response (lightweight, best-effort)
-        int p = 0;
-        if (resp[p] == 1) {
-            p++;
-            p += 2;  // skip next byte + something (your existing framing)
-
-            int authLen = resp[p++]; p += authLen;
-            int sessLen = resp[p++]; p += sessLen;
-            int corrLen = resp[p++]; p += corrLen;
-            int entLen  = resp[p++]; p += entLen;
-
-            ESP_LOGI(TAG, "   Response command at offset %d: %c%c%c",
-                     p, resp[p], resp[p + 1], resp[p + 2]);
-
-            if (p + 1 < content_len && resp[p] == 'O' && resp[p + 1] == 'K') {
+        const uint8_t *cmd;
+        int cmd_len;
+        if (smp_response_command(resp, content_len, &cmd, &cmd_len) == 0) {
+            if (cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K') {
                 ESP_LOGI(TAG, "");
                 ESP_LOGI(TAG, "+----------------------------------------+");
                 ESP_LOGI(TAG, "|   [SUCCESS] CONFIRMATION ACCEPTED BY SERVER! [SUCCESS]            |");
@@ -694,8 +678,8 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
                 free(block);
                 return true;
 
-            } else if (p + 2 < content_len && resp[p] == 'E' && resp[p + 1] == 'R' && resp[p + 2] == 'R') {
-                ESP_LOGE(TAG, "   [FAIL] Server error: %.*s", 30, &resp[p]);
+            } else if (cmd_len >= 3 && memcmp(cmd, "ERR", 3) == 0) {
+                ESP_LOGE(TAG, "   [FAIL] Server error: %.*s", cmd_len < 30 ? cmd_len : 30, cmd);
             }
         }
     } else {

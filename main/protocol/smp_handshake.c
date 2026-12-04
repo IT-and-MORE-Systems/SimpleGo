@@ -223,6 +223,28 @@ static int build_agent_msg_envelope(
     return p;
 }
 
+// ============== Response Errors ==============
+
+/* Log the server's ERR text from the first transmission, printable only. */
+static void log_response_error(const uint8_t *resp, int content_len, const char *label) {
+    const uint8_t *cmd;
+    int cmd_len;
+    if (smp_response_command(resp, content_len, &cmd, &cmd_len) != 0) {
+        ESP_LOGE(TAG, "   [STOP] [%s] Malformed server response", label);
+        return;
+    }
+    if (cmd_len < 4 || memcmp(cmd, "ERR ", 4) != 0) {
+        ESP_LOGE(TAG, "   [STOP] [%s] Unexpected server response", label);
+        return;
+    }
+    char err_type[32] = {0};
+    int j = 0;
+    for (int k = 4; k < cmd_len && j < 31 && cmd[k] >= 0x20 && cmd[k] < 0x7F; k++) {
+        err_type[j++] = (char)cmd[k];
+    }
+    ESP_LOGE(TAG, "   [STOP] [%s] Server Error: ERR %s", label, err_type);
+}
+
 // ============== Send HELLO ==============
 
 /**
@@ -435,9 +457,9 @@ bool send_hello_message(
     memcpy(&transmission[tp], signature, 64);
     tp += 64;
     
-    // authorized part (without the length prefix for session_id this time - it's already in authorized)
-    memcpy(&transmission[tp], authorized, ap);
-    tp += ap;
+    // SMP v7: the sessionId is signed but not sent; the body follows
+    memcpy(&transmission[tp], authorized + 33, ap - 33);
+    tp += ap - 33;
     
     free(authorized);
     
@@ -458,44 +480,33 @@ bool send_hello_message(
     int content_len = smp_read_block(ssl, block, 10000);
     if (content_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] No response!");
+        sodium_memzero(hello_plain, sizeof(hello_plain));
         return false;
     }
-    
+
     uint8_t *resp = block + 2;
-    
-    // Look for OK or OK#
-    for (int i = 0; i < content_len - 1; i++) {
-        if (resp[i] == 'O' && resp[i+1] == 'K') {
-            ESP_LOGI(TAG, "   [OK] HELLO accepted by server!");
-            handshake_state.hello_sent = true;
-            
-            // Update prev_msg_hash for next message
-            mbedtls_sha256(hello_plain, hello_plain_len, handshake_state.prev_msg_hash, 0);
-            
-            // Evgeny's Rule: persist msg_id + prev_msg_hash before next send
-            handshake_save_state();
-            
-            return true;
-        }
+
+    if (smp_response_is_ok(resp, content_len)) {
+        ESP_LOGI(TAG, "   [OK] HELLO accepted by server!");
+        handshake_state.hello_sent = true;
+
+        // Update prev_msg_hash for next message
+        mbedtls_sha256(hello_plain, hello_plain_len, handshake_state.prev_msg_hash, 0);
+        sodium_memzero(hello_plain, sizeof(hello_plain));
+
+        // Evgeny's Rule: persist msg_id + prev_msg_hash before next send
+        handshake_save_state();
+
+        return true;
     }
-    
+
+    sodium_memzero(hello_plain, sizeof(hello_plain));
+
     // Debug: show full response with better parsing
     ESP_LOGW(TAG, "   Response not OK (%d bytes)", content_len);
-    
-    // Try to find and show error message
-    for (int i = 0; i < content_len - 3; i++) {
-        if (resp[i] == 'E' && resp[i+1] == 'R' && resp[i+2] == 'R' && resp[i+3] == ' ') {
-            // Found "ERR ", print the error type
-            char err_type[32] = {0};
-            int j = 0;
-            for (int k = i + 4; k < content_len && j < 31 && resp[k] >= 0x20 && resp[k] < 0x7F; k++) {
-                err_type[j++] = resp[k];
-            }
-            ESP_LOGE(TAG, "   [STOP] Server Error: ERR %s", err_type);
-            break;
-        }
-    }
-    
+
+    log_response_error(resp, content_len, "HELLO");
+
     return false;
 }
 
@@ -671,7 +682,8 @@ static bool encrypt_and_send_agent_msg(
     
     ESP_LOGD(TAG, "   [%s] Signed SEND (%d bytes)", label, ap);
     
-    // 6. Transmission = [sigLen][signature][authorized]
+    // 6. Transmission = [sigLen][signature][send_body]
+    //    SMP v7: the sessionId is signed but not sent
     uint8_t *transmission = malloc(SEND_BUFFER_SIZE);
     if (!transmission) {
         free(authorized);
@@ -682,9 +694,9 @@ static bool encrypt_and_send_agent_msg(
     transmission[tp++] = 64;
     memcpy(&transmission[tp], signature, 64);
     tp += 64;
-    
-    memcpy(&transmission[tp], authorized, ap);
-    tp += ap;
+
+    memcpy(&transmission[tp], authorized + 33, ap - 33);
+    tp += ap - 33;
     free(authorized);
     
     ESP_LOGD(TAG, "   [%s] Transmission: %d bytes", label, tp);
@@ -734,39 +746,31 @@ static bool encrypt_and_send_agent_msg(
     int content_len = smp_read_block(ssl, block, 10000);
     if (content_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] [%s] No response!", label);
+        sodium_memzero(pre_msg_hash, sizeof(pre_msg_hash));
         return false;
     }
-    
+
     uint8_t *resp = block + 2;
-    
-    for (int i = 0; i < content_len - 1; i++) {
-        if (resp[i] == 'O' && resp[i+1] == 'K') {
-            ESP_LOGI(TAG, "   [%s] Server accepted!", label);
-            
-            // Update prev_msg_hash from pre-computed value
-            memcpy(handshake_state.prev_msg_hash, pre_msg_hash, 32);
-            
-            // Evgeny's Rule: persist before next send
-            handshake_save_state();
-            
-            return true;
-        }
+
+    if (smp_response_is_ok(resp, content_len)) {
+        ESP_LOGI(TAG, "   [%s] Server accepted!", label);
+
+        // Update prev_msg_hash from pre-computed value
+        memcpy(handshake_state.prev_msg_hash, pre_msg_hash, 32);
+        sodium_memzero(pre_msg_hash, sizeof(pre_msg_hash));
+
+        // Evgeny's Rule: persist before next send
+        handshake_save_state();
+
+        return true;
     }
-    
+
+    sodium_memzero(pre_msg_hash, sizeof(pre_msg_hash));
+
     // Check for error
     ESP_LOGW(TAG, "   [%s] Response not OK (%d bytes)", label, content_len);
     
-    for (int i = 0; i < content_len - 3; i++) {
-        if (resp[i] == 'E' && resp[i+1] == 'R' && resp[i+2] == 'R' && resp[i+3] == ' ') {
-            char err_type[32] = {0};
-            int j = 0;
-            for (int k = i + 4; k < content_len && j < 31 && resp[k] >= 0x20 && resp[k] < 0x7F; k++) {
-                err_type[j++] = resp[k];
-            }
-            ESP_LOGE(TAG, "   [STOP] [%s] Server Error: ERR %s", label, err_type);
-            break;
-        }
-    }
+    log_response_error(resp, content_len, label);
     
     return false;
 }
@@ -1212,41 +1216,44 @@ bool handshake_retry_send(smp_tls_t *ssl, uint8_t *block,
 
     ESP_LOGI(TAG, "Retrying failed send: %zu bytes", s_retry.transmission_len);
 
-    // Transmission layout:
+    // Transmission layout (SMP v7):
     //   [0]      sigLen = 64 (0x40)
-    //   [1-64]   signature (64 bytes)
-    //   [65]     sessIdLen = 32 (0x20)
-    //   [66-97]  sessionId (32 bytes)
-    //   [98+]    send_body (corrId + entityId + SEND + encrypted msg)
+    //   [1-64]   signature over [0x20][sessionId][send_body]
+    //   [65+]    send_body (corrId + entityId + SEND + encrypted msg)
     //
     // After reconnect, the server has a NEW session_id.
     // The old signature covers the OLD session_id - ERR AUTH guaranteed.
-    // Fix: replace session_id, re-sign, then send.
+    // Fix: re-sign with the new session_id, then send.
 
     uint8_t *tx = s_retry.transmission;
     size_t tx_len = s_retry.transmission_len;
 
-    // Sanity check: sigLen must be 64, sessIdLen must be 32
-    if (tx_len < 99 || tx[0] != 64 || tx[65] != 32) {
-        ESP_LOGE(TAG, "Retry buffer format invalid: sigLen=%d sessIdLen=%d len=%zu",
-                 tx[0], tx[65], tx_len);
+    if (tx_len < 66 || tx[0] != 64) {
+        ESP_LOGE(TAG, "Retry buffer format invalid: sigLen=%d len=%zu", tx[0], tx_len);
         return false;
     }
 
-    // 1. Replace session_id at offset 66-97
-    memcpy(&tx[66], new_session_id, 32);
+    // 1. Signed data = [0x20][new sessionId][send_body]
+    size_t body_len = tx_len - 65;
+    size_t authorized_len = 33 + body_len;
+    uint8_t *authorized = heap_caps_malloc(authorized_len, MALLOC_CAP_SPIRAM);
+    if (!authorized) {
+        ESP_LOGE(TAG, "Retry: alloc failed - keeping buffer");
+        return false;
+    }
+    authorized[0] = 32;
+    memcpy(&authorized[1], new_session_id, 32);
+    memcpy(&authorized[33], &tx[65], body_len);
     ESP_LOGI(TAG, "   Retry with new session ID prefix: %02x%02x%02x%02x",
              new_session_id[0], new_session_id[1], new_session_id[2], new_session_id[3]);
 
-    // 2. Re-sign: "authorized" = everything from offset 65 onward (sessIdLen + sessionId + send_body)
-    size_t authorized_len = tx_len - 65;
+    // 2. Re-sign and replace the signature at offset 1-64
     uint8_t new_signature[64];
-    crypto_sign_detached(new_signature, NULL, &tx[65], authorized_len, s_retry.snd_auth_private);
-
-    // 3. Replace signature at offset 1-64
+    crypto_sign_detached(new_signature, NULL, authorized, authorized_len, s_retry.snd_auth_private);
+    free(authorized);
     memcpy(&tx[1], new_signature, 64);
 
-    ESP_LOGI(TAG, "Retry: session_id replaced + re-signed (%zu bytes authorized)", authorized_len);
+    ESP_LOGI(TAG, "Retry: re-signed for the new session (%zu bytes authorized)", authorized_len);
 
     // 4. Send
     int ret = smp_write_command_block(ssl, block, tx, tx_len);
@@ -1263,13 +1270,7 @@ bool handshake_retry_send(smp_tls_t *ssl, uint8_t *block,
     }
 
     uint8_t *resp = block + 2;
-    bool ok = false;
-    for (int i = 0; i < content_len - 1; i++) {
-        if (resp[i] == 'O' && resp[i + 1] == 'K') {
-            ok = true;
-            break;
-        }
-    }
+    bool ok = smp_response_is_ok(resp, content_len);
 
     if (ok) {
         ESP_LOGI(TAG, "Retry SUCCEEDED!");

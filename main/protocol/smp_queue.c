@@ -198,7 +198,6 @@ bool queue_create(const char *host, int port) {
     /*
      * Build final transmission:
      *   [sigLen][signature 64 bytes]
-     *   [sessLen][sessionId 32 bytes]
      *   [transmission_body]
      */
     uint8_t transmission[256];
@@ -209,10 +208,7 @@ bool queue_create(const char *host, int port) {
     memcpy(&transmission[tp], signature, crypto_sign_BYTES);
     tp += crypto_sign_BYTES;
     
-    // SessionId WITH LENGTH PREFIX (32 bytes)
-    transmission[tp++] = 32;
-    memcpy(&transmission[tp], queue_conn.session_id, 32);
-    tp += 32;
+    // SMP v7: the sessionId is signed but not sent
     
     // Transmission body (corrId + entityId + command)
     memcpy(&transmission[tp], trans_body, trans_body_len);
@@ -247,7 +243,7 @@ bool queue_create(const char *host, int port) {
     
     /*
      * Parse response - same format as what we receive in smp_contacts.c
-     * Format: [1][txLen:2][authLen][auth...][sessLen][sess...][corrLen][corr...][entLen][ent...][IDS ...]
+     * Format (v7): [1][txLen:2][authLen][auth...][corrLen][corr...][entLen][ent...][IDS ...]
      */
     
     int p = 0;
@@ -256,69 +252,69 @@ bool queue_create(const char *host, int port) {
     p++;  // txCount
     p += 2;  // txLen
     
+    /* Every length is checked against the received data. */
+#define NEED(n) do { if (p + (n) > content_len) goto ids_truncated; } while (0)
+    NEED(1);
     int authLen = resp[p++];
-    p += authLen;
-    
-    int sessLen = resp[p++];
-    p += sessLen;
-    
+    NEED(authLen); p += authLen;
+
+    // SMP v7: no sessionId in the transmission
+    NEED(1);
     int corrLen = resp[p++];
-    p += corrLen;
-    
+    NEED(corrLen); p += corrLen;
+
+    NEED(1);
     int entLen = resp[p++];
-    p += entLen;
-    
-    // Now we should be at the command
-    ESP_LOGI(TAG, "   Command at %d: %c%c%c", p, resp[p], resp[p+1], resp[p+2]);
-    
-    ESP_LOGD(TAG, "IDS response at offset %d, remaining %d bytes", p, content_len - p);
-    
+    NEED(entLen); p += entLen;
+
+    NEED(3);
     if (resp[p] == 'I' && resp[p+1] == 'D' && resp[p+2] == 'S') {
         p += 3;  // Skip "IDS"
+        NEED(1);
         if (resp[p] == ' ') p++;  // Skip space
-        
+
         /*
          * Parse IDS response (same as smp_contacts.c):
          * [rcvIdLen][rcvId...][sndIdLen][sndId...][dhKeyLen][dhKey(SPKI)...]...
          */
-        
+
         // rcvId (length-prefixed)
+        NEED(1);
         our_queue.rcv_id_len = resp[p++];
         if (our_queue.rcv_id_len > QUEUE_ID_SIZE) {
             ESP_LOGE(TAG, "   [FAIL] rcvId too long: %d", our_queue.rcv_id_len);
             free(block);
             return false;
         }
+        NEED(our_queue.rcv_id_len);
         memcpy(our_queue.rcv_id, &resp[p], our_queue.rcv_id_len);
         p += our_queue.rcv_id_len;
-        
+
         // sndId (length-prefixed)
+        NEED(1);
         our_queue.snd_id_len = resp[p++];
         if (our_queue.snd_id_len > QUEUE_ID_SIZE) {
             ESP_LOGE(TAG, "   [FAIL] sndId too long: %d", our_queue.snd_id_len);
             free(block);
             return false;
         }
+        NEED(our_queue.snd_id_len);
         memcpy(our_queue.snd_id, &resp[p], our_queue.snd_id_len);
         p += our_queue.snd_id_len;
 
-    
         // rcvPublicDhKey = Server's X25519 SPKI
+        NEED(1);
         int dhLen = resp[p++];
         if (dhLen != 44) {
             ESP_LOGE(TAG, "   [FAIL] Unexpected DH key length: %d", dhLen);
             free(block);
             return false;
         }
+        NEED(dhLen);
         // Skip SPKI header (12 bytes), copy raw key (32 bytes)
         memcpy(our_queue.srv_dh_public, &resp[p + 12], 32);
-        ESP_LOGI(TAG, "   srv_dh_public: %02x%02x%02x%02x %02x%02x%02x%02x",
-                 our_queue.srv_dh_public[0], our_queue.srv_dh_public[1],
-                 our_queue.srv_dh_public[2], our_queue.srv_dh_public[3],
-                 our_queue.srv_dh_public[4], our_queue.srv_dh_public[5],
-                 our_queue.srv_dh_public[6], our_queue.srv_dh_public[7]);
         p += dhLen;
-        
+
         // Compute shared secret for message decryption
         if (crypto_box_beforenm(our_queue.shared_secret,
                                 our_queue.srv_dh_public,
@@ -365,6 +361,12 @@ bool queue_create(const char *host, int port) {
         ESP_LOGE(TAG, "   [FAIL] Unexpected response");
     }
     
+    free(block);
+    return false;
+
+ids_truncated:
+#undef NEED
+    ESP_LOGE(TAG, "   [FAIL] Truncated response");
     free(block);
     return false;
 }
@@ -483,10 +485,7 @@ bool queue_subscribe(void) {
     memcpy(&transmission[tp], signature, crypto_sign_BYTES);
     tp += crypto_sign_BYTES;
     
-    // SessionId
-    transmission[tp++] = 32;
-    memcpy(&transmission[tp], queue_conn.session_id, 32);
-    tp += 32;
+    // SMP v7: the sessionId is signed but not sent
     
     // Body
     memcpy(&transmission[tp], body, bp);
@@ -593,7 +592,7 @@ bool queue_send_key(const uint8_t *peer_auth_key_spki, int key_len) {
     uint8_t signature[crypto_sign_BYTES];
     crypto_sign_detached(signature, NULL, to_sign, sign_pos, our_queue.rcv_auth_private);
 
-    // Transmission: [sigLen][sig][sessLen][sess][body]
+    // Transmission: [sigLen][sig][body]
     uint8_t transmission[256];
     int tp = 0;
 
@@ -601,9 +600,7 @@ bool queue_send_key(const uint8_t *peer_auth_key_spki, int key_len) {
     memcpy(&transmission[tp], signature, crypto_sign_BYTES);
     tp += crypto_sign_BYTES;
 
-    transmission[tp++] = 32;
-    memcpy(&transmission[tp], queue_conn.session_id, 32);
-    tp += 32;
+    // SMP v7: the sessionId is signed but not sent
 
     memcpy(&transmission[tp], body, bp);
     tp += bp;
@@ -749,9 +746,7 @@ bool queue_send_ack(const uint8_t *msg_id, int msg_id_len) {
     memcpy(&transmission[tp], signature, crypto_sign_BYTES);
     tp += crypto_sign_BYTES;
     
-    transmission[tp++] = 32;
-    memcpy(&transmission[tp], queue_conn.session_id, 32);
-    tp += 32;
+    // SMP v7: the sessionId is signed but not sent
     
     memcpy(&transmission[tp], body, bp);
     tp += bp;

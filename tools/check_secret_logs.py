@@ -46,7 +46,8 @@ SCAN_DIRS = ["main", "devices", "components"]
 # Third-party code we do not modify (no logging of our secrets inside).
 EXCLUDE_DIRS = {
     os.path.join("components", "zstd"),
-    os.path.join("components", "wolfssl_config"),
+    # upstream wolfSSL submodule; our glue in components/wolfssl is scanned
+    os.path.join("components", "wolfssl", "wolfssl"),
     os.path.join("components", "sntrup761", "pqclean"),
 }
 

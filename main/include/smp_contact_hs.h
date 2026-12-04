@@ -3,7 +3,7 @@
  * Handshake state per contact, kept in NVS so a connection that was
  * interrupted by a reset or power loss continues after the reboot.
  *
- * One record per contact under "hs_%02x" (48 bytes): version, state,
+ * One record per contact under "hsr_%02x" (48 bytes): version, state,
  * flags and 44 reserved bytes (once the peer key of the standard
  * handshake, which is not used any more). A contact without a valid
  * record comes from an old firmware and is not usable: it must be

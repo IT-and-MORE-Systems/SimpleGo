@@ -42,7 +42,36 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static inline bool in_range(int idx) { return idx >= 0 && idx < MAX_CONTACTS; }
 
 static void key_name(int idx, char *out, size_t cap) {
-    snprintf(out, cap, "hs_%02x", (unsigned)idx);
+    snprintf(out, cap, "hsr_%02x", (unsigned)idx);
+}
+
+static bool record_valid(const hs_record_t *r, size_t len) {
+    return len == sizeof(*r) && r->version == HS_RECORD_VERSION &&
+           r->state > CONTACT_HS_NONE && r->state <= CONTACT_HS_DONE;
+}
+
+/* Firmware of Phone 05 and the first Phone 06 builds kept the record
+ * under "hs_%02x", the key of the chat history salt (smp_history.c), so
+ * the two overwrote each other. A 48-byte record found there is moved to
+ * its own key and the old key is deleted: the salt it replaced is gone,
+ * and the history makes a new one. A 16-byte value there is the salt
+ * and stays. Returns true if r now holds a valid record. */
+static bool migrate_old_record(int idx, hs_record_t *r) {
+    char old_key[16], key[16];
+    snprintf(old_key, sizeof(old_key), "hs_%02x", (unsigned)idx);
+    size_t len = 0;
+    if (smp_storage_load_blob(old_key, r, sizeof(*r), &len) != ESP_OK ||
+        !record_valid(r, len))
+        return false;
+    key_name(idx, key, sizeof(key));
+    if (smp_storage_save_blob_sync(key, r, sizeof(*r)) != ESP_OK) {
+        ESP_LOGE(TAG, "contact [%d]: moving the handshake state failed", idx);
+        return true;    /* use it this run, try again at the next boot */
+    }
+    smp_storage_delete(old_key);
+    ESP_LOGW(TAG, "contact [%d]: handshake state moved to its own key; "
+                  "the chat history of this contact starts again", idx);
+    return true;
 }
 
 const char *contact_hs_name(contact_hs_state_t st) {
@@ -75,9 +104,10 @@ bool contact_hs_init(void) {
         key_name(i, key, sizeof(key));
         hs_record_t r;
         size_t len = 0;
-        if (smp_storage_load_blob(key, &r, sizeof(r), &len) == ESP_OK &&
-            len == sizeof(r) && r.version == HS_RECORD_VERSION &&
-            r.state > CONTACT_HS_NONE && r.state <= CONTACT_HS_DONE) {
+        bool have = smp_storage_load_blob(key, &r, sizeof(r), &len) == ESP_OK &&
+                    record_valid(&r, len);
+        if (!have) have = migrate_old_record(i, &r);
+        if (have) {
             s_tab->state[i] = r.state;
             s_tab->flags[i] = r.flags;
         } else {

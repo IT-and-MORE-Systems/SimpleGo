@@ -56,6 +56,7 @@
 #include "smp_handshake.h"  // Auftrag 50d: handshake_load_state
 #include "simplex_crypto.h"
 #include "smp_servers.h"    // Session 49: Multi-server management
+#include "smp_entropy.h"    // libsodium RNG backend
 
 // T-Deck Display Driver
 #include "tdeck_display.h"
@@ -450,6 +451,11 @@ void app_main(void) {
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "SimpleGo v0.2.1-beta starting...");
 
+    /* libsodium key pairs from the seeded entropy pool (smp_entropy.h) */
+    if (smp_entropy_install_sodium() != 0) {
+        ESP_LOGE(TAG, "libsodium RNG setup failed!");
+        return;
+    }
     if (sodium_init() < 0) {
         ESP_LOGE(TAG, "libsodium init failed!");
         return;

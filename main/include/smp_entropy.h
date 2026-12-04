@@ -3,19 +3,26 @@
  * Random bytes from a real entropy source
  *
  * The ESP32-S3 hardware RNG returns true random numbers only while the
- * RF subsystem (Wi-Fi) or the SAR ADC entropy source is enabled. Before
- * esp_wifi_start() its output must be treated as pseudo-random (ESP-IDF
- * 5.5.2, api-reference/system/random). smp_entropy_fill() makes sure one
- * of the two sources is active:
+ * RF subsystem or the SAR ADC entropy source is active (ESP-IDF 5.5,
+ * api-reference/system/random). The RF source "may only be available when
+ * the RF subsystem is active (e.g., not in sleep mode)", and the firmware
+ * runs Wi-Fi in the default modem-sleep mode (WIFI_PS_MIN_MODEM). The SAR
+ * source must not run while Wi-Fi is in use. So neither source is
+ * guaranteed once Wi-Fi runs.
  *
- *   - after Wi-Fi has started: esp_fill_random() directly,
- *   - before that: bootloader_random_enable() around esp_fill_random().
+ * smp_entropy_fill() therefore is a DRBG: a 256-bit pool seeded from the
+ * SAR ADC source before Wi-Fi starts (at the latest in
+ * smp_entropy_rf_starting()), and on every call fresh hardware bytes are
+ * mixed in (BLAKE2b keyed with the pool), the output is ChaCha20 under a
+ * one-time key, and the pool is replaced (forward secrecy). Without Wi-Fi
+ * the hardware bytes come with the SAR source enabled.
  *
- * bootloader_random_enable() must not run while the RF subsystem is in
- * use, so the Wi-Fi start is bracketed by smp_entropy_rf_starting() and
+ * The Wi-Fi start is bracketed by smp_entropy_rf_starting() and
  * smp_entropy_rf_started(), which share a lock with smp_entropy_fill().
  *
- * Use smp_entropy_fill() for long-lived secrets, salts and nonces.
+ * smp_entropy_install_sodium() makes libsodium's randombytes (all key
+ * pairs made with crypto_*_keypair) use smp_entropy_fill(). Use
+ * smp_entropy_fill() for long-lived secrets, salts and nonces.
  *
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -37,5 +44,9 @@ void smp_entropy_rf_started(bool ok);
 
 /** True once Wi-Fi has started and the RF entropy source is active. */
 bool smp_entropy_rf_active(void);
+
+/** Make libsodium's randombytes use smp_entropy_fill(). Call before
+ *  sodium_init(). Returns 0 on success. */
+int smp_entropy_install_sodium(void);
 
 #endif // SMP_ENTROPY_H

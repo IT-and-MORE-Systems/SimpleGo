@@ -12,6 +12,7 @@
 #include "smp_tasks.h"
 #include "lvgl.h"
 #include "esp_log.h"
+#include "sodium.h"
 #include <string.h>
 
 static const char *TAG = "UI_CONNECT";
@@ -21,10 +22,21 @@ static lv_obj_t *qr_code = NULL;
 static lv_obj_t *placeholder = NULL;
 static lv_obj_t *status_lbl = NULL;
 
+/* The link of the open invitation, kept while the screen is rebuilt (the
+ * lock deletes it): RAM only, wiped when the invitation is scanned,
+ * given up or replaced. Same size as the UI event that brings it. */
+static char s_link[256];
+
+static void forget_link(void)
+{
+    sodium_memzero(s_link, sizeof(s_link));
+}
+
 static void on_back(lv_event_t *e)
 {
     (void)e;
     smp_abort_pending_contact();  /* Session 48: delete if never scanned */
+    forget_link();
     ui_manager_go_back();
 }
 
@@ -75,13 +87,28 @@ lv_obj_t *ui_connect_create(void)
     lv_obj_t *back = ui_create_nav_btn(screen, "BACK", 0);
     lv_obj_add_event_cb(back, on_back, LV_EVENT_CLICKED, NULL);
 
+    /* Rebuilt after the lock: show the open invitation again */
+    if (s_link[0]) {
+        if (smp_get_pending_contact_slot() >= 0) {
+            ui_connect_set_invite_link(s_link);
+        } else {
+            forget_link();   /* scanned or given up meanwhile */
+        }
+    }
+
     return screen;
 }
 
 void ui_connect_set_invite_link(const char *link) {
-    if (!link || !qr_code) return;
+    if (!link) return;
 
     size_t link_chars = strlen(link);
+    if (link != s_link) {
+        /* kept also while the screen is gone (locked), for its rebuild */
+        forget_link();
+        if (link_chars < sizeof(s_link)) memcpy(s_link, link, link_chars + 1);
+    }
+    if (!qr_code) return;
     ESP_LOGI(TAG, "Setting QR code for link (%d chars)", (int)link_chars);
 
     lv_result_t res = lv_qrcode_update(qr_code, link, strlen(link));
@@ -108,6 +135,8 @@ void ui_connect_set_status(const char *text) {
 // 36d: Reset QR code and status for clean state
 void ui_connect_reset(void)
 {
+    forget_link();   /* a new invitation follows, or the contact is gone */
+
     /* Guard: if screen was deleted, pointers are dangling */
     if (!screen) return;
 

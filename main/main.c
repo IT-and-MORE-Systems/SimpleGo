@@ -231,8 +231,11 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 }
                 break;
             case UI_EVT_SHOW_QR:
-                // Session 33 Phase 4A: Show QR code on connect screen
-                ui_manager_show_screen(UI_SCREEN_CONNECT, LV_SCR_LOAD_ANIM_NONE);
+                // Session 33 Phase 4A: Show QR code on connect screen.
+                // While locked only keep the link: the connect screen
+                // shows it when it is rebuilt after the unlock.
+                if (ui_manager_get_current() != UI_SCREEN_LOCK)
+                    ui_manager_show_screen(UI_SCREEN_CONNECT, LV_SCR_LOAD_ANIM_NONE);
                 ui_connect_set_invite_link(evt.text);
                 break;
             case UI_EVT_UPDATE_STATUS:
@@ -284,7 +287,10 @@ static void ui_poll_timer_cb(lv_timer_t *t)
 
                 int64_t t3 = esp_timer_get_time();
                 ESP_LOGI("TIMING", "[3] show_screen(CONTACTS) called at %" PRId64 " us", t3);
-                ui_manager_show_screen(UI_SCREEN_CONTACTS, LV_SCR_LOAD_ANIM_NONE);
+                // While locked the lock screen stays; the unlock then
+                // returns to the screen below the QR screen.
+                if (ui_manager_get_current() != UI_SCREEN_LOCK)
+                    ui_manager_show_screen(UI_SCREEN_CONTACTS, LV_SCR_LOAD_ANIM_NONE);
                 // Remove QR screen from nav stack so "back" doesn't return to it
                 ui_manager_remove_from_nav_stack(UI_SCREEN_CONNECT);
 

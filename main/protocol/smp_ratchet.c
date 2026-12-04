@@ -707,6 +707,11 @@ static bool pq_scratch_new_keypair(pq_recv_scratch_t *s) {
  * is false: the caller continues with DH only for this step, and the
  * same header can be processed again later.
  *
+ * The header is not authenticated until the message body decrypts, so the
+ * caller passes a copy of the PQ state and commits and saves it only after
+ * the body AEAD check passed (ratchet_decrypt_body). Nothing is written to
+ * NVS here.
+ *
  * Uses pq_crypto_task for keygen, encapsulation and decapsulation.
  */
 static int pq_recv_process(pq_kem_state_t *pq,
@@ -742,7 +747,6 @@ static int pq_recv_process(pq_kem_state_t *pq,
             if (!pq->pq_user_disabled)
                 pq->pq_active = 1;
             ESP_LOGI(TAG, "PQ-SM: State -> proposed");
-            pq_nvs_save(ratchet_get_active());  /* Write-Before-Send */
             pq_crypto_precompute_keypair();
         }
         /* Anti-downgrade: if already active, stay active even on Nothing */
@@ -799,7 +803,6 @@ static int pq_recv_process(pq_kem_state_t *pq,
 
         pq_crypto_precompute_keypair();
         ESP_LOGI(TAG, "PQ-SM: State -> accepted (kem_ss=DEFERRED)");
-        pq_nvs_save(ratchet_get_active());  /* Write-Before-Send */
 out2:
         pq_scratch_free(s);
         return ret;
@@ -870,7 +873,6 @@ out2:
 
         pq_crypto_precompute_keypair();
         ESP_LOGI(TAG, "PQ-SM: State -> accepted (decap ok, new pending ciphertext)");
-        pq_nvs_save(ratchet_get_active());  /* Write-Before-Send */
 out3:
         pq_scratch_free(s);
         return ret;
@@ -1272,37 +1274,33 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
              peer_new_dh[0], peer_new_dh[1], peer_new_dh[2], peer_new_dh[3]);
     
     bool dh_changed = (memcmp(peer_new_dh, ratchet_state.dh_peer, 56) != 0);
-    
+    uint32_t recv_from = ratchet_state.msg_num_recv;
+
+    /* The new keys stay local until the payload authenticated: a forged or
+     * corrupted message must not move the ratchet. */
     if (dh_changed) {
         ESP_LOGI(TAG, "   [SYNC] New DH key detected - doing ratchet step...");
-        
+
         if (!x448_dh(peer_new_dh, ratchet_state.dh_self.private_key, dh_out)) {
             ESP_LOGE(TAG, "   [FAIL] DH failed!");
             { rc = -1; goto wipe; }
         }
-        
-        kdf_root(ratchet_state.root_key, dh_out, NULL, 0, new_root_key, new_chain_key, new_header_key);
-        
-        memcpy(ratchet_state.root_key, new_root_key, 32);
-        memcpy(ratchet_state.chain_key_recv, new_chain_key, 32);
-        memcpy(ratchet_state.header_key_recv, new_header_key, 32);
-        memcpy(ratchet_state.dh_peer, peer_new_dh, 56);
-        ratchet_state.msg_num_recv = 0;
 
+        kdf_root(ratchet_state.root_key, dh_out, NULL, 0, new_root_key, new_chain_key, new_header_key);
+        memcpy(temp_ck, new_chain_key, 32);
+        recv_from = 0;
+    } else {
+        memcpy(temp_ck, ratchet_state.chain_key_recv, 32);
     }
-    
-    memcpy(temp_ck, ratchet_state.chain_key_recv, 32);
-    
-    for (uint32_t i = ratchet_state.msg_num_recv; i < msg_ns; i++) {
+
+    for (uint32_t i = recv_from; i < msg_ns; i++) {
         kdf_chain(temp_ck, next_chain_key, message_key, msg_iv, unused_iv);
         memcpy(temp_ck, next_chain_key, 32);
         ESP_LOGI(TAG, "   Skipped to msg %" PRIu32 "", i + 1);
     }
     
     kdf_chain(temp_ck, next_chain_key, message_key, msg_iv, unused_iv);
-    memcpy(ratchet_state.chain_key_recv, next_chain_key, 32);
-    ratchet_state.msg_num_recv = msg_ns + 1;
-    
+
     uint8_t *payload_aad = malloc(112 + em_header_len);
     if (!payload_aad) {
         ESP_LOGE(TAG, "   [FAIL] malloc failed");
@@ -1319,8 +1317,17 @@ int ratchet_decrypt(const uint8_t *ciphertext, size_t ct_len,
         free(payload_aad);
         { rc = -1; goto wipe; }
     }
-    
+
     free(payload_aad);
+
+    /* Authenticated: commit the ratchet step */
+    if (dh_changed) {
+        memcpy(ratchet_state.root_key, new_root_key, 32);
+        memcpy(ratchet_state.header_key_recv, new_header_key, 32);
+        memcpy(ratchet_state.dh_peer, peer_new_dh, 56);
+    }
+    memcpy(ratchet_state.chain_key_recv, next_chain_key, 32);
+    ratchet_state.msg_num_recv = msg_ns + 1;
     
     uint16_t actual_len = (plaintext[0] << 8) | plaintext[1];
     ESP_LOGI(TAG, "   Padded: %zu bytes, actual: %d bytes", payload_len, actual_len);
@@ -1382,7 +1389,18 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     uint8_t new_nhk_send[32] = {0};
     x448_keypair_t new_dh_self = {0};
 
+    /* PQ state for this step, committed only after the body authenticated.
+     * Until then a forged or corrupted message cannot change it. */
+    pq_kem_state_t *pq_new = NULL;
+
     if (mode == RATCHET_MODE_ADVANCE) {
+    pq_new = heap_caps_malloc(sizeof(*pq_new), MALLOC_CAP_SPIRAM);
+    if (!pq_new) {
+        ESP_LOGE(TAG, "No memory for PQ state copy");
+        { rc = -4; goto wipe; }
+    }
+    memcpy(pq_new, &ratchet_state.pq, sizeof(*pq_new));
+
     // DH Ratchet Step 1: Receiving Chain
     if (!x448_dh(peer_new_pub, ratchet_state.dh_self.private_key, dh_secret_recv)) {
         ESP_LOGE(TAG, "X448 DH (recv) failed!");
@@ -1394,7 +1412,7 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     // Fall 3 (Accepted): kem_ss_valid = true (sender used this secret)
     bool kem_ss_valid = false;
     if (s_recv_pq_valid && smp_settings_get_pq_enabled()) {
-        int pq_ret = pq_recv_process(&ratchet_state.pq,
+        int pq_ret = pq_recv_process(pq_new,
                                      s_recv_pq_hdr.kem_tag,
                                      s_recv_pq_hdr.kem_pk_valid ? s_recv_pq_hdr.kem_pk : NULL,
                                      s_recv_pq_hdr.kem_ct_valid ? s_recv_pq_hdr.kem_ct : NULL,
@@ -1430,11 +1448,11 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
     // Feed pending_ss into send kdf_root if available AND PQ sending is active.
     // pending_ss must only be used when the outgoing header will contain
     // Accepted(ct), so the peer can decap and derive the same chain keys.
-    bool pq_send_active = (ratchet_state.pq.pq_active && smp_settings_get_pq_enabled());
+    bool pq_send_active = (pq_new->pq_active && smp_settings_get_pq_enabled());
     uint8_t *send_kem = NULL;
     size_t send_kem_len = 0;
-    if (ratchet_state.pq.pending_ss_valid && pq_send_active) {
-        send_kem = ratchet_state.pq.pending_ss;
+    if (pq_new->pending_ss_valid && pq_send_active) {
+        send_kem = pq_new->pending_ss;
         send_kem_len = SNTRUP761_BYTES;
     }
 
@@ -1443,8 +1461,8 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
 
     if (send_kem) {
         ESP_LOGI(TAG, "PQ: pending KEM secret fed into send kdf_root");
-        sodium_memzero(ratchet_state.pq.pending_ss, SNTRUP761_BYTES);
-        ratchet_state.pq.pending_ss_valid = 0;
+        sodium_memzero(pq_new->pending_ss, SNTRUP761_BYTES);
+        pq_new->pending_ss_valid = 0;
     }
 
     ESP_LOGD(TAG, "DH send step done, pq_send=%s", send_kem ? "YES" : "no");
@@ -1533,6 +1551,14 @@ int ratchet_decrypt_body(ratchet_decrypt_mode_t mode,
         ratchet_state.msg_num_recv = msg_ns + 1;
         ratchet_state.msg_num_send = 0;
 
+        /* The body authenticated: now the PQ step counts. Saved before the
+         * classical state (Write-Before-Send for pending ciphertext). */
+        bool pq_changed = memcmp(&ratchet_state.pq, pq_new, sizeof(*pq_new)) != 0;
+        memcpy(&ratchet_state.pq, pq_new, sizeof(*pq_new));
+        if (pq_changed) {
+            pq_nvs_save(ratchet_get_active());
+        }
+
         ESP_LOGI(TAG, "Advance: recv=%" PRIu32 " send=%" PRIu32 " prev=%" PRIu32 "",
                  ratchet_state.msg_num_recv, ratchet_state.msg_num_send,
                  ratchet_state.prev_chain_len);
@@ -1565,6 +1591,10 @@ wipe:
     sodium_memzero(new_nhk_recv, sizeof(new_nhk_recv));
     sodium_memzero(new_nhk_send, sizeof(new_nhk_send));
     sodium_memzero(&new_dh_self, sizeof(new_dh_self));
+    if (pq_new) {
+        sodium_memzero(pq_new, sizeof(*pq_new));
+        heap_caps_free(pq_new);
+    }
     return rc;
 }
 

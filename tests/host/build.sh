@@ -94,7 +94,8 @@ for f in crypto_auth/hmacsha512/auth_hmacsha512 crypto_core/ed25519/ref10/ed2551
          crypto_scalarmult/curve25519/ref10/x25519_ref10 \
          crypto_onetimeauth/crypto_onetimeauth crypto_onetimeauth/poly1305/donna/poly1305_donna \
          crypto_onetimeauth/poly1305/onetimeauth_poly1305 crypto_secretbox/crypto_secretbox \
-         crypto_secretbox/crypto_secretbox_easy \
+         crypto_secretbox/crypto_secretbox_easy crypto_box/crypto_box crypto_box/crypto_box_easy \
+         crypto_box/curve25519xsalsa20poly1305/box_curve25519xsalsa20poly1305 \
          crypto_secretbox/xsalsa20poly1305/secretbox_xsalsa20poly1305 \
          crypto_sign/crypto_sign crypto_sign/ed25519/sign_ed25519 \
          crypto_sign/ed25519/ref10/keypair crypto_sign/ed25519/ref10/open \

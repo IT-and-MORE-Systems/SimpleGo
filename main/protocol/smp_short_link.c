@@ -504,12 +504,25 @@ static bool rd_e2e(rd_t *r, sl_data_t *d)
 
 /* ---------------- decrypt and verify ---------------- */
 
+/* The link data box (sbEncrypt in simplexmq) is NaCl crypto_box with the
+ * 32-byte key in place of the DH secret: secretbox under HSalsa20(key, 0).
+ * Not crypto_secretbox with the key itself. */
+static void box_key(const uint8_t *key, uint8_t out[crypto_secretbox_KEYBYTES])
+{
+    static const uint8_t zero[16] = {0};
+    crypto_core_hsalsa20(out, zero, key, NULL);
+}
+
 /* nonce || box -> unpadded plaintext in out; returns its length or -1 */
 static int open_part(const uint8_t *key, const uint8_t *enc, size_t enc_len,
                      size_t pad_len, uint8_t *out)
 {
     if (enc_len != 24 + crypto_secretbox_MACBYTES + pad_len) return -1;
-    if (crypto_secretbox_open_easy(out, enc + 24, enc_len - 24, enc, key) != 0) return -1;
+    uint8_t k[crypto_secretbox_KEYBYTES];
+    box_key(key, k);
+    int rc = crypto_secretbox_open_easy(out, enc + 24, enc_len - 24, enc, k);
+    sodium_memzero(k, sizeof(k));
+    if (rc != 0) return -1;
     size_t n = ((size_t)out[0] << 8) | out[1];
     if (n > pad_len - 2) return -1;
     memmove(out, out + 2, n);
@@ -746,7 +759,10 @@ static sl_err_t seal_part(const uint8_t *key, const uint8_t *sk, const uint8_t *
     memmove(pad + 67, data, data_len);
     memset(pad + 2 + m, '#', pad_len - 2 - m);
     randombytes_buf(out, 24);
-    crypto_secretbox_easy(out + 24, pad, pad_len, out, key);
+    uint8_t k[crypto_secretbox_KEYBYTES];
+    box_key(key, k);
+    crypto_secretbox_easy(out + 24, pad, pad_len, out, k);
+    sodium_memzero(k, sizeof(k));
     return SL_OK;
 }
 

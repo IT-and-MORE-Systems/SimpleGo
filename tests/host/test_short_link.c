@@ -58,6 +58,15 @@ static void putspki(buf_t *w, int alg, const uint8_t *k)
     put8(w, (uint8_t)(12 + kl)); put(w, h, 12); put(w, k, kl);
 }
 
+/* The link data box of simplexmq (sbEncrypt): NaCl crypto_box with the key
+ * in place of the DH secret, i.e. secretbox under HSalsa20(key, 0). The
+ * first case in main() checks this against crypto_box_easy. */
+static void sx_key(const uint8_t *key, uint8_t *out)
+{
+    static const uint8_t zero[16] = {0};
+    crypto_core_hsalsa20(out, zero, key, NULL);
+}
+
 /* sign, pad and seal one part */
 static void seal(const uint8_t *key, const uint8_t *sk, const buf_t *d, size_t pad_len, uint8_t *out)
 {
@@ -68,7 +77,9 @@ static void seal(const uint8_t *key, const uint8_t *sk, const buf_t *d, size_t p
     memcpy(p + 67, d->b, d->n);
     memset(p + 2 + m, '#', pad_len - 2 - m);
     randombytes_buf(out, 24);
-    crypto_secretbox_easy(out + 24, p, pad_len, out, key);
+    uint8_t k[32];
+    sx_key(key, k);
+    crypto_secretbox_easy(out + 24, p, pad_len, out, k);
     free(p);
 }
 
@@ -77,9 +88,11 @@ static void tamper(const uint8_t *key, uint8_t *enc, size_t enc_len, size_t at)
 {
     size_t pl = enc_len - 40;
     uint8_t *p = malloc(pl);
-    if (crypto_secretbox_open_easy(p, enc + 24, enc_len - 24, enc, key) != 0) { printf("tamper: open failed\n"); exit(2); }
+    uint8_t k[32];
+    sx_key(key, k);
+    if (crypto_secretbox_open_easy(p, enc + 24, enc_len - 24, enc, k) != 0) { printf("tamper: open failed\n"); exit(2); }
     p[at] ^= 0x01;
-    crypto_secretbox_easy(enc + 24, p, pl, enc, key);
+    crypto_secretbox_easy(enc + 24, p, pl, enc, k);
     free(p);
 }
 
@@ -161,6 +174,25 @@ int main(void)
     if (sodium_init() < 0) { printf("sodium_init failed\n"); return 2; }
     sl_link_t l;
     char s[512];
+
+    /* 0. The box of the test encoder is NaCl crypto_box with the key as DH
+     * secret (simplexmq's cryptoBox). Found against CLI 7.1.5 link data:
+     * plain crypto_secretbox with the key does not open it. */
+    {
+        uint8_t a_pk[32], a_sk[32], b_pk[32], b_sk[32], dh[32], k[32], n[24];
+        crypto_box_keypair(a_pk, a_sk);
+        crypto_box_keypair(b_pk, b_sk);
+        CHECK(crypto_scalarmult(dh, a_sk, b_pk) == 0, "box: DH");
+        randombytes_buf(n, sizeof(n));
+        static const uint8_t m[] = "link data box";
+        uint8_t c1[sizeof(m) + 16], c2[sizeof(m) + 16];
+        CHECK(crypto_box_easy(c1, m, sizeof(m), n, b_pk, a_sk) == 0, "box: crypto_box_easy");
+        sx_key(dh, k);
+        crypto_secretbox_easy(c2, m, sizeof(m), n, k);
+        CHECK(memcmp(c1, c2, sizeof(c1)) == 0, "box: secretbox under HSalsa20(key, 0) is crypto_box");
+        crypto_secretbox_easy(c2, m, sizeof(m), n, dh);
+        CHECK(memcmp(c1, c2, sizeof(c1)) != 0, "box: plain secretbox with the key differs");
+    }
 
     /* 1. upstream vectors with a real key hash (localhost relay links) */
     CHECK(parse("https://localhost/a#4AkRDmhf64tdRlN406g8lJRg5OCmhD6ynIhi6glOcCM?p=7001&c=LcJUMfVhwD8yxjAiSaDzzGF3-kLG4Uh0Fl_ZIjrRwjI", &l) == SL_OK &&

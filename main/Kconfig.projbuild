@@ -29,6 +29,16 @@ endmenu
 
 menu "Debug Options"
 
+    config SIMPLEGO_TEST_RELAY
+        string "Connect to this relay instead of the active one (test builds only)"
+        default ""
+        help
+            Test builds only. An address "smp://KEYHASH@host:port" that
+            replaces the active relay for the main connection, in RAM only:
+            the stored server list and selection are not changed. Used to
+            test server authentication against lab relays and a MITM proxy.
+            Leave empty in every other build.
+
     config SIMPLEGO_TEST_LOG_INVITE
         bool "Print invitation links on the serial console (test builds only)"
         default n

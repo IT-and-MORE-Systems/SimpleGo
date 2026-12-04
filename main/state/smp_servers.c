@@ -306,9 +306,63 @@ int smp_servers_count_for_operator(uint8_t op_id) {
     return count;
 }
 
+// ============== Test relay (test builds only) ==============
+
+/* CONFIG_SIMPLEGO_TEST_RELAY = "smp://KEYHASH@host[:port]" replaces the
+ * active server in RAM for this boot. Nothing is saved: the stored server
+ * list and selection stay as they are. Empty in every normal build. */
+static smp_server_t s_test_relay;
+static int s_test_relay_state = 0;   /* 0 unchecked, 1 on, -1 off */
+
+static bool test_relay_active(void) {
+    if (s_test_relay_state != 0) return s_test_relay_state > 0;
+    s_test_relay_state = -1;
+#ifdef CONFIG_SIMPLEGO_TEST_RELAY
+    const char *uri = CONFIG_SIMPLEGO_TEST_RELAY;
+    if (!uri[0]) return false;
+    if (strncmp(uri, "smp://", 6) != 0) {
+        ESP_LOGE(TAG, "Test relay: not an smp:// address, ignored");
+        return false;
+    }
+    const char *hash = uri + 6;
+    const char *at = strchr(hash, '@');
+    if (!at || at == hash || at - hash >= 64) {
+        ESP_LOGE(TAG, "Test relay: no key hash, ignored");
+        return false;
+    }
+    char hash_b64[64] = {0};
+    memcpy(hash_b64, hash, (size_t)(at - hash));
+    memset(&s_test_relay, 0, sizeof(s_test_relay));
+    if (base64url_decode(hash_b64, s_test_relay.key_hash,
+                         sizeof(s_test_relay.key_hash)) != 32) {
+        ESP_LOGE(TAG, "Test relay: bad key hash, ignored");
+        return false;
+    }
+    const char *host = at + 1;
+    const char *colon = strchr(host, ':');
+    size_t host_len = colon ? (size_t)(colon - host) : strlen(host);
+    if (host_len == 0 || host_len >= sizeof(s_test_relay.host)) {
+        ESP_LOGE(TAG, "Test relay: bad host, ignored");
+        return false;
+    }
+    memcpy(s_test_relay.host, host, host_len);
+    s_test_relay.port = colon ? (uint16_t)atoi(colon + 1) : 5223;
+    s_test_relay.op = SMP_OP_CUSTOM;
+    s_test_relay.roles = SMP_SERVER_ROLE_ALL;
+    s_test_relay.enabled = 1;
+    s_test_relay_state = 1;
+    ESP_LOGW(TAG, "TEST BUILD: active relay replaced by %s:%d for this boot (not saved)",
+             s_test_relay.host, s_test_relay.port);
+    return true;
+#else
+    return false;
+#endif
+}
+
 // ============== Public API: Active Server ==============
 
 smp_server_t *smp_servers_get_active(void) {
+    if (test_relay_active()) return &s_test_relay;
     if (s_active_index < 0 || s_active_index >= s_server_count) {
         ESP_LOGE(TAG, "Active index %d out of range (count=%d)!",
                  s_active_index, s_server_count);

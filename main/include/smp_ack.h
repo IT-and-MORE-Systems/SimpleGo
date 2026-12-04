@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "mbedtls/ssl.h"
+#include "smp_tls.h"
 
 /**
  * Send ACK for a received message on any queue.
@@ -30,7 +30,7 @@
  * @param rcv_auth_secret  64-byte Ed25519 secret key for signing
  * @return true on success
  */
-bool smp_send_ack(mbedtls_ssl_context *ssl, uint8_t *block,
+bool smp_send_ack(smp_tls_t *ssl, uint8_t *block,
                   const uint8_t *session_id,
                   const uint8_t *recipient_id, int recipient_id_len,
                   const uint8_t *msg_id, int msg_id_len,

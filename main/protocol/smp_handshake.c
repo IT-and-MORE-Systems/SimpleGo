@@ -340,7 +340,7 @@ bool send_skey_command(
  * after we've sent our AgentConfirmation.
  */
 bool send_hello_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -622,7 +622,7 @@ bool send_hello_message(
  * @param label     Logging label (e.g. "A_MSG", "RECEIPT")
  */
 static bool encrypt_and_send_agent_msg(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -885,7 +885,7 @@ static bool encrypt_and_send_agent_msg(
  * Send a chat message to peer via A_MSG.
  */
 bool send_chat_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -1016,7 +1016,7 @@ static int build_receipt_message(uint64_t peer_snd_msg_id, const uint8_t *msg_ha
  * @param msg_hash         SHA256 hash of the decrypted body (32 bytes)
  */
 bool send_receipt_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -1131,7 +1131,7 @@ static int build_raw_agent_message(const uint8_t *a_message, int a_message_len,
  * @param label         Logging label (e.g. "QADD")
  */
 bool send_raw_agent_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -1246,7 +1246,7 @@ bool parse_hello_message(const uint8_t *data, int len, uint64_t *msg_id_out) {
  * For Fast Duplex (modern apps), steps 1-2 may be skipped.
  */
 bool complete_handshake(
-    mbedtls_ssl_context *peer_ssl,
+    smp_tls_t *peer_ssl,
     uint8_t *block,
     const uint8_t *peer_session_id,
     const uint8_t *peer_queue_id,
@@ -1311,7 +1311,7 @@ uint64_t handshake_get_last_msg_id(void) {
  * @param block  SMP block buffer (SMP_BLOCK_SIZE)
  * @return true if retry succeeded
  */
-bool handshake_retry_send(mbedtls_ssl_context *ssl, uint8_t *block,
+bool handshake_retry_send(smp_tls_t *ssl, uint8_t *block,
                           const uint8_t *new_session_id) {
     if (!s_retry.pending || !s_retry.transmission || s_retry.transmission_len == 0) {
         ESP_LOGD(TAG, "No pending retry");

@@ -18,8 +18,13 @@
 extern peer_queue_t pending_peer;
 extern peer_connection_t peer_conn;
 
-// Connect to peer's SMP server
-bool peer_connect(const char *host, int port);
+/**
+ * Connect to the peer's SMP relay through smp_server_connect(), which
+ * authenticates it against key_hash. key_hash all zero (a contact stored
+ * before keyHash pinning) falls back to the server list; with no keyHash
+ * the connection is refused and the UI shows why.
+ */
+bool peer_connect(const char *host, int port, const uint8_t key_hash[32]);
 
 // Disconnect from peer
 void peer_disconnect(void);
@@ -55,7 +60,7 @@ bool peer_save_state(uint8_t contact_idx);
 
 /**
  * Load peer state from NVS.
- * Restores pending_peer + sets peer_state.last_host/last_port for reconnect.
+ * Restores pending_peer and sets the relay host, port and keyHash for reconnect.
  * Session 34: Dynamic NVS key "peer_%02x" with legacy "peer_00" fallback for slot 0.
  *
  * @param contact_idx  Contact slot index (0-127)

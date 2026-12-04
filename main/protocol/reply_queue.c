@@ -17,7 +17,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "sodium.h"
-#include "mbedtls/ssl.h"
+#include "smp_tls.h"
 #include "smp_network.h"   // smp_write_command_block, smp_read_block
 
 static const char *TAG = "RQ";
@@ -184,7 +184,7 @@ int reply_queues_load_all(void)
 
 // ============== Queue Creation (NEW command on main SSL) ==============
 
-int reply_queue_create(mbedtls_ssl_context *ssl, uint8_t *block,
+int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
                        const uint8_t *session_id, int slot)
 {
     if (!reply_queue_db || slot < 0 || slot >= MAX_CONTACTS) {

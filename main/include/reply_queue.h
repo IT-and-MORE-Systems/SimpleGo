@@ -13,8 +13,8 @@
 #include <stdbool.h>
 #include "smp_queue.h"   // QUEUE_ID_SIZE, DH_PUBLIC_SIZE, AUTH_KEY_SIZE
 
-// Forward declare SSL context to avoid mbedtls include here
-typedef struct mbedtls_ssl_context mbedtls_ssl_context;
+// Forward declare the TLS connection (smp_tls.h)
+typedef struct smp_tls smp_tls_t;
 
 // ============== Per-Contact Reply Queue ==============
 
@@ -94,7 +94,7 @@ bool reply_queues_init(void);
  * @param slot        Contact index [0..MAX_CONTACTS-1]
  * @return 0 on success, negative on error
  */
-int reply_queue_create(mbedtls_ssl_context *ssl, uint8_t *block,
+int reply_queue_create(smp_tls_t *ssl, uint8_t *block,
                        const uint8_t *session_id, int slot);
 
 /**

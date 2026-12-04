@@ -17,9 +17,6 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
-#include "mbedtls/ssl.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/ctr_drbg.h"
 #include "mbedtls/sha256.h"
 #include "sodium.h"
 #include "smp_x448.h"      // NEU: X448 E2E Ratchet
@@ -30,6 +27,7 @@
 #include "smp_storage.h"   // NVS persistence
 #include "smp_contacts.h"  // contact index resolution
 #include "smp_tasks.h"    // Session 47: smp_notify_ui_status for connect progress
+#include "smp_servers.h"  // keyHash of known relays
 
 // Phone 02a (D.4): e2e_params holds two X448 private keys
 static void e2e_params_free(e2e_params_t *p) {
@@ -46,200 +44,90 @@ static const char *TAG = "SMP_PEER";
 peer_queue_t pending_peer = {0};
 peer_connection_t peer_conn = {0};
 
-// TODO: move to smp_network.h
-extern const int ciphersuites[];
-extern int my_send_cb(void *ctx, const unsigned char *buf, size_t len);
-extern int my_recv_cb(void *ctx, unsigned char *buf, size_t len);
-extern int smp_tcp_connect(const char *host, int port);
-extern int smp_read_block(mbedtls_ssl_context *ssl, uint8_t *block, int timeout_ms);
-
 // ============== Peer Connection State ==============
 
 static struct {
-    int sock;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
-    uint8_t session_id[32];
-    uint8_t server_key_hash[32];
+    smp_session_t s;
     bool connected;
-    bool initialized;
-    char last_host[64];   // saved for reconnect
-    int last_port;        // saved for reconnect
+    char last_host[64];          // relay of the active contact, for reconnect
+    int last_port;
+    uint8_t last_key_hash[32];   // its keyHash; all zero means unknown
+    uint8_t conn_key_hash[32];   // keyHash the open connection was verified with
 } peer_state = {0};
 
 // ============== Peer Connection ==============
 
-bool peer_connect(const char *host, int port) {
-    int ret;
+/* Remember the relay of the active contact for reconnects. A contact stored
+ * before keyHash pinning has no keyHash: then the server list is asked. */
+static void peer_set_target(const char *host, int port, const uint8_t key_hash[32]) {
+    strncpy(peer_state.last_host, host, sizeof(peer_state.last_host) - 1);
+    peer_state.last_host[sizeof(peer_state.last_host) - 1] = '\0';
+    peer_state.last_port = port;
+    if (key_hash && !sodium_is_zero(key_hash, 32)) {
+        memcpy(peer_state.last_key_hash, key_hash, 32);
+    } else {
+        smp_server_t *srv = smp_servers_find_by_host(host);
+        if (srv) {
+            memcpy(peer_state.last_key_hash, srv->key_hash, 32);
+        } else {
+            sodium_memzero(peer_state.last_key_hash, 32);
+        }
+    }
+}
 
+bool peer_connect(const char *host, int port, const uint8_t key_hash[32]) {
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "[CONN] CONNECTING TO PEER SERVER...");
     ESP_LOGI(TAG, "   Host: %s:%d", host, port);
 
-    // Save for reconnect
-    strncpy(peer_state.last_host, host, sizeof(peer_state.last_host) - 1);
-    peer_state.last_port = port;
+    if (peer_state.connected) {
+        peer_disconnect();
+    }
+    peer_set_target(host, port, key_hash);
 
-    // Initialize mbedTLS
-    mbedtls_ssl_init(&peer_state.ssl);
-    mbedtls_ssl_config_init(&peer_state.conf);
-    mbedtls_entropy_init(&peer_state.entropy);
-    mbedtls_ctr_drbg_init(&peer_state.ctr_drbg);
-    peer_state.initialized = true;
-
-    ret = mbedtls_ctr_drbg_seed(&peer_state.ctr_drbg, mbedtls_entropy_func,
-                                &peer_state.entropy, NULL, 0);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "   [FAIL] DRBG seed failed");
+    /* No keyHash, no connection (smp_server_connect refuses it too). */
+    if (sodium_is_zero(peer_state.last_key_hash, 32)) {
+        ESP_LOGE(TAG, "   [FAIL] No key hash known for %s: not connecting", host);
+        smp_notify_ui_status(smp_conn_ui_text(SMP_CONN_ERR_NO_KEYHASH));
         return false;
     }
 
-    // TCP connect
-    peer_state.sock = smp_tcp_connect(host, port);
-    if (peer_state.sock < 0) {
-        ESP_LOGE(TAG, "   [FAIL] TCP connect failed");
-        return false;
-    }
-
-    // TLS setup
-    ret = mbedtls_ssl_config_defaults(&peer_state.conf, MBEDTLS_SSL_IS_CLIENT,
-                                      MBEDTLS_SSL_TRANSPORT_STREAM,
-                                      MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) {
-        close(peer_state.sock);
-        return false;
-    }
-
-    mbedtls_ssl_conf_min_tls_version(&peer_state.conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&peer_state.conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&peer_state.conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&peer_state.conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&peer_state.conf, mbedtls_ctr_drbg_random, &peer_state.ctr_drbg);
-
-    static const char *alpn_list[] = {"smp/1", NULL};
-    mbedtls_ssl_conf_alpn_protocols(&peer_state.conf, alpn_list);
-
-    ret = mbedtls_ssl_setup(&peer_state.ssl, &peer_state.conf);
-    if (ret != 0) {
-        close(peer_state.sock);
-        return false;
-    }
-
-    mbedtls_ssl_set_hostname(&peer_state.ssl, host);
-    mbedtls_ssl_set_bio(&peer_state.ssl, &peer_state.sock, my_send_cb, my_recv_cb, NULL);
-
-    // TLS handshake
-    while ((ret = mbedtls_ssl_handshake(&peer_state.ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(TAG, "   [FAIL] TLS handshake failed: -0x%04X", -ret);
-            close(peer_state.sock);
-            return false;
-        }
-    }
-    ESP_LOGI(TAG, "   [OK] TLS OK!");
-
-    // Allocate block buffer
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) {
         ESP_LOGE(TAG, "   [FAIL] Block alloc failed");
         return false;
     }
-
-    // Wait for ServerHello
-    int content_len = smp_read_block(&peer_state.ssl, block, 30000);
-    if (content_len < 0) {
-        ESP_LOGE(TAG, "   [FAIL] No ServerHello");
-        free(block);
-        return false;
-    }
-
-    uint8_t *hello = block + 2;
-    uint8_t sess_id_len = hello[4];
-    if (sess_id_len != 32) {
-        ESP_LOGE(TAG, "   [FAIL] Bad sessionId length");
-        free(block);
-        return false;
-    }
-
-    memcpy(peer_state.session_id, &hello[5], 32);
-    ESP_LOGI(TAG, "   SessionId: %02x%02x%02x%02x...",
-             peer_state.session_id[0], peer_state.session_id[1],
-             peer_state.session_id[2], peer_state.session_id[3]);
-
-    // Parse CA cert for keyHash
-    if (smp_server_key_hash(hello, content_len, peer_state.server_key_hash) != 0) {
-        ESP_LOGE(TAG, "   [FAIL] ServerHello without a valid certificate chain");
-        free(block);
-        peer_disconnect();
-        return false;
-    }
-
-    // SEC-07: Verify peer server TLS fingerprint against invitation URI
-    {
-        // Check if key_hash was extracted from invitation (non-zero)
-        uint8_t zero_hash[32] = {0};
-        if (memcmp(pending_peer.key_hash, zero_hash, 32) != 0) {
-            if (memcmp(peer_state.server_key_hash, pending_peer.key_hash, 32) != 0) {
-                ESP_LOGE(TAG, "SEC-07: PEER SERVER FINGERPRINT MISMATCH for %s!", host);
-                ESP_LOGE(TAG, "   Expected: %02x%02x%02x%02x...",
-                         pending_peer.key_hash[0], pending_peer.key_hash[1],
-                         pending_peer.key_hash[2], pending_peer.key_hash[3]);
-                ESP_LOGE(TAG, "   Got:      %02x%02x%02x%02x...",
-                         peer_state.server_key_hash[0], peer_state.server_key_hash[1],
-                         peer_state.server_key_hash[2], peer_state.server_key_hash[3]);
-                free(block);
-                peer_disconnect();
-                return false;
-            }
-            ESP_LOGI(TAG, "   SEC-07: Peer server fingerprint verified for %s", host);
-        } else {
-            ESP_LOGW(TAG, "   SEC-07: No peer fingerprint available - skipping verify");
-        }
-    }
-
-    // Send ClientHello
-    uint8_t client_hello[35];
-    int pos = 0;
-    client_hello[pos++] = 0x00;
-    client_hello[pos++] = 0x06;  // v6
-    client_hello[pos++] = 32;
-    memcpy(&client_hello[pos], peer_state.server_key_hash, 32);
-    pos += 32;
-
-    int ret2 = smp_write_handshake_block(&peer_state.ssl, block, client_hello, pos);
+    int rc = smp_server_connect(host, port, peer_state.last_key_hash, block, &peer_state.s);
     free(block);
-
-    if (ret2 != 0) {
-        ESP_LOGE(TAG, "   [FAIL] ClientHello failed");
+    if (rc != SMP_CONN_OK) {
+        ESP_LOGE(TAG, "   [FAIL] %s", smp_conn_strerror(rc));
+        smp_notify_ui_status(smp_conn_ui_text(rc));
         return false;
     }
 
-    ESP_LOGI(TAG, "   [OK] SMP Handshake complete!");
-    ESP_LOGI(TAG, "   Peer session ID prefix: %02x%02x%02x%02x",
-             peer_state.session_id[0], peer_state.session_id[1],
-             peer_state.session_id[2], peer_state.session_id[3]);
+    memcpy(peer_state.conn_key_hash, peer_state.last_key_hash, 32);
     peer_state.connected = true;
-
-    // Update global peer_conn for compatibility
     peer_conn.connected = true;
-    memcpy(peer_conn.session_id, peer_state.session_id, 32);
-
+    memcpy(peer_conn.session_id, peer_state.s.session_id, 32);
     return true;
 }
 
+/* Reconnect to the relay of the active contact. */
+static bool peer_reconnect(void) {
+    if (peer_state.last_host[0] == '\0' || peer_state.last_port == 0) {
+        ESP_LOGE(TAG, "   [FAIL] No relay known for reconnect");
+        return false;
+    }
+    return peer_connect(peer_state.last_host, peer_state.last_port,
+                        peer_state.last_key_hash);
+}
+
 void peer_disconnect(void) {
-    if (peer_state.connected || peer_state.initialized) {
-        mbedtls_ssl_close_notify(&peer_state.ssl);
-        mbedtls_ssl_free(&peer_state.ssl);
-        mbedtls_ssl_config_free(&peer_state.conf);
-        mbedtls_ctr_drbg_free(&peer_state.ctr_drbg);
-        mbedtls_entropy_free(&peer_state.entropy);
-        if (peer_state.sock >= 0) close(peer_state.sock);
+    if (peer_state.connected || peer_state.s.tls) {
+        smp_server_disconnect(&peer_state.s);
         peer_state.connected = false;
-        peer_state.initialized = false;
         peer_conn.connected = false;
+        sodium_memzero(peer_conn.session_id, sizeof(peer_conn.session_id));
         ESP_LOGI(TAG, "   [DISC] Peer connection closed");
     }
 }
@@ -282,9 +170,11 @@ static bool peer_prepare_for_contact(contact_t *contact) {
     ratchet_set_active(contact_idx);
     handshake_set_active(contact_idx);
 
-    // If connected to a DIFFERENT server, disconnect first
+    // If connected to a DIFFERENT server, or verified with another keyHash
+    // than this contact's, disconnect first
     if (peer_state.connected &&
-        (strcmp(old_host, pending_peer.host) != 0 || old_port != pending_peer.port)) {
+        (strcmp(old_host, pending_peer.host) != 0 || old_port != pending_peer.port ||
+         sodium_memcmp(peer_state.conn_key_hash, peer_state.last_key_hash, 32) != 0)) {
         ESP_LOGW(TAG, "peer_prepare: server changed %s:%d -> %s:%d, disconnecting",
                  old_host, old_port, pending_peer.host, pending_peer.port);
         peer_disconnect();
@@ -716,7 +606,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     ESP_LOGI(TAG, "   [NET] Transmission: %d bytes", tp);
 
     // ========== Send ==========
-    int ret = smp_write_command_block(&peer_state.ssl, block, transmission, tp);
+    int ret = smp_write_command_block(peer_state.s.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG, "   [FAIL] Send failed!");
         free(transmission);
@@ -731,7 +621,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
     ESP_LOGI(TAG, "   [SEND] SEND command sent! Waiting for response...");
 
     // Wait for response
-    int content_len = smp_read_block(&peer_state.ssl, block, 10000);
+    int content_len = smp_read_block(peer_state.s.tls, block, 10000);
     if (content_len >= 0) {
         uint8_t *resp = block + 2;
 
@@ -771,9 +661,9 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx) {
                     memcpy(our_dh_public,  contact->rcv_dh_public,  32);  // Matching public key
 
                     bool hello_ok = complete_handshake(
-                        &peer_state.ssl,
+                        peer_state.s.tls,
                         block,
-                        peer_state.session_id,
+                        peer_state.s.session_id,
                         pending_peer.queue_id,
                         pending_peer.queue_id_len,
                         pending_peer.dh_public,
@@ -838,7 +728,7 @@ bool peer_send_hello(contact_t *contact) {
         }
         ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...", 
                  peer_state.last_host, peer_state.last_port);
-        if (!peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_hello: reconnect failed!");
             return false;
         }
@@ -882,9 +772,9 @@ bool peer_send_hello(contact_t *contact) {
     }
 
     bool ok = send_hello_message(
-        &peer_state.ssl,
+        peer_state.s.tls,
         block,
-        peer_state.session_id,
+        peer_state.s.session_id,
         pending_peer.queue_id,
         pending_peer.queue_id_len,
         pending_peer.dh_public,
@@ -916,14 +806,14 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
         }
         ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
                  peer_state.last_host, peer_state.last_port);
-        if (!peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: reconnect failed!");
             return false;
         }
         ESP_LOGI(TAG, "   [OK] Peer reconnected!");
         ESP_LOGI(TAG, "   New peer session ID prefix: %02x%02x%02x%02x",
-                 peer_state.session_id[0], peer_state.session_id[1],
-                 peer_state.session_id[2], peer_state.session_id[3]);
+                 peer_state.s.session_id[0], peer_state.s.session_id[1],
+                 peer_state.s.session_id[2], peer_state.s.session_id[3]);
     }
 
     if (!pending_peer.valid || !pending_peer.has_dh) {
@@ -966,9 +856,9 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
     }
 
     bool ok = send_chat_message(
-        &peer_state.ssl,
+        peer_state.s.tls,
         block,
-        peer_state.session_id,
+        peer_state.s.session_id,
         pending_peer.queue_id,
         pending_peer.queue_id_len,
         pending_peer.dh_public,
@@ -986,9 +876,9 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
 
         peer_disconnect();
 
-        if (peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (peer_reconnect()) {
             ESP_LOGI(TAG, "Reconnected! Retrying failed send...");
-            ok = handshake_retry_send(&peer_state.ssl, block, peer_state.session_id);
+            ok = handshake_retry_send(peer_state.s.tls, block, peer_state.s.session_id);
 
             if (ok) {
                 ESP_LOGI(TAG, "Retry successful!");
@@ -1024,7 +914,7 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
         }
         ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
                  peer_state.last_host, peer_state.last_port);
-        if (!peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_receipt: reconnect failed!");
             return false;
         }
@@ -1068,9 +958,9 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
     }
 
     bool ok = send_receipt_message(
-        &peer_state.ssl,
+        peer_state.s.tls,
         block,
-        peer_state.session_id,
+        peer_state.s.session_id,
         pending_peer.queue_id,
         pending_peer.queue_id_len,
         pending_peer.dh_public,
@@ -1089,9 +979,9 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
 
         peer_disconnect();
 
-        if (peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (peer_reconnect()) {
             ESP_LOGI(TAG, "Reconnected! Retrying failed receipt...");
-            ok = handshake_retry_send(&peer_state.ssl, block, peer_state.session_id);
+            ok = handshake_retry_send(peer_state.s.tls, block, peer_state.s.session_id);
 
             if (ok) {
                 ESP_LOGI(TAG, "Receipt retry successful!");
@@ -1127,7 +1017,7 @@ bool peer_send_raw_agent_msg(contact_t *contact,
         }
         ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
                  peer_state.last_host, peer_state.last_port);
-        if (!peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_raw_agent_msg: reconnect failed!");
             return false;
         }
@@ -1173,9 +1063,9 @@ bool peer_send_raw_agent_msg(contact_t *contact,
     }
 
     bool ok = send_raw_agent_message(
-        &peer_state.ssl,
+        peer_state.s.tls,
         block,
-        peer_state.session_id,
+        peer_state.s.session_id,
         pending_peer.queue_id,
         pending_peer.queue_id_len,
         pending_peer.dh_public,
@@ -1193,9 +1083,9 @@ bool peer_send_raw_agent_msg(contact_t *contact,
 
         peer_disconnect();
 
-        if (peer_connect(peer_state.last_host, peer_state.last_port)) {
+        if (peer_reconnect()) {
             ESP_LOGI(TAG, "Reconnected! Retrying failed %s...", label);
-            ok = handshake_retry_send(&peer_state.ssl, block, peer_state.session_id);
+            ok = handshake_retry_send(peer_state.s.tls, block, peer_state.s.session_id);
 
             if (ok) {
                 ESP_LOGI(TAG, "%s retry successful!", label);
@@ -1285,9 +1175,7 @@ bool peer_load_state(uint8_t contact_idx) {
     memcpy(&pending_peer, &loaded, sizeof(peer_queue_t));
 
     // Set peer_state reconnect info so send functions can reconnect
-    strncpy(peer_state.last_host, pending_peer.host, sizeof(peer_state.last_host) - 1);
-    peer_state.last_host[sizeof(peer_state.last_host) - 1] = '\0';
-    peer_state.last_port = pending_peer.port;
+    peer_set_target(pending_peer.host, pending_peer.port, pending_peer.key_hash);
 
     ESP_LOGI(TAG, "[LOAD] Peer state restored: '%s' (%zu bytes)", key, loaded_len);
     ESP_LOGI(TAG, "   host: %s:%d, queueId: %02x%02x%02x%02x... (%d)",

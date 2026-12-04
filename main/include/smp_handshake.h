@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "mbedtls/ssl.h"
+#include "smp_tls.h"
 #include "smp_ratchet.h"
 #include "smp_types.h"
 
@@ -44,7 +44,7 @@ bool send_skey_command(
  * @return true on success
  */
 bool send_hello_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -77,7 +77,7 @@ bool send_hello_message(
  * @return true on success
  */
 bool send_chat_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -114,7 +114,7 @@ bool send_chat_message(
  * @return true on success
  */
 bool send_receipt_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -160,7 +160,7 @@ bool parse_hello_message(const uint8_t *data, int len, uint64_t *msg_id_out);
  * @return true if handshake initiated successfully
  */
 bool complete_handshake(
-    mbedtls_ssl_context *peer_ssl,
+    smp_tls_t *peer_ssl,
     uint8_t *block,
     const uint8_t *peer_session_id,
     const uint8_t *peer_queue_id,
@@ -198,7 +198,7 @@ bool complete_handshake(
  * @return true on success
  */
 bool send_raw_agent_message(
-    mbedtls_ssl_context *ssl,
+    smp_tls_t *ssl,
     uint8_t *block,
     const uint8_t *session_id,
     const uint8_t *peer_queue_id,
@@ -264,7 +264,7 @@ uint64_t handshake_get_last_msg_id(void);
  * @param new_session_id New 32-byte session ID from reconnected peer
  * @return true if retry succeeded
  */
-bool handshake_retry_send(mbedtls_ssl_context *ssl, uint8_t *block,
+bool handshake_retry_send(smp_tls_t *ssl, uint8_t *block,
                           const uint8_t *new_session_id);
 
 /**

@@ -17,18 +17,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "mbedtls/ssl.h"
-#include "mbedtls/error.h"
 #include "mbedtls/sha256.h"
+#include "sodium.h"
 
 static const char *TAG = "SMP_NET";
-
-const int ciphersuites[] = {
-    MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256,
-    MBEDTLS_TLS1_3_AES_256_GCM_SHA384,
-    MBEDTLS_TLS1_3_AES_128_GCM_SHA256,
-    0
-};
 
 // ============== TCP Helpers ==============
 
@@ -81,32 +73,6 @@ int smp_tcp_connect(const char *host, int port) {
     return sock;
 }
 
-// ============== mbedTLS I/O ==============
-
-int my_send_cb(void *ctx, const unsigned char *buf, size_t len) {
-    int sock = *(int *)ctx;
-    int ret = send(sock, buf, len, 0);
-    if (ret < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return MBEDTLS_ERR_SSL_WANT_WRITE;
-        return -1;
-    }
-    return ret;
-}
-
-int my_recv_cb(void *ctx, unsigned char *buf, size_t len) {
-    int sock = *(int *)ctx;
-    int ret = recv(sock, buf, len, 0);
-    if (ret > 0) {
-        ESP_LOGI(TAG, "RECV: %d bytes on sock %d", ret, sock);
-    }
-    if (ret < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return MBEDTLS_ERR_SSL_WANT_READ;
-        ESP_LOGE(TAG, "RECV: error errno=%d on sock %d", errno, sock);
-        return -1;
-    }
-    return ret;
-}
-
 // ============== SMP Block I/O ==============
 
 static TickType_t get_tick_ms(void) {
@@ -118,24 +84,25 @@ static TickType_t get_tick_ms(void) {
  * an error (-4) and the caller reconnects; it is never returned as data. */
 #define SMP_BLOCK_COMPLETE_MS  15000
 
-int read_exact(mbedtls_ssl_context *ssl, uint8_t *buf, size_t len, int timeout_ms) {
+int read_exact(smp_tls_t *ssl, uint8_t *buf, size_t len, int timeout_ms) {
     size_t received = 0;
     TickType_t start = get_tick_ms();
     TickType_t first_byte = 0;
     
+    if (!ssl) return -1;
     while (received < len) {
-        int ret = mbedtls_ssl_read(ssl, buf + received, len - received);
+        int ret = smp_tls_read(ssl, buf + received, len - received);
         
         if (ret > 0) {
             if (received == 0) first_byte = get_tick_ms();
             received += ret;
-        } else if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        } else if (ret == SMP_TLS_WANT_IO) {
             vTaskDelay(pdMS_TO_TICKS(10));
-        } else if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || ret == 0) {
+        } else if (ret == SMP_TLS_CLOSED) {
             ESP_LOGW(TAG, "Connection closed");
             return -1;
         } else {
-            ESP_LOGE(TAG, "Read error: -0x%04X", -ret);
+            ESP_LOGE(TAG, "Read error: %d", ret);
             return -1;
         }
         
@@ -154,7 +121,7 @@ int read_exact(mbedtls_ssl_context *ssl, uint8_t *buf, size_t len, int timeout_m
     return (int)received;
 }
 
-int smp_read_block(mbedtls_ssl_context *ssl, uint8_t *block, int timeout_ms) {
+int smp_read_block(smp_tls_t *ssl, uint8_t *block, int timeout_ms) {
     int ret = read_exact(ssl, block, SMP_BLOCK_SIZE, timeout_ms);
     if (ret < 0) return ret;
     if (ret != SMP_BLOCK_SIZE) return -4;   // never parse a partial block
@@ -167,7 +134,50 @@ int smp_read_block(mbedtls_ssl_context *ssl, uint8_t *block, int timeout_ms) {
     return content_len;
 }
 
-int smp_write_handshake_block(mbedtls_ssl_context *ssl, uint8_t *block,
+int smp_response_command(const uint8_t *content, int content_len,
+                         const uint8_t **cmd, int *cmd_len) {
+    if (!content || content_len < 3 || !cmd || !cmd_len) return -1;
+    if (content[0] < 1) return -1;
+    int trans_len = (content[1] << 8) | content[2];
+    if (trans_len > content_len - 3) return -1;
+    const uint8_t *t = content + 3;
+    int p = 0;
+    for (int f = 0; f < 3; f++) {          // auth, corrId, entityId
+        if (p >= trans_len) return -1;
+        int flen = t[p++];
+        if (flen > trans_len - p) return -1;
+        p += flen;
+    }
+    *cmd = t + p;
+    *cmd_len = trans_len - p;
+    return 0;
+}
+
+bool smp_response_is_ok(const uint8_t *content, int content_len) {
+    const uint8_t *cmd;
+    int cmd_len;
+    if (smp_response_command(content, content_len, &cmd, &cmd_len) != 0) return false;
+    return cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K';
+}
+
+static int write_block(smp_tls_t *ssl, const uint8_t *block) {
+    if (!ssl) return -1;
+    int written = 0;
+    while (written < SMP_BLOCK_SIZE) {
+        int ret = smp_tls_write(ssl, block + written, SMP_BLOCK_SIZE - written);
+        if (ret > 0) {
+            written += ret;
+        } else if (ret == SMP_TLS_WANT_IO) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        } else {
+            ESP_LOGE(TAG, "Write error: %d at %d/%d", ret, written, SMP_BLOCK_SIZE);
+            return ret < 0 ? ret : -1;
+        }
+    }
+    return 0;
+}
+
+int smp_write_handshake_block(smp_tls_t *ssl, uint8_t *block,
                                const uint8_t *content, size_t content_len) {
     if (content_len > SMP_BLOCK_SIZE - 2) return -1;
     
@@ -176,23 +186,15 @@ int smp_write_handshake_block(mbedtls_ssl_context *ssl, uint8_t *block,
     block[1] = content_len & 0xFF;
     memcpy(block + 2, content, content_len);
     
-    int written = 0;
-    while (written < SMP_BLOCK_SIZE) {
-        int ret = mbedtls_ssl_write(ssl, block + written, SMP_BLOCK_SIZE - written);
-        if (ret > 0) {
-            written += ret;
-        } else if (ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-        } else {
-            ESP_LOGE(TAG, "Write error: -0x%04X", -ret);
-            return ret;
-        }
-    }
-    return 0;
+    return write_block(ssl, block);
 }
 
-int smp_write_command_block(mbedtls_ssl_context *ssl, uint8_t *block,
+int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
                              const uint8_t *transmission, size_t trans_len) {
+    if (!transmission || trans_len > SMP_BLOCK_SIZE - 5) {
+        ESP_LOGE(TAG, "Transmission does not fit a block: %d bytes", (int)trans_len);
+        return -1;
+    }
     memset(block, '#', SMP_BLOCK_SIZE);
     
     int pos = 0;
@@ -215,23 +217,7 @@ int smp_write_command_block(mbedtls_ssl_context *ssl, uint8_t *block,
     ESP_LOGD("SMP_NET", "BLOCK OUT content_len=%d, tx_len=%d",
              (block[0]<<8)|block[1], (int)trans_len);
     
-    int written = 0;
-    while (written < SMP_BLOCK_SIZE) {
-        int want = SMP_BLOCK_SIZE - written;
-        int ret = mbedtls_ssl_write(ssl, block + written, want);
-        if (ret > 0) {
-            ESP_LOGI("BLOCK_TX", "write %d/%d -> returned %d (total %d/%d)",
-                     want, SMP_BLOCK_SIZE, ret, written + ret, SMP_BLOCK_SIZE);
-            written += ret;
-        } else if (ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGW("BLOCK_TX", "WANT_WRITE at %d/%d", written, SMP_BLOCK_SIZE);
-            vTaskDelay(pdMS_TO_TICKS(10));
-        } else {
-            ESP_LOGE(TAG, "Write error: -0x%04X at %d/%d", -ret, written, SMP_BLOCK_SIZE);
-            return ret;
-        }
-    }
-    return 0;
+    return write_block(ssl, block);
 }
 
 // ============== Certificate Parsing ==============
@@ -311,4 +297,139 @@ int smp_server_key_hash(const uint8_t *hello, int hello_len, uint8_t key_hash[32
         return -1;
     }
     return 0;
+}
+
+// ============== SMP relay connection ==============
+
+const char *smp_conn_strerror(int err) {
+    switch (err) {
+    case SMP_CONN_OK:             return "ok";
+    case SMP_CONN_ERR_ARG:        return "invalid arguments";
+    case SMP_CONN_ERR_NO_KEYHASH: return "no key hash for this relay";
+    case SMP_CONN_ERR_TCP:        return "TCP connect failed";
+    case SMP_CONN_ERR_TLS:        return "TLS failed or relay not authenticated";
+    case SMP_CONN_ERR_HELLO:      return "no valid server hello";
+    case SMP_CONN_ERR_SESSION:    return "session not bound to this TLS connection";
+    case SMP_CONN_ERR_IDENTITY:   return "server hello names another relay";
+    case SMP_CONN_ERR_VERSION:    return "relay SMP version not supported";
+    case SMP_CONN_ERR_IO:         return "connection lost";
+    }
+    return "unknown error";
+}
+
+const char *smp_conn_ui_text(int err) {
+    switch (err) {
+    case SMP_CONN_OK:             return "Connected";
+    case SMP_CONN_ERR_VERSION:    return "Relay SMP version not supported";
+    case SMP_CONN_ERR_NO_KEYHASH:
+    case SMP_CONN_ERR_TLS:
+    case SMP_CONN_ERR_SESSION:
+    case SMP_CONN_ERR_IDENTITY:   return "Relay not authenticated";
+    case SMP_CONN_ERR_TCP:        return "Relay unreachable";
+    }
+    return "Relay connection failed";
+}
+
+void smp_server_disconnect(smp_session_t *s) {
+    if (!s) return;
+    smp_tls_close(s->tls);
+    sodium_memzero(s, sizeof(*s));
+}
+
+int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
+                       uint8_t *block, smp_session_t *out) {
+    if (!out) return SMP_CONN_ERR_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!host || !host[0] || port <= 0 || !block) return SMP_CONN_ERR_ARG;
+    if (!key_hash || sodium_is_zero(key_hash, 32)) {
+        ESP_LOGE(TAG, "Refusing %s:%d: no key hash for this relay", host, port);
+        return SMP_CONN_ERR_NO_KEYHASH;
+    }
+
+    int sock = smp_tcp_connect(host, port);
+    if (sock < 0) return SMP_CONN_ERR_TCP;
+
+    smp_tls_reason_t why = SMP_TLS_REASON_NONE;
+    int rc = smp_tls_open(sock, host, key_hash, &out->tls, &why);   // closes sock on error
+    if (rc != SMP_TLS_OK) {
+        ESP_LOGE(TAG, "Relay %s:%d refused: TLS error %d (%s)", host, port, rc,
+                 why != SMP_TLS_REASON_NONE ? smp_tls_reason_str(why) : "handshake");
+        out->tls = NULL;
+        return SMP_CONN_ERR_TLS;
+    }
+
+    int err = SMP_CONN_ERR_HELLO;
+    int content_len = smp_read_block(out->tls, block, 30000);
+    if (content_len < SMP_HELLO_CERTS_START) {
+        ESP_LOGE(TAG, "Relay %s: no server hello (%d)", host, content_len);
+        err = (content_len < 0 && content_len != -2) ? SMP_CONN_ERR_IO : SMP_CONN_ERR_HELLO;
+        goto fail;
+    }
+
+    const uint8_t *hello = block + 2;
+    out->server_min = (uint16_t)((hello[0] << 8) | hello[1]);
+    out->server_max = (uint16_t)((hello[2] << 8) | hello[3]);
+    if (hello[4] != 32 || out->server_min > out->server_max) {
+        ESP_LOGE(TAG, "Relay %s: malformed server hello", host);
+        goto fail;
+    }
+
+    /* sessionId must be tls-unique of this connection (simplexmq checks
+     * the same, TEBadSession): binds the SMP session to the TLS channel
+     * whose server was authenticated above. */
+    uint8_t binding[SMP_TLS_BINDING_LEN];
+    if (smp_tls_binding(out->tls, binding) != SMP_TLS_OK ||
+        sodium_memcmp(binding, &hello[5], 32) != 0) {
+        sodium_memzero(binding, sizeof(binding));
+        ESP_LOGE(TAG, "Relay %s refused: sessionId is not this TLS connection's channel binding", host);
+        err = SMP_CONN_ERR_SESSION;
+        goto fail;
+    }
+    sodium_memzero(binding, sizeof(binding));
+    memcpy(out->session_id, &hello[5], 32);
+
+    /* The hello repeats the certificate chain; its CA must be the one TLS
+     * authenticated. */
+    uint8_t hello_hash[32];
+    if (smp_server_key_hash(hello, content_len, hello_hash) != 0 ||
+        sodium_memcmp(hello_hash, key_hash, 32) != 0) {
+        ESP_LOGE(TAG, "Relay %s refused: server hello certificate is not the pinned CA", host);
+        err = SMP_CONN_ERR_IDENTITY;
+        goto fail;
+    }
+
+    /* Highest common version, or a clear refusal: a relay closes the
+     * connection silently when the client hello names a version outside
+     * its range. */
+    uint16_t lo = out->server_min > SMP_CLIENT_VERSION_MIN ? out->server_min : SMP_CLIENT_VERSION_MIN;
+    uint16_t hi = out->server_max < SMP_CLIENT_VERSION_MAX ? out->server_max : SMP_CLIENT_VERSION_MAX;
+    if (lo > hi) {
+        ESP_LOGE(TAG, "Relay %s speaks SMP %u-%u, this device only %u-%u: not connecting",
+                 host, out->server_min, out->server_max,
+                 SMP_CLIENT_VERSION_MIN, SMP_CLIENT_VERSION_MAX);
+        err = SMP_CONN_ERR_VERSION;
+        goto fail;
+    }
+    out->version = hi;
+
+    /* Client hello (v7): version, keyHash. From v14 a proxyServer byte
+     * follows; not sent while the device announces 7. */
+    uint8_t client_hello[2 + 1 + 32];
+    client_hello[0] = (uint8_t)(out->version >> 8);
+    client_hello[1] = (uint8_t)(out->version & 0xFF);
+    client_hello[2] = 32;
+    memcpy(&client_hello[3], key_hash, 32);
+    if (smp_write_handshake_block(out->tls, block, client_hello, sizeof(client_hello)) != 0) {
+        ESP_LOGE(TAG, "Relay %s: client hello not sent", host);
+        err = SMP_CONN_ERR_IO;
+        goto fail;
+    }
+
+    ESP_LOGI(TAG, "Relay %s:%d: authenticated, SMP v%u (relay %u-%u), client hello sent",
+             host, port, out->version, out->server_min, out->server_max);
+    return SMP_CONN_OK;
+
+fail:
+    smp_server_disconnect(out);
+    return err;
 }

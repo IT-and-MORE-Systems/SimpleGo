@@ -11,7 +11,7 @@
 
 #include <stdbool.h>
 #include "smp_types.h"
-#include "mbedtls/ssl.h"
+#include "smp_tls.h"
 
 // ============== Global Declarations ==============
 
@@ -45,9 +45,9 @@ void list_contacts(void);
 void print_invitation_links(const uint8_t *ca_hash, const char *host, int port);
 
 // Contact operations (require server connection)
-int add_contact(mbedtls_ssl_context *ssl, uint8_t *block,
+int add_contact(smp_tls_t *ssl, uint8_t *block,
                 const uint8_t *session_id, const char *name);
-bool remove_contact(mbedtls_ssl_context *ssl, uint8_t *block,
+bool remove_contact(smp_tls_t *ssl, uint8_t *block,
                     const uint8_t *session_id, int index);
 
 // Get invite link for UI
@@ -59,7 +59,7 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
                                char *out_link, size_t out_len);
 
 // Subscribe to all contacts
-void subscribe_all_contacts(mbedtls_ssl_context *ssl, uint8_t *block,
+void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                             const uint8_t *session_id);
 
 #endif // SMP_CONTACTS_H

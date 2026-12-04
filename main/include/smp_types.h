@@ -68,13 +68,7 @@ typedef struct {
 // ============== Peer Connection Structure ==============
 
 typedef struct {
-    int sock;
-    void *ssl;           // mbedtls_ssl_context*
-    void *conf;          // mbedtls_ssl_config*
-    void *entropy;       // mbedtls_entropy_context*
-    void *ctr_drbg;      // mbedtls_ctr_drbg_context*
     uint8_t session_id[32];
-    uint8_t server_key_hash[32];
     bool connected;
 } peer_connection_t;
 

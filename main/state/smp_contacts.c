@@ -399,7 +399,7 @@ void print_invitation_links(const uint8_t *ca_hash, const char *host, int port) 
 
 // ============== Contact Operations ==============
 
-int add_contact(mbedtls_ssl_context *ssl, uint8_t *block,
+int add_contact(smp_tls_t *ssl, uint8_t *block,
                 const uint8_t *session_id, const char *name) {
     int slot = -1;
     for (int i = 0; i < MAX_CONTACTS; i++) {
@@ -559,7 +559,7 @@ int add_contact(mbedtls_ssl_context *ssl, uint8_t *block,
     return -1;
 }
 
-bool remove_contact(mbedtls_ssl_context *ssl, uint8_t *block,
+bool remove_contact(smp_tls_t *ssl, uint8_t *block,
                     const uint8_t *session_id, int index) {
     if (index < 0 || index >= MAX_CONTACTS || !contacts_db.contacts[index].active) {
         ESP_LOGE(TAG, "[FAIL] Invalid contact index: %d", index);
@@ -639,7 +639,7 @@ bool remove_contact(mbedtls_ssl_context *ssl, uint8_t *block,
 
 // ============== Subscribe All ==============
 
-void subscribe_all_contacts(mbedtls_ssl_context *ssl, uint8_t *block,
+void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                             const uint8_t *session_id) {
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "[CONN] Subscribing to all contacts...");

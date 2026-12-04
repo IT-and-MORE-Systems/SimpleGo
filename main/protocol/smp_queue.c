@@ -20,9 +20,6 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
-#include "mbedtls/ssl.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/ctr_drbg.h"
 #include "mbedtls/sha256.h"
 #include "sodium.h"
 #include "smp_servers.h"    // Session 49: SEC-07 fingerprint verification
@@ -38,177 +35,56 @@ our_queue_t our_queue = {0};
 
 // Internal connection state for our queue server
 static struct {
-    int sock;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
-    uint8_t session_id[32];
+    smp_session_t s;      // TLS connection, sessionId, SMP version
     bool connected;
-    bool initialized;
 } queue_conn = {0};
 
 // ============== Queue Connection ==============
 
 static bool queue_connect(const char *host, int port) {
-    int ret;
-    
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "|  [PKG] CREATING OUR RECEIVE QUEUE                               |");
+    ESP_LOGI(TAG, "|  [PKG] CONNECTING TO OUR QUEUE SERVER  |");
     ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "[CONN] CONNECTING TO OUR SMP SERVER...");
     ESP_LOGI(TAG, "   Host: %s:%d", host, port);
-    
-    // Store server info
-    strncpy(our_queue.server_host, host, sizeof(our_queue.server_host) - 1);
-    our_queue.server_port = port;
-    
-    // Initialize mbedTLS
-    mbedtls_ssl_init(&queue_conn.ssl);
-    mbedtls_ssl_config_init(&queue_conn.conf);
-    mbedtls_entropy_init(&queue_conn.entropy);
-    mbedtls_ctr_drbg_init(&queue_conn.ctr_drbg);
-    queue_conn.initialized = true;
-    
-    ret = mbedtls_ctr_drbg_seed(&queue_conn.ctr_drbg, mbedtls_entropy_func, 
-                                 &queue_conn.entropy, NULL, 0);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "   [FAIL] DRBG seed failed");
-        return false;
-    }
-    
-    // TCP connect
-    ESP_LOGI(TAG, "   Attempting TCP connect...");
-    queue_conn.sock = smp_tcp_connect(host, port);
-    ESP_LOGI(TAG, "   TCP result: %d", queue_conn.sock);
-    if (queue_conn.sock < 0) {
-        ESP_LOGE(TAG, "   [FAIL] TCP connect failed");
-        return false;
-    }
-    
-    // TLS setup
-    ESP_LOGI(TAG, "   Setting TLS defaults...");
-    ret = mbedtls_ssl_config_defaults(&queue_conn.conf, MBEDTLS_SSL_IS_CLIENT,
-                                      MBEDTLS_SSL_TRANSPORT_STREAM,
-                                      MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "   [FAIL] mbedTLS failed: -0x%04X", -ret);
-        close(queue_conn.sock);
-        return false;
-    }
-    
-    mbedtls_ssl_conf_min_tls_version(&queue_conn.conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&queue_conn.conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&queue_conn.conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&queue_conn.conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&queue_conn.conf, mbedtls_ctr_drbg_random, &queue_conn.ctr_drbg);
-    
-    static const char *alpn_list[] = {"smp/1", NULL};
-    mbedtls_ssl_conf_alpn_protocols(&queue_conn.conf, alpn_list);
-    
-    ESP_LOGI(TAG, "   SSL setup...");
-    ret = mbedtls_ssl_setup(&queue_conn.ssl, &queue_conn.conf);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "   [FAIL] mbedTLS failed: -0x%04X", -ret);
-        close(queue_conn.sock);
-        return false;
-    }
-    
-    mbedtls_ssl_set_hostname(&queue_conn.ssl, host);
-    mbedtls_ssl_set_bio(&queue_conn.ssl, &queue_conn.sock, my_send_cb, my_recv_cb, NULL);
-    
-    // TLS handshake
-    ESP_LOGI(TAG, "   Starting TLS handshake...");
-    while ((ret = mbedtls_ssl_handshake(&queue_conn.ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(TAG, "   [FAIL] TLS handshake failed: -0x%04X", -ret);
-            close(queue_conn.sock);
-            return false;
+
+    /* The relay is authenticated against the keyHash stored with the
+     * queue, else the one in the server list. No keyHash, no connection. */
+    uint8_t key_hash[32];
+    bool have_hash = false;
+    if (our_queue.valid && strcmp(our_queue.server_host, host) == 0 &&
+        our_queue.server_port == port && !sodium_is_zero(our_queue.server_key_hash, 32)) {
+        memcpy(key_hash, our_queue.server_key_hash, 32);
+        have_hash = true;
+    } else {
+        smp_server_t *srv = smp_servers_find_by_host(host);
+        if (srv) {
+            memcpy(key_hash, srv->key_hash, 32);
+            have_hash = true;
         }
     }
-    ESP_LOGI(TAG, "   [OK] TLS OK!");
-    
-    // Allocate block buffer
+    if (!have_hash) {
+        ESP_LOGE(TAG, "   [FAIL] No key hash known for %s: not connecting", host);
+        return false;
+    }
+
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) {
         ESP_LOGE(TAG, "   [FAIL] Block alloc failed");
         return false;
     }
-    
-    // Wait for ServerHello
-    int content_len = smp_read_block(&queue_conn.ssl, block, 30000);
-    if (content_len < 0) {
-        ESP_LOGE(TAG, "   [FAIL] No ServerHello");
-        free(block);
+    int rc = smp_server_connect(host, port, key_hash, block, &queue_conn.s);
+    free(block);
+    if (rc != SMP_CONN_OK) {
+        ESP_LOGE(TAG, "   [FAIL] %s", smp_conn_strerror(rc));
         return false;
-    }
-    
-    uint8_t *hello = block + 2;
-    uint8_t sess_id_len = hello[4];
-    if (sess_id_len != 32) {
-        ESP_LOGE(TAG, "   [FAIL] Bad sessionId length");
-        free(block);
-        return false;
-    }
-    memcpy(queue_conn.session_id, &hello[5], 32);
-    ESP_LOGI(TAG, "   SessionId: %02x%02x%02x%02x...", 
-             queue_conn.session_id[0], queue_conn.session_id[1],
-             queue_conn.session_id[2], queue_conn.session_id[3]);
-    
-    // Parse CA cert for keyHash
-    if (smp_server_key_hash(hello, content_len, our_queue.server_key_hash) != 0) {
-        ESP_LOGE(TAG, "   [FAIL] ServerHello without a valid certificate chain");
-        free(block);
-        queue_disconnect();
-        return false;
-    }
-    
-    ESP_LOGI(TAG, "   KeyHash: %02x%02x%02x%02x...",
-             our_queue.server_key_hash[0], our_queue.server_key_hash[1],
-             our_queue.server_key_hash[2], our_queue.server_key_hash[3]);
-    
-    // SEC-07: Verify TLS certificate fingerprint against known server list
-    smp_server_t *expected_srv = smp_servers_find_by_host(host);
-    if (expected_srv) {
-        if (memcmp(our_queue.server_key_hash, expected_srv->key_hash, 32) != 0) {
-            ESP_LOGE(TAG, "SEC-07: FINGERPRINT MISMATCH for %s!", host);
-            ESP_LOGE(TAG, "   Expected: %02x%02x%02x%02x...",
-                     expected_srv->key_hash[0], expected_srv->key_hash[1],
-                     expected_srv->key_hash[2], expected_srv->key_hash[3]);
-            ESP_LOGE(TAG, "   Got:      %02x%02x%02x%02x...",
-                     our_queue.server_key_hash[0], our_queue.server_key_hash[1],
-                     our_queue.server_key_hash[2], our_queue.server_key_hash[3]);
-            free(block);
-            queue_disconnect();
-            return false;
-        }
-        ESP_LOGI(TAG, "   SEC-07: Fingerprint verified for %s", host);
-    } else {
-        ESP_LOGW(TAG, "   SEC-07: Server %s not in known list - skipping verify", host);
     }
 
-    // Send ClientHello
-    uint8_t client_hello[35];
-    int pos = 0;
-    client_hello[pos++] = 0x00;
-    client_hello[pos++] = 0x06;  // v6
-    client_hello[pos++] = 32;
-    memcpy(&client_hello[pos], our_queue.server_key_hash, 32);
-    pos += 32;
-    
-    int ret2 = smp_write_handshake_block(&queue_conn.ssl, block, client_hello, pos);
-    free(block);
-    
-    if (ret2 != 0) {
-        ESP_LOGE(TAG, "   [FAIL] ClientHello failed");
-        return false;
-    }
-    
-    ESP_LOGI(TAG, "   [OK] SMP Handshake complete!");
+    strncpy(our_queue.server_host, host, sizeof(our_queue.server_host) - 1);
+    our_queue.server_host[sizeof(our_queue.server_host) - 1] = '\0';
+    our_queue.server_port = port;
+    memcpy(our_queue.server_key_hash, key_hash, 32);
     queue_conn.connected = true;
-    
     return true;
 }
 
@@ -296,7 +172,7 @@ bool queue_create(const char *host, int port) {
     uint8_t to_sign[1 + 32 + 256];
     int sign_pos = 0;
     to_sign[sign_pos++] = 32;  // Length prefix for sessionId
-    memcpy(&to_sign[sign_pos], queue_conn.session_id, 32);
+    memcpy(&to_sign[sign_pos], queue_conn.s.session_id, 32);
     sign_pos += 32;
     memcpy(&to_sign[sign_pos], trans_body, trans_body_len);
     sign_pos += trans_body_len;
@@ -348,7 +224,7 @@ bool queue_create(const char *host, int port) {
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
     
-    int ret = smp_write_command_block(&queue_conn.ssl, block, transmission, tp);
+    int ret = smp_write_command_block(queue_conn.s.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG, "   [FAIL] Send NEW failed!");
         free(block);
@@ -358,7 +234,7 @@ bool queue_create(const char *host, int port) {
     ESP_LOGI(TAG, "   [SEND] NEW sent! Waiting for IDS...");
     
     // Wait for IDS response
-    int content_len = smp_read_block(&queue_conn.ssl, block, 10000);
+    int content_len = smp_read_block(queue_conn.s.tls, block, 10000);
     if (content_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] No response");
         free(block);
@@ -590,7 +466,7 @@ bool queue_subscribe(void) {
     uint8_t to_sign[1 + 32 + 128];
     int sign_pos = 0;
     to_sign[sign_pos++] = 32;
-    memcpy(&to_sign[sign_pos], queue_conn.session_id, 32);
+    memcpy(&to_sign[sign_pos], queue_conn.s.session_id, 32);
     sign_pos += 32;
     memcpy(&to_sign[sign_pos], body, bp);
     sign_pos += bp;
@@ -620,7 +496,7 @@ bool queue_subscribe(void) {
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
     
-    int ret = smp_write_command_block(&queue_conn.ssl, block, transmission, tp);
+    int ret = smp_write_command_block(queue_conn.s.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG, "   [FAIL] Send SUB failed!");
         free(block);
@@ -628,7 +504,7 @@ bool queue_subscribe(void) {
     }
     
     // Wait for response
-    int content_len = smp_read_block(&queue_conn.ssl, block, 5000);
+    int content_len = smp_read_block(queue_conn.s.tls, block, 5000);
     if (content_len >= 0) {
         uint8_t *resp = block + 2;
 
@@ -709,7 +585,7 @@ bool queue_send_key(const uint8_t *peer_auth_key_spki, int key_len) {
     uint8_t to_sign[1 + 32 + 128];
     int sign_pos = 0;
     to_sign[sign_pos++] = 32;
-    memcpy(&to_sign[sign_pos], queue_conn.session_id, 32);
+    memcpy(&to_sign[sign_pos], queue_conn.s.session_id, 32);
     sign_pos += 32;
     memcpy(&to_sign[sign_pos], body, bp);
     sign_pos += bp;
@@ -742,7 +618,7 @@ bool queue_send_key(const uint8_t *peer_auth_key_spki, int key_len) {
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
 
-    int ret = smp_write_command_block(&queue_conn.ssl, block, transmission, tp);
+    int ret = smp_write_command_block(queue_conn.s.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG, "   [FAIL] Send KEY failed: %d", ret);
         free(block);
@@ -751,7 +627,7 @@ bool queue_send_key(const uint8_t *peer_auth_key_spki, int key_len) {
 
     ESP_LOGI(TAG, "   [SEND] KEY sent! Waiting for response...");
 
-    int content_len = smp_read_block(&queue_conn.ssl, block, 10000);
+    int content_len = smp_read_block(queue_conn.s.tls, block, 10000);
     if (content_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] No response!");
         free(block);
@@ -808,20 +684,10 @@ int queue_read_raw(uint8_t *buf, int buf_size, int timeout_ms) {
         ESP_LOGE(TAG, "queue_read_raw: not connected!");
         return -1;
     }
-    return smp_read_block(&queue_conn.ssl, buf, timeout_ms);
+    return smp_read_block(queue_conn.s.tls, buf, timeout_ms);
 }
 
-// === Auftrag 45m: Raw TLS read bypass (no parser) ===
-int queue_raw_tls_read(uint8_t *buf, int buf_size, int timeout_ms) {
-    if (!queue_conn.connected) {
-        ESP_LOGE(TAG, "queue_raw_tls_read: not connected!");
-        return -1;
-    }
-    mbedtls_ssl_conf_read_timeout(&queue_conn.conf, timeout_ms);
-    int ret = mbedtls_ssl_read(&queue_conn.ssl, buf, buf_size);
-    return ret;
-}
-
+// === Auftrag 45m ===
 bool queue_has_pending_msg(int *out_len) {
     if (pending_msg.valid && pending_msg.data && pending_msg.len > 0) {
         if (out_len) *out_len = pending_msg.len;
@@ -867,7 +733,7 @@ bool queue_send_ack(const uint8_t *msg_id, int msg_id_len) {
     uint8_t to_sign[1 + 32 + 128];
     int sign_pos = 0;
     to_sign[sign_pos++] = 32;
-    memcpy(&to_sign[sign_pos], queue_conn.session_id, 32);
+    memcpy(&to_sign[sign_pos], queue_conn.s.session_id, 32);
     sign_pos += 32;
     memcpy(&to_sign[sign_pos], body, bp);
     sign_pos += bp;
@@ -894,14 +760,14 @@ bool queue_send_ack(const uint8_t *msg_id, int msg_id_len) {
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
     
-    int ret = smp_write_command_block(&queue_conn.ssl, block, transmission, tp);
+    int ret = smp_write_command_block(queue_conn.s.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG, "   [FAIL] Send ACK failed!");
         free(block);
         return false;
     }
     
-    int content_len = smp_read_block(&queue_conn.ssl, block, 5000);
+    int content_len = smp_read_block(queue_conn.s.tls, block, 5000);
     if (content_len >= 0) {
         uint8_t *resp = block + 2;
         
@@ -1066,15 +932,9 @@ bool queue_load_credentials(void) {
 // ============== Disconnect ==============
 
 void queue_disconnect(void) {
-    if (queue_conn.connected || queue_conn.initialized) {
-        mbedtls_ssl_close_notify(&queue_conn.ssl);
-        mbedtls_ssl_free(&queue_conn.ssl);
-        mbedtls_ssl_config_free(&queue_conn.conf);
-        mbedtls_ctr_drbg_free(&queue_conn.ctr_drbg);
-        mbedtls_entropy_free(&queue_conn.entropy);
-        if (queue_conn.sock >= 0) close(queue_conn.sock);
+    if (queue_conn.connected || queue_conn.s.tls) {
+        smp_server_disconnect(&queue_conn.s);
         queue_conn.connected = false;
-        queue_conn.initialized = false;
         ESP_LOGI(TAG, "   [DISC] Queue connection closed");
     }
 }

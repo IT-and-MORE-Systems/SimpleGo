@@ -40,8 +40,6 @@
 #include <inttypes.h>       // PRId64
 #include "wifi_manager.h"      // Session 48: wifi_connected for reconnect guard
 extern volatile bool wifi_connected;  // Session 48: from wifi_manager.c
-#include "mbedtls/entropy.h"   // Session 48: reconnect TLS context
-#include "mbedtls/ctr_drbg.h"
 #include "mbedtls/sha256.h"
 
 
@@ -56,26 +54,20 @@ TaskHandle_t ui_task_handle = NULL;
 RingbufHandle_t net_to_app_buf = NULL;
 RingbufHandle_t app_to_net_buf = NULL;
 
-// Stored SSL context (set by smp_tasks_start, used by network task later)
-static mbedtls_ssl_context *s_ssl = NULL;
+// Main relay connection (owned here from smp_tasks_start on; replaced by
+// app_do_reconnect). s_ssl, s_sock_fd and s_session_id mirror it for the
+// network task.
+static smp_session_t s_main = {0};
+static smp_tls_t *s_ssl = NULL;
 static int s_sock_fd = -1;  // Socket FD for timeout control
 static uint8_t s_session_id[32];  // session ID for ACK signing
 
 /* Session 48: Auto-reconnect state */
-typedef struct {
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
-    int sock;
-} reconnect_ctx_t;
-
-static reconnect_ctx_t *s_rctx = NULL;
 static volatile bool s_reconnect_needed = false;
 static volatile bool s_reconnect_done   = false;
 
-/* Session 49: Queue Rotation - second TLS connection to target server */
-static reconnect_ctx_t *s_rot_ctx = NULL;
+/* Session 49: Queue Rotation - second connection to the target server */
+static smp_session_t s_rot = {0};
 static uint8_t s_rot_session_id[32] = {0};
 static bool s_rot_connected = false;
 
@@ -189,7 +181,7 @@ static void log_heap(const char *label)
  * @param max_rounds  Max frames to drain (safety limit)
  * @return Number of frames drained
  */
-static int drain_pending_frames(mbedtls_ssl_context *ssl, uint8_t *block, int max_rounds)
+static int drain_pending_frames(smp_tls_t *ssl, uint8_t *block, int max_rounds)
 {
     int drained = 0;
     for (int i = 0; i < max_rounds; i++) {
@@ -1020,151 +1012,47 @@ static bool app_do_reconnect(void)
 {
     ESP_LOGW(TAG_APP, "=== RECONNECT: Starting ===");
 
-    /* Close old socket (server already reset it) */
-    if (s_sock_fd >= 0) {
-        close(s_sock_fd);
-        s_sock_fd = -1;
+    /* Close the old connection (the server may already have reset it) */
+    smp_server_disconnect(&s_main);
+    s_ssl = NULL;
+    s_sock_fd = -1;
+
+    /* The relay is authenticated against the keyHash stored with our
+     * queue (set on queue creation and by rotation), else the one in the
+     * server list. No keyHash, no connection. */
+    uint8_t key_hash[32] = {0};
+    if (!sodium_is_zero(our_queue.server_key_hash, 32)) {
+        memcpy(key_hash, our_queue.server_key_hash, 32);
+    } else {
+        smp_server_t *srv = smp_servers_find_by_host(our_queue.server_host);
+        if (srv) memcpy(key_hash, srv->key_hash, 32);
     }
 
-    /* Free previous reconnect context (2nd+ reconnect) */
-    if (s_rctx) {
-        mbedtls_ssl_free(&s_rctx->ssl);
-        mbedtls_ssl_config_free(&s_rctx->conf);
-        mbedtls_ctr_drbg_free(&s_rctx->ctr_drbg);
-        mbedtls_entropy_free(&s_rctx->entropy);
-        heap_caps_free(s_rctx);
-        s_rctx = NULL;
-        s_ssl = NULL;
+    ESP_LOGI(TAG_APP, "RECONNECT: %s:%d...", our_queue.server_host, our_queue.server_port);
+    uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
+    if (!hblock) {
+        ESP_LOGE(TAG_APP, "RECONNECT: block alloc failed");
+        return false;
     }
-
-    /* Allocate new context in Internal SRAM (mbedTLS needs DMA-capable memory) */
-    s_rctx = heap_caps_calloc(1, sizeof(reconnect_ctx_t), MALLOC_CAP_INTERNAL);
-    if (!s_rctx) {
-        ESP_LOGE(TAG_APP, "RECONNECT: Failed to allocate TLS context!");
+    int rc = smp_server_connect(our_queue.server_host, our_queue.server_port,
+                                key_hash, hblock, &s_main);
+    heap_caps_free(hblock);
+    if (rc != SMP_CONN_OK) {
+        ESP_LOGE(TAG_APP, "RECONNECT: %s", smp_conn_strerror(rc));
+        smp_notify_ui_status(smp_conn_ui_text(rc));
         return false;
     }
 
-    mbedtls_ssl_init(&s_rctx->ssl);
-    mbedtls_ssl_config_init(&s_rctx->conf);
-    mbedtls_entropy_init(&s_rctx->entropy);
-    mbedtls_ctr_drbg_init(&s_rctx->ctr_drbg);
-    s_rctx->sock = -1;
+    /* Update globals for Network Task */
+    memcpy(s_session_id, s_main.session_id, 32);
+    s_ssl = s_main.tls;
+    s_sock_fd = smp_tls_socket(s_main.tls);
 
-    int ret;
-
-    ret = mbedtls_ctr_drbg_seed(&s_rctx->ctr_drbg, mbedtls_entropy_func,
-                                 &s_rctx->entropy, NULL, 0);
-    if (ret != 0) {
-        ESP_LOGE(TAG_APP, "RECONNECT: DRBG seed failed: -0x%04x", -ret);
-        goto fail;
-    }
-
-    /* Step 1: TCP Connect */
-    ESP_LOGI(TAG_APP, "RECONNECT: TCP to %s:%d...",
-             our_queue.server_host, our_queue.server_port);
-    s_rctx->sock = smp_tcp_connect(our_queue.server_host, our_queue.server_port);
-    if (s_rctx->sock < 0) {
-        ESP_LOGE(TAG_APP, "RECONNECT: TCP connect failed");
-        goto fail;
-    }
-
-    /* Step 2: TLS 1.3 Handshake */
-    ret = mbedtls_ssl_config_defaults(&s_rctx->conf, MBEDTLS_SSL_IS_CLIENT,
-                                       MBEDTLS_SSL_TRANSPORT_STREAM,
-                                       MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) goto fail;
-
-    mbedtls_ssl_conf_min_tls_version(&s_rctx->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&s_rctx->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&s_rctx->conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&s_rctx->conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&s_rctx->conf, mbedtls_ctr_drbg_random, &s_rctx->ctr_drbg);
-
-    static const char *alpn_list[] = {"smp/1", NULL};
-    mbedtls_ssl_conf_alpn_protocols(&s_rctx->conf, alpn_list);
-
-    ret = mbedtls_ssl_setup(&s_rctx->ssl, &s_rctx->conf);
-    if (ret != 0) goto fail;
-
-    mbedtls_ssl_set_hostname(&s_rctx->ssl, our_queue.server_host);
-    mbedtls_ssl_set_bio(&s_rctx->ssl, &s_rctx->sock, my_send_cb, my_recv_cb, NULL);
-
-    while ((ret = mbedtls_ssl_handshake(&s_rctx->ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(TAG_APP, "RECONNECT: TLS handshake failed: -0x%04x", -ret);
-            goto fail;
-        }
-    }
-    ESP_LOGI(TAG_APP, "RECONNECT: TLS OK");
-
-    /* Step 3: SMP ServerHello -> extract session_id */
-    {
-        uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
-        if (!hblock) { ESP_LOGE(TAG_APP, "RECONNECT: block alloc failed"); goto fail; }
-
-        int content_len = smp_read_block(&s_rctx->ssl, hblock, 15000);
-        if (content_len < 37) {
-            ESP_LOGE(TAG_APP, "RECONNECT: No ServerHello (len=%d)", content_len);
-            heap_caps_free(hblock);
-            goto fail;
-        }
-
-        uint8_t *hello = hblock + 2;
-        uint8_t sessIdLen = hello[4];
-        if (sessIdLen != 32) {
-            ESP_LOGE(TAG_APP, "RECONNECT: Bad sessIdLen %d", sessIdLen);
-            heap_caps_free(hblock);
-            goto fail;
-        }
-        memcpy(s_session_id, &hello[5], 32);
-
-        /* Step 4: SMP ClientHello (keyHash) */
-        uint8_t ca_hash[32];
-        if (smp_server_key_hash(hello, content_len, ca_hash) != 0) {
-            ESP_LOGE(TAG_APP, "RECONNECT: ServerHello without a valid certificate chain");
-            heap_caps_free(hblock);
-            goto fail;
-        }
-
-        // SEC-07: Verify TLS certificate fingerprint against known server list
-        smp_server_t *expected_srv = smp_servers_find_by_host(our_queue.server_host);
-        if (expected_srv) {
-            if (memcmp(ca_hash, expected_srv->key_hash, 32) != 0) {
-                ESP_LOGE(TAG_APP, "SEC-07: RECONNECT FINGERPRINT MISMATCH for %s!",
-                         our_queue.server_host);
-                heap_caps_free(hblock);
-                goto fail;
-            }
-            ESP_LOGI(TAG_APP, "SEC-07: Reconnect fingerprint verified");
-        }
-
-        uint8_t client_hello[35];
-        int pos = 0;
-        client_hello[pos++] = 0x00;
-        client_hello[pos++] = 0x07;
-        client_hello[pos++] = 32;
-        memcpy(&client_hello[pos], ca_hash, 32);
-        pos += 32;
-
-        ret = smp_write_handshake_block(&s_rctx->ssl, hblock, client_hello, pos);
-        heap_caps_free(hblock);
-        if (ret != 0) {
-            ESP_LOGE(TAG_APP, "RECONNECT: ClientHello send failed");
-            goto fail;
-        }
-    }
-    ESP_LOGI(TAG_APP, "RECONNECT: SMP handshake OK, sessionId=%02x%02x%02x%02x...",
-             s_session_id[0], s_session_id[1], s_session_id[2], s_session_id[3]);
-
-    /* Step 5: Update globals for Network Task */
-    s_ssl = &s_rctx->ssl;
-    s_sock_fd = s_rctx->sock;
-
-    /* Step 6: Re-subscribe all contacts */
+    /* Re-subscribe all contacts */
     {
         uint8_t *sblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
         if (sblock) {
-            subscribe_all_contacts(&s_rctx->ssl, sblock, s_session_id);
+            subscribe_all_contacts(s_ssl, sblock, s_session_id);
             heap_caps_free(sblock);
         } else {
             ESP_LOGE(TAG_APP, "RECONNECT: subscribe block alloc failed");
@@ -1173,20 +1061,6 @@ static bool app_do_reconnect(void)
 
     ESP_LOGI(TAG_APP, "=== RECONNECT: Success (sock %d) ===", s_sock_fd);
     return true;
-
-fail:
-    if (s_rctx) {
-        if (s_rctx->sock >= 0) close(s_rctx->sock);
-        mbedtls_ssl_free(&s_rctx->ssl);
-        mbedtls_ssl_config_free(&s_rctx->conf);
-        mbedtls_ctr_drbg_free(&s_rctx->ctr_drbg);
-        mbedtls_entropy_free(&s_rctx->entropy);
-        heap_caps_free(s_rctx);
-        s_rctx = NULL;
-    }
-    s_ssl = NULL;
-    s_sock_fd = -1;
-    return false;
 }
 
 /* ================================================================
@@ -1199,19 +1073,9 @@ fail:
  * Pattern mirrors app_do_reconnect() but targets a different server.
  * ================================================================ */
 
-extern const int ciphersuites[];  // defined in main.c
-
 static void app_rotation_disconnect(void)
 {
-    if (s_rot_ctx) {
-        if (s_rot_ctx->sock >= 0) close(s_rot_ctx->sock);
-        mbedtls_ssl_free(&s_rot_ctx->ssl);
-        mbedtls_ssl_config_free(&s_rot_ctx->conf);
-        mbedtls_ctr_drbg_free(&s_rot_ctx->ctr_drbg);
-        mbedtls_entropy_free(&s_rot_ctx->entropy);
-        heap_caps_free(s_rot_ctx);
-        s_rot_ctx = NULL;
-    }
+    smp_server_disconnect(&s_rot);
     s_rot_connected = false;
     sodium_memzero(s_rot_session_id, 32);
     ESP_LOGI(TAG_APP, "[ROT] Second TLS connection closed");
@@ -1225,134 +1089,28 @@ static bool app_rotation_connect(void)
     ESP_LOGI(TAG_APP, "[ROT] Connecting to target server %s:%d...",
              ctx->target_host, ctx->target_port);
 
-    /* Free previous rotation context if any */
-    if (s_rot_ctx) {
-        app_rotation_disconnect();
-    }
+    /* Close a previous rotation connection if any */
+    app_rotation_disconnect();
 
-    /* Allocate in Internal SRAM (mbedTLS DMA requirement) */
-    s_rot_ctx = heap_caps_calloc(1, sizeof(reconnect_ctx_t), MALLOC_CAP_INTERNAL);
-    if (!s_rot_ctx) {
-        ESP_LOGE(TAG_APP, "[ROT] Failed to allocate TLS context!");
+    uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
+    if (!hblock) {
+        ESP_LOGE(TAG_APP, "[ROT] block alloc failed");
+        return false;
+    }
+    /* Authenticated against the target server's keyHash from the server
+     * list (smp_rotation.c); an all-zero keyHash is refused. */
+    int rc = smp_server_connect(ctx->target_host, ctx->target_port,
+                                ctx->target_key_hash, hblock, &s_rot);
+    heap_caps_free(hblock);
+    if (rc != SMP_CONN_OK) {
+        ESP_LOGE(TAG_APP, "[ROT] %s", smp_conn_strerror(rc));
+        smp_notify_ui_status(smp_conn_ui_text(rc));
         return false;
     }
 
-    mbedtls_ssl_init(&s_rot_ctx->ssl);
-    mbedtls_ssl_config_init(&s_rot_ctx->conf);
-    mbedtls_entropy_init(&s_rot_ctx->entropy);
-    mbedtls_ctr_drbg_init(&s_rot_ctx->ctr_drbg);
-    s_rot_ctx->sock = -1;
-
-    int ret;
-
-    ret = mbedtls_ctr_drbg_seed(&s_rot_ctx->ctr_drbg, mbedtls_entropy_func,
-                                 &s_rot_ctx->entropy, NULL, 0);
-    if (ret != 0) {
-        ESP_LOGE(TAG_APP, "[ROT] DRBG seed failed: -0x%04x", -ret);
-        goto rot_fail;
-    }
-
-    /* Step 1: TCP Connect to target server */
-    s_rot_ctx->sock = smp_tcp_connect(ctx->target_host, ctx->target_port);
-    if (s_rot_ctx->sock < 0) {
-        ESP_LOGE(TAG_APP, "[ROT] TCP connect to %s:%d failed",
-                 ctx->target_host, ctx->target_port);
-        goto rot_fail;
-    }
-
-    /* Step 2: TLS 1.3 Handshake */
-    ret = mbedtls_ssl_config_defaults(&s_rot_ctx->conf, MBEDTLS_SSL_IS_CLIENT,
-                                       MBEDTLS_SSL_TRANSPORT_STREAM,
-                                       MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) goto rot_fail;
-
-    mbedtls_ssl_conf_min_tls_version(&s_rot_ctx->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&s_rot_ctx->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&s_rot_ctx->conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&s_rot_ctx->conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&s_rot_ctx->conf, mbedtls_ctr_drbg_random, &s_rot_ctx->ctr_drbg);
-
-    static const char *rot_alpn[] = {"smp/1", NULL};
-    mbedtls_ssl_conf_alpn_protocols(&s_rot_ctx->conf, rot_alpn);
-
-    ret = mbedtls_ssl_setup(&s_rot_ctx->ssl, &s_rot_ctx->conf);
-    if (ret != 0) goto rot_fail;
-
-    mbedtls_ssl_set_hostname(&s_rot_ctx->ssl, ctx->target_host);
-    mbedtls_ssl_set_bio(&s_rot_ctx->ssl, &s_rot_ctx->sock, my_send_cb, my_recv_cb, NULL);
-
-    while ((ret = mbedtls_ssl_handshake(&s_rot_ctx->ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(TAG_APP, "[ROT] TLS handshake failed: -0x%04x", -ret);
-            goto rot_fail;
-        }
-    }
-    ESP_LOGI(TAG_APP, "[ROT] TLS OK to %s", ctx->target_host);
-
-    /* Step 3: SMP ServerHello -> session_id + ClientHello (keyHash) */
-    {
-        uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
-        if (!hblock) { ESP_LOGE(TAG_APP, "[ROT] block alloc failed"); goto rot_fail; }
-
-        int content_len = smp_read_block(&s_rot_ctx->ssl, hblock, 15000);
-        if (content_len < 37) {
-            ESP_LOGE(TAG_APP, "[ROT] No ServerHello (len=%d)", content_len);
-            heap_caps_free(hblock);
-            goto rot_fail;
-        }
-
-        uint8_t *hello = hblock + 2;
-        uint8_t sessIdLen = hello[4];
-        if (sessIdLen != 32) {
-            ESP_LOGE(TAG_APP, "[ROT] Bad sessIdLen %d", sessIdLen);
-            heap_caps_free(hblock);
-            goto rot_fail;
-        }
-        memcpy(s_rot_session_id, &hello[5], 32);
-
-        /* Parse cert chain and compute keyHash */
-        uint8_t ca_hash[32];
-        if (smp_server_key_hash(hello, content_len, ca_hash) != 0) {
-            ESP_LOGE(TAG_APP, "[ROT] ServerHello without a valid certificate chain");
-            heap_caps_free(hblock);
-            goto rot_fail;
-        }
-
-        /* SEC-07: Verify fingerprint against expected target server */
-        if (memcmp(ca_hash, ctx->target_key_hash, 32) != 0) {
-            ESP_LOGE(TAG_APP, "[ROT] SEC-07: FINGERPRINT MISMATCH for %s!",
-                     ctx->target_host);
-            heap_caps_free(hblock);
-            goto rot_fail;
-        }
-        ESP_LOGI(TAG_APP, "[ROT] SEC-07: Target server fingerprint verified");
-
-        /* Send ClientHello: version(2B) + keyHash(1B len + 32B) */
-        uint8_t client_hello[35];
-        int pos = 0;
-        client_hello[pos++] = 0x00;
-        client_hello[pos++] = 0x07;  // SMP v7
-        client_hello[pos++] = 32;
-        memcpy(&client_hello[pos], ca_hash, 32);
-        pos += 32;
-
-        ret = smp_write_handshake_block(&s_rot_ctx->ssl, hblock, client_hello, pos);
-        heap_caps_free(hblock);
-        if (ret != 0) {
-            ESP_LOGE(TAG_APP, "[ROT] ClientHello send failed");
-            goto rot_fail;
-        }
-    }
-
+    memcpy(s_rot_session_id, s_rot.session_id, 32);
     s_rot_connected = true;
-    ESP_LOGI(TAG_APP, "[ROT] SMP handshake OK! sessId=%02x%02x%02x%02x...",
-             s_rot_session_id[0], s_rot_session_id[1],
-             s_rot_session_id[2], s_rot_session_id[3]);
     return true;
-
-rot_fail:
-    app_rotation_disconnect();
-    return false;
 }
 
 /**
@@ -1365,7 +1123,7 @@ rot_fail:
  */
 static bool app_rotation_send_new(int contact_idx, bool is_rq)
 {
-    if (!s_rot_connected || !s_rot_ctx) return false;
+    if (!s_rot_connected || !s_rot.tls) return false;
 
     const rotation_contact_data_t *rd = rotation_get_contact_data(contact_idx);
     if (!rd) return false;
@@ -1437,7 +1195,7 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
     if (!block) return false;
 
-    int ret = smp_write_command_block(&s_rot_ctx->ssl, block, transmission, tp);
+    int ret = smp_write_command_block(s_rot.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG_APP, "[ROT][%d] NEW send failed!", contact_idx);
         heap_caps_free(block);
@@ -1445,7 +1203,7 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
     }
 
     /* Parse IDS response */
-    int content_len = smp_read_block(&s_rot_ctx->ssl, block, 10000);
+    int content_len = smp_read_block(s_rot.tls, block, 10000);
     if (content_len < 10) {
         ESP_LOGE(TAG_APP, "[ROT][%d] No IDS response (len=%d)", contact_idx, content_len);
         heap_caps_free(block);
@@ -1521,13 +1279,13 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
  * so the peer can authenticate their SEND commands after switching.
  *
  * Format is identical to NET_CMD_SEND_KEY but uses:
- * - s_rot_ctx->ssl (second TLS connection to target server)
+ * - s_rot.tls (second TLS connection to target server)
  * - s_rot_session_id (session from second TLS handshake)
  * - new queue's rcv_id and rcv_auth_private (from rotation_contact_data_t)
  */
 static bool app_rotation_send_key(int contact_idx)
 {
-    if (!s_rot_ctx || !s_rot_connected) {
+    if (!s_rot.tls || !s_rot_connected) {
         ESP_LOGE(TAG_APP, "[ROT][%d] KEY: second TLS not connected!", contact_idx);
         return false;
     }
@@ -1593,7 +1351,7 @@ static bool app_rotation_send_key(int contact_idx)
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
     if (!block) return false;
 
-    int ret = smp_write_command_block(&s_rot_ctx->ssl, block, transmission, tp);
+    int ret = smp_write_command_block(s_rot.tls, block, transmission, tp);
     if (ret != 0) {
         ESP_LOGE(TAG_APP, "[ROT][%d] KEY send failed!", contact_idx);
         heap_caps_free(block);
@@ -1601,7 +1359,7 @@ static bool app_rotation_send_key(int contact_idx)
     }
 
     /* Wait for OK response */
-    int content_len = smp_read_block(&s_rot_ctx->ssl, block, 5000);
+    int content_len = smp_read_block(s_rot.tls, block, 5000);
     if (content_len < 5) {
         ESP_LOGE(TAG_APP, "[ROT][%d] KEY: no response (len=%d)", contact_idx, content_len);
         heap_caps_free(block);
@@ -2531,16 +2289,19 @@ int smp_tasks_init(void)
     return 0;
 }
 
-int smp_tasks_start(mbedtls_ssl_context *ssl_context, const uint8_t *session_id, int sock_fd)
+int smp_tasks_start(smp_session_t *session)
 {
-    if (!ssl_context || !session_id) {
-        ESP_LOGE(TAG, "SSL context or session_id is NULL");
+    if (!session || !session->tls) {
+        ESP_LOGE(TAG, "No relay connection");
         return -1;
     }
 
-    s_ssl = ssl_context;
-    memcpy(s_session_id, session_id, 32);
-    s_sock_fd = sock_fd;  // Store for network task timeout
+    /* Take over the connection */
+    s_main = *session;
+    sodium_memzero(session, sizeof(*session));
+    s_ssl = s_main.tls;
+    memcpy(s_session_id, s_main.session_id, 32);
+    s_sock_fd = smp_tls_socket(s_main.tls);  // for network task timeout
 
     ESP_LOGI(TAG, "Starting tasks (all in PSRAM)...");
     log_heap("before_tasks");
@@ -2602,6 +2363,8 @@ void smp_tasks_stop(void)
     }
 
     s_ssl = NULL;
+    s_sock_fd = -1;
+    smp_server_disconnect(&s_main);
 
     ESP_LOGW(TAG, "All tasks stopped");
 }

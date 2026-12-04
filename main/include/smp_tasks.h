@@ -12,7 +12,8 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/ringbuf.h"
-#include "mbedtls/ssl.h"
+#include "smp_tls.h"
+#include "smp_network.h"   // smp_session_t
 
 // Task stack sizes (all allocated in PSRAM)
 #define NETWORK_TASK_STACK  (32 * 1024)  // Session 34: reply_queue_create + add_contact + subscribe
@@ -51,11 +52,11 @@ int smp_tasks_init(void);
  * Start all tasks after successful smp_connect().
  * Network task on Core 0, App + UI on Core 1.
  *
- * @param ssl_context  Active SSL context from smp_connect()
- * @param session_id   32-byte TLS session ID for ACK signing
+ * @param session  Authenticated relay connection from smp_server_connect().
+ *                 The tasks take it over; *session is cleared.
  * @return 0 on success, -1 on error
  */
-int smp_tasks_start(mbedtls_ssl_context *ssl_context, const uint8_t *session_id, int sock_fd);
+int smp_tasks_start(smp_session_t *session);
 
 /**
  * Graceful shutdown of all tasks.

@@ -458,7 +458,7 @@ void parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len
                                 ESP_LOGI(TAG, "      Auto-connecting to peer...");
                                 smp_notify_ui_status("Connecting to peer...");
                                 
-                                if (peer_connect(pending_peer.host, pending_peer.port)) {
+                                if (peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash)) {
                                     smp_notify_ui_status("Key exchange...");
                                     // Switch ratchet to this contact's slot
                                     int contact_idx = (int)(contact - contacts_db.contacts);

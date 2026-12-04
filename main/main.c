@@ -26,9 +26,6 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"        // Session 47: Timing analysis
 #include "nvs_flash.h"
-#include "mbedtls/ssl.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/ctr_drbg.h"
 #include "mbedtls/sha256.h"
 
 #include "sodium.h"
@@ -319,258 +316,8 @@ static smp_server_t *s_active_server = NULL;
 
 // ============== Main SMP Connection ==============
 
-// #define TEST_DUAL_TLS   /* Session 49: Test done. Result: ~1500B per conn, 6351B remaining with 3 conns */
-
-#ifdef TEST_DUAL_TLS
-
-static void test_dual_tls(void)
-{
-    static const char *T = "DUAL-TLS";
-    int ret;
-
-    ESP_LOGI(T, "");
-    ESP_LOGI(T, "=== Dual TLS Connection Test ===");
-
-    /* Baseline: one TLS connection already active from smp_connect() */
-    uint32_t heap_baseline = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(T, "SRAM baseline (after smp_connect): %" PRIu32 " bytes free", heap_baseline);
-
-    /* Connection #1: smp.simplego.dev */
-    ESP_LOGI(T, "--- Connection #1: smp.simplego.dev ---");
-
-    typedef struct {
-        mbedtls_ssl_context ssl;
-        mbedtls_ssl_config conf;
-        mbedtls_entropy_context entropy;
-        mbedtls_ctr_drbg_context ctr_drbg;
-        int sock;
-        uint8_t session_id[32];
-    } test_tls_ctx_t;
-
-    test_tls_ctx_t *ctx1 = heap_caps_calloc(1, sizeof(test_tls_ctx_t), MALLOC_CAP_INTERNAL);
-    if (!ctx1) {
-        ESP_LOGE(T, "Failed to allocate ctx1 in SRAM!");
-        return;
-    }
-
-    mbedtls_ssl_init(&ctx1->ssl);
-    mbedtls_ssl_config_init(&ctx1->conf);
-    mbedtls_entropy_init(&ctx1->entropy);
-    mbedtls_ctr_drbg_init(&ctx1->ctr_drbg);
-    ctx1->sock = -1;
-
-    ret = mbedtls_ctr_drbg_seed(&ctx1->ctr_drbg, mbedtls_entropy_func,
-                                 &ctx1->entropy, NULL, 0);
-    if (ret != 0) {
-        ESP_LOGE(T, "ctx1 DRBG seed failed: -0x%04x", -ret);
-        goto cleanup1;
-    }
-
-    ESP_LOGI(T, "Connecting to smp.simplego.dev:5223...");
-    ctx1->sock = smp_tcp_connect("smp.simplego.dev", 5223);
-    if (ctx1->sock < 0) {
-        ESP_LOGE(T, "ctx1 TCP connect failed");
-        goto cleanup1;
-    }
-
-    ret = mbedtls_ssl_config_defaults(&ctx1->conf, MBEDTLS_SSL_IS_CLIENT,
-                                       MBEDTLS_SSL_TRANSPORT_STREAM,
-                                       MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) { ESP_LOGE(T, "ctx1 config failed"); goto cleanup1; }
-
-    mbedtls_ssl_conf_min_tls_version(&ctx1->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&ctx1->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&ctx1->conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&ctx1->conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&ctx1->conf, mbedtls_ctr_drbg_random, &ctx1->ctr_drbg);
-
-    {
-        static const char *alpn_test[] = {"smp/1", NULL};
-        mbedtls_ssl_conf_alpn_protocols(&ctx1->conf, alpn_test);
-    }
-
-    ret = mbedtls_ssl_setup(&ctx1->ssl, &ctx1->conf);
-    if (ret != 0) { ESP_LOGE(T, "ctx1 ssl_setup failed"); goto cleanup1; }
-
-    mbedtls_ssl_set_hostname(&ctx1->ssl, "smp.simplego.dev");
-    mbedtls_ssl_set_bio(&ctx1->ssl, &ctx1->sock, my_send_cb, my_recv_cb, NULL);
-
-    while ((ret = mbedtls_ssl_handshake(&ctx1->ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(T, "ctx1 TLS handshake failed: -0x%04x", -ret);
-            goto cleanup1;
-        }
-    }
-    ESP_LOGI(T, "ctx1 TLS OK! ALPN: %s", mbedtls_ssl_get_alpn_protocol(&ctx1->ssl));
-
-    /* Read SMP ServerHello on ctx1 */
-    {
-        uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
-        if (block) {
-            int content_len = smp_read_block(&ctx1->ssl, block, 15000);
-            if (content_len >= 37) {
-                uint8_t *hello = block + 2;
-                if (hello[4] == 32) {
-                    memcpy(ctx1->session_id, &hello[5], 32);
-                    ESP_LOGI(T, "ctx1 SMP handshake [OK] (sessId=%02x%02x...)",
-                             ctx1->session_id[0], ctx1->session_id[1]);
-                }
-            } else {
-                ESP_LOGW(T, "ctx1 SMP: no ServerHello (len=%d)", content_len);
-            }
-            heap_caps_free(block);
-        }
-    }
-
-    uint32_t heap_after_ctx1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(T, "SRAM after ctx1: %" PRIu32 " bytes free (delta: -%" PRIu32 ")",
-             heap_after_ctx1, heap_baseline - heap_after_ctx1);
-
-    /* Connection #2: smp8.simplex.im */
-    ESP_LOGI(T, "--- Connection #2: smp8.simplex.im ---");
-
-    test_tls_ctx_t *ctx2 = heap_caps_calloc(1, sizeof(test_tls_ctx_t), MALLOC_CAP_INTERNAL);
-    if (!ctx2) {
-        ESP_LOGE(T, "Failed to allocate ctx2 in SRAM!");
-        goto cleanup1;
-    }
-
-    mbedtls_ssl_init(&ctx2->ssl);
-    mbedtls_ssl_config_init(&ctx2->conf);
-    mbedtls_entropy_init(&ctx2->entropy);
-    mbedtls_ctr_drbg_init(&ctx2->ctr_drbg);
-    ctx2->sock = -1;
-
-    ret = mbedtls_ctr_drbg_seed(&ctx2->ctr_drbg, mbedtls_entropy_func,
-                                 &ctx2->entropy, NULL, 0);
-    if (ret != 0) {
-        ESP_LOGE(T, "ctx2 DRBG seed failed: -0x%04x", -ret);
-        goto cleanup2;
-    }
-
-    ESP_LOGI(T, "Connecting to smp8.simplex.im:5223...");
-    ctx2->sock = smp_tcp_connect("smp8.simplex.im", 5223);
-    if (ctx2->sock < 0) {
-        ESP_LOGE(T, "ctx2 TCP connect failed");
-        goto cleanup2;
-    }
-
-    ret = mbedtls_ssl_config_defaults(&ctx2->conf, MBEDTLS_SSL_IS_CLIENT,
-                                       MBEDTLS_SSL_TRANSPORT_STREAM,
-                                       MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) { ESP_LOGE(T, "ctx2 config failed"); goto cleanup2; }
-
-    mbedtls_ssl_conf_min_tls_version(&ctx2->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&ctx2->conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&ctx2->conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&ctx2->conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&ctx2->conf, mbedtls_ctr_drbg_random, &ctx2->ctr_drbg);
-
-    {
-        static const char *alpn_test2[] = {"smp/1", NULL};
-        mbedtls_ssl_conf_alpn_protocols(&ctx2->conf, alpn_test2);
-    }
-
-    ret = mbedtls_ssl_setup(&ctx2->ssl, &ctx2->conf);
-    if (ret != 0) { ESP_LOGE(T, "ctx2 ssl_setup failed"); goto cleanup2; }
-
-    mbedtls_ssl_set_hostname(&ctx2->ssl, "smp8.simplex.im");
-    mbedtls_ssl_set_bio(&ctx2->ssl, &ctx2->sock, my_send_cb, my_recv_cb, NULL);
-
-    while ((ret = mbedtls_ssl_handshake(&ctx2->ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(T, "ctx2 TLS handshake failed: -0x%04x", -ret);
-            goto cleanup2;
-        }
-    }
-    ESP_LOGI(T, "ctx2 TLS OK! ALPN: %s", mbedtls_ssl_get_alpn_protocol(&ctx2->ssl));
-
-    /* Read SMP ServerHello on ctx2 */
-    {
-        uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
-        if (block) {
-            int content_len = smp_read_block(&ctx2->ssl, block, 15000);
-            if (content_len >= 37) {
-                uint8_t *hello = block + 2;
-                if (hello[4] == 32) {
-                    memcpy(ctx2->session_id, &hello[5], 32);
-                    ESP_LOGI(T, "ctx2 SMP handshake [OK] (sessId=%02x%02x...)",
-                             ctx2->session_id[0], ctx2->session_id[1]);
-                }
-            } else {
-                ESP_LOGW(T, "ctx2 SMP: no ServerHello (len=%d)", content_len);
-            }
-            heap_caps_free(block);
-        }
-    }
-
-    uint32_t heap_after_ctx2 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(T, "SRAM after ctx2: %" PRIu32 " bytes free (delta: -%" PRIu32 ")",
-             heap_after_ctx2, heap_after_ctx1 - heap_after_ctx2);
-
-    /* Stability check: hold both connections for 30 seconds */
-    ESP_LOGI(T, "Holding both connections for 30s...");
-    for (int i = 0; i < 30; i++) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-        if (i % 10 == 9) {
-            uint32_t heap_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-            ESP_LOGI(T, "  %ds - SRAM: %" PRIu32 " bytes free", i + 1, heap_now);
-        }
-    }
-
-    /* Summary */
-    ESP_LOGI(T, "");
-    ESP_LOGI(T, "=== Dual TLS Test Results ===");
-    ESP_LOGI(T, "SRAM baseline (1 conn active): %" PRIu32, heap_baseline);
-    ESP_LOGI(T, "SRAM after +ctx1:              %" PRIu32 " (-%" PRIu32 ")",
-             heap_after_ctx1, heap_baseline - heap_after_ctx1);
-    ESP_LOGI(T, "SRAM after +ctx2:              %" PRIu32 " (-%" PRIu32 ")",
-             heap_after_ctx2, heap_after_ctx1 - heap_after_ctx2);
-    ESP_LOGI(T, "Total SRAM for 2 extra conns:  %" PRIu32 " bytes",
-             heap_baseline - heap_after_ctx2);
-    ESP_LOGI(T, "SRAM remaining with 3 total:   %" PRIu32 " bytes", heap_after_ctx2);
-    ESP_LOGI(T, "=== Test Complete ===");
-    ESP_LOGI(T, "");
-
-cleanup2:
-    if (ctx2) {
-        mbedtls_ssl_close_notify(&ctx2->ssl);
-        mbedtls_ssl_free(&ctx2->ssl);
-        mbedtls_ssl_config_free(&ctx2->conf);
-        mbedtls_ctr_drbg_free(&ctx2->ctr_drbg);
-        mbedtls_entropy_free(&ctx2->entropy);
-        if (ctx2->sock >= 0) close(ctx2->sock);
-        heap_caps_free(ctx2);
-    }
-
-cleanup1:
-    if (ctx1) {
-        mbedtls_ssl_close_notify(&ctx1->ssl);
-        mbedtls_ssl_free(&ctx1->ssl);
-        mbedtls_ssl_config_free(&ctx1->conf);
-        mbedtls_ctr_drbg_free(&ctx1->ctr_drbg);
-        mbedtls_entropy_free(&ctx1->entropy);
-        if (ctx1->sock >= 0) close(ctx1->sock);
-        heap_caps_free(ctx1);
-    }
-
-    uint32_t heap_final = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(T, "SRAM after cleanup: %" PRIu32 " bytes free (leaked: %" PRIu32 ")",
-             heap_final, heap_baseline - heap_final);
-}
-
-#endif /* TEST_DUAL_TLS */
-
 static void smp_connect(void) {
-    int ret;
-    int sock = -1;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
-
-    uint8_t session_id[32];
-    uint8_t ca_hash[32];
+    smp_session_t sess = {0};
 
     uint8_t *block = (uint8_t *)heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) {
@@ -584,103 +331,17 @@ static void smp_connect(void) {
     ESP_LOGI(TAG, "+----------------------------------------+");
     ESP_LOGI(TAG, "");
 
-    mbedtls_ssl_init(&ssl);
-    mbedtls_ssl_config_init(&conf);
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&ctr_drbg);
-
-    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
-    if (ret != 0) goto cleanup;
-
-    // ========== Step 1: TCP + TLS ==========
+    // ========== Steps 1-3: TCP, TLS (relay authenticated), SMP hello ==========
     ui_splash_set_status("Connecting to server...");
     ui_splash_set_progress(75);
     ESP_LOGI(TAG, "[1/5] Connecting to %s:%d...", s_active_server->host, s_active_server->port);
-    sock = smp_tcp_connect(s_active_server->host, s_active_server->port);
-    if (sock < 0) goto cleanup;
-
-    ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
-                                      MBEDTLS_SSL_TRANSPORT_STREAM,
-                                      MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) goto cleanup;
-
-    mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_max_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    mbedtls_ssl_conf_ciphersuites(&conf, ciphersuites);
-    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
-
-    static const char *alpn_list[] = {"smp/1", NULL};
-    mbedtls_ssl_conf_alpn_protocols(&conf, alpn_list);
-
-    ret = mbedtls_ssl_setup(&ssl, &conf);
-    if (ret != 0) goto cleanup;
-
-    mbedtls_ssl_set_hostname(&ssl, s_active_server->host);
-    mbedtls_ssl_set_bio(&ssl, &sock, my_send_cb, my_recv_cb, NULL);
-
-    while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            ESP_LOGE(TAG, "      TLS failed: -0x%04X", -ret);
-            goto cleanup;
-        }
-    }
-    ESP_LOGI(TAG, "      TLS OK! ALPN: %s", mbedtls_ssl_get_alpn_protocol(&ssl));
-
-    // ========== Step 2: ServerHello ==========
-    ESP_LOGI(TAG, "[2/5] Waiting for ServerHello...");
-    int content_len = smp_read_block(&ssl, block, 30000);
-    if (content_len < 0) {
-        ESP_LOGE(TAG, "      No ServerHello");
+    int rc = smp_server_connect(s_active_server->host, s_active_server->port,
+                                s_active_server->key_hash, block, &sess);
+    if (rc != SMP_CONN_OK) {
+        ESP_LOGE(TAG, "      %s", smp_conn_strerror(rc));
+        ui_splash_set_status(smp_conn_ui_text(rc));
         goto cleanup;
     }
-
-    uint8_t *hello = block + 2;
-    uint16_t minVer = (hello[0] << 8) | hello[1];
-    uint16_t maxVer = (hello[2] << 8) | hello[3];
-    uint8_t sessIdLen = hello[4];
-
-    if (sessIdLen != 32) {
-        ESP_LOGE(TAG, "      Unexpected sessionId length: %d", sessIdLen);
-        goto cleanup;
-    }
-    memcpy(session_id, &hello[5], 32);
-
-    ESP_LOGI(TAG, "      Server version range: %d-%d (we choose: 7)", minVer, maxVer);
-    ESP_LOGI(TAG, "      SessionId: %02x%02x%02x%02x...",
-             session_id[0], session_id[1], session_id[2], session_id[3]);
-
-    // ========== Step 3: ClientHello ==========
-    ESP_LOGI(TAG, "[3/5] Sending ClientHello...");
-
-    if (smp_server_key_hash(hello, content_len, ca_hash) != 0) {
-        ESP_LOGE(TAG, "      ServerHello without a valid certificate chain");
-        goto cleanup;
-    }
-
-    // SEC-07: Verify TLS certificate fingerprint against selected server
-    if (memcmp(ca_hash, s_active_server->key_hash, 32) != 0) {
-        ESP_LOGE(TAG, "SEC-07: FINGERPRINT MISMATCH for %s!", s_active_server->host);
-        ESP_LOGE(TAG, "   Expected: %02x%02x%02x%02x...",
-                 s_active_server->key_hash[0], s_active_server->key_hash[1],
-                 s_active_server->key_hash[2], s_active_server->key_hash[3]);
-        ESP_LOGE(TAG, "   Got:      %02x%02x%02x%02x...",
-                 ca_hash[0], ca_hash[1], ca_hash[2], ca_hash[3]);
-        goto cleanup;
-    }
-    ESP_LOGI(TAG, "      SEC-07: Fingerprint verified for %s", s_active_server->host);
-
-    uint8_t client_hello[35];
-    int pos = 0;
-    client_hello[pos++] = 0x00;
-    client_hello[pos++] = 0x07;
-    client_hello[pos++] = 32;
-    memcpy(&client_hello[pos], ca_hash, 32);
-    pos += 32;
-
-    ret = smp_write_handshake_block(&ssl, block, client_hello, pos);
-    if (ret != 0) goto cleanup;
-    ESP_LOGI(TAG, "      ClientHello sent!");
 
     // ========== Step 4: Load or Create Contacts ==========
     ui_splash_set_status("Loading contacts...");
@@ -715,11 +376,11 @@ static void smp_connect(void) {
     ui_splash_set_status("Subscribing to queues...");
     ui_splash_set_progress(90);
     ESP_LOGI(TAG, "[5/5] Subscribing to queues...");
-    subscribe_all_contacts(&ssl, block, session_id);
+    subscribe_all_contacts(sess.tls, block, sess.session_id);
 
     // Invite links printed to console for debug (not auto-displayed on screen)
     if (contacts_db.num_contacts > 0) {
-        print_invitation_links(ca_hash, s_active_server->host, s_active_server->port);
+        print_invitation_links(s_active_server->key_hash, s_active_server->host, s_active_server->port);
     }
 
     // ========== Phase 2: Start FreeRTOS Tasks (all PSRAM) ==========
@@ -732,7 +393,7 @@ static void smp_connect(void) {
         ESP_LOGE(TAG, "Task infrastructure init failed!");
         goto cleanup;
     }
-    if (smp_tasks_start(&ssl, session_id, sock) != 0) {
+    if (smp_tasks_start(&sess) != 0) {
         ESP_LOGE(TAG, "Task start failed!");
         goto cleanup;
     }
@@ -771,9 +432,6 @@ static void smp_connect(void) {
     }
 
     // This blocks forever (ring buffer read loop)
-#ifdef TEST_DUAL_TLS
-    test_dual_tls();
-#endif
     smp_app_run(kbd_msg_queue);
 
     ESP_LOGI(TAG, "");
@@ -783,12 +441,7 @@ static void smp_connect(void) {
 
 cleanup:
     free(block);
-    mbedtls_ssl_close_notify(&ssl);
-    mbedtls_ssl_free(&ssl);
-    mbedtls_ssl_config_free(&conf);
-    mbedtls_ctr_drbg_free(&ctr_drbg);
-    mbedtls_entropy_free(&entropy);
-    if (sock >= 0) close(sock);
+    smp_server_disconnect(&sess);   // no-op once the tasks own it
 }
 
 // ============== App Main ==============
@@ -808,6 +461,11 @@ void app_main(void) {
         return;
     }
     ESP_LOGI(TAG, "X448 initialized (wolfSSL)");
+
+    if (smp_tls_global_init() != SMP_TLS_OK) {
+        ESP_LOGE(TAG, "TLS init failed!");
+        return;
+    }
 
     /* ========== SEC-02: NVS Initialization (Open or Vault Mode) ==========
      *

@@ -15,7 +15,7 @@
 
 static const char *TAG = "SMP_ACK";
 
-bool smp_send_ack(mbedtls_ssl_context *ssl, uint8_t *block,
+bool smp_send_ack(smp_tls_t *ssl, uint8_t *block,
                   const uint8_t *session_id,
                   const uint8_t *recipient_id, int recipient_id_len,
                   const uint8_t *msg_id, int msg_id_len,

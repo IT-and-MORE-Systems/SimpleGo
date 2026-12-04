@@ -181,13 +181,32 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     
     // msgBody = ChatMessage JSON format
     // Same format as x.info but with x.msg.new event
-    char json_buf[400];
-    int json_len = snprintf(json_buf, sizeof(json_buf),
-        "{\"v\":\"1\",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":\"text\",\"text\":\"%s\"}}}",
-        message);
-    memcpy(&output[p], json_buf, json_len);
-    p += json_len;
-    
+    // The text is JSON-escaped; nothing is written past max_len.
+    static const char pre[] =
+        "{\"v\":\"1\",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":\"text\",\"text\":\"";
+    static const char post[] = "\"}}}";
+    if (p + (int)sizeof(pre) - 1 > max_len) return -1;
+    memcpy(&output[p], pre, sizeof(pre) - 1);
+    p += sizeof(pre) - 1;
+    for (const unsigned char *c = (const unsigned char *)message; *c; c++) {
+        char esc[8];
+        int n;
+        if (*c == '"' || *c == '\\') {
+            esc[0] = '\\'; esc[1] = (char)*c; n = 2;
+        } else if (*c == '\n') {
+            esc[0] = '\\'; esc[1] = 'n'; n = 2;
+        } else if (*c < 0x20) {
+            n = snprintf(esc, sizeof(esc), "\\u%04x", *c);
+        } else {
+            esc[0] = (char)*c; n = 1;
+        }
+        if (p + n > max_len) return -1;
+        memcpy(&output[p], esc, (size_t)n);
+        p += n;
+    }
+    if (p + (int)sizeof(post) - 1 > max_len) return -1;
+    memcpy(&output[p], post, sizeof(post) - 1);
+    p += sizeof(post) - 1;
     return p;
 }
 

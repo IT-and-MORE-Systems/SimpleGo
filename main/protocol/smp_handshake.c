@@ -195,7 +195,17 @@ static int build_agent_msg_envelope(
 
 // ============== Response Errors ==============
 
-/* Log the server's ERR text from the first transmission, printable only. */
+/* The relay's error for the last SEND (cleared when a SEND starts). */
+static smp_err_t s_last_send_err;
+static bool s_has_last_send_err = false;
+
+bool handshake_last_send_error(smp_err_t *out) {
+    if (!s_has_last_send_err) return false;
+    if (out) *out = s_last_send_err;
+    return true;
+}
+
+/* Keep and log the relay's ERR from the first transmission. */
 static void log_response_error(const uint8_t *resp, int content_len, const char *label) {
     const uint8_t *cmd;
     int cmd_len;
@@ -203,16 +213,12 @@ static void log_response_error(const uint8_t *resp, int content_len, const char 
         ESP_LOGE(TAG, "   [STOP] [%s] Malformed server response", label);
         return;
     }
-    if (cmd_len < 4 || memcmp(cmd, "ERR ", 4) != 0) {
+    if (smp_cmd_parse_err(cmd, cmd_len, &s_last_send_err) != 0) {
         ESP_LOGE(TAG, "   [STOP] [%s] Unexpected server response", label);
         return;
     }
-    char err_type[32] = {0};
-    int j = 0;
-    for (int k = 4; k < cmd_len && j < 31 && cmd[k] >= 0x20 && cmd[k] < 0x7F; k++) {
-        err_type[j++] = (char)cmd[k];
-    }
-    ESP_LOGE(TAG, "   [STOP] [%s] Server Error: ERR %s", label, err_type);
+    s_has_last_send_err = true;
+    ESP_LOGE(TAG, "   [STOP] [%s] Server Error: ERR %s", label, s_last_send_err.text);
 }
 
 // ============== Shared Encrypt+Send Pipeline ==============
@@ -246,6 +252,7 @@ static bool encrypt_and_send_agent_msg(
 ) {
     #define SEND_BUFFER_SIZE 17000
     #define E2E_PADDED_LENGTH 16000
+    s_has_last_send_err = false;
     
     // 1. Build AgentMsgEnvelope (Ratchet encrypt)
     uint8_t *agent_envelope = malloc(SEND_BUFFER_SIZE);

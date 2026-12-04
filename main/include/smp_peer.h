@@ -36,6 +36,10 @@ void peer_disconnect(void);
 // carries no key (fast handshake); *fast_out (may be NULL) tells which.
 bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out);
 
+// true if the last confirmation was refused by the peer's relay for good
+// (ERR AUTH: no such queue, ERR BLOCKED): retrying the invitation is useless.
+bool peer_confirmation_refused(void);
+
 
 // Auftrag 44a: Send chat message to peer
 bool peer_send_chat_message(contact_t *contact, const char *message);

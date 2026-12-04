@@ -729,6 +729,32 @@ void smp_notify_ui_status(const char *status_text)
     xQueueSend(app_to_ui_queue, &evt, 0);
 }
 
+void smp_contact_problem(int idx, uint8_t flag, const struct smp_err_s *err)
+{
+    if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts[idx].active) return;
+    if (contact_hs_flags(idx) & flag) return;          /* told already */
+    contact_hs_add_flags(idx, flag);                   /* saved by the next flush */
+
+    const char *what;
+    switch (flag) {
+    case CONTACT_HS_PEER_GONE: what = "deleted the chat"; break;
+    case CONTACT_HS_CQ_GONE:   what = "address deleted on the relay"; break;
+    case CONTACT_HS_RQ_GONE:   what = "queue deleted on the relay"; break;
+    case CONTACT_HS_BLOCKED:   what = (err && err->blocked_spam)
+                                      ? "blocked by the relay (spam)"
+                                      : "blocked by the relay"; break;
+    default:                   what = "not reachable"; break;
+    }
+    if (flag == CONTACT_HS_BLOCKED && err && err->has_ttl)
+        ESP_LOGW(TAG_APP, "APP: contact [%d] %s for %lld s", idx, what, (long long)err->ttl_s);
+    else
+        ESP_LOGW(TAG_APP, "APP: contact [%d] %s", idx, what);
+
+    char text[96];
+    snprintf(text, sizeof(text), "%.31s: %s", contacts_db.contacts[idx].name, what);
+    smp_notify_ui_status(text);
+}
+
 // Switch chat view to a different contact (thread-safe)
 void smp_notify_ui_switch_contact(int contact_idx, const char *name)
 {
@@ -2083,8 +2109,29 @@ void smp_app_run(QueueHandle_t kbd_queue)
 
             app_handle_contact_queue_msg(contact, is_reply_queue, resp, p, enc_len, msg_id, msgIdLen);
         }
-        else if (p + 2 < content_len && resp[p] == 'E' && resp[p+1] == 'R' && resp[p+2] == 'R') {
-            ESP_LOGE(TAG_APP, "APP: ERR [%d]", (contact ? (int)(contact - contacts_db.contacts) : -1));
+        else if (smp_cmd_resp_kind(&resp[p], cmd_len) == SMP_RESP_DELD) {
+            /* One of our queues was deleted (by the relay operator or another
+             * client): stop subscribing it and tell the user. */
+            if (contact_idx >= 0)
+                smp_contact_problem(contact_idx, CONTACT_HS_CQ_GONE, NULL);
+            else if (rq_contact >= 0)
+                smp_contact_problem(rq_contact, CONTACT_HS_RQ_GONE, NULL);
+            else
+                ESP_LOGW(TAG_APP, "APP: DELD for an unknown queue");
+        }
+        else if (smp_cmd_resp_kind(&resp[p], cmd_len) == SMP_RESP_ERR) {
+            /* An answer to SUB or ACK on one of our queues. */
+            smp_err_t err;
+            smp_cmd_parse_err(&resp[p], cmd_len, &err);
+            int idx = contact_idx >= 0 ? contact_idx : rq_contact;
+            ESP_LOGE(TAG_APP, "APP: ERR %s [%d]%s", err.text, idx, is_reply_queue ? " reply_q" : "");
+            if (idx >= 0 && err.kind == SMP_ERR_BLOCKED) {
+                smp_contact_problem(idx, CONTACT_HS_BLOCKED, &err);
+            } else if (idx >= 0 && err.kind == SMP_ERR_AUTH) {
+                /* Our signature is right, so the queue no longer exists. */
+                smp_contact_problem(idx, contact_idx >= 0 ? CONTACT_HS_CQ_GONE
+                                                          : CONTACT_HS_RQ_GONE, NULL);
+            }
         }
         else {
             ESP_LOGW(TAG_APP, "APP: Unknown cmd=%c%c%c",

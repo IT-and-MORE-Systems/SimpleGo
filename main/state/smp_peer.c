@@ -155,6 +155,10 @@ static bool peer_prepare_for_contact(contact_t *contact) {
         ESP_LOGE(TAG, "peer_prepare_for_contact: invalid contact!");
         return false;
     }
+    if (contact_hs_flags(contact_idx) & CONTACT_HS_PEER_GONE) {
+        ESP_LOGW(TAG, "contact [%d] deleted the chat: not sent", contact_idx);
+        return false;
+    }
 
     // Save old host for comparison
     char old_host[64];
@@ -187,6 +191,51 @@ static bool peer_prepare_for_contact(contact_t *contact) {
              pending_peer.queue_id[0], pending_peer.queue_id[1],
              pending_peer.queue_id[2], pending_peer.queue_id[3]);
     return true;
+}
+
+// ============== Relay errors on SEND ==============
+
+/* A SEND to an established contact failed: if the relay answered with an
+ * error, record what it means for the contact. ERR AUTH: the peer deleted
+ * its queue (our key is the one it accepted before). */
+static void peer_note_send_failure(contact_t *contact)
+{
+    smp_err_t err;
+    if (!handshake_last_send_error(&err)) return;   /* no answer: retried later */
+    int idx = (int)(contact - &contacts_db.contacts[0]);
+    switch (err.kind) {
+    case SMP_ERR_AUTH:
+        if (contact_hs_get(idx) == CONTACT_HS_DONE)
+            smp_contact_problem(idx, CONTACT_HS_PEER_GONE, NULL);
+        break;
+    case SMP_ERR_BLOCKED:
+        smp_contact_problem(idx, CONTACT_HS_BLOCKED, &err);
+        break;
+    case SMP_ERR_QUOTA:
+        ESP_LOGW(TAG, "contact [%d]: queue full, try again later", idx);
+        smp_notify_ui_status("Contact's queue is full");
+        break;
+    default:
+        break;
+    }
+}
+
+/* Relay error of the last confirmation attempt (SKEY or its SEND). */
+static smp_err_t s_conf_err;
+static bool s_conf_err_set = false;
+
+static void conf_note_error(const uint8_t *cmd, int cmd_len)
+{
+    if (smp_cmd_parse_err(cmd, cmd_len, &s_conf_err) == 0) {
+        s_conf_err_set = true;
+        ESP_LOGW(TAG, "   [WARN] relay error: ERR %s", s_conf_err.text);
+    }
+}
+
+bool peer_confirmation_refused(void)
+{
+    return s_conf_err_set &&
+           (s_conf_err.kind == SMP_ERR_AUTH || s_conf_err.kind == SMP_ERR_BLOCKED);
 }
 
 // ============== AgentConfirmation ==============
@@ -229,12 +278,14 @@ static bool peer_send_skey(uint8_t *block, const uint8_t *snd_id, uint8_t snd_id
         return false;
     }
     if (cmd_len == 2 && cmd[0] == 'O' && cmd[1] == 'K') return true;
-    ESP_LOGW(TAG, "   [WARN] SKEY refused: %.*s", cmd_len < 30 ? cmd_len : 30, cmd);  // public error code
+    ESP_LOGW(TAG, "   [WARN] SKEY refused");
+    conf_note_error(cmd, cmd_len);
     return false;
 }
 
 bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out) {
     if (fast_out) *fast_out = false;
+    s_conf_err_set = false;
     if (!peer_state.connected || !pending_peer.valid || !pending_peer.has_dh) {
         ESP_LOGE(TAG, "[FAIL] Cannot send CONF: not ready");
         return false;
@@ -707,8 +758,9 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
                 free(block);
                 return true;
 
-            } else if (cmd_len >= 3 && memcmp(cmd, "ERR", 3) == 0) {
-                ESP_LOGE(TAG, "   [FAIL] Server error: %.*s", cmd_len < 30 ? cmd_len : 30, cmd);
+            } else {
+                ESP_LOGE(TAG, "   [FAIL] Confirmation refused");
+                conf_note_error(cmd, cmd_len);
             }
         }
     } else {
@@ -832,6 +884,7 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
         }
     }
 
+    if (!ok) peer_note_send_failure(contact);
     sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
@@ -942,6 +995,7 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
         }
     }
 
+    if (!ok) peer_note_send_failure(contact);
     sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;
@@ -1053,6 +1107,7 @@ bool peer_send_raw_agent_msg(contact_t *contact,
         }
     }
 
+    if (!ok) peer_note_send_failure(contact);
     sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
     return ok;

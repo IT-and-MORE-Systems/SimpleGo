@@ -23,6 +23,7 @@
 #include "smp_ratchet.h"  // Bug #26: ratchet_wipe_slot for contact deletion
 #include "smp_history.h"  // Bug #26: smp_history_delete for SD card cleanup
 #include "smp_rotation.h" // Session 49: skip RQ SUB during rotation
+#include "smp_contact_hs.h" // queues known to be gone are not subscribed
 extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 #include "freertos/ringbuf.h"
 
@@ -600,6 +601,10 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
         if (!contacts_db.contacts[i].active) continue;
         
         contact_t *c = &contacts_db.contacts[i];
+        if (contact_hs_flags(i) & CONTACT_HS_CQ_GONE) {
+            ESP_LOGW(TAG, "   [%d] address queue deleted on the relay, not subscribed", i);
+            continue;
+        }
         ESP_LOGI(TAG, "   [%d]...", i);
         
         uint8_t sub_body[128];
@@ -766,6 +771,9 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                         ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
                                  net_to_app_buf ? "full" : "not ready");
                     }
+                    /* Our SUB answered with an error (ERR AUTH, BLOCKED):
+                     * the App Task handles the forwarded frame. */
+                    if (is_our_response) break;
                 }
             } else {
                 // Session 34: Forward unexpected format frames too
@@ -805,6 +813,10 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
     for (int rqi = 0; rqi < MAX_CONTACTS; rqi++) {
         reply_queue_t *rq = reply_queue_get(rqi);
         if (!rq || !rq->valid) continue;
+        if (contact_hs_flags(rqi) & CONTACT_HS_RQ_GONE) {
+            ESP_LOGW(TAG, "   [R%d] reply queue deleted on the relay, not subscribed", rqi);
+            continue;
+        }
 
         ESP_LOGI(TAG, "   [R%d] Reply Queue (rcvId: %02x%02x%02x%02x...)...",
                  rqi, rq->rcv_id[0], rq->rcv_id[1], rq->rcv_id[2], rq->rcv_id[3]);
@@ -927,6 +939,7 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                         ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
                                  net_to_app_buf ? "full" : "not ready");
                     }
+                    if (is_our_rq) break;   /* our SUB refused: App Task handles it */
                 }
             }
         }

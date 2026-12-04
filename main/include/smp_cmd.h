@@ -164,7 +164,7 @@ typedef enum {
     SMP_ERR_QUOTA,      /* the peer's queue is full */
 } smp_err_kind_t;
 
-typedef struct {
+typedef struct smp_err_s {
     smp_err_kind_t kind;
     char text[40];               /* printable start of the error, for logs */
     bool blocked_spam;           /* BLOCKED reason=spam (else content) */

@@ -36,6 +36,12 @@ typedef enum {
 /* Flags */
 #define CONTACT_HS_RQ_SND_SECURE  0x01  /* our reply queue is sender-securable (mode M) */
 #define CONTACT_HS_FAST_SENT      0x02  /* we secured the peer's queue with SKEY */
+/* A queue of this contact is gone or blocked (set once, the user is told):
+ * PEER_GONE stops sending, CQ_GONE / RQ_GONE stop subscribing that queue. */
+#define CONTACT_HS_PEER_GONE      0x04  /* the peer's queue: SEND refused with ERR AUTH */
+#define CONTACT_HS_BLOCKED        0x08  /* a queue of this contact blocked by the relay */
+#define CONTACT_HS_CQ_GONE        0x10  /* our address queue deleted (DELD / ERR AUTH) */
+#define CONTACT_HS_RQ_GONE        0x20  /* our reply queue deleted (DELD / ERR AUTH) */
 
 
 /** Allocate the table and read the records of all active contacts. */

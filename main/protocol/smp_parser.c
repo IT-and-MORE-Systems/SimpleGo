@@ -483,6 +483,12 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 if (sent) {
                                     contact_hs_set(inv_idx, CONTACT_HS_CONF_SENT,
                                                    fast ? CONTACT_HS_FAST_SENT : 0);
+                                } else if (peer_confirmation_refused()) {
+                                    /* The peer's queue is gone or blocked: asking
+                                     * the relay again would only repeat this. */
+                                    ESP_LOGE(TAG, "      Confirmation for contact [%d] refused by the peer's relay, invitation dropped",
+                                             inv_idx);
+                                    smp_notify_ui_status("Invitation no longer valid");
                                 } else {
                                     ESP_LOGW(TAG, "      Confirmation for contact [%d] not sent, invitation kept", inv_idx);
                                     smp_notify_ui_status("Peer unreachable, retrying...");

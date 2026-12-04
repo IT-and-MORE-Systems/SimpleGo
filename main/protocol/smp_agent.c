@@ -574,6 +574,11 @@ static void extract_chat_text(const uint8_t *body, size_t body_len, int contact_
         memcpy(json, &body[json_off], json_len);
         json[json_len] = '\0';
 
+        /* The peer deleted the contact (it deletes its queues next). */
+        if (strstr(json, "\"event\":\"x.direct.del\"")) {
+            smp_contact_problem(contact_idx, CONTACT_HS_PEER_GONE, NULL);
+        }
+
         char *tk = strstr(json, "\"text\":\"");
         if (tk) {
             char *text_start = tk + 8;

@@ -14,6 +14,7 @@
 #include "smp_tls.h"
 #include "smp_ratchet.h"
 #include "smp_types.h"
+#include "smp_cmd.h"
 
 /**
  * Send a chat message (A_MSG) to peer.
@@ -127,6 +128,10 @@ bool send_raw_agent_message(
     const char *label
 );
 
+
+/** The relay's ERR for the last chat, receipt or agent SEND, if it answered
+ *  with one (false after a SEND that worked or got no answer). */
+bool handshake_last_send_error(smp_err_t *out);
 
 // Session 33: Multi-contact handshake support
 bool handshake_multi_init(void);

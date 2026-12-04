@@ -143,6 +143,12 @@ void smp_notify_ui_show_qr(const char *invite_link);
 /** Update status text on connect screen */
 void smp_notify_ui_status(const char *status_text);
 
+/* A queue of contact idx is gone or blocked: set the flag (one of
+ * CONTACT_HS_PEER_GONE, _BLOCKED, _CQ_GONE, _RQ_GONE), log it and tell the
+ * user, once per flag. err may be NULL (BLOCKED: reason and ttl). Any task. */
+struct smp_err_s;
+void smp_contact_problem(int idx, uint8_t flag, const struct smp_err_s *err);
+
 /** 35e: Switch chat view to different contact (thread-safe, uses UI queue) */
 void smp_notify_ui_switch_contact(int contact_idx, const char *name);
 

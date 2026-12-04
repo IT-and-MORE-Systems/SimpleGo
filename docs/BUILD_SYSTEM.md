@@ -221,6 +221,22 @@ idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
 
 `sdkconfig.defaults.open` bleibt erhalten, damit bestehende Build-Befehle weiter funktionieren; es setzt dasselbe wie der Standard.
 
+## Test-Builds: Heap Poisoning
+
+Normale Builds (Open und Vault) haben **kein** Heap Poisoning: Es kostet auf dem T-Deck etwa 7,8 KB interne RAM (gemessen in Phone 02a: freier interner Heap vor den App-Tasks 8,9 KB statt 16,7 KB), und interne RAM braucht das Gerät für Wi-Fi und TLS. Der Stack-Protector (`CONFIG_COMPILER_STACK_CHECK_MODE_NORM`) bleibt in allen Builds an.
+
+Test-Builds bekommen Heap Poisoning über das Overlay `sdkconfig.defaults.test` (`CONFIG_HEAP_POISONING_COMPREHENSIVE`: erkennt Überläufe und Zugriffe nach `free`):
+
+```bash
+# Test-Build (Open)
+idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.test" build
+
+# Test-Build auf Vault
+idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault;sdkconfig.defaults.test" build
+```
+
+Die Testschalter `CONFIG_SIMPLEGO_TEST_PQ_TASK` (Selbsttest der PQ-Task) und `CONFIG_SIMPLEGO_TEST_LOG_INVITE` (Einladungslinks auf der Konsole) werden für ihre Tests zusätzlich gesetzt. Eine Test-Firmware wird nie weitergegeben.
+
 ## Build Commands
 
 ```bash

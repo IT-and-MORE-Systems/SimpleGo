@@ -27,12 +27,12 @@ static lv_obj_t *status_lbl = NULL;
  * lock deletes it): RAM only (PSRAM, allocated on first use), wiped when
  * the invitation is scanned, given up or replaced. Same size as the UI
  * event that brings it. */
-#define LINK_MAX 256
+#define INVITE_LINK_MAX 256
 static char *s_link;
 
 static void forget_link(void)
 {
-    if (s_link) sodium_memzero(s_link, LINK_MAX);
+    if (s_link) sodium_memzero(s_link, INVITE_LINK_MAX);
 }
 
 static void on_back(lv_event_t *e)
@@ -109,8 +109,8 @@ void ui_connect_set_invite_link(const char *link) {
     if (link != s_link) {
         /* kept also while the screen is gone (locked), for its rebuild */
         forget_link();
-        if (!s_link) s_link = heap_caps_calloc(1, LINK_MAX, MALLOC_CAP_SPIRAM);
-        if (s_link && link_chars < LINK_MAX) memcpy(s_link, link, link_chars + 1);
+        if (!s_link) s_link = heap_caps_calloc(1, INVITE_LINK_MAX, MALLOC_CAP_SPIRAM);
+        if (s_link && link_chars < INVITE_LINK_MAX) memcpy(s_link, link, link_chars + 1);
     }
     if (!qr_code) return;
     ESP_LOGI(TAG, "Setting QR code for link (%d chars)", (int)link_chars);

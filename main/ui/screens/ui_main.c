@@ -283,10 +283,21 @@ static void create_bottom_bar(lv_obj_t *parent)
  * on the main screen even if connection happens after boot.
  * ================================================================ */
 
+/* Main relay offline or reconnecting: that is what the title shows. */
+static bool title_show_relay_state(void)
+{
+    char buf[28];
+    const char *txt = smp_relay_status_text(buf, sizeof(buf));
+    if (!txt) return false;
+    lv_label_set_text(s_title_lbl, txt);
+    return true;
+}
+
 static void hdr_refresh_cb(lv_timer_t *t)
 {
     (void)t;
     if (!s_title_lbl) return;
+    if (title_show_relay_state()) return;
 
     /* Count unreads (lightweight -- just count, no SD reads) */
     int unread_count = 0;
@@ -402,8 +413,9 @@ lv_obj_t *ui_main_create(void)
     /* Initial populate */
     ui_main_refresh();
 
-    /* Session 39k: Periodic header refresh for WiFi SSID after boot */
-    s_hdr_refresh_timer = lv_timer_create(hdr_refresh_cb, 3000, NULL);
+    /* Session 39k: Periodic header refresh for WiFi SSID after boot
+     * (1 s, so a retry countdown on the title moves smoothly) */
+    s_hdr_refresh_timer = lv_timer_create(hdr_refresh_cb, 1000, NULL);
 
     return screen;
 }
@@ -453,8 +465,8 @@ void ui_main_refresh(void)
         lv_obj_clear_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
     }
 
-    /* Update status bar title: unread count OR WiFi SSID */
-    if (s_title_lbl) {
+    /* Update status bar title: relay state, unread count OR WiFi SSID */
+    if (s_title_lbl && !title_show_relay_state()) {
         if (unread_count > 0) {
             char buf[24];
             snprintf(buf, sizeof(buf), LV_SYMBOL_ENVELOPE " %d", unread_count);

@@ -63,6 +63,26 @@ int smp_tasks_start(smp_session_t *session);
  */
 void smp_tasks_stop(void);
 
+/*============================================================================
+ * MAIN RELAY STATE (for the screen)
+ *==========================================================================*/
+
+typedef enum {
+    SMP_RELAY_ONLINE = 0,
+    SMP_RELAY_CONNECTING,   /* attempt running */
+    SMP_RELAY_WAITING,      /* failed or refused, next attempt pending */
+} smp_relay_state_t;
+
+/** Set by the connection code (boot connect, reconnect). retry_in_ms
+ *  is the pause before the next attempt (WAITING only). */
+void smp_relay_set_state(smp_relay_state_t st, uint32_t retry_in_ms);
+
+/** Read from any task; *retry_in_s (may be NULL) gets the seconds left. */
+smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s);
+
+/** Short text for a status line while not online, or NULL when online. */
+const char *smp_relay_status_text(char *buf, size_t cap);
+
 /**
  * Run app logic (ring buffer read, parse, decrypt, ACK).
  * MUST be called from main task (needs Internal SRAM stack for NVS writes).

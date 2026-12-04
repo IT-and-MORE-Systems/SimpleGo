@@ -35,6 +35,7 @@
 #include "smp_utils.h"
 #include "smp_crypto.h"
 #include "smp_network.h"
+#include "smp_cmd.h"         // smp_retry_next_ms()
 #include "smp_ratchet.h"
 #include "smp_contacts.h"
 #include "smp_parser.h"
@@ -333,16 +334,44 @@ static void smp_connect(void) {
     ESP_LOGI(TAG, "");
 
     // ========== Steps 1-3: TCP, TLS (relay authenticated), SMP hello ==========
-    ui_splash_set_status("Connecting to server...");
+    // A failed or refused connection is retried with growing pauses (5 s
+    // doubling, at most 5 min; a version refusal waits 5 min at once), with
+    // the reason and a countdown on the splash screen.
     ui_splash_set_progress(75);
-    ESP_LOGI(TAG, "[1/5] Connecting to %s:%d...", s_active_server->host, s_active_server->port);
-    int rc = smp_server_connect(s_active_server->host, s_active_server->port,
-                                s_active_server->key_hash, block, &sess);
-    if (rc != SMP_CONN_OK) {
-        ESP_LOGE(TAG, "      %s", smp_conn_strerror(rc));
-        ui_splash_set_status(smp_conn_ui_text(rc));
-        goto cleanup;
+    uint32_t pause_ms = 0;
+    for (int attempt = 1; ; attempt++) {
+        while (!wifi_connected) {
+            ui_splash_set_status("Waiting for WiFi...");
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
+        smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
+        if (attempt == 1) {
+            ui_splash_set_status("Connecting to server...");
+        } else {
+            char msg[48];
+            snprintf(msg, sizeof(msg), "Connecting to server (attempt %d)...", attempt);
+            ui_splash_set_status(msg);
+        }
+        ESP_LOGI(TAG, "[1/5] Connecting to %s:%d...", s_active_server->host, s_active_server->port);
+        int rc = smp_server_connect(s_active_server->host, s_active_server->port,
+                                    s_active_server->key_hash, block, &sess);
+        if (rc == SMP_CONN_OK) break;
+
+        pause_ms = smp_retry_next_ms(pause_ms, rc == SMP_CONN_ERR_VERSION);
+        smp_relay_set_state(SMP_RELAY_WAITING, pause_ms);
+        ESP_LOGE(TAG, "      %s, next attempt in %lu s", smp_conn_strerror(rc),
+                 (unsigned long)(pause_ms / 1000));
+        for (uint32_t left = pause_ms / 1000; left > 0; left--) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "%s. Retry in %lu:%02lu", smp_conn_ui_text(rc),
+                     (unsigned long)(left / 60), (unsigned long)(left % 60));
+            ui_splash_set_status(msg);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
     }
+    smp_relay_set_state(SMP_RELAY_ONLINE, 0);
+    ESP_LOGI(TAG, "      Relay connected, SMP v%u (relay %u-%u)",
+             sess.version, sess.server_min, sess.server_max);
 
     // ========== Step 4: Load or Create Contacts ==========
     ui_splash_set_status("Loading contacts...");

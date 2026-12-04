@@ -66,6 +66,10 @@ static uint8_t s_session_id[32];  // session ID for ACK signing
 
 /* Session 48: Auto-reconnect state */
 static volatile bool s_reconnect_needed = false;
+
+/* Main relay state for the screen (smp_relay_get_state) */
+static volatile smp_relay_state_t s_relay_state = SMP_RELAY_ONLINE;
+static volatile int64_t s_relay_retry_at_us = 0;
 static volatile bool s_reconnect_done   = false;
 
 /* Session 49: Queue Rotation - second connection to the target server */
@@ -807,6 +811,35 @@ void smp_notify_ui_show_qr(const char *invite_link)
     xQueueSend(app_to_ui_queue, &evt, 0);
 }
 
+void smp_relay_set_state(smp_relay_state_t st, uint32_t retry_in_ms)
+{
+    s_relay_retry_at_us = esp_timer_get_time() + (int64_t)retry_in_ms * 1000;
+    s_relay_state = st;
+}
+
+smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s)
+{
+    smp_relay_state_t st = s_relay_state;
+    if (retry_in_s) {
+        int64_t left = s_relay_retry_at_us - esp_timer_get_time();
+        *retry_in_s = (st == SMP_RELAY_WAITING && left > 0)
+                    ? (uint32_t)((left + 999999) / 1000000) : 0;
+    }
+    return st;
+}
+
+const char *smp_relay_status_text(char *buf, size_t cap)
+{
+    uint32_t s = 0;
+    switch (smp_relay_get_state(&s)) {
+    case SMP_RELAY_ONLINE:     return NULL;
+    case SMP_RELAY_CONNECTING: snprintf(buf, cap, "Connecting..."); break;
+    case SMP_RELAY_WAITING:    snprintf(buf, cap, "Offline, retry %lu:%02lu",
+                                        (unsigned long)(s / 60), (unsigned long)(s % 60)); break;
+    }
+    return buf;
+}
+
 void smp_notify_ui_status(const char *status_text)
 {
     if (!app_to_ui_queue || !status_text) return;
@@ -1004,7 +1037,7 @@ static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
  * Updates s_ssl, s_session_id, s_sock_fd for Network Task to resume.
  * ================================================================ */
 
-static bool app_do_reconnect(void)
+static int app_do_reconnect(void)
 {
     ESP_LOGW(TAG_APP, "=== RECONNECT: Starting ===");
 
@@ -1028,15 +1061,14 @@ static bool app_do_reconnect(void)
     uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
     if (!hblock) {
         ESP_LOGE(TAG_APP, "RECONNECT: block alloc failed");
-        return false;
+        return SMP_CONN_ERR_IO;
     }
     int rc = smp_server_connect(our_queue.server_host, our_queue.server_port,
                                 key_hash, hblock, &s_main);
     heap_caps_free(hblock);
     if (rc != SMP_CONN_OK) {
         ESP_LOGE(TAG_APP, "RECONNECT: %s", smp_conn_strerror(rc));
-        smp_notify_ui_status(smp_conn_ui_text(rc));
-        return false;
+        return rc;
     }
 
     /* Update globals for Network Task */
@@ -1055,8 +1087,8 @@ static bool app_do_reconnect(void)
         }
     }
 
-    ESP_LOGI(TAG_APP, "=== RECONNECT: Success (sock %d) ===", s_sock_fd);
-    return true;
+    ESP_LOGI(TAG_APP, "=== RECONNECT: Success (sock %d, SMP v%u) ===", s_sock_fd, s_main.version);
+    return SMP_CONN_OK;
 }
 
 /* ================================================================
@@ -1604,28 +1636,45 @@ static void app_process_deferred_work(void)
 {
     /* Session 48: Auto-reconnect with exponential backoff */
     if (s_reconnect_needed && !s_reconnect_done) {
+        /* Pause between attempts: 5 s doubling to 5 min (smp_retry_next_ms);
+         * a version refusal waits 5 min at once. The loop keeps running
+         * (keyboard, UI) while waiting; the screen shows the countdown. */
         static uint32_t backoff_ms = 0;
+        static int64_t next_try_us = 0;
 
         /* Wait for WiFi before attempting TCP */
         if (!wifi_connected) {
-            ESP_LOGW(TAG_APP, "RECONNECT: No WiFi, waiting...");
+            static int64_t last_log_us = 0;
+            int64_t now = esp_timer_get_time();
+            if (now - last_log_us > 10000000) {
+                ESP_LOGW(TAG_APP, "RECONNECT: No WiFi, waiting...");
+                last_log_us = now;
+            }
+            smp_relay_set_state(SMP_RELAY_WAITING, 0);
             return;  /* Will retry next loop iteration */
         }
+        if (esp_timer_get_time() < next_try_us) return;
 
-        if (backoff_ms > 0) {
-            ESP_LOGI(TAG_APP, "RECONNECT: Backoff %lu ms...", (unsigned long)backoff_ms);
-            vTaskDelay(pdMS_TO_TICKS(backoff_ms));
-        }
-
-        if (app_do_reconnect()) {
+        smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
+        smp_notify_ui_status("Connecting to relay...");
+        int rc = app_do_reconnect();
+        if (rc == SMP_CONN_OK) {
             backoff_ms = 0;
+            next_try_us = 0;
+            smp_relay_set_state(SMP_RELAY_ONLINE, 0);
+            smp_notify_ui_status("Relay connected");
             s_reconnect_done = true;
             ESP_LOGI(TAG_APP, "RECONNECT: Signalling Network Task to resume");
         } else {
-            if (backoff_ms == 0) backoff_ms = 2000;
-            else if (backoff_ms < 60000) backoff_ms *= 2;
-            ESP_LOGW(TAG_APP, "RECONNECT: Failed, next attempt in %lu ms",
-                     (unsigned long)backoff_ms);
+            backoff_ms = smp_retry_next_ms(backoff_ms, rc == SMP_CONN_ERR_VERSION);
+            next_try_us = esp_timer_get_time() + (int64_t)backoff_ms * 1000;
+            smp_relay_set_state(SMP_RELAY_WAITING, backoff_ms);
+            char msg[64];
+            snprintf(msg, sizeof(msg), "%s. Retry in %lu s", smp_conn_ui_text(rc),
+                     (unsigned long)(backoff_ms / 1000));
+            smp_notify_ui_status(msg);
+            ESP_LOGW(TAG_APP, "RECONNECT: Failed, next attempt in %lu s",
+                     (unsigned long)(backoff_ms / 1000));
         }
         return;  /* Don't process other work during reconnect */
     }

@@ -265,12 +265,13 @@ static void on_event(const chat_event_t *ev, void *vctx)
     if (smp_chat_wants_receipt(ev->type)) rx->receipt = true;
 
     switch (ev->type) {
-    case CHAT_EV_TEXT:
+    case CHAT_EV_TEXT: {
         if (rx->handshake) break;
-        ESP_LOGI(TAG, "Message from contact [%d]: %u bytes (text not logged)",
-                 idx, (unsigned)strlen(ev->text));
+        unsigned n_bytes = (unsigned)strlen(ev->text);
+        ESP_LOGI(TAG, "Message from contact [%d]: %u bytes (not logged)", idx, n_bytes);
         store_received(idx, ev->text, ev->msg_id, 0);
         break;
+    }
 
     case CHAT_EV_FILE: {
         if (rx->handshake) break;

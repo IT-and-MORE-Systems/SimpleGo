@@ -488,8 +488,9 @@ static void handle_ratchet_key(const uint8_t *p, size_t n, contact_t *contact)
         return;
     }
     if (rk.e2e_version != RATCHET_SYNC_E2E_VERSION) {
+        unsigned e2e_version = rk.e2e_version;
         ESP_LOGW(TAG, "Ratchet key with e2e version %u from contact [%d], ignored",
-                 rk.e2e_version, idx);
+                 e2e_version, idx);
         return;
     }
     uint8_t peer_hash[RATCHET_SYNC_HASH_LEN];

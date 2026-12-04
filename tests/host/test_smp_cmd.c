@@ -77,11 +77,9 @@ static void test_skey_send(void) {
 
 static void test_priv_header(void) {
     uint8_t out[64];
-    int r = smp_cmd_priv_header(out, sizeof(out), NULL);
+    int r = smp_cmd_priv_header_empty(out, sizeof(out));
     check(r == 1 && out[0] == '_', "PHEmpty: '_'");
-    r = smp_cmd_priv_header(out, sizeof(out), AUTH);
-    check(r == 46 && out[0] == 'K' && out[1] == 44 && memcmp(out + 2, ED_HDR, 12) == 0 &&
-          memcmp(out + 14, AUTH, 32) == 0, "PHConfirmation: 'K' 44 Ed25519-SPKI");
+    check(smp_cmd_priv_header_empty(out, 0) == -1, "PHEmpty: no room");
 }
 
 static void test_queue_info(void) {

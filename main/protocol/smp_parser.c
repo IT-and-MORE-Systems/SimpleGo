@@ -459,6 +459,14 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                  * join: our confirmation is already out. */
                                 ESP_LOGW(TAG, "      Invitation for contact [%d] already answered (%s), not sent again",
                                          inv_idx, contact_hs_name(inv_st));
+                            } else if (pending_peer.valid && pending_peer.has_dh &&
+                                       !pending_peer_snd_secure) {
+                                /* Only the fast handshake is spoken; a queue the
+                                 * sender cannot secure comes from an old app.
+                                 * Not retried: the invitation is dropped. */
+                                ESP_LOGE(TAG, "      Invitation for contact [%d]: peer queue without q=m, not supported",
+                                         inv_idx);
+                                smp_notify_ui_status("Peer app too old");
                             } else if (pending_peer.valid && pending_peer.has_dh) {
                                 ESP_LOGI(TAG, "");
                                 ESP_LOGI(TAG, "      +----------------------------------------+");

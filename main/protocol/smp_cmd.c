@@ -319,16 +319,10 @@ int smp_cmd_parse_err(const uint8_t *cmd, int cmd_len, smp_err_t *out) {
     return 0;
 }
 
-int smp_cmd_priv_header(uint8_t *out, size_t cap,
-                        const uint8_t *sender_auth_ed25519) {
+int smp_cmd_priv_header_empty(uint8_t *out, size_t cap) {
     if (!out) return -1;
     wr_t w = { out, cap, 0, false };
-    if (sender_auth_ed25519) {
-        put_u8(&w, 'K');
-        put_spki(&w, ED25519_SPKI, sender_auth_ed25519);
-    } else {
-        put_u8(&w, '_');
-    }
+    put_u8(&w, '_');
     return done(&w);
 }
 

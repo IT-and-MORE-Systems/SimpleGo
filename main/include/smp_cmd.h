@@ -179,15 +179,11 @@ typedef struct {
 int smp_cmd_parse_err(const uint8_t *cmd, int cmd_len, smp_err_t *out);
 
 /**
- * Private header of an SMP confirmation (ClientMessage):
- *   key given:   'K' length senderAuthKey   (PHConfirmation: the recipient
- *                must secure the queue with KEY)
- *   key NULL:    '_'                         (PHEmpty: the sender already
- *                secured the queue with SKEY)
- * Returns the length or -1.
+ * Private header of an SMP confirmation (ClientMessage): '_' (PHEmpty, the
+ * sender already secured the queue with SKEY). The device does not send
+ * PHConfirmation ('K' with a key for KEY). Returns 1 or -1.
  */
-int smp_cmd_priv_header(uint8_t *out, size_t cap,
-                        const uint8_t *sender_auth_ed25519);
+int smp_cmd_priv_header_empty(uint8_t *out, size_t cap);
 
 /**
  * SMPQueueInfo of a reply queue, as sent in AgentConnInfoReply:

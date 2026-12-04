@@ -253,9 +253,13 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) return false;
 
-    // Fast handshake: if the peer's queue is sender-securable, we
+    // Fast handshake only: the peer's queue must be sender-securable, we
     // secure it ourselves with SKEY before the confirmation (see below).
-    // Otherwise the confirmation carries our key and the peer uses KEY.
+    if (!pending_peer_snd_secure) {
+        ESP_LOGE(TAG, "[FAIL] Peer queue is not sender-securable (no q=m): not supported");
+        free(block);
+        return false;
+    }
 
     // ========== Build connInfo (ChatMessage JSON) ==========
     char display_name[32];
@@ -446,7 +450,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
     ESP_LOGI(TAG, "    [MSG] AgentConfirmation: %d bytes", amp);
 
     // ========== Build ClientMessage Plaintext ==========
-    // PrivHeader for Confirmation = 'K' + Length + Ed25519 SPKI
+    // PrivHeader '_' (PHEmpty): the queue is secured with SKEY first
     uint8_t *plaintext = malloc(20000);
     if (!plaintext) {
         ESP_LOGE(TAG, "[FAIL] Failed to allocate plaintext!");
@@ -474,23 +478,15 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
         }
     }
 
-    // Fast handshake: the peer's queue is sender-securable (q=m / k=s).
-    // On any SKEY failure we fall back to the standard confirmation, which
-    // still works on such a queue.
-    bool fast = false;
-    if (pending_peer_snd_secure) {
-        ESP_LOGI(TAG, "   [FAST] Peer queue is sender-securable: SKEY (SMP v%u)",
-                 peer_state.s.version);
-        fast = peer_send_skey(block, pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len,
-                              sender_auth_public, sender_auth_private);
-        ESP_LOGI(TAG, "   [FAST] %s", fast ? "SKEY accepted, fast handshake"
-                                          : "SKEY failed, standard handshake");
-    }
+    // Fast handshake: secure the peer's queue with SKEY. Without it there
+    // is no confirmation (the standard one with 'K' is not used any more).
+    ESP_LOGI(TAG, "   [FAST] SKEY (SMP v%u)", peer_state.s.version);
+    bool fast = peer_send_skey(block, pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len,
+                               sender_auth_public, sender_auth_private);
+    ESP_LOGI(TAG, "   [FAST] %s", fast ? "SKEY accepted" : "SKEY failed");
 
-    // PrivHeader: 'K' + our sender key (PHConfirmation, the peer secures
-    // its queue with KEY), or '_' (PHEmpty, we already secured it)
-    int ph_len = smp_cmd_priv_header(&plaintext[pp], 20000 - (size_t)pp,
-                                     fast ? NULL : sender_auth_public);
+    // PrivHeader '_' (PHEmpty): we already secured the queue
+    int ph_len = fast ? smp_cmd_priv_header_empty(&plaintext[pp], 20000 - (size_t)pp) : -1;
     if (ph_len < 0) {
         free(plaintext);
         free(agent_msg);
@@ -624,13 +620,9 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
 
     // corrId entityId(peer queue) "SEND T " - 24-byte corrId when signed
     {
-        uint8_t corr[SMP_CORR_ID_LEN] = {'C'};
-        uint8_t corr_len = 1;
-        if (fast) {
-            esp_fill_random(corr, sizeof(corr));
-            corr_len = SMP_CORR_ID_LEN;
-        }
-        sbp = smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr, corr_len,
+        uint8_t corr[SMP_CORR_ID_LEN];
+        esp_fill_random(corr, sizeof(corr));
+        sbp = smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr, SMP_CORR_ID_LEN,
                                 pending_peer.queue_id, (uint8_t)pending_peer.queue_id_len, true);
         if (sbp < 0 || (size_t)sbp + (size_t)cmp > SEND_BUFFER_SIZE) {
             ESP_LOGE(TAG, "   [FAIL] SEND does not fit");
@@ -661,7 +653,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
         return false;
     }
     int tp;
-    if (fast) {
+    {
         // The queue is secured with our key: SEND must be signed with it.
         // Signed bytes [32][sessionId][body]; on the wire [64][sig][body].
         uint8_t *to_sign = heap_caps_malloc(1 + 32 + (size_t)sbp, MALLOC_CAP_SPIRAM);
@@ -676,10 +668,6 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
         tp = sign_len > 0 ? smp_cmd_transmission(transmission, SEND_BUFFER_SIZE + 100,
                                                  sig, crypto_sign_BYTES,
                                                  send_body, (size_t)sbp) : -1;
-    } else {
-        // Unsecured queue: no authorization. The sessionId is not sent.
-        tp = smp_cmd_transmission(transmission, SEND_BUFFER_SIZE + 100,
-                                  NULL, 0, send_body, (size_t)sbp);
     }
     if (tp < 0) {
         ESP_LOGE(TAG, "   [FAIL] Transmission does not fit");
@@ -767,9 +755,8 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
 
                 // Persist peer state after successful handshake
                 peer_save_state(peer_contact_idx >= 0 ? (uint8_t)peer_contact_idx : 0);
-                if (fast_out) *fast_out = fast;
-                ESP_LOGI(TAG, "   Handshake: %s", fast ? "fast (SKEY, no KEY from the peer needed)"
-                                                    : "standard (peer secures its queue with KEY)");
+                if (fast_out) *fast_out = true;
+                ESP_LOGI(TAG, "   Handshake: fast (SKEY, no KEY from the peer needed)");
 
                 free(transmission);
                 free(send_body);

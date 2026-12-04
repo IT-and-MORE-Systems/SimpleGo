@@ -45,6 +45,7 @@ static const char *TAG = "SMP_PEER";
 peer_queue_t pending_peer = {0};
 peer_connection_t peer_conn = {0};
 bool pending_peer_snd_secure = false;
+uint16_t pending_peer_agent_version = SMP_AGENT_VERSION_MAX;
 
 // ============== Peer Connection State ==============
 
@@ -460,9 +461,9 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
 }
     int amp = 0;
 
-    // agentVersion = 7 (2 bytes Big Endian)
-    agent_msg[amp++] = 0x00;
-    agent_msg[amp++] = 0x07;
+    // agentVersion: the agreed version (2 bytes Big Endian)
+    agent_msg[amp++] = (uint8_t)(pending_peer_agent_version >> 8);
+    agent_msg[amp++] = (uint8_t)(pending_peer_agent_version & 0xFF);
 
     // Type = 'C' (Confirmation)
     agent_msg[amp++] = 'C';

@@ -364,11 +364,11 @@ void print_invitation_links(const uint8_t *ca_hash, const char *host, int port) 
         
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "   [WEB] SimpleX Contact Link (COPY THIS!):");
-        printf("   https://simplex.chat/contact#/?v=2-7&smp=%s\n", smp_uri_encoded);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
+        printf("   https://simplex.chat/contact#/?v=%d-%d&smp=%s\n", SMP_AGENT_VERSION_MIN, SMP_AGENT_VERSION_MAX, smp_uri_encoded);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
         
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "   [APP] Direct App Link:");
-        printf("   simplex:/contact#/?v=2-7&smp=%s\n", smp_uri_encoded);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
+        printf("   simplex:/contact#/?v=%d-%d&smp=%s\n", SMP_AGENT_VERSION_MIN, SMP_AGENT_VERSION_MAX, smp_uri_encoded);  // log-ok: CONFIG_SIMPLEGO_TEST_LOG_INVITE test builds only
         
         ESP_LOGI(TAG, "");
     }
@@ -1033,7 +1033,8 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
              hash_b64, host, port, snd_b64, dh_with_encoded_padding);
 
     url_encode(smp_uri, smp_uri_encoded, sizeof(smp_uri_encoded));
-    snprintf(out_link, out_len, "simplex:/contact#/?v=2-7&smp=%s", smp_uri_encoded);
+    snprintf(out_link, out_len, "simplex:/contact#/?v=%d-%d&smp=%s",
+             SMP_AGENT_VERSION_MIN, SMP_AGENT_VERSION_MAX, smp_uri_encoded);
 
     ESP_LOGI(TAG, "Invite link for [%d] built", slot);
     return true;

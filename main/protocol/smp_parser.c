@@ -339,6 +339,18 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 }
                             }
                             
+                            // Agent version of the invitation: the highest common one
+                            uint16_t agreed_av = 0;
+                            bool av_ok = smp_link_agent_version(full_uri, strlen(full_uri),
+                                                                SMP_AGENT_VERSION_MIN,
+                                                                SMP_AGENT_VERSION_MAX,
+                                                                &agreed_av) == 0;
+                            if (av_ok) {
+                                pending_peer_agent_version = agreed_av;
+                                ESP_LOGI(TAG, "      Agent version: %u (ours %d-%d)",
+                                         agreed_av, SMP_AGENT_VERSION_MIN, SMP_AGENT_VERSION_MAX);
+                            }
+
                             // Parse SMP server info
                             char *smp_start = strstr(full_uri, "smp://");
                             pending_peer_snd_secure = smp_start &&
@@ -449,6 +461,12 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                  * join: our confirmation is already out. */
                                 ESP_LOGW(TAG, "      Invitation for contact [%d] already answered (%s), not sent again",
                                          inv_idx, contact_hs_name(inv_st));
+                            } else if (pending_peer.valid && pending_peer.has_dh && !av_ok) {
+                                /* No common agent version: an app older than the
+                                 * versions we speak. Not retried. */
+                                ESP_LOGE(TAG, "      Invitation for contact [%d]: no common agent version (ours %d-%d)",
+                                         inv_idx, SMP_AGENT_VERSION_MIN, SMP_AGENT_VERSION_MAX);
+                                smp_notify_ui_status("Peer app too old");
                             } else if (pending_peer.valid && pending_peer.has_dh &&
                                        !pending_peer_snd_secure) {
                                 /* Only the fast handshake is spoken; a queue the

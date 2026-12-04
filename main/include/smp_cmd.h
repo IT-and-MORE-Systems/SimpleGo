@@ -209,6 +209,16 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
 bool smp_uri_sender_can_secure(const char *uri, size_t len);
 
 /**
+ * Agent version of a connection link ("simplex:/invitation#/?v=2-8&smp=...",
+ * decoded): the highest version both the link's range "v=a-b" (or "v=a")
+ * and min_v..max_v contain. Only the link's own query is read, up to the
+ * nested "smp=" queue. Returns 0 and *agreed, or -1 without overlap or
+ * without a range.
+ */
+int smp_link_agent_version(const char *uri, size_t len, uint16_t min_v, uint16_t max_v,
+                           uint16_t *agreed);
+
+/**
  * Pause before the next attempt of a refused or failed relay connection:
  * 5 s, doubling, at most 5 minutes; a version refusal waits the longest
  * interval at once (the relay will not change its range soon).

@@ -19,6 +19,9 @@ extern peer_queue_t pending_peer;
 /* The pending peer queue is sender-securable ("q=m" in its URI):
  * set by the invitation parser, read by send_agent_confirmation(). */
 extern bool pending_peer_snd_secure;
+/* Agreed agent version with the pending peer (from the invitation's
+ * version range): written into our confirmation. */
+extern uint16_t pending_peer_agent_version;
 extern peer_connection_t peer_conn;
 
 /**

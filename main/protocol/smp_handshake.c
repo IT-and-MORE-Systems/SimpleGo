@@ -174,9 +174,10 @@ static int build_agent_msg_envelope(
 ) {
     int p = 0;
     
-    // agentVersion = 2 bytes Big-Endian (version 7)
-    output[p++] = 0x00;
-    output[p++] = 0x07;
+    // agentVersion = 2 bytes Big-Endian: our highest version, as the apps
+    // do; a peer raises the agreed version of the connection to it.
+    output[p++] = (uint8_t)(SMP_AGENT_VERSION_MAX >> 8);
+    output[p++] = (uint8_t)(SMP_AGENT_VERSION_MAX & 0xFF);
     
     // Message type = 'M' (AgentMsgEnvelope)
     output[p++] = 'M';

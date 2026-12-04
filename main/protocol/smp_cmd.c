@@ -381,6 +381,48 @@ bool smp_uri_sender_can_secure(const char *uri, size_t len) {
     return false;
 }
 
+static int parse_u16(const char *s, size_t len, size_t *i, uint16_t *out) {
+    uint32_t v = 0;
+    size_t start = *i;
+    while (*i < len && s[*i] >= '0' && s[*i] <= '9') {
+        v = v * 10 + (uint32_t)(s[*i] - '0');
+        if (v > 0xFFFF) return -1;
+        (*i)++;
+    }
+    if (*i == start) return -1;
+    *out = (uint16_t)v;
+    return 0;
+}
+
+int smp_link_agent_version(const char *uri, size_t len, uint16_t min_v, uint16_t max_v,
+                           uint16_t *agreed) {
+    if (!uri || !agreed) return -1;
+    size_t q = 0;
+    while (q + 3 <= len && !(uri[q] == '#' && uri[q + 1] == '/' && uri[q + 2] == '?')) q++;
+    if (q + 3 > len) return -1;
+    for (size_t i = q + 3; i + 2 < len && uri[i] != '\0'; i++) {
+        if (len - i >= 4 && memcmp(uri + i, "smp=", 4) == 0) break;
+        if (len - i >= 6 && memcmp(uri + i, "smp://", 6) == 0) break;
+        if (uri[i] != 'v' || uri[i + 1] != '=' ||
+            (uri[i - 1] != '?' && uri[i - 1] != '&')) continue;
+        size_t p = i + 2;
+        uint16_t lo, hi;
+        if (parse_u16(uri, len, &p, &lo) != 0) return -1;
+        hi = lo;
+        if (p < len && uri[p] == '-') {
+            p++;
+            if (parse_u16(uri, len, &p, &hi) != 0) return -1;
+        }
+        if (p < len && uri[p] != '&' && uri[p] != '#' && uri[p] != '\0') return -1;
+        if (hi < lo) return -1;
+        uint16_t top = hi < max_v ? hi : max_v;
+        if (top < min_v || top < lo) return -1;
+        *agreed = top;
+        return 0;
+    }
+    return -1;
+}
+
 uint32_t smp_retry_next_ms(uint32_t prev_ms, bool version_refused) {
     if (version_refused) return SMP_RETRY_MAX_MS;
     if (prev_ms == 0) return SMP_RETRY_FIRST_MS;

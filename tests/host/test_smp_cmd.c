@@ -275,6 +275,25 @@ static void test_responses(void) {
     check(smp_cmd_parse_err((const uint8_t *)"OK", 2, &e) == -1, "OK is not an ERR");
 }
 
+static void test_agent_version(void) {
+    struct { const char *u; int want; const char *name; } c[] = {
+        { "simplex:/invitation#/?v=2-8&smp=smp://k@h/q#/?v=1-4&dh=x&q=m", 8, "link 2-8: agent 8" },
+        { "simplex:/invitation#/?v=2-7&smp=smp://k@h/q#/?v=1-4", 7, "link 2-7: agent 7" },
+        { "simplex:/invitation#/?v=6-9&smp=smp://k@h/q", 8, "link 6-9: agent 8" },
+        { "simplex:/invitation#/?v=8&smp=smp://k@h/q", 8, "link v=8: agent 8" },
+        { "simplex:/invitation#/?v=2-5&smp=smp://k@h/q#/?v=6-8", -1, "link 2-5: none (queue v= not read)" },
+        { "simplex:/invitation#/?v=9-10&smp=smp://k@h/q", -1, "link 9-10: none" },
+        { "simplex:/invitation#/?smp=smp://k@h/q#/?v=1-8", -1, "no link range: none" },
+        { "simplex:/invitation#/?v=8-2&smp=x", -1, "reversed range: none" },
+        { "simplex:/invitation#/?v=x&smp=x", -1, "not a number: none" },
+    };
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        uint16_t v = 0;
+        int r = smp_link_agent_version(c[i].u, strlen(c[i].u), 6, 8, &v);
+        check(c[i].want < 0 ? r == -1 : (r == 0 && v == c[i].want), c[i].name);
+    }
+}
+
 int main(void) {
     for (int i = 0; i < 32; i++) { AUTH[i] = (uint8_t)(0xA0 + i); DH[i] = (uint8_t)(0x10 + i);
                                    SID[i] = (uint8_t)(0x70 + i); KH[i] = (uint8_t)(0xC0 + i); }
@@ -289,6 +308,7 @@ int main(void) {
     test_hello();
     test_wire();
     test_responses();
+    test_agent_version();
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
 }

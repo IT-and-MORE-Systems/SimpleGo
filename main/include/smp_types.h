@@ -28,6 +28,14 @@
 #define SMP_CLIENT_VERSION_MIN  15
 #define SMP_CLIENT_VERSION_MAX  23
 
+/* Agent protocol versions (simplexmq 7.1.1.1, the agent of SimpleX Chat
+ * 7.1.6): 6 to 8. The agreed version of a connection is the highest
+ * common one; the apps write their highest version into every message
+ * envelope and raise the agreed version when the peer's envelopes carry
+ * a higher one, so the device writes 8 into every envelope too. */
+#define SMP_AGENT_VERSION_MIN   6
+#define SMP_AGENT_VERSION_MAX   8
+
 // X448 key size (for E2E ratchet)
 #define X448_KEY_SIZE       56  // 448 / 8 = 56 bytes
 

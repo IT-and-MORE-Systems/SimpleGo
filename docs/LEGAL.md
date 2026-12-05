@@ -2,44 +2,58 @@
 
 SimpleGo - Legal Documentation Overview
 
+Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+
 ---
 
 ## Legal Documents
 
 | Document | Description |
 |----------|-------------|
-| LICENSE | GNU AGPL-3.0 |
-| TRADEMARK.md | Trademark information |
-| DISCLAIMER.md | Liability disclaimer |
+| [LICENSE](../LICENSE) | GNU AGPL-3.0, the licence of SimpleGo's own code |
+| [TRADEMARK.md](TRADEMARK.md) | Trademark information |
+| [DISCLAIMER.md](DISCLAIMER.md) | Liability disclaimer |
+| [hardware/LICENSE](hardware/LICENSE) | Licence of the hardware design documents |
 
 ---
 
-## Third-Party Software
+## SimpleX Messaging Protocol
 
-### SimpleX Protocol (AGPL-3.0)
+SimpleGo implements the SimpleX Messaging Protocol and the SimpleX agent protocol in C, following the published protocol documents. The reference implementation, [simplexmq](https://github.com/simplex-chat/simplexmq), is licensed under AGPL-3.0. SimpleX is a trademark of SimpleX Chat Ltd, see [TRADEMARK.md](TRADEMARK.md).
 
-SimpleGo implements the SimpleX Messaging Protocol.
-Source: https://github.com/simplex-chat/simplexmq
+---
 
-### wolfSSL (GPLv2)
+## Third-Party Components in the Firmware
 
-X448/Curve448 cryptographic operations.
-Source: https://github.com/wolfSSL/wolfssl
+| Component | Version | Used for | Licence | Copyright | Source |
+|-----------|---------|----------|---------|-----------|--------|
+| wolfSSL | 5.9.4 (git submodule) | TLS 1.3 to relays, X448 | GPL-3.0-or-later, or a commercial licence from wolfSSL Inc. | wolfSSL Inc. | https://github.com/wolfSSL/wolfssl |
+| libsodium (component `espressif/libsodium`) | 1.0.22 | Ed25519, X25519, NaCl boxes, hashes, random | ISC | Frank Denis | https://github.com/jedisct1/libsodium |
+| zstd | 1.5.7 (single file, in `components/zstd`) | Decompression of compressed messages | BSD-3-Clause or GPL-2.0 | Meta Platforms, Inc. and affiliates | https://github.com/facebook/zstd |
+| sntrup761 | PQClean implementation, in `components/sntrup761` | Post-quantum key exchange | Public domain | PQClean and the authors of Streamlined NTRU Prime | https://github.com/PQClean/PQClean |
+| LVGL | 9.6.0 | User interface | MIT | LVGL Kft | https://github.com/lvgl/lvgl |
+| QR Code generator (inside LVGL) | with LVGL 9.6.0 | Invitation QR codes | MIT | Project Nayuki | https://www.nayuki.io/page/qr-code-generator-library |
+| TLSF allocator (inside LVGL) | with LVGL 9.6.0 | LVGL memory pool | BSD-3-Clause | Matthew Conte | https://github.com/mattconte/tlsf |
+| printf (inside LVGL) | with LVGL 9.6.0 | Text formatting | MIT | Marco Paland | https://github.com/mpaland/printf |
+| cJSON (from ESP-IDF) | 1.7.19 | Chat message JSON | MIT | Dave Gamble and cJSON contributors | https://github.com/DaveGamble/cJSON |
+| Montserrat font (LVGL fonts and `main/ui/fonts`) | | Text on screen | SIL Open Font License 1.1 | The Montserrat Project Authors | https://github.com/JulietaUla/Montserrat |
+| Font Awesome Free symbols (inside LVGL fonts) | | Icons on screen | SIL Open Font License 1.1 (font) | Fonticons, Inc. | https://fontawesome.com |
 
-### libsodium (ISC License)
+## ESP-IDF
 
-Ed25519 and X25519 operations.
-Source: https://github.com/jedisct1/libsodium
+SimpleGo is built with [ESP-IDF](https://github.com/espressif/esp-idf) 5.5.x (tested with 5.5.6), Apache-2.0, Espressif Systems. The firmware contains parts of ESP-IDF and of the components it ships with, among them:
 
-### mbedTLS (Apache 2.0)
+| Component | Licence |
+|-----------|---------|
+| Mbed TLS | Apache-2.0 or GPL-2.0-or-later |
+| FreeRTOS kernel | MIT |
+| lwIP | BSD-3-Clause |
+| wpa_supplicant | BSD |
+| FatFs | BSD-style (FatFs licence) |
+| newlib | various BSD-style licences |
+| Wi-Fi and PHY libraries | Apache-2.0, distributed as binaries |
 
-TLS 1.3 and AES-GCM encryption.
-Source: https://github.com/Mbed-TLS/mbedtls
-
-### ESP-IDF (Apache 2.0)
-
-Espressif IoT Development Framework.
-Source: https://github.com/espressif/esp-idf
+The complete list and licence texts are in the ESP-IDF repository and its [copyright page](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/COPYRIGHT.html).
 
 ---
 
@@ -51,6 +65,8 @@ Under AGPL-3.0, you have the right to:
 - Distribute the software
 - If you modify and provide network access, you must share source
 
+The source code of every release is available at https://github.com/IT-and-MORE-Systems/SimpleGo under the release tag. The wolfSSL submodule is pinned to the tag `v5.9.4-stable`.
+
 ---
 
 ## Contact
@@ -61,4 +77,4 @@ SimpleX trademark: chat@simplex.chat
 
 ---
 
-Last updated: January 24, 2026
+Last updated: December 2026

@@ -2,6 +2,8 @@
 
 SimpleGo - Liability Disclaimer
 
+Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+
 ---
 
 ## English
@@ -30,7 +32,7 @@ This software is designed for:
 ### Security Notice
 
 IMPORTANT:
-1. Alpha Software: May contain security vulnerabilities
+1. Beta Software: May contain security vulnerabilities
 2. Cryptographic Code: Not professionally audited
 3. No Security Guarantee: Use at your own risk
 
@@ -64,7 +66,7 @@ Die Autoren haften nicht fuer Schaeden aus der Nutzung der Software.
 
 ### Sicherheitshinweis
 
-1. Alpha-Software: Kann Sicherheitsluecken enthalten
+1. Beta-Software: Kann Sicherheitsluecken enthalten
 2. Kryptographischer Code: Nicht professionell geprueft
 3. Nutzung auf eigene Gefahr
 
@@ -76,4 +78,4 @@ This disclaimer is governed by the laws of the Federal Republic of Germany.
 
 ---
 
-Last updated: January 24, 2026
+Last updated / Stand: December 2026 / Dezember 2026

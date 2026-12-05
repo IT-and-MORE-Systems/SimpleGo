@@ -6,12 +6,10 @@
  * computes each moving part from the elapsed time, as the prototypes'
  * CSS does: springs from ui_spring, the CSS curves with ui_bezier.
  *
- * The circle of UI_TR_REVEAL is composed by hand into a screen-sized
- * RGB565 buffer: per row, the chord of the circle comes from the new page
- * and the rest from the page below (memcpy of three spans, the two edge
- * pixels mixed by coverage); the rising elements and the wave are mixed
- * in on top. Only rows whose chord, elements or wave changed are
- * composed again. LVGL then shows the buffer as one image (a PPA copy).
+ * Every transition composes its frames straight into the frame buffer
+ * with the P4's PPA (see "The canvas" below); the circle of UI_TR_REVEAL
+ * leaves only the band along its edge and the wave's ring to the CPU
+ * (see "REVEAL").
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -29,6 +27,8 @@
 #include "esp_timer.h"
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "driver/ppa.h"
 
 static const char *TAG = "UI_NAV";
@@ -40,8 +40,6 @@ static const char *TAG = "UI_NAV";
 #define SHADOW_OPA      117     /* .55 at the edge of the box, .46 at the page's edge */
 #define REVEAL_R        960
 #define WAVE_R          22      /* the 44 px ring */
-#define WAVE_GLOW_MAX   36      /* outer glow sigma cap (CSS: 9 px per scale step) */
-#define WAVE_INSET_MAX  24      /* inner glow sigma cap (CSS: 6 px per scale step) */
 
 static lv_obj_t *s_screen;
 static lv_obj_t *s_pages;               /* parent of every page root */
@@ -55,8 +53,16 @@ typedef struct {
     int32_t x, y, w, h;         /* on the screen, at rest */
     uint16_t delay;
     uint8_t kind;
-    bool done;                  /* REVEAL: baked into the page (in) or gone (out) */
+    /* REVEAL: where it is drawn in s_canvas (l) and where it goes now (n) */
+    int32_t ly, ny;
+    uint8_t lopa, nopa;
+    bool drawn, changed;
 } el_t;
+
+/* REVEAL: the wave at one time */
+typedef struct {
+    float s, opa, R, bw, so, si;
+} wave_t;
 
 /* the running transition */
 static struct {
@@ -84,27 +90,32 @@ static struct {
     uint32_t exec_n, draw_n, exec_max, draw_max, comp_n, comp_max;
     int64_t pre_us, sync_us, post_us, comp_end;
     bool composed;              /* this frame's composition is done */
-    uint32_t frames_out;        /* REVEAL: frames drawn from the canvas */
+    bool flushed;               /* this frame's wave is drawn */
+    /* REVEAL: the wave this frame (ring, glow), the glow's scale-up running,
+     * the first row a live dock covers (the wave there comes at the flush) */
+    bool ring_on, glow_on, srm_on;
+    /* a live dock: rows from dock_y lie under its opaque ground (not
+     * composed); spill (x0, y0, x1, y1, ends excluded) is what it draws
+     * above that; the wave there and from dock_y down comes at the flush,
+     * from row wave_y1 */
+    int32_t dock_y, wave_y1;
+    int32_t spill[4];
+    wave_t wv;                  /* this frame's wave (ring and glow s_glow[gi]) */
+    int gi;
+    wave_t nx_wv;               /* the next frame's, made ahead */
+    bool nx_valid, nx_ring, nx_glow;
+    int32_t v_last, v_frame;
+    /* the frames that took longest to compose, with their parts (us) */
+    struct {
+        int32_t v;
+        uint32_t us, el, cpu, srm, q;
+    } slow[4], part;
+    /* REVEAL: cost of its parts */
+    uint32_t ppa_n, rv_n, rv_px, wave_n;
+    int64_t rv_el_us, rv_cpu_us, rv_q_us, wave_us, wave_map_us, wave_srm_us, wave_ring_us;
 } s_tr;
 
 static uint32_t s_last_frames, s_last_ms;
-static lv_draw_buf_t *s_canvas;        /* REVEAL: kept once made */
-
-/* REVEAL keeps one canvas from frame to frame and redraws per row only
- * what changed. Per row (in PSRAM, made once): the chord drawn last (1/16
- * px, x0 < 0: none), whether it must be drawn whole, where the wave and
- * the elements were drawn, and what changed (see reveal_out). */
-typedef struct {
-    int16_t lo[2], hi[2];
-} chg_t;
-typedef struct {
-    int16_t x0, x1;
-    uint8_t dyn;
-    int16_t wv_lo[2], wv_hi[2];
-    int16_t el_lo, el_hi;
-    chg_t pend, prev;
-} rv_row_t;
-static rv_row_t *s_rv;
 
 /* ---- pages ---- */
 
@@ -218,6 +229,8 @@ static void frame_cb(lv_event_t *e)
     ui_fps_frame();
 }
 
+static void wave_draw(lv_draw_buf_t *fb);
+
 /* how long LVGL draws a frame while a transition runs */
 static void render_cb(lv_event_t *e)
 {
@@ -227,9 +240,16 @@ static void render_cb(lv_event_t *e)
     if (code == LV_EVENT_RENDER_START) {
         s_tr.draw_t0 = now;
         s_tr.composed = false;
+        s_tr.flushed = false;
         s_tr.flush_t0 = 0;
     } else if (code == LV_EVENT_FLUSH_START) {
         if (s_tr.draw_t0 && !s_tr.flush_t0) {
+            /* the frame is drawn, the dock included: the wave above it */
+            if (s_tr.tr == UI_TR_REVEAL && !s_tr.flushed) {
+                s_tr.flushed = true;
+                wave_draw(lv_display_get_buf_active(lv_display_get_default()));
+                now = esp_timer_get_time();
+            }
             s_tr.flush_t0 = now;
             if (s_tr.comp_end) s_tr.post_us += now - s_tr.comp_end;
             s_tr.comp_end = 0;
@@ -420,9 +440,9 @@ static void el_state(const el_t *el, int32_t v, bool reverse, int32_t *dy, int32
 }
 
 /* ======================================================================
- * The canvas: every transition composes its frame into one full-screen
- * RGB565 image, LVGL then only blits that (the PPA) and draws the dock.
- * PUSH and STAGE compose with the PPA: a page with its veil is one blend
+ * The canvas: every transition composes its frame with the PPA straight
+ * into the buffer LVGL draws (layer_draw), LVGL then draws only the dock.
+ * A page with its veil is one blend
  * (the page under a fixed colour of fixed alpha), an element one blend
  * with its opacity. LVGL's own PPA unit takes opaque images only, so the
  * veils and fades would otherwise be drawn by the CPU.
@@ -446,6 +466,75 @@ static bool ppa_ready(void)
     for (int32_t y = 1; y < UI_H; y++) memcpy(s_shadow_a8 + (size_t)y * SHADOW_W, s_shadow_a8, SHADOW_W);
     esp_cache_msync(s_shadow_a8, (n + 127) & ~(size_t)127, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     return true;
+}
+
+/* While s_q_on, blends go to a queue (non-blocking) and run back to back,
+ * the CPU free meanwhile; q_wait() waits for them. REVEAL registers the
+ * queue's client for the transition only: its slots live in internal RAM. */
+#define Q_SLOTS     16
+static ppa_client_handle_t s_ppa_q;
+static SemaphoreHandle_t s_q_slots;
+static bool s_q_on;
+/* the rows above this are composed: a blend that ends a run of rows
+ * carries the run's end as its user_data (the queue runs in order) */
+static volatile int32_t s_q_row;
+
+static bool q_done_cb(ppa_client_handle_t c, ppa_event_data_t *e, void *u)
+{
+    (void)c;
+    (void)e;
+    if (u) s_q_row = (int32_t)(intptr_t)u;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_q_slots, &woken);
+    return woken == pdTRUE;
+}
+
+static bool q_ready(void)
+{
+    if (!s_q_slots) s_q_slots = xSemaphoreCreateCounting(Q_SLOTS, Q_SLOTS);
+    if (!s_q_slots) return false;
+    if (s_ppa_q) return true;
+    ppa_client_config_t c = { .oper_type = PPA_OPERATION_BLEND, .max_pending_trans_num = Q_SLOTS };
+    if (ppa_register_client(&c, &s_ppa_q) != ESP_OK) return false;
+    ppa_event_callbacks_t cbs = { .on_trans_done = q_done_cb };
+    if (ppa_client_register_event_callbacks(s_ppa_q, &cbs) != ESP_OK) {
+        ppa_unregister_client(s_ppa_q);
+        s_ppa_q = NULL;
+        return false;
+    }
+    return true;
+}
+
+static void q_free(void)
+{
+    s_q_on = false;
+    if (s_ppa_q && ppa_unregister_client(s_ppa_q) == ESP_OK) s_ppa_q = NULL;
+}
+
+static bool q_idle(void)
+{
+    return uxSemaphoreGetCount(s_q_slots) == Q_SLOTS;
+}
+
+/* until every queued blend is done */
+static void q_wait(void)
+{
+    if (!s_q_slots) return;
+    for (int i = 0; i < Q_SLOTS; i++) xSemaphoreTake(s_q_slots, portMAX_DELAY);
+    for (int i = 0; i < Q_SLOTS; i++) xSemaphoreGive(s_q_slots);
+}
+
+static void blend_go(ppa_blend_oper_config_t *c)
+{
+    if (s_q_on && s_ppa_q) {
+        c->mode = PPA_TRANS_MODE_NON_BLOCKING;
+        xSemaphoreTake(s_q_slots, portMAX_DELAY);
+        if (ppa_do_blend(s_ppa_q, c) != ESP_OK) xSemaphoreGive(s_q_slots);
+    } else {
+        c->mode = PPA_TRANS_MODE_BLOCKING;
+        ppa_do_blend(s_ppa_blend, c);
+    }
+    s_tr.ppa_n++;
 }
 
 /* where the PPA composes: LVGL's frame buffer while it draws the
@@ -514,7 +603,9 @@ static bool ppa_clip(int32_t *x, int32_t *y, int32_t *sx, int32_t *sy, int32_t *
 
 /* a block of the page image src (an RGB565 screen-sized snapshot) at
  * (x, y) on the screen: its columns [sx, sx + w) and rows [sy, sy + h),
- * darkened towards the background by veil (0..255) */
+ * darkened towards the background by veil (0..255). A plain copy (veil 0)
+ * goes through the blend engine too, its foreground at alpha 0: the SRM
+ * engine copies about three times slower. */
 static void ppa_page(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx, int32_t sy, int32_t w,
                      int32_t h, uint32_t veil)
 {
@@ -530,20 +621,6 @@ static void ppa_page(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx,
         .block_offset_x = (uint32_t)sx,
         .block_offset_y = (uint32_t)sy,
     };
-    if (veil == 0) {
-        in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-        ppa_srm_oper_config_t c = {
-            .in = in,
-            .out = ppa_out(x, y),
-            .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
-            .scale_x = 1.0f,
-            .scale_y = 1.0f,
-            .mode = PPA_TRANS_MODE_BLOCKING,
-        };
-        c.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-        ppa_do_scale_rotate_mirror(s_ppa_srm, &c);
-        return;
-    }
     in.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
     lv_color_t bg = UI_COL(UI_C_BACKGROUND);
     /* the foreground: a fixed colour; its A8 "buffer" is only read, the
@@ -557,9 +634,8 @@ static void ppa_page(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx,
         .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
         .fg_alpha_fix_val = LV_MIN(veil, 255u),
         .out = ppa_out(x, y),
-        .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    ppa_do_blend(s_ppa_blend, &c);
+    blend_go(&c);
 }
 
 /* the block (sx, sy, w, h) of an ARGB8888 image at (x, y), opacity opa
@@ -586,9 +662,8 @@ static void ppa_argb_blk(const lv_draw_buf_t *el, int32_t sx, int32_t sy, int32_
         .fg_alpha_update_mode = opa >= 255 ? PPA_ALPHA_NO_CHANGE : PPA_ALPHA_SCALE,
         .fg_alpha_scale_ratio = (float)opa / 256.0f,
         .out = ppa_out(x, y),
-        .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    ppa_do_blend(s_ppa_blend, &c);
+    blend_go(&c);
 }
 
 static void ppa_argb(const lv_draw_buf_t *b, int32_t x, int32_t y, uint32_t opa)
@@ -665,6 +740,17 @@ static void layer_draw(lv_event_t *e)
     s_tr.comp_us += us;
     s_tr.comp_n++;
     if (us > s_tr.comp_max) s_tr.comp_max = us;
+    /* among the slowest four? */
+    int k = 0;
+    for (int i = 1; i < 4; i++) {
+        if (s_tr.slow[i].us < s_tr.slow[k].us) k = i;
+    }
+    if (us > s_tr.slow[k].us) {
+        s_tr.slow[k] = s_tr.part;
+        s_tr.slow[k].v = s_tr.v;
+        s_tr.slow[k].us = us;
+    }
+    memset(&s_tr.part, 0, sizeof(s_tr.part));
 }
 
 static bool canvas_setup(void)
@@ -803,8 +889,62 @@ static bool stage_setup(void)
 }
 
 /* ======================================================================
- * REVEAL: the circle, composed by hand
+ * REVEAL: the circle of the opening page, the wave over everything
+ *
+ * Each frame is composed straight into the frame buffer by a short queue
+ * of PPA blends, one to three per run of rows, that run back to back:
+ *  - s_canvas holds the opening (closing) page with its rising elements as
+ *    they are now: the bare page, and per frame each element that moved,
+ *    on the bare page under it (one blend), plus the strip it left; an
+ *    element outside the circle's reach waits until the circle comes;
+ *  - s_work is the page below, with the band along the circle's edge
+ *    written in by the CPU: each pixel there by its coverage of the circle
+ *    (the edge is round to the pixel); what the band wrote before and now
+ *    lies outside the circle goes back to the page below;
+ *  - the rows go in runs: a run's rows share the part every one of them
+ *    has inside the circle (from s_canvas), left and right of it the rows
+ *    come from s_work, the CPU's band at most RV_T px wide per side; rows
+ *    the circle misses or only touches go whole from s_work. A run's
+ *    blends are queued as soon as its band is written;
+ *  - the wave (GoReference .go-wave): its gold glow at full size, an A8
+ *    map the CPU computes at a quarter of the resolution and the PPA's SRM
+ *    engine scales up, is the foreground of the same blends, so it costs
+ *    no pass of its own; the map of the next frame is made while this
+ *    frame's blends run. The light ring is drawn by the CPU, row by row as
+ *    soon as the blends have composed them;
+ *  - a live dock (it stays during the transition): the rows under its
+ *    opaque ground are not composed; the wave over it and over what it
+ *    draws above its top (the GO glow) comes after LVGL has drawn it
+ *    (FLUSH_START), as in the reference, where the wave lies above the
+ *    dock and GO.
  * ====================================================================*/
+
+#define RV_T        48          /* CPU columns at most per side and row of a run */
+
+static lv_draw_buf_t *s_canvas;        /* the page in the circle (kept once made) */
+static lv_draw_buf_t *s_work;          /* the page below with the circle's edge band */
+/* the wave's glow: A8 full size, two (one is read by this frame's blends
+ * while the next frame's is made), and A8 at 1/WAVE_F */
+static uint8_t *s_glow[2], *s_glow_lo;
+static uint32_t s_glow_lo_size;
+/* the part of each s_glow that may not be 0, in map pixels (x1 <= x0: none) */
+static int32_t s_gbox[2][4];
+static SemaphoreHandle_t s_srm_done;
+static int32_t s_rw0, s_rw1;            /* the rows of s_work the band wrote */
+
+/* per row: the pixels the circle may touch [oa, ob), the pixels wholly in
+ * it [ia, ib); [l0, l1): where s_work may differ from the page below */
+typedef struct {
+    int16_t oa, ob, ia, ib;
+    int16_t l0, l1;
+} rv_row_t;
+
+typedef struct {
+    int16_t y0, y1, i0, i1;     /* i0 >= i1: the whole width from s_work */
+} rv_run_t;
+
+static rv_row_t *s_rows;
+static rv_run_t *s_runs;
 
 static inline uint16_t mix565(uint16_t fg, uint16_t bg, uint32_t a)
 {
@@ -823,368 +963,894 @@ static inline uint16_t *row_of(lv_draw_buf_t *b, int32_t y)
     return (uint16_t *)(b->data + (size_t)y * b->header.stride);
 }
 
-/* pixels [a, b) of row y from the two pages: the new page inside the
- * chord [x0, x1] (1/16 px; x0 < 0: none), its two edge pixels by coverage */
-static void compose_span(int32_t y, int32_t x0, int32_t x1, int32_t a, int32_t b)
+static inline float fsqrt(float x)
+{
+    float r;
+    __asm__("fsqrt.s %0, %1" : "=f"(r) : "f"(x));
+    return r;
+}
+
+static inline int32_t ifloor(float x)
+{
+    int32_t i = (int32_t)x;
+    return i - (x < (float)i);
+}
+
+static inline int32_t iceil(float x)
+{
+    int32_t i = (int32_t)x;
+    return i + (x > (float)i);
+}
+
+/* the target as the PPA's output: a whole RGB565 buffer */
+static void dst_buf(lv_draw_buf_t *b)
+{
+    s_dst.buf = b->data;
+    s_dst.size = b->data_size;
+    s_dst.stride = b->header.stride;
+    s_dst.w = b->header.w;
+    s_dst.h = b->header.h;
+    s_dst.ox = 0;
+    s_dst.oy = 0;
+}
+
+static bool srm_done_cb(ppa_client_handle_t c, ppa_event_data_t *e, void *u)
+{
+    (void)c;
+    (void)e;
+    (void)u;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_srm_done, &woken);
+    return woken == pdTRUE;
+}
+
+/* the block (x, y, w, h) of the screen-sized RGB565 image src at the same
+ * place on the screen, queued; glow: this frame's wave glow over it */
+static void q_op(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t w, int32_t h, bool glow, int32_t row_end)
+{
+    int32_t sx = x, sy = y;
+    if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
+    ppa_blend_oper_config_t c = {
+        .in_bg = {
+            .buffer = src->data,
+            .pic_w = src->header.stride / 2,
+            .pic_h = src->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .bg_alpha_fix_val = 255,
+        .out = ppa_out(x, y),
+        .user_data = (void *)(intptr_t)row_end,
+    };
+    if (glow) {
+        c.in_fg = (ppa_in_pic_blk_config_t){
+            .buffer = s_glow[s_tr.gi],
+            .pic_w = UI_W,
+            .pic_h = UI_H,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = PPA_BLEND_COLOR_MODE_A8,
+        };
+        c.fg_fix_rgb_val = (color_pixel_rgb888_data_t){ .r = 0xD4, .g = 0xAF, .b = 0x37 };
+        c.fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE;
+    } else {
+        c.in_fg = ppa_dummy_a8(x, y, w, h);
+        c.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+        c.fg_alpha_fix_val = 0;
+    }
+    blend_go(&c);
+}
+
+/* q_op for a run in the rows of the dock's spill: the glow left and right
+ * of it now, over it at the flush; row_end goes with the last part */
+static void q_op_spill(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t w, int32_t h, bool glow,
+                       int32_t row_end)
+{
+    const int32_t *sp = s_tr.spill;
+    if (!glow || y < sp[1] || y >= sp[3] || sp[0] >= sp[2]) {
+        q_op(src, x, y, w, h, glow, row_end);
+        return;
+    }
+    int32_t x1 = x + w;
+    int32_t a = LV_MIN(x1, sp[0]), b0 = LV_MAX(x, sp[0]), b1 = LV_MIN(x1, sp[2]), c = LV_MAX(x, sp[2]);
+    bool has_b = b0 < b1, has_c = c < x1;
+    if (x < a) q_op(src, x, y, a - x, h, true, has_b || has_c ? 0 : row_end);
+    if (has_b) q_op(src, b0, y, b1 - b0, h, false, has_c ? 0 : row_end);
+    if (has_c) q_op(src, c, y, x1 - c, h, true, row_end);
+}
+
+/* is any of the rows [y0, y1) and columns [x0, x1) within reach of the
+ * circle of radius r? */
+static bool in_circle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, float r)
+{
+    float cx = (float)s_tr.cx, cy = (float)s_tr.cy;
+    float dx = cx < x0 ? x0 - cx : cx > x1 ? cx - x1 : 0.0f;
+    float dy = cy < y0 ? y0 - cy : cy > y1 ? cy - y1 : 0.0f;
+    float rr = r + 2.0f;
+    return dx * dx + dy * dy < rr * rr;
+}
+
+/* ---- the rising elements in s_canvas ---- */
+
+/* element el at its new place and opacity, on the bare page (one blend:
+ * the page is the background, not what s_canvas holds there) */
+static void el_on_page(const el_t *el)
+{
+    int32_t x = el->x, y = el->ny, sx = el->sx, sy = el->sy, w = el->w, h = el->h;
+    if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
+    const lv_draw_buf_t *pg = s_tr.buf_over;
+    ppa_blend_oper_config_t c = {
+        .in_bg = {
+            .buffer = pg->data,
+            .pic_w = pg->header.stride / 2,
+            .pic_h = pg->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)x,
+            .block_offset_y = (uint32_t)y,
+            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .bg_alpha_fix_val = 255,
+        .in_fg = {
+            .buffer = el->buf->data,
+            .pic_w = el->buf->header.stride / 4,
+            .pic_h = el->buf->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888,
+        },
+        .fg_alpha_update_mode = el->nopa >= 255 ? PPA_ALPHA_NO_CHANGE : PPA_ALPHA_SCALE,
+        .fg_alpha_scale_ratio = (float)el->nopa / 256.0f,
+        .out = ppa_out(x, y),
+    };
+    blend_go(&c);
+}
+
+/* the rows an element covers now and where it was drawn */
+static void el_span(const el_t *el, int32_t *y0, int32_t *y1)
+{
+    *y0 = el->drawn ? LV_MIN(el->ly, el->ny) : el->ny;
+    *y1 = (el->drawn ? LV_MAX(el->ly, el->ny) : el->ny) + el->h;
+}
+
+static void rv_elements(int32_t v, float r)
+{
+    typeof(s_dst) keep = s_dst;
+    dst_buf(s_canvas);
+    lv_area_t back[UI_RISE_MAX];
+    int nb = 0;
+    bool any = false;
+    int32_t y0 = UI_H, y1 = 0;          /* the rows that change */
+    s_q_on = true;
+    for (int i = 0; i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        int32_t dy, opa;
+        el_state(el, v, s_tr.reverse, &dy, &opa);
+        el->ny = el->y + dy;
+        el->nopa = (uint8_t)(255 * LV_CLAMP(0, opa, 1024) / 1024);
+        el->changed = !el->drawn || el->ny != el->ly || el->nopa != el->lopa;
+        any |= el->changed;
+    }
+    /* apart (no element reaches into another's old or new place): each
+     * changed one is one blend on the bare page, and the strip it left */
+    bool apart = true;
+    for (int i = 0; apart && i < s_tr.n_el; i++) {
+        int32_t a0, a1;
+        el_span(&s_tr.el[i], &a0, &a1);
+        for (int k = i + 1; apart && k < s_tr.n_el; k++) {
+            const el_t *p = &s_tr.el[i], *q = &s_tr.el[k];
+            int32_t b0, b1;
+            el_span(q, &b0, &b1);
+            apart = !(p->x < q->x + q->w && q->x < p->x + p->w && a0 < b1 && b0 < a1);
+        }
+    }
+    for (int i = 0; apart && i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        if (!el->changed) continue;
+        /* outside the circle nothing of it shows: drawn when it does */
+        int32_t s0, s1;
+        el_span(el, &s0, &s1);
+        if (!in_circle(el->x, s0, el->x + el->w, s1, r)) continue;
+        if (el->nopa) el_on_page(el);
+        else ppa_page(s_tr.buf_over, el->x, el->ny, el->x, el->ny, el->w, el->h, 0);
+        if (el->drawn && el->lopa && el->ly != el->ny) {
+            int32_t a = el->ny > el->ly ? el->ly : LV_MAX(el->ny + el->h, el->ly);
+            int32_t b = el->ny > el->ly ? LV_MIN(el->ly + el->h, el->ny) : el->ly + el->h;
+            ppa_page(s_tr.buf_over, el->x, a, el->x, a, el->w, b - a, 0);
+        }
+        int32_t a0, a1;
+        el_span(el, &a0, &a1);
+        y0 = LV_MIN(y0, a0);
+        y1 = LV_MAX(y1, a1);
+        el->ly = el->ny;
+        el->lopa = el->nopa;
+        el->drawn = true;
+    }
+    for (int i = 0; !apart && i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        if (!el->changed) continue;
+        if (el->drawn && el->lopa) {
+            /* the page as it is under the element's last place */
+            back[nb] = (lv_area_t){ el->x, el->ly, el->x + el->w - 1, el->ly + el->h - 1 };
+            ppa_page(s_tr.buf_over, el->x, el->ly, el->x, el->ly, el->w, el->h, 0);
+            y0 = LV_MIN(y0, el->ly);
+            y1 = LV_MAX(y1, el->ly + el->h);
+            nb++;
+        }
+    }
+    if (any && !apart) {
+        for (int i = 0; i < s_tr.n_el; i++) {
+            el_t *el = &s_tr.el[i];
+            bool redo = el->changed;
+            lv_area_t a = { el->x, el->ny, el->x + el->w - 1, el->ny + el->h - 1 };
+            for (int k = 0; !redo && k < nb; k++) {
+                redo = a.x1 <= back[k].x2 && back[k].x1 <= a.x2 && a.y1 <= back[k].y2 && back[k].y1 <= a.y2;
+            }
+            if (redo) {
+                ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->ny, el->nopa);
+                y0 = LV_MIN(y0, el->ny);
+                y1 = LV_MAX(y1, el->ny + el->h);
+            }
+            el->ly = el->ny;
+            el->lopa = el->nopa;
+            el->drawn = true;
+        }
+    }
+    q_wait();
+    s_q_on = false;
+    y0 = LV_MAX(y0, 0);
+    y1 = LV_MIN(y1, UI_H);
+    if (y0 < y1) {
+        /* the CPU reads the edge band from it next: the changed rows'
+         * cache lines are dropped (the CPU never writes s_canvas) */
+        uintptr_t p0 = (uintptr_t)(s_canvas->data + (size_t)y0 * s_canvas->header.stride) & ~(uintptr_t)127;
+        uintptr_t p1 = ((uintptr_t)(s_canvas->data + (size_t)y1 * s_canvas->header.stride) + 127) & ~(uintptr_t)127;
+        esp_cache_msync((void *)p0, p1 - p0, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    }
+    s_dst = keep;
+}
+
+/* ---- the circle ---- */
+
+/* the half chord of a circle of radius r on a row dy from its centre
+ * (at the row's centre), < 0: none */
+static inline float half_chord(float r, float dy)
+{
+    float h2 = r * r - dy * dy;
+    return r > 0.0f && h2 > 0.0f ? fsqrt(h2) : -1.0f;
+}
+
+static inline void seg_copy(uint16_t *d, const uint16_t *s, int32_t x0, int32_t x1, int32_t a, int32_t b)
+{
+    x0 = LV_MAX(x0, a);
+    x1 = LV_MIN(x1, b);
+    if (x0 < x1) memcpy(d + x0, s + x0, (size_t)(x1 - x0) * 2);
+}
+
+/* the edge's pixels [x0, x1) (within [a, b)): each by its coverage of the
+ * circle, 0.5 - (d - r); a small circle takes the square root, a larger
+ * one (d^2 - r^2) / 2r, exact within the pixel the edge runs through */
+static void seg_edge(uint16_t *d, const uint16_t *u, const uint16_t *n, int32_t x0, int32_t x1, int32_t a,
+                     int32_t b, float dy2, float r)
+{
+    x0 = LV_MAX(x0, a);
+    x1 = LV_MIN(x1, b);
+    float cx = (float)s_tr.cx, r2 = r * r, inv = 0.5f / r;
+    bool exact = r < 24.0f;
+    for (int32_t x = x0; x < x1; x++) {
+        float dx = (float)x + 0.5f - cx;
+        float d2 = dx * dx + dy2;
+        float c = exact ? 0.5f - (fsqrt(d2) - r) : 0.5f - (d2 - r2) * inv;
+        if (c <= 0.0f) d[x] = u[x];
+        else if (c >= 1.0f) d[x] = n[x];
+        else d[x] = mix565(n[x], u[x], (uint32_t)(c * 255.0f + 0.5f));
+    }
+}
+
+/* row y of s_work, pixels [a, b): as the circle of radius r makes them */
+static void rv_zone(int32_t y, int32_t a, int32_t b, float r)
 {
     a = LV_MAX(a, 0);
     b = LV_MIN(b, UI_W);
     if (a >= b) return;
-    uint16_t *dst = row_of(s_canvas, y);
-    const uint16_t *u = row_of(s_tr.buf_under, y);
-    const uint16_t *o = row_of(s_tr.buf_over, y);
-    if (x0 < 0) {
-        memcpy(dst + a, u + a, (size_t)(b - a) * 2);
+    uint16_t *w = row_of(s_work, y);
+    const uint16_t *u = row_of(s_tr.buf_under, y), *n = row_of(s_canvas, y);
+    float cx = (float)s_tr.cx, dy = (float)y + 0.5f - (float)s_tr.cy;
+    float ho = half_chord(r + 0.5f, dy), hi = half_chord(r - 0.5f, dy);
+    s_tr.rv_px += (uint32_t)(b - a);
+    if (ho < 0.0f) {
+        seg_copy(w, u, a, b, a, b);
         return;
     }
-    int32_t xa = x0 >> 4, xb = LV_MIN(x1 >> 4, UI_W);
-    /* under left of xa, over in (xa, xb), under right of xb */
-    int32_t e = LV_MIN(b, xa);
-    if (e > a) memcpy(dst + a, u + a, (size_t)(e - a) * 2);
-    if (xa == xb) {
-        if (xa >= a && xa < b) dst[xa] = mix565(o[xa], u[xa], (uint32_t)((x1 - x0) * 255 / 16));
-    } else {
-        if (xa >= a && xa < b) dst[xa] = mix565(o[xa], u[xa], (uint32_t)((((xa + 1) << 4) - x0) * 255 / 16));
-        int32_t m0 = LV_MAX(a, xa + 1), m1 = LV_MIN(b, xb);
-        if (m1 > m0) memcpy(dst + m0, o + m0, (size_t)(m1 - m0) * 2);
-        if (xb >= a && xb < b) dst[xb] = mix565(o[xb], u[xb], (uint32_t)((x1 - (xb << 4)) * 255 / 16));
+    /* [o0, o1) may be covered, [i0, i1) is wholly */
+    int32_t o0 = ifloor(cx - ho - 0.5f) + 1, o1 = iceil(cx + ho - 0.5f);
+    int32_t i0 = o1, i1 = o1;
+    if (hi >= 0.0f) {
+        i0 = LV_CLAMP(o0, iceil(cx - hi - 0.5f), o1);
+        i1 = LV_CLAMP(i0, ifloor(cx + hi - 0.5f) + 1, o1);
     }
-    int32_t s0 = LV_MAX(a, xb + 1);
-    if (b > s0) memcpy(dst + s0, u + s0, (size_t)(b - s0) * 2);
+    seg_copy(w, u, a, o0, a, b);
+    seg_edge(w, u, n, o0, i0, a, b, dy * dy, r);
+    seg_copy(w, n, i0, i1, a, b);
+    seg_edge(w, u, n, i1, o1, a, b, dy * dy, r);
+    seg_copy(w, u, o1, b, a, b);
 }
 
-/* the chord of the circle on row y, 1/16 px (none: -1, -1) */
-static void chord(int32_t y, float r, int32_t *x0, int32_t *x1)
+/* the rows' spans for a circle of radius r */
+static void rv_rows(float r)
 {
-    float dy = (float)y + 0.5f - (float)s_tr.cy;
-    float h2 = r * r - dy * dy;
-    if (h2 <= 0.0f) {
-        *x0 = *x1 = -1;
-        return;
-    }
-    float h = sqrtf(h2);
-    float a = ((float)s_tr.cx - h) * 16.0f, b = ((float)s_tr.cx + h) * 16.0f;
-    if (b <= 0.0f || a >= UI_W * 16.0f) {
-        *x0 = *x1 = -1;
-        return;
-    }
-    *x0 = a < 0.0f ? 0 : (int32_t)a;
-    *x1 = b > UI_W * 16.0f ? UI_W * 16 : (int32_t)b;
-}
-
-/* an element mixed into row y, only inside the chord; returns the
- * columns it may have touched ([*lo, *hi), empty if none) */
-static void el_row(const el_t *el, int32_t y, int32_t ey, uint32_t opa, int32_t x0, int32_t x1,
-                   uint16_t *dst, int32_t *lo_out, int32_t *hi_out)
-{
-    *lo_out = *hi_out = 0;
-    int32_t sy = y - ey;
-    if (sy < 0 || sy >= el->h || x0 < 0) return;
-    int32_t lo = LV_MAX(el->x, (x0 + 15) >> 4), hi = LV_MIN(el->x + el->w, (x1 >> 4) + 1);
-    lo = LV_MAX(lo, 0);
-    hi = LV_MIN(hi, UI_W);
-    if (lo >= hi) return;
-    *lo_out = lo;
-    *hi_out = hi;
-    const uint8_t *s = el->buf->data + (size_t)(el->sy + sy) * el->buf->header.stride +
-                       (size_t)(el->sx + lo - el->x) * 4;
-    for (int32_t x = lo; x < hi; x++, s += 4) {
-        uint32_t a = s[3];
-        if (!a) continue;
-        a = a * opa >> 10;
-        uint16_t f = (uint16_t)(((s[2] & 0xF8) << 8) | ((s[1] & 0xFC) << 3) | (s[0] >> 3));
-        dst[x] = a >= 255 ? f : mix565(f, dst[x], a);
-    }
-}
-
-/* the element for good into the new page (it has come to rest) */
-static void el_bake(const el_t *el)
-{
-    for (int32_t sy = 0; sy < el->h; sy++) {
-        int32_t y = el->y + sy;
-        if (y < 0 || y >= UI_H) continue;
-        uint16_t *dst = row_of(s_tr.buf_over, y);
-        const uint8_t *s = el->buf->data + (size_t)(el->sy + sy) * el->buf->header.stride + (size_t)el->sx * 4;
-        for (int32_t i = 0; i < el->w; i++, s += 4) {
-            int32_t x = el->x + i;
-            if (x < 0 || x >= UI_W || !s[3]) continue;
-            uint16_t f = (uint16_t)(((s[2] & 0xF8) << 8) | ((s[1] & 0xFC) << 3) | (s[0] >> 3));
-            dst[x] = s[3] == 255 ? f : mix565(f, dst[x], s[3]);
+    float cx = (float)s_tr.cx, cy = (float)s_tr.cy;
+    int32_t ya = LV_MAX(0, ifloor(cy - r - 2.0f)), yb = LV_MIN(UI_H, iceil(cy + r + 2.0f));
+    for (int32_t y = 0; y < UI_H; y++) {
+        rv_row_t *row = &s_rows[y];
+        row->oa = row->ob = row->ia = row->ib = 0;
+        if (y < ya || y >= yb) continue;
+        float dy = (float)y + 0.5f - cy;
+        float ho = half_chord(r + 1.0f, dy);
+        if (ho < 0.0f) continue;
+        int32_t oa = LV_MAX(0, ifloor(cx - ho - 0.5f)), ob = LV_MIN(UI_W, iceil(cx + ho - 0.5f) + 1);
+        if (oa >= ob) continue;
+        int32_t ia = oa, ib = oa;
+        float hi = half_chord(r - 1.0f, dy);
+        if (hi >= 0.0f) {
+            ia = LV_CLAMP(oa, iceil(cx - hi - 0.5f), ob);
+            ib = LV_CLAMP(ia, ifloor(cx + hi - 0.5f) + 1, ob);
         }
+        row->oa = (int16_t)oa;
+        row->ob = (int16_t)ob;
+        row->ia = (int16_t)ia;
+        row->ib = (int16_t)ib;
     }
+}
+
+static inline void hull_add(rv_row_t *row, int32_t y, int32_t a, int32_t b)
+{
+    if (a >= b) return;
+    if (row->l0 >= row->l1) {
+        row->l0 = (int16_t)a;
+        row->l1 = (int16_t)b;
+    } else {
+        row->l0 = (int16_t)LV_MIN(row->l0, a);
+        row->l1 = (int16_t)LV_MAX(row->l1, b);
+    }
+    s_rw0 = LV_MIN(s_rw0, y);
+    s_rw1 = LV_MAX(s_rw1, y + 1);
+}
+
+/* a run's blends, queued: the rows from s_work and s_canvas */
+static void rv_emit(const rv_run_t *ru)
+{
+    int32_t y0 = ru->y0, y1 = ru->y1, h = y1 - y0;
+    bool glow = s_tr.glow_on;
+    if (ru->i0 >= ru->i1) {
+        q_op_spill(s_work, 0, y0, UI_W, h, glow, y1);
+        return;
+    }
+    if (ru->i0 > 0) q_op_spill(s_work, 0, y0, ru->i0, h, glow, 0);
+    q_op_spill(s_canvas, ru->i0, y0, ru->i1 - ru->i0, h, glow, ru->i1 < UI_W ? 0 : y1);
+    if (ru->i1 < UI_W) q_op_spill(s_work, ru->i1, y0, UI_W - ru->i1, h, glow, y1);
+}
+
+/* the runs of rows [0, yend), and the band of each row into s_work; a run
+ * does not cross rows b0 and b1. Each run's blends are queued as soon as
+ * its band is written, so the PPA composes while the CPU writes the next
+ * (the driver writes the band out of the cache before a blend reads it).
+ * Returns the number of runs. */
+static int rv_runs(float r, int32_t b0, int32_t b1, int32_t yend)
+{
+    /* s_work is read outside each row's [oa, ob) and in the band, which is
+     * written again: what differs from the page below outside [oa, ob)
+     * goes back to it (nothing while the circle grows) */
+    int32_t rw0 = s_rw0, rw1 = s_rw1;
+    s_rw0 = UI_H;
+    s_rw1 = 0;
+    for (int32_t y = rw0; y < rw1; y++) {
+        rv_row_t *row = &s_rows[y];
+        if (row->l0 >= row->l1) continue;
+        int32_t oa = row->oa, ob = row->ob;
+        if (oa >= ob) oa = ob = 0;
+        uint16_t *w = row_of(s_work, y);
+        const uint16_t *u = row_of(s_tr.buf_under, y);
+        seg_copy(w, u, row->l0, LV_MIN(row->l1, oa), 0, UI_W);
+        seg_copy(w, u, LV_MAX(row->l0, ob), row->l1, 0, UI_W);
+        int32_t l0 = LV_MAX(row->l0, oa), l1 = LV_MIN(row->l1, ob);
+        row->l0 = row->l1 = 0;
+        hull_add(row, y, l0, l1);
+    }
+    int n = 0;
+    int32_t y = 0;
+    while (y < yend) {
+        rv_run_t *ru = &s_runs[n++];
+        ru->y0 = (int16_t)y;
+        rv_row_t *row = &s_rows[y];
+        if (row->ia >= row->ib) {
+            /* rows the circle misses or only touches: whole from s_work */
+            do {
+                row = &s_rows[y];
+                if (row->oa < row->ob) {
+                    rv_zone(y, row->oa, row->ob, r);
+                    hull_add(row, y, row->oa, row->ob);
+                }
+                y++;
+            } while (y < yend && y != b0 && y != b1 && s_rows[y].ia >= s_rows[y].ib);
+            ru->i0 = ru->i1 = 0;
+        } else {
+            int32_t L = row->oa, R = row->ob, I0 = row->ia, I1 = row->ib;
+            int32_t y0 = y++;
+            while (y < yend && y != b0 && y != b1 && s_rows[y].ia < s_rows[y].ib) {
+                rv_row_t *nx = &s_rows[y];
+                int32_t i0 = LV_MAX(I0, nx->ia), i1 = LV_MIN(I1, nx->ib);
+                int32_t l = LV_MIN(L, nx->oa), rr = LV_MAX(R, nx->ob);
+                if (i0 >= i1 || i0 - l > RV_T || rr - i1 > RV_T) break;
+                I0 = i0;
+                I1 = i1;
+                L = l;
+                R = rr;
+                y++;
+            }
+            for (int32_t k = y0; k < y; k++) {
+                rv_row_t *rw = &s_rows[k];
+                if (rw->oa < I0) {
+                    rv_zone(k, rw->oa, I0, r);
+                    hull_add(rw, k, rw->oa, I0);
+                }
+                if (I1 < rw->ob) {
+                    rv_zone(k, I1, rw->ob, r);
+                    hull_add(rw, k, I1, rw->ob);
+                }
+            }
+            ru->i0 = (int16_t)I0;
+            ru->i1 = (int16_t)I1;
+        }
+        ru->y1 = (int16_t)y;
+        rv_emit(ru);
+    }
+    return n;
 }
 
 /* ---- the wave: a 44 px ring, 2 px #F7E7A6 border, box-shadow 0 0 18px
- * gold .9 and inset 0 0 12px gold .6, scaled .3 -> 26 while its opacity
- * goes 1 -> 0, 760 ms, cubic-bezier(.2,.7,.3,1) ---- */
+ * gold .9 and inset 0 0 12px gold .6, all scaled .3 -> 26 while its
+ * opacity goes 1 -> 0, 760 ms, cubic-bezier(.2,.7,.3,1).
+ * Its glow map for a frame is made while the frame before is blended, for
+ * the time that frame will show (the last frame's step ahead); the ring
+ * is drawn for the same time, so glow and ring always agree. ---- */
 
-#define WAVE_LUT    1200
-static struct {
-    bool on;
-    float r_in, r_out;          /* the band drawn */
-    uint16_t col[WAVE_LUT];
-    uint8_t a[WAVE_LUT];
-    float thr[WAVE_LUT + 1];    /* (r_in + i)^2: where band i starts */
-    int n;
-} s_wave;
+#define WAVE_F      4           /* the glow map at a quarter of the resolution */
+#define WAVE_LUT    2048
 
-static void wave_prepare(int32_t v)
+static uint8_t s_lut[WAVE_LUT];         /* glow alpha per distance (px) from the centre */
+
+/* the wave at v; false: nothing of it would change a pixel */
+static bool wave_at(int32_t v, wave_t *w)
 {
-    s_wave.on = false;
-    if (!s_tr.wave) return;
-    int32_t e = ui_bezier(prog(v, 0, 760), 0.2f, 0.7f, 0.3f, 1.0f);
-    if (prog(v, 0, 760) >= 1024) return;
-    float k = e / 1024.0f;
-    float s = 0.3f + 25.7f * k;
-    float opa = 1.0f - k;
-    if (opa * 255.0f < 3.0f) return;
-    float R = WAVE_R * s, bw = 2.0f * s;
-    float so = LV_MIN(9.0f * s, (float)WAVE_GLOW_MAX), si = LV_MIN(6.0f * s, (float)WAVE_INSET_MAX);
-    float r_out = R + 2.0f * so, r_in = R - bw - 2.0f * si;
-    if (r_in < 0.0f) r_in = 0.0f;
-    int n = (int)(r_out - r_in) + 2;
-    if (n > WAVE_LUT) n = WAVE_LUT;
-    uint16_t gold = lv_color_to_u16(UI_COL(UI_C_GOLD));
+    int32_t p = prog(v, 0, 760);
+    if (!s_tr.wave || p >= 1024) return false;
+    float k = ui_bezier(p, 0.2f, 0.7f, 0.3f, 1.0f) / 1024.0f;
+    w->s = 0.3f + 25.7f * k;
+    w->opa = 1.0f - k;
+    w->R = WAVE_R * w->s;
+    w->bw = 2.0f * w->s;
+    w->so = 9.0f * w->s;
+    w->si = 6.0f * w->s;
+    return w->opa * 255.0f >= 1.0f;
+}
+
+/* the glow alpha at distance d from the wave's centre (0..1, opacity
+ * included); the ring's own band is left out (the ring is drawn on top) */
+static float wave_glow(const wave_t *w, float d)
+{
+    float a;
+    if (d >= w->R) a = 0.9f * 0.5f * erfcf((d - w->R) / (w->so * 1.41421356f));
+    else if (d <= w->R - w->bw) a = 0.6f * 0.5f * erfcf(((w->R - w->bw) - d) / (w->si * 1.41421356f));
+    else a = 0.0f;
+    return a * w->opa;
+}
+
+/* the glow map of wave w into s_glow[gi]: A8 at 1/WAVE_F by the CPU,
+ * scaled up by the PPA's SRM engine, started here and waited for before
+ * the blends that read it (srm_wait). False: no glow. */
+static bool wave_map(const wave_t *w, int gi)
+{
+    int64_t t0 = esp_timer_get_time();
+    float cx = (float)s_tr.cx, cy = (float)s_tr.cy;
+    /* where the outer glow falls below half a step of alpha */
+    float reach = w->R;
+    while (reach < w->R + 6.0f * w->so && wave_glow(w, reach) * 255.0f >= 0.5f) reach += 4.0f;
+    float peak = LV_MAX(wave_glow(w, w->R + 0.01f), wave_glow(w, w->R - w->bw - 0.01f));
+    if (peak * 255.0f < 0.5f) return false;
+    const int32_t lw = UI_W / WAVE_F, lh = UI_H / WAVE_F;
+    /* the area it reaches, in whole map pixels; with the area of the
+     * buffer's last map, so that what lies outside it now is 0 again */
+    int32_t *box = s_gbox[gi];
+    int32_t x0 = LV_CLAMP(0, ifloor((cx - reach) / WAVE_F), lw);
+    int32_t x1 = LV_CLAMP(x0, iceil((cx + reach) / WAVE_F), lw);
+    int32_t y0 = LV_CLAMP(0, ifloor((cy - reach) / WAVE_F), lh);
+    int32_t y1 = LV_CLAMP(y0, iceil((cy + reach) / WAVE_F), lh);
+    if (x1 <= x0 || y1 <= y0) return false;
+    int32_t ux0 = x0, uy0 = y0, ux1 = x1, uy1 = y1;
+    if (box[0] < box[2] && box[1] < box[3]) {
+        ux0 = LV_MIN(ux0, box[0]);
+        uy0 = LV_MIN(uy0, box[1]);
+        ux1 = LV_MAX(ux1, box[2]);
+        uy1 = LV_MAX(uy1, box[3]);
+    }
+    /* the profile per whole pixel of distance */
+    int32_t n = LV_MIN(WAVE_LUT, (int32_t)reach + 2);
+    for (int32_t i = 0; i < n; i++) {
+        float a = wave_glow(w, (float)i + 0.5f) * 255.0f + 0.5f;
+        s_lut[i] = (uint8_t)LV_MIN(255.0f, a);
+    }
+    /* the map: pixel X of it covers full pixels [X * F, X * F + F) */
+    float dx2[UI_W / WAVE_F];
+    for (int32_t X = ux0; X < ux1; X++) {
+        float dx = (float)(X * WAVE_F) + WAVE_F * 0.5f - cx;
+        dx2[X] = dx * dx;
+    }
+    float lim = (float)n;
+    for (int32_t Y = uy0; Y < uy1; Y++) {
+        uint8_t *row = s_glow_lo + (size_t)Y * lw;
+        float dy = (float)(Y * WAVE_F) + WAVE_F * 0.5f - cy;
+        float dy2 = dy * dy;
+        for (int32_t X = ux0; X < ux1; X++) {
+            float d = fsqrt(dx2[X] + dy2);
+            row[X] = d < lim ? s_lut[(int32_t)d] : 0;
+        }
+    }
+    box[0] = x0;
+    box[1] = y0;
+    box[2] = x1;
+    box[3] = y1;
+    s_tr.wave_map_us += esp_timer_get_time() - t0;
+    /* scaled up into the full-size map (the driver writes the CPU's map
+     * out of the cache first) */
+    ppa_srm_oper_config_t sc = {
+        .in = {
+            .buffer = s_glow_lo,
+            .pic_w = (uint32_t)lw,
+            .pic_h = (uint32_t)lh,
+            .block_w = (uint32_t)(ux1 - ux0),
+            .block_h = (uint32_t)(uy1 - uy0),
+            .block_offset_x = (uint32_t)ux0,
+            .block_offset_y = (uint32_t)uy0,
+            .srm_cm = PPA_SRM_COLOR_MODE_GRAY8,
+        },
+        .out = {
+            .buffer = s_glow[gi],
+            .buffer_size = ((size_t)UI_W * UI_H + 127) & ~(size_t)127,
+            .pic_w = UI_W,
+            .pic_h = UI_H,
+            .block_offset_x = (uint32_t)(ux0 * WAVE_F),
+            .block_offset_y = (uint32_t)(uy0 * WAVE_F),
+            .srm_cm = PPA_SRM_COLOR_MODE_GRAY8,
+        },
+        .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+        .scale_x = (float)WAVE_F,
+        .scale_y = (float)WAVE_F,
+        .mode = PPA_TRANS_MODE_NON_BLOCKING,
+    };
+    xSemaphoreTake(s_srm_done, 0);
+    if (ppa_do_scale_rotate_mirror(s_ppa_srm, &sc) != ESP_OK) {
+        /* the map may be half old now: all of it is the area to redo */
+        box[0] = box[1] = 0;
+        box[2] = lw;
+        box[3] = lh;
+        return false;
+    }
+    s_tr.srm_on = true;
+    return true;
+}
+
+static void srm_wait(void)
+{
+    if (!s_tr.srm_on) return;
+    int64_t t = esp_timer_get_time();
+    xSemaphoreTake(s_srm_done, portMAX_DELAY);
+    s_tr.srm_on = false;
+    s_tr.wave_srm_us += esp_timer_get_time() - t;
+}
+
+/* the ring of wave w: the band [R - bw, R], each pixel by its coverage,
+ * #F7E7A6 at the wave's opacity, rows [ya, yb) of the target (CPU) */
+static void wave_ring_draw(const wave_t *w, int32_t ya, int32_t yb)
+{
+    float R = w->R, Ri = w->R - w->bw;
+    uint32_t opa = (uint32_t)(w->opa * 255.0f + 0.5f);
+    if (!opa) return;
+    int64_t t = esp_timer_get_time();
+    float cx = (float)s_tr.cx, cy = (float)s_tr.cy;
     uint16_t ring = lv_color_to_u16(lv_color_hex(0xF7E7A6));
-    for (int i = 0; i < n; i++) {
-        float d = r_in + (float)i + 0.5f;
-        float a;
-        uint16_t c = gold;
-        if (d > R + 0.5f) {
-            a = 0.9f * 0.5f * erfcf((d - R) / (so * 1.41421356f));
-        } else if (d >= R - bw - 0.5f) {
-            /* the border, its two edges by coverage */
-            a = LV_MIN(1.0f, LV_MIN(R + 0.5f - d, d - (R - bw - 0.5f)));
-            c = ring;
-            if (a < 1.0f) {
-                /* the edge pixel also carries the neighbouring glow */
-                float g = d > R - bw * 0.5f ? 0.45f : 0.3f;
-                c = lv_color_to_u16(lv_color_mix(lv_color_hex(0xF7E7A6), UI_COL(UI_C_GOLD), (lv_opa_t)(255 * a)));
-                a = a + (1.0f - a) * g;
+    int32_t xa = s_dst.ox, xb = s_dst.ox + (int32_t)s_dst.w;
+    int32_t y0 = LV_MAX(LV_MAX(ya, s_dst.oy), ifloor(cy - R - 1.0f));
+    int32_t y1 = LV_MIN(LV_MIN(yb, s_dst.oy + (int32_t)s_dst.h), iceil(cy + R + 1.0f));
+    for (int32_t y = y0; y < y1; y++) {
+        float dy = (float)y + 0.5f - cy;
+        float dy2 = dy * dy;
+        float ho_o = half_chord(R + 0.5f, dy);
+        if (ho_o < 0.0f) continue;
+        float ho_i = half_chord(R - 0.5f, dy), hi_o = half_chord(Ri + 0.5f, dy), hi_i = half_chord(Ri - 0.5f, dy);
+        /* [xs, xe) may be covered; [hl, hr) is not (inside the ring);
+         * [fl, fr) without [gl, gr) is wholly */
+        int32_t xs = ifloor(cx - ho_o - 0.5f) + 1, xe = iceil(cx + ho_o - 0.5f);
+        int32_t hl = 0, hr = 0, fl = 0, fr = 0, gl = 0, gr = 0;
+        if (hi_i >= 0.0f) {
+            hl = iceil(cx - hi_i - 0.5f);
+            hr = ifloor(cx + hi_i - 0.5f) + 1;
+        }
+        if (ho_i >= 0.0f) {
+            fl = iceil(cx - ho_i - 0.5f);
+            fr = ifloor(cx + ho_i - 0.5f) + 1;
+        }
+        if (hi_o >= 0.0f) {
+            gl = ifloor(cx - hi_o - 0.5f) + 1;
+            gr = iceil(cx + hi_o - 0.5f);
+        }
+        uint16_t *d = (uint16_t *)(s_dst.buf + (size_t)(y - s_dst.oy) * s_dst.stride) - s_dst.ox;
+        int32_t x = LV_MAX(xs, xa), x_end = LV_MIN(xe, xb);
+        while (x < x_end) {
+            if (x >= hl && x < hr) {
+                x = hr;
+                continue;
             }
+            if (x >= fl && x < fr && (x < gl || x >= gr)) {
+                /* a run of whole pixels */
+                int32_t e = LV_MIN(x < gl ? LV_MIN(gl, fr) : fr, x_end);
+                for (; x < e; x++) d[x] = mix565(ring, d[x], opa);
+                continue;
+            }
+            float dx = (float)x + 0.5f - cx;
+            float dd = fsqrt(dx * dx + dy2);
+            float c = LV_MIN(0.5f - (dd - R), 0.5f + (dd - Ri));
+            c = LV_MIN(c, 1.0f);
+            if (c > 0.0f) {
+                uint32_t al = (uint32_t)(c * (float)opa + 0.5f);
+                if (al) d[x] = mix565(ring, d[x], al);
+            }
+            x++;
+        }
+    }
+    s_tr.wave_ring_us += esp_timer_get_time() - t;
+}
+
+/* the target's rows [y0, y1): the CPU's lines written out and dropped
+ * (the line straddling into the next row included), so that it reads
+ * what the PPA wrote */
+static void rows_sync(int32_t y0, int32_t y1)
+{
+    uintptr_t b = (uintptr_t)s_dst.buf, e = b + s_dst.size;
+    uintptr_t p0 = (b + (size_t)(y0 - s_dst.oy) * s_dst.stride) & ~(uintptr_t)127;
+    uintptr_t p1 = (b + (size_t)(y1 - s_dst.oy) * s_dst.stride + s_dst.stride + 127) & ~(uintptr_t)127;
+    p0 = LV_MAX(p0, b & ~(uintptr_t)127);
+    p1 = LV_MIN(p1, (e + 127) & ~(uintptr_t)127);
+    if (p1 > p0) esp_cache_msync((void *)p0, p1 - p0, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+}
+
+/* the ring of wave w on rows [ya, yb) while the queued blends still run:
+ * each part of it as soon as the blends have composed its rows and the
+ * row below (a cache line of the last row may reach into the next) */
+static void ring_pipe(const wave_t *w, int32_t ya, int32_t yb)
+{
+    float cy = (float)s_tr.cy;
+    ya = LV_MAX(ya, ifloor(cy - w->R - 1.0f));
+    yb = LV_MIN(yb, iceil(cy + w->R + 1.0f));
+    int32_t y = ya;
+    while (y < yb) {
+        int32_t done;
+        while ((done = s_q_row) <= y + 1 && !q_idle()) {
+        }
+        if (q_idle()) done = INT32_MAX;
+        int32_t p = done == INT32_MAX ? yb : LV_MIN(done - 1, yb);
+        rows_sync(y, p);
+        wave_ring_draw(w, y, p);
+        y = p;
+    }
+}
+
+/* the wave on the finished frame, below the dock's top (render_cb,
+ * FLUSH_START): only while a live dock lies above the pages */
+static void wave_draw(lv_draw_buf_t *fb)
+{
+    if (!s_tr.on || s_tr.tr != UI_TR_REVEAL || !fb || !s_tr.ring_on || s_tr.wave_y1 >= UI_H) return;
+    int64_t t = esp_timer_get_time();
+    dst_buf(fb);
+    /* LVGL's CPU drawing (the dock) out to the frame before the PPA reads
+     * it; the CPU then reads what the PPA wrote */
+    esp_cache_msync(fb->data, fb->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+    int32_t y = s_tr.wave_y1;
+    s_q_row = y;
+    s_q_on = true;
+    /* the glow over the spill, then over the dock's rows in three parts;
+     * the ring follows them */
+    const int32_t *sp = s_tr.spill;
+    int32_t dy0 = s_tr.dock_y;
+    for (int32_t k = 0; s_tr.glow_on && k < 4; k++) {
+        int32_t xa = 0, xb = UI_W, ya, yb;
+        if (k == 0) {
+            xa = sp[0];
+            xb = sp[2];
+            ya = sp[1];
+            yb = sp[3];
         } else {
-            a = 0.6f * 0.5f * erfcf(((R - bw) - d) / (si * 1.41421356f));
+            ya = dy0 + (UI_H - dy0) * (k - 1) / 3;
+            yb = dy0 + (UI_H - dy0) * k / 3;
         }
-        s_wave.col[i] = c;
-        s_wave.a[i] = (uint8_t)LV_MIN(255.0f, a * opa * 255.0f + 0.5f);
+        int32_t h = yb - ya, w = xb - xa;
+        if (h <= 0 || w <= 0) continue;
+        ppa_blend_oper_config_t c = {
+            .in_bg = ppa_dst_in(xa, ya, w, h),
+            .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+            .bg_alpha_fix_val = 255,
+            .in_fg = {
+                .buffer = s_glow[s_tr.gi],
+                .pic_w = UI_W,
+                .pic_h = UI_H,
+                .block_w = (uint32_t)w,
+                .block_h = (uint32_t)h,
+                .block_offset_x = (uint32_t)xa,
+                .block_offset_y = (uint32_t)ya,
+                .blend_cm = PPA_BLEND_COLOR_MODE_A8,
+            },
+            .fg_fix_rgb_val = { .r = 0xD4, .g = 0xAF, .b = 0x37 },
+            .fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE,
+            .out = ppa_out(xa, ya),
+            .user_data = (void *)(intptr_t)yb,
+        };
+        blend_go(&c);
     }
-    /* the faint ends of the glow change nothing on the panel: cut */
-    int i0 = 0, i1 = n;
-    while (i0 < i1 && s_wave.a[i0] < 5) i0++;
-    while (i1 > i0 && s_wave.a[i1 - 1] < 5) i1--;
-    if (i1 <= i0) return;
-    if (i0) {
-        memmove(s_wave.col, s_wave.col + i0, (size_t)(i1 - i0) * sizeof(s_wave.col[0]));
-        memmove(s_wave.a, s_wave.a + i0, (size_t)(i1 - i0));
-    }
-    n = i1 - i0;
-    r_in += (float)i0;
-    for (int i = 0; i <= n; i++) s_wave.thr[i] = (r_in + (float)i) * (r_in + (float)i);
-    s_wave.r_in = r_in;
-    s_wave.r_out = r_in + (float)n;
-    s_wave.n = n;
-    s_wave.on = true;
+    ring_pipe(&s_tr.wv, y, UI_H);
+    q_wait();
+    s_q_on = false;
+    s_tr.wave_us += esp_timer_get_time() - t;
+    s_tr.wave_n++;
 }
 
-/* the band index at squared distance d2 (no square root per pixel: the
- * index moves step by step along a span) */
-static inline int wave_step(int i, float d2)
+/* the wave of this frame (made the frame before, or now for the first),
+ * into s_tr.wv / ring_on / glow_on / gi */
+static void wave_take(int32_t v)
 {
-    while (i > 0 && d2 < s_wave.thr[i]) i--;
-    while (i < s_wave.n && d2 >= s_wave.thr[i + 1]) i++;
-    return i;
+    if (!s_tr.nx_valid) {
+        s_tr.nx_ring = wave_at(v, &s_tr.nx_wv);
+        s_tr.nx_glow = s_tr.nx_ring && wave_map(&s_tr.nx_wv, s_tr.gi ^ 1);
+    }
+    s_tr.wv = s_tr.nx_wv;
+    s_tr.ring_on = s_tr.nx_ring;
+    s_tr.glow_on = s_tr.nx_glow;
+    s_tr.gi ^= 1;
+    s_tr.nx_valid = false;
 }
 
-/* the wave on row y; its spans out (up to 2, empty: lo == hi) */
-static void wave_row(int32_t y, uint16_t *dst, int16_t lo[2], int16_t hi[2])
+/* the next frame's wave, while this frame's blends run: at v plus the
+ * step from the frame before */
+static void wave_ahead(int32_t v)
 {
-    lo[0] = hi[0] = lo[1] = hi[1] = 0;
-    if (!s_wave.on) return;
-    float dy = (float)y + 0.5f - (float)s_tr.cy;
-    float dy2 = dy * dy;
-    float ro2 = s_wave.r_out * s_wave.r_out;
-    if (dy2 >= ro2) return;
-    float ho = sqrtf(ro2 - dy2);
-    float ri2 = s_wave.r_in * s_wave.r_in;
-    float hi_in = dy2 < ri2 ? sqrtf(ri2 - dy2) : -1.0f;
-    float cx = (float)s_tr.cx;
-    int32_t sp[2][2];
-    int ns = 0;
-    if (hi_in < 0.0f) {
-        sp[ns][0] = (int32_t)(cx - ho);
-        sp[ns++][1] = (int32_t)(cx + ho) + 1;
-    } else {
-        sp[ns][0] = (int32_t)(cx - ho);
-        sp[ns++][1] = (int32_t)(cx - hi_in) + 1;
-        sp[ns][0] = (int32_t)(cx + hi_in);
-        sp[ns++][1] = (int32_t)(cx + ho) + 1;
-    }
-    for (int k = 0; k < ns; k++) {
-        int32_t a = LV_MAX(0, sp[k][0]), b = LV_MIN(UI_W, sp[k][1]);
-        if (a >= b) continue;
-        lo[k] = (int16_t)a;
-        hi[k] = (int16_t)b;
-        float dx = (float)a + 0.5f - cx;
-        float d2 = dx * dx + dy2;
-        int i = (int)(sqrtf(d2) - s_wave.r_in);
-        i = LV_CLAMP(0, i, s_wave.n - 1);
-        for (int32_t x = a; x < b; x++) {
-            /* d2 of the next pixel: (dx + 1)^2 = dx^2 + 2 dx + 1 */
-            i = wave_step(i, d2);
-            if (i < s_wave.n && d2 >= s_wave.thr[0]) {
-                uint8_t al = s_wave.a[i];
-                if (al) dst[x] = mix565(s_wave.col[i], dst[x], al);
-            }
-            d2 += 2.0f * dx + 1.0f;
-            dx += 1.0f;
-        }
-    }
+    int32_t step = s_tr.v_last >= 0 && v > s_tr.v_last ? v - s_tr.v_last : (int32_t)ui_ms(16);
+    s_tr.v_last = v;
+    s_tr.nx_ring = wave_at(v + LV_MIN(step, 100), &s_tr.nx_wv);
+    s_tr.nx_glow = s_tr.nx_ring && wave_map(&s_tr.nx_wv, s_tr.gi ^ 1);
+    s_tr.nx_valid = true;
 }
 
-/* What changed in the canvas, per row and side of the centre: since the
- * last frame drawn (pend) and in that frame (prev). LVGL draws into two
- * frame buffers in turn, each a frame behind the other: a buffer gets
- * the changes of both. */
-
-static void chg_add(chg_t *c, int32_t a, int32_t b)
-{
-    a = LV_MAX(a, 0);
-    b = LV_MIN(b, UI_W);
-    if (a >= b) return;
-    int k = (a + b) / 2 < s_tr.cx ? 0 : 1;
-    if (c->hi[k] <= c->lo[k]) {
-        c->lo[k] = (int16_t)a;
-        c->hi[k] = (int16_t)b;
-    } else {
-        c->lo[k] = (int16_t)LV_MIN(c->lo[k], a);
-        c->hi[k] = (int16_t)LV_MAX(c->hi[k], b);
-    }
-}
-
-static void reveal_compose(int32_t v)
+/* the frame at v, into the target (layer_draw) */
+static void reveal_frame(int32_t v)
 {
     float r;
     if (!s_tr.reverse) r = REVEAL_R * ui_bezier(prog(v, 0, 620), 0.65f, 0.0f, 0.15f, 1.0f) / 1024.0f;
     else r = REVEAL_R * (1024 - ui_bezier(prog(v, 0, 420), 0.4f, 0.0f, 0.6f, 1.0f)) / 1024.0f;
-    wave_prepare(v);
-
-    /* elements: their place and opacity now; bake the ones at rest */
-    int32_t ey[UI_RISE_MAX], eo[UI_RISE_MAX];
-    for (int i = 0; i < s_tr.n_el; i++) {
-        el_t *el = &s_tr.el[i];
-        ey[i] = INT32_MIN;
-        if (el->done) continue;
-        int32_t dy, opa;
-        el_state(el, v, s_tr.reverse, &dy, &opa);
-        bool rest_in = !s_tr.reverse && dy == 0 && opa >= 1024 &&
-                       v >= (int32_t)(ui_ms(el->delay) + ui_spring_ms(UI_SPRING_ITEM));
-        bool gone = s_tr.reverse && opa <= 0;
-        if (rest_in || gone) {
-            /* at rest it is drawn as it will stay: into the page */
-            if (rest_in) el_bake(el);
-            el->done = true;
-            continue;
-        }
-        ey[i] = el->y + dy;
-        eo[i] = opa;
-    }
-
-    int32_t y_lo = UI_H, y_hi = -1;
-    for (int32_t y = 0; y < UI_H; y++) {
-        int32_t x0, x1;
-        chord(y, r, &x0, &x1);
-        int32_t ox0 = s_rv[y].x0, ox1 = s_rv[y].x1;
-        bool full = s_rv[y].dyn || (ox0 < 0) != (x0 < 0);
-        /* the spans to redraw from the pages */
-        int32_t sp[8][2];
-        int n = 0;
-        if (!full && x0 >= 0 && (x0 != ox0 || x1 != ox1)) {
-            sp[n][0] = (LV_MIN(x0, ox0) >> 4) - 1;
-            sp[n++][1] = (LV_MAX(x0, ox0) >> 4) + 2;
-            sp[n][0] = (LV_MIN(x1, ox1) >> 4) - 1;
-            sp[n++][1] = (LV_MAX(x1, ox1) >> 4) + 2;
-        }
-        for (int k = 0; k < 2; k++) {
-            if (s_rv[y].wv_hi[k] > s_rv[y].wv_lo[k]) {
-                sp[n][0] = s_rv[y].wv_lo[k];
-                sp[n++][1] = s_rv[y].wv_hi[k];
-            }
-        }
-        if (s_rv[y].el_hi > s_rv[y].el_lo) {
-            sp[n][0] = s_rv[y].el_lo;
-            sp[n++][1] = s_rv[y].el_hi;
-        }
-        /* elements on this row now: their columns fresh from the pages */
-        bool el_here = false;
-        for (int i = 0; i < s_tr.n_el; i++) {
-            if (ey[i] == INT32_MIN || eo[i] <= 0) continue;
-            if (y < ey[i] || y >= ey[i] + s_tr.el[i].h) continue;
-            el_here = true;
-            sp[n][0] = s_tr.el[i].x;
-            sp[n++][1] = s_tr.el[i].x + s_tr.el[i].w;
-            if (n >= 7) break;
-        }
-        bool wave_near = false;
-        if (s_wave.on) {
-            float dy = (float)y + 0.5f - (float)s_tr.cy;
-            wave_near = dy * dy < s_wave.r_out * s_wave.r_out;
-        }
-        if (!full && n == 0 && !wave_near) continue;
-        chg_t *chg = &s_rv[y].pend;
-        if (full) {
-            compose_span(y, x0, x1, 0, UI_W);
-            chg->lo[0] = 0;
-            chg->hi[0] = UI_W / 2;
-            chg->lo[1] = UI_W / 2;
-            chg->hi[1] = UI_W;
-        } else {
-            for (int k = 0; k < n; k++) {
-                compose_span(y, x0, x1, sp[k][0], sp[k][1]);
-                chg_add(chg, sp[k][0], sp[k][1]);
-            }
-        }
-        uint16_t *dst = row_of(s_canvas, y);
-        int32_t el_lo = UI_W, el_hi = 0;
-        if (el_here) {
-            for (int i = 0; i < s_tr.n_el; i++) {
-                if (ey[i] == INT32_MIN || eo[i] <= 0) continue;
-                int32_t lo, hi;
-                el_row(&s_tr.el[i], y, ey[i], (uint32_t)LV_MIN(1024, eo[i]), x0, x1, dst, &lo, &hi);
-                if (hi > lo) {
-                    el_lo = LV_MIN(el_lo, lo);
-                    el_hi = LV_MAX(el_hi, hi);
-                }
-            }
-        }
-        s_rv[y].el_lo = (int16_t)(el_hi > el_lo ? el_lo : 0);
-        s_rv[y].el_hi = (int16_t)(el_hi > el_lo ? el_hi : 0);
-        wave_row(y, dst, s_rv[y].wv_lo, s_rv[y].wv_hi);
-        for (int k = 0; k < 2; k++) chg_add(chg, s_rv[y].wv_lo[k], s_rv[y].wv_hi[k]);
-        s_rv[y].x0 = (int16_t)x0;
-        s_rv[y].x1 = (int16_t)x1;
-        s_rv[y].dyn = 0;
-        if (y < y_lo) y_lo = y;
-        y_hi = y;
-    }
-    if (y_hi >= y_lo) cache_out(s_canvas, y_lo, y_hi);
+    /* the same v again (a screenshot draws the frame once more): its wave
+     * stays */
+    bool again = s_tr.rv_n && v == s_tr.v_frame;
+    s_tr.v_frame = v;
+    if (s_tr.wave && !again) wave_take(v);
+    int64_t t = esp_timer_get_time();
+    rv_elements(v, r);
+    int64_t t1 = esp_timer_get_time();
+    s_tr.rv_el_us += t1 - t;
+    s_tr.part.el = (uint32_t)(t1 - t);
+    srm_wait();
+    int64_t t2 = esp_timer_get_time();
+    s_tr.part.srm = (uint32_t)(t2 - t1);
+    s_q_row = 0;
+    s_q_on = true;
+    rv_rows(r);
+    rv_runs(r, s_tr.spill[1], s_tr.spill[3], s_tr.dock_y);
+    int64_t t3 = esp_timer_get_time();
+    s_tr.rv_cpu_us += t3 - t2;
+    s_tr.part.cpu = (uint32_t)(t3 - t2);
+    /* meanwhile: the SRM engine makes the next frame's glow, the CPU draws
+     * the ring behind the blends */
+    if (s_tr.wave && !again) wave_ahead(v);
+    if (s_tr.ring_on) ring_pipe(&s_tr.wv, 0, s_tr.wave_y1);
+    q_wait();
+    s_q_on = false;
+    s_tr.rv_q_us += esp_timer_get_time() - t2;
+    s_tr.part.q = (uint32_t)(esp_timer_get_time() - t2);
+    s_tr.rv_n++;
 }
 
 static bool reveal_setup(void)
 {
     if (!s_canvas) s_canvas = lv_draw_buf_create(UI_W, UI_H, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
-    if (!s_rv) s_rv = heap_caps_calloc(UI_H, sizeof(rv_row_t), MALLOC_CAP_SPIRAM);
-    if (!s_canvas || !s_rv || !canvas_setup()) return false;
-    /* the CPU composes the circle into the canvas, the PPA copies it */
-    esp_cache_msync(s_canvas->data, s_canvas->data_size,
-                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
-    /* the first frame: every row from scratch */
-    for (int32_t y = 0; y < UI_H; y++) {
-        s_rv[y].x0 = s_rv[y].x1 = -2;
-        s_rv[y].dyn = 1;
-        s_rv[y].wv_lo[0] = s_rv[y].wv_hi[0] = s_rv[y].wv_lo[1] = s_rv[y].wv_hi[1] = 0;
-        s_rv[y].el_lo = s_rv[y].el_hi = 0;
-        memset(&s_rv[y].pend, 0, sizeof(chg_t));
-        memset(&s_rv[y].prev, 0, sizeof(chg_t));
+    if (!s_work) s_work = lv_draw_buf_create(UI_W, UI_H, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    size_t glow_size = ((size_t)UI_W * UI_H + 127) & ~(size_t)127;
+    for (int i = 0; i < 2; i++) {
+        if (!s_glow[i]) s_glow[i] = heap_caps_aligned_calloc(128, 1, glow_size, MALLOC_CAP_SPIRAM);
+    }
+    s_glow_lo_size = (((size_t)UI_W / WAVE_F) * (UI_H / WAVE_F) + 127) & ~(size_t)127;
+    if (!s_glow_lo) s_glow_lo = heap_caps_aligned_calloc(128, 1, s_glow_lo_size, MALLOC_CAP_SPIRAM);
+    if (!s_rows) s_rows = heap_caps_calloc(UI_H, sizeof(rv_row_t), MALLOC_CAP_SPIRAM);
+    if (!s_runs) s_runs = heap_caps_calloc(UI_H, sizeof(rv_run_t), MALLOC_CAP_SPIRAM);
+    if (!s_srm_done) s_srm_done = xSemaphoreCreateBinary();
+    if (!s_canvas || !s_work || !s_glow[0] || !s_glow[1] || !s_glow_lo || !s_rows || !s_runs || !s_srm_done) {
+        return false;
+    }
+    if (!q_ready()) return false;
+    static bool srm_cb;
+    if (!srm_cb) {
+        ppa_event_callbacks_t cbs = { .on_trans_done = srm_done_cb };
+        srm_cb = ppa_client_register_event_callbacks(s_ppa_srm, &cbs) == ESP_OK;
+        if (!srm_cb) return false;
+    }
+    if (!canvas_setup()) return false;
+    /* the bare page in s_canvas (the elements go on it frame by frame),
+     * the page below in s_work */
+    typeof(s_dst) keep = s_dst;
+    dst_buf(s_canvas);
+    ppa_page(s_tr.buf_over, 0, 0, 0, 0, UI_W, UI_H, 0);
+    dst_buf(s_work);
+    ppa_page(s_tr.buf_under, 0, 0, 0, 0, UI_W, UI_H, 0);
+    s_dst = keep;
+    esp_cache_msync(s_canvas->data, s_canvas->data_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    esp_cache_msync(s_work->data, s_work->data_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    for (int32_t y = 0; y < UI_H; y++) s_rows[y].l0 = s_rows[y].l1 = 0;
+    s_rw0 = s_rw1 = 0;
+    s_tr.v_last = -1;
+    /* a live dock: under its opaque ground nothing is composed; the wave
+     * above it and its spill comes at the flush */
+    s_tr.dock_y = s_tr.wave_y1 = UI_H;
+    int32_t *sp = s_tr.spill;
+    sp[0] = sp[1] = sp[2] = sp[3] = 0;
+    lv_obj_t *dock = ui_go_dock();
+    if (s_tr.dock_live && dock) {
+        lv_area_t a;
+        lv_obj_get_coords(dock, &a);
+        if (lv_obj_get_style_bg_opa(dock, LV_PART_MAIN) >= LV_OPA_COVER) {
+            s_tr.dock_y = LV_CLAMP(0, a.y1, UI_H);
+            /* what its parts draw above its top */
+            sp[0] = sp[1] = INT32_MAX;
+            sp[2] = sp[3] = INT32_MIN;
+            for (uint32_t i = 0; i < lv_obj_get_child_count(dock); i++) {
+                lv_obj_t *ch = lv_obj_get_child(dock, (int32_t)i);
+                if (lv_obj_is_hidden(ch)) continue;
+                lv_area_t c;
+                lv_obj_get_coords(ch, &c);
+                int32_t ext = lv_obj_get_ext_draw_size(ch);
+                if (c.y1 - ext >= s_tr.dock_y) continue;
+                sp[0] = LV_MIN(sp[0], c.x1 - ext);
+                sp[1] = LV_MIN(sp[1], c.y1 - ext);
+                sp[2] = LV_MAX(sp[2], c.x2 + ext + 1);
+                sp[3] = s_tr.dock_y;
+            }
+            if (sp[0] >= sp[2]) sp[0] = sp[1] = sp[2] = sp[3] = 0;
+        } else {
+            /* not opaque: all of it is spill, from its glow's top */
+            sp[0] = 0;
+            sp[1] = LV_CLAMP(0, a.y1 - lv_obj_get_ext_draw_size(dock), UI_H);
+            sp[2] = UI_W;
+            sp[3] = UI_H;
+        }
+        sp[0] = LV_CLAMP(0, sp[0], UI_W);
+        sp[2] = LV_CLAMP(sp[0], sp[2], UI_W);
+        sp[1] = LV_CLAMP(0, sp[1], UI_H);
+        sp[3] = LV_CLAMP(sp[1], sp[3], UI_H);
+        if (s_tr.wave) s_tr.wave_y1 = sp[1] < sp[3] ? sp[1] : s_tr.dock_y;
     }
     uint32_t total = ui_ms(s_tr.reverse ? 420 : 620);
     if (s_tr.wave && ui_ms(760) > total) total = ui_ms(760);
@@ -1197,6 +1863,14 @@ static bool reveal_setup(void)
     return true;
 }
 
+/* the queued client goes with the transition (its queue lives in
+ * internal RAM); a scale-up still running is waited for */
+static void reveal_free(void)
+{
+    srm_wait();
+    q_free();
+}
+
 /* ======================================================================
  * running a transition
  * ====================================================================*/
@@ -1206,56 +1880,11 @@ static void tr_exec(lv_anim_t *a, int32_t v)
     (void)a;
     int64_t t = esp_timer_get_time();
     s_tr.v = v;
-    if (s_tr.tr == UI_TR_REVEAL) reveal_compose(v);
     canvas_shown();
     uint32_t us = (uint32_t)(esp_timer_get_time() - t);
     s_tr.exec_us += us;
     s_tr.exec_n++;
     if (us > s_tr.exec_max) s_tr.exec_max = us;
-}
-
-/* the canvas into the target: whole (PPA) the first two frames and for
- * a screenshot, then only what changed since that buffer's last frame */
-#define DOCK_GLOW_Y (UI_H - 104 - 24)   /* the dock's glow reaches up to here */
-
-static void chg_next(void)
-{
-    for (int32_t y = 0; y < UI_H; y++) {
-        s_rv[y].prev = s_rv[y].pend;
-        memset(&s_rv[y].pend, 0, sizeof(chg_t));
-    }
-}
-
-static void reveal_out(void)
-{
-    bool frame = s_dst.buf == lv_display_get_buf_active(lv_display_get_default())->data;
-    if (!frame || s_tr.frames_out < 2) {
-        ppa_page(s_canvas, 0, 0, 0, 0, UI_W, UI_H, 0);
-        if (frame) {
-            s_tr.frames_out++;
-            chg_next();
-        }
-        return;
-    }
-    /* the CPU copies; the panel driver writes the cache back on the swap */
-    for (int32_t y = 0; y < UI_H; y++) {
-        uint16_t *dst = (uint16_t *)(s_dst.buf + (size_t)(y - s_dst.oy) * s_dst.stride) - s_dst.ox;
-        const uint16_t *src = row_of(s_canvas, y);
-        if (y >= DOCK_GLOW_Y) {
-            /* LVGL blends the dock's glow over these rows every frame */
-            memcpy(dst, src, UI_W * 2);
-            continue;
-        }
-        const chg_t *a = &s_rv[y].pend, *b = &s_rv[y].prev;
-        for (int k = 0; k < 2; k++) {
-            int32_t lo = UI_W, hi = 0;
-            if (a->hi[k] > a->lo[k]) { lo = a->lo[k]; hi = a->hi[k]; }
-            if (b->hi[k] > b->lo[k]) { lo = LV_MIN(lo, b->lo[k]); hi = LV_MAX(hi, b->hi[k]); }
-            if (hi > lo) memcpy(dst + lo, src + lo, (size_t)(hi - lo) * 2);
-        }
-    }
-    s_tr.frames_out++;
-    chg_next();
 }
 
 /* the frame at s_tr.v, into the target (layer_draw) */
@@ -1269,7 +1898,7 @@ static void tr_compose(int32_t v)
         stage_apply(v);
         break;
     case UI_TR_REVEAL:
-        reveal_out();
+        reveal_frame(v);
         break;
     default:
         break;
@@ -1286,6 +1915,7 @@ static void tr_free(void)
     drop_buf(&s_tr.buf_plabel);
     for (int i = 0; i < s_tr.n_el; i++) drop_buf(&s_tr.el[i].buf);
     s_tr.n_el = 0;
+    reveal_free();
 
 }
 
@@ -1318,9 +1948,26 @@ static void tr_done(lv_anim_t *a)
              (unsigned long)(s_tr.draw_n ? s_tr.draw_us / s_tr.draw_n : 0), (unsigned long)s_tr.draw_max,
              (unsigned long)(s_tr.draw_n ? s_tr.wait_us / s_tr.draw_n : 0));
     if (s_tr.comp_n) {
-        ESP_LOGI(TAG, "  before composing %lu us, cache sync %lu us, after composing until the flush %lu us",
+        ESP_LOGI(TAG, "  before composing %lu us, cache sync %lu us, after composing until the flush %lu us, "
+                 "%lu PPA operations",
                  (unsigned long)(s_tr.pre_us / s_tr.comp_n), (unsigned long)(s_tr.sync_us / s_tr.comp_n),
-                 (unsigned long)(s_tr.post_us / s_tr.comp_n));
+                 (unsigned long)(s_tr.post_us / s_tr.comp_n), (unsigned long)(s_tr.ppa_n / s_tr.comp_n));
+    }
+    if (s_tr.rv_n) {
+        ESP_LOGI(TAG, "  circle: elements %lu us, edge band %lu us (%lu px), band and blends %lu us",
+                 (unsigned long)(s_tr.rv_el_us / s_tr.rv_n), (unsigned long)(s_tr.rv_cpu_us / s_tr.rv_n),
+                 (unsigned long)(s_tr.rv_px / s_tr.rv_n), (unsigned long)(s_tr.rv_q_us / s_tr.rv_n));
+        ESP_LOGI(TAG, "  wave: glow map %lu us, waiting for its scale-up %lu us, ring %lu us, at the flush %lu us "
+                 "(%lu frames)",
+                 (unsigned long)(s_tr.wave_map_us / s_tr.rv_n), (unsigned long)(s_tr.wave_srm_us / s_tr.rv_n),
+                 (unsigned long)(s_tr.wave_ring_us / s_tr.rv_n),
+                 (unsigned long)(s_tr.wave_n ? s_tr.wave_us / s_tr.wave_n : 0), (unsigned long)s_tr.wave_n);
+    }
+    for (int i = 0; i < 4; i++) {
+        if (!s_tr.slow[i].us) continue;
+        ESP_LOGI(TAG, "  slow frame at %ld ms: %lu us (elements %lu, band %lu, waiting for the glow %lu, band and blends %lu)",
+                 (long)s_tr.slow[i].v, (unsigned long)s_tr.slow[i].us, (unsigned long)s_tr.slow[i].el,
+                 (unsigned long)s_tr.slow[i].cpu, (unsigned long)s_tr.slow[i].srm, (unsigned long)s_tr.slow[i].q);
     }
     tr_free();
     s_tr.on = false;

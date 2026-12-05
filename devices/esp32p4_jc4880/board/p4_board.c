@@ -51,7 +51,9 @@ static esp_err_t lvgl_init(void)
 
     lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
     port.task_priority = 4;
-    port.task_stack = 8 * 1024;
+    /* 12 KB: a page transition snapshots the whole page in this task;
+     * a chat list of 12 rows left 1.6 KB of 8 KB unused */
+    port.task_stack = 12 * 1024;
     port.task_affinity = 1;          /* the core's network task is on CPU 0 */
     ESP_RETURN_ON_ERROR(lvgl_port_init(&port), TAG, "LVGL port");
 

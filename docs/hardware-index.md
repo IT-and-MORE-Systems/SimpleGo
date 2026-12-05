@@ -32,7 +32,7 @@ The development and alpha platform. Off-the-shelf, available for approximately E
 
 ## Hardware Documentation
 
-- [Adding a New Device](/ADDING_NEW_DEVICE) -- HAL porting guide
+- [Adding a New Device](https://wiki.simplego.dev/hardware/adding-a-new-device/) -- HAL porting guide
 
 ## Coming Soon
 

@@ -16,10 +16,10 @@ SimpleGo is the first external implementation of the SimpleX Messaging Protocol.
 
 ## Quick Navigation
 
-- [Index](/protocol-analysis/session-index) -- complete session overview
-- [Status](/protocol-analysis/STATUS) -- current project status
-- [Quick Reference](/protocol-analysis/QUICK_REFERENCE) -- essential protocol details at a glance
-- [Bug Tracker](/protocol-analysis/BUG_TRACKER) -- all discovered bugs and their resolution
+- [Index](https://wiki.simplego.dev/development/protocol-analysis/sessions/SIMPLEX_PROTOCOL_INDEX/) -- complete session overview
+- [Status](https://wiki.simplego.dev/development/protocol-analysis/sessions/STATUS/) -- current project status
+- [Quick Reference](https://wiki.simplego.dev/development/protocol-analysis/sessions/QUICK_REFERENCE/) -- essential protocol details at a glance
+- [Bug Tracker](https://wiki.simplego.dev/development/protocol-analysis/sessions/BUG_TRACKER/) -- all discovered bugs and their resolution
 
 ## Sessions
 

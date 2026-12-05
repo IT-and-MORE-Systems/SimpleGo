@@ -61,6 +61,6 @@ Critical constants that define SimpleGo's behavior. Changing these values incorr
 
 ## Further Reference
 
-- [Crypto Primitives](/CRYPTO)
-- [Wire Format](/WIRE_FORMAT)
-- [Full Technical Reference](/TECHNICAL)
+- [Crypto Primitives](https://wiki.simplego.dev/protocol/smp-in-c/cryptography/)
+- [Wire Format](https://wiki.simplego.dev/protocol/smp-in-c/wire-format/)
+- [Full Technical Reference](https://wiki.simplego.dev/phone/firmware/technical-reference/)

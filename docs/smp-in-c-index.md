@@ -12,9 +12,9 @@ Everything documented here was reverse-engineered from the Haskell source, verif
 
 ## Protocol Reference
 
-- [Crypto Primitives](/CRYPTO) -- X448, NaCl, XSalsa20, cbNonce construction, HKDF
-- [Protocol Operations](/PROTOCOL) -- SMP handshake, queue lifecycle, message flow
-- [Wire Format](/WIRE_FORMAT) -- 16 KB block framing, TLV encoding, content padding
+- [Crypto Primitives](https://wiki.simplego.dev/protocol/smp-in-c/cryptography/) -- X448, NaCl, XSalsa20, cbNonce construction, HKDF
+- [Protocol Operations](https://wiki.simplego.dev/protocol/smp-in-c/protocol/) -- SMP handshake, queue lifecycle, message flow
+- [Wire Format](https://wiki.simplego.dev/protocol/smp-in-c/wire-format/) -- 16 KB block framing, TLV encoding, content padding
 
 ## Key Implementation Insights
 

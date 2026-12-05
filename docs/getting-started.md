@@ -8,7 +8,7 @@ title: Getting Started
 
 ## Option 1: Flash a Pre-Built Firmware
 
-The fastest way to get started is the [SimpleGo Web Flash Tool](https://simplego.dev/flash.html). Connect a LilyGo T-Deck Plus via USB and flash directly from your browser -- no toolchain required.
+The fastest way to get started is the [SimpleGo Web Installer](https://simplego.dev/installer). Connect a LilyGo T-Deck Plus via USB and flash directly from your browser -- no toolchain required.
 
 ## Option 2: Build from Source
 
@@ -30,10 +30,10 @@ Full erase (`idf.py erase-flash` then build) required for: new or changed NVS ke
 
 **Supported:** LilyGo T-Deck Plus (ESP32-S3, 8 MB PSRAM, 320x240 ST7789V, BB Q20 QWERTY keyboard)
 
-See [Hardware](/hardware) for details on all three device tiers.
+See [Hardware](https://wiki.simplego.dev/hardware/) for details on all three device tiers.
 
 ## Next Steps
 
-- [Architecture Overview](/architecture) -- understand the system design
-- [SMP in C Guide](/smp-in-c) -- deep dive into the protocol implementation
-- [Security Model](/security) -- threat model and encryption layers
+- [Architecture Overview](https://wiki.simplego.dev/phone/firmware/architecture-and-security/) -- understand the system design
+- [SMP in C Guide](https://wiki.simplego.dev/protocol/smp-in-c/) -- deep dive into the protocol implementation
+- [Security Model](https://wiki.simplego.dev/security/) -- threat model and encryption layers

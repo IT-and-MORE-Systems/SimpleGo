@@ -44,4 +44,4 @@ All messages padded to fixed 16 KB blocks at every layer.
 
 ## Deep Dive
 
-For the complete architecture document including inter-task communication, sliding window design, and file-by-file analysis, see the [full Architecture reference](/ARCHITECTURE).
+For the complete architecture document including inter-task communication, sliding window design, and file-by-file analysis, see the [full Architecture reference](https://wiki.simplego.dev/phone/firmware/architecture/).

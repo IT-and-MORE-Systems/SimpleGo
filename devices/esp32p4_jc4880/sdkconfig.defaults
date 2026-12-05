@@ -50,3 +50,11 @@ CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+
+# Wi-Fi through the ESP32-C6 (esp_hosted 3.1, SDIO on SDMMC slot 1). The
+# host defaults match the board: 4-bit, 40 MHz, CLK 18, CMD 19, D0-D3
+# 14-17, C6 reset on GPIO 54. The network name and password come from the
+# git-ignored overlay that tools/wifi_local_config.py writes.
+CONFIG_ESP_HOSTED=y
+CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
+CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y

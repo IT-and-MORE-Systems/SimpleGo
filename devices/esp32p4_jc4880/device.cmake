@@ -28,4 +28,8 @@ set(DEVICE_REQUIRES
     sdmmc
     fatfs
     vfs
+    esp_wifi
+    esp_netif
+    esp_event
+    espressif__esp_hosted
 )

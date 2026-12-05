@@ -42,3 +42,11 @@ dependencies:
     version: ^1.2.2
     rules:
       - if: "target == esp32p4"
+
+  # ESP32-P4 JC4880 board: Wi-Fi through the ESP32-C6 on SDIO. ESP-IDF 6.1
+  # routes esp_wifi_* to esp_hosted itself, so esp_wifi_remote is not
+  # needed. The C6 should run the same esp_hosted version.
+  espressif/esp_hosted:
+    version: ~3.1.0
+    rules:
+      - if: "target == esp32p4"

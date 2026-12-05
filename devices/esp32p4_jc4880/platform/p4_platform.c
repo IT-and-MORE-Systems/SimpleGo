@@ -1,7 +1,8 @@
 /**
  * SimpleGo - p4_platform.c
  * The platform interface of the core (sg_platform.h) on the ESP32-P4
- * JC4880 board: the SD card on SDMMC slot 0.
+ * JC4880 board: the SD card on SDMMC slot 0 and the network state of the
+ * Wi-Fi link through the ESP32-C6 (p4_wifi.c).
  *
  * The SD card shares the SDMMC controller with the ESP32-C6 link
  * (esp_hosted, slot 1). Only slot 0 is ever released: ESP-IDF's
@@ -16,6 +17,7 @@
  */
 #include "p4_platform.h"
 #include "p4_board.h"
+#include "p4_wifi.h"
 #include "simplego_core.h"
 #include "sg_platform.h"
 
@@ -86,6 +88,7 @@ static void p4_sd_unmount(void)
 static const sg_platform_t s_p4_platform = {
     .sd_mount   = p4_sd_mount,
     .sd_unmount = p4_sd_unmount,
+    .network_up = p4_wifi_is_up,
 };
 
 void p4_platform_register(void)

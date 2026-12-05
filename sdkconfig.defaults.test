@@ -2,7 +2,7 @@
 # use-after-free. Never for a build that is given to anyone: it costs about
 # 7.8 KB of internal RAM (measured in Phone 02a: free internal heap before
 # the app tasks 8.9 KB instead of 16.7 KB) and slows every allocation.
-#   idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.test" build
+#   idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.test" build
 # Combine with the Vault overlay by listing all three files.
 # CONFIG_HEAP_POISONING_DISABLED is not set
 # CONFIG_HEAP_POISONING_LIGHT is not set

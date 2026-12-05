@@ -152,12 +152,12 @@ A plain `idf.py build` builds **Open Mode**: NVS is not encrypted and no eFuse i
 idf.py build
 
 # Vault Mode (NVS encryption, burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE)
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
 ```
 
 > **Warning:** The first boot of a Vault build burns a random HMAC key into eFuse `BLOCK_KEY1` of the ESP32-S3. This is irreversible: the key block can never be changed or erased, and the encrypted NVS data can only be read with it. Use Vault only on a device you intend to keep in Vault mode.
 
-> **Switching modes:** `sdkconfig.defaults` only fills options that are not yet in `sdkconfig`. Delete `sdkconfig` in your build directory (or run `idf.py fullclean`) before you build the other mode.
+> **Switching modes:** the defaults files only fill options that are not yet in `sdkconfig`. Delete `sdkconfig` in your build directory (or run `idf.py fullclean`) before you build the other mode.
 
 **4. Flash**
 
@@ -207,7 +207,7 @@ The TLS library (wolfSSL 5.9.4) is a git submodule; `--recursive` fetches it. In
 idf.py build
 
 # Vault Mode (burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE)
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
 ```
 
 See the warnings in the Windows section before building Vault Mode.
@@ -262,7 +262,7 @@ The app offset is `0x110000` (not `0x10000`). This is determined by the custom p
 
 ## Security Modes
 
-SimpleGo supports two configurations. The base configuration (`sdkconfig.defaults`) is Open; `sdkconfig.defaults.vault` is the overlay for Vault.
+SimpleGo supports two configurations. The device's base configuration (`devices/t_deck_plus/sdkconfig.defaults`) is Open; `sdkconfig.defaults.vault` is the overlay for Vault.
 
 | Mode | What it does |
 |:-----|:-------------|
@@ -297,7 +297,7 @@ Single active server model with radio-button selection. Switching the server sta
 
 ## Hardware
 
-**Development and reference device:** the LilyGo T-Deck Plus, not a supported product. The coming main device is SimpleGo Phone (ESP32-P4, [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone)). There is no hardware abstraction layer in use yet; the headers in `main/hal/` are a design.
+**Development and reference device:** the LilyGo T-Deck Plus, not a supported product. The coming main device is SimpleGo Phone (ESP32-P4, [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone)). The SimpleX protocol is a component of its own (`components/simplego_core`) that a device uses through one header; see [docs/ADDING_NEW_DEVICE.md](docs/ADDING_NEW_DEVICE.md).
 
 | | |
 |:--|:--|

@@ -5,11 +5,30 @@
 
 mainmenu "SimpleGo Configuration"
 
-# Only options the code reads. Options without a backend (device choice,
-# PIN, sleep, UI theme and others) were removed in Phone 02b: a switch
-# that does nothing misleads whoever sets it.
+# Only options the code reads. Options without a backend (PIN, sleep, UI
+# theme and others) were removed in Phone 02b: a switch that does nothing
+# misleads whoever sets it.
+
+choice SIMPLEGO_DEVICE
+    prompt "Device"
+    default SIMPLEGO_DEVICE_T_DECK_PLUS if IDF_TARGET_ESP32S3
+    help
+        The board this firmware is for. Set by the device's defaults file
+        (devices/<board>/sdkconfig.defaults); main/CMakeLists.txt builds
+        the sources that devices/<board>/device.cmake lists.
+
+    config SIMPLEGO_DEVICE_T_DECK_PLUS
+        bool "LilyGo T-Deck Plus (ESP32-S3)"
+        depends on IDF_TARGET_ESP32S3
+
+endchoice
+
+config SIMPLEGO_DEVICE_DIR
+    string
+    default "t_deck_plus" if SIMPLEGO_DEVICE_T_DECK_PLUS
 
 menu "Network Configuration"
+    depends on SIMPLEGO_DEVICE_T_DECK_PLUS
 
     config SIMPLEGO_WIFI_SSID
         string "WiFi SSID"

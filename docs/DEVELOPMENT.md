@@ -51,7 +51,7 @@ Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-S
 | components/kyber/ | Post-quantum (future) |
 | docs/ | Documentation |
 | CMakeLists.txt | Project build file |
-| partitions.csv | Flash partition table |
+| devices/t_deck_plus/partitions.csv | Flash partition table (T-Deck Plus) |
 
 ---
 
@@ -59,7 +59,7 @@ Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-S
 
 | Command | Description |
 |---------|-------------|
-| idf.py set-target esp32s3 | Set target chip |
+| (no set-target) | The target comes from the device's sdkconfig.defaults |
 | idf.py build | Compile project |
 | idf.py flash -p COM5 | Flash to device |
 | idf.py monitor -p COM5 | Serial monitor |

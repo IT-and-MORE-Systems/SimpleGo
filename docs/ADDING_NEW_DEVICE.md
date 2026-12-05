@@ -1,256 +1,103 @@
-# Adding a New Device to SimpleGo
+# Adding a New Device
 
-This guide explains how to add support for a new hardware device to SimpleGo.
+SimpleGo is one firmware repository for several devices. The SimpleX protocol (relays, agent protocol, double ratchet, contacts, history) is the protocol core, `components/simplego_core`, and is the same on every device. A device adds its start-up code, its UI and a few platform functions. This guide shows how, using `devices/template` as the starting point.
 
-> **Status:** the hardware abstraction layer described here is a design, not a working layer. The headers in `main/hal/` are not implemented or used. The only supported device is the LilyGo T-Deck Plus, whose drivers the firmware calls directly. There is no `devices/template`. The steps below describe the intended design.
+> **Status:** the LilyGo T-Deck Plus (`devices/t_deck_plus`) is the supported device. The steps below are how the T-Deck is built today and how the next device is added; see [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
 
-## Prerequisites
+---
 
-- Familiarity with your target hardware (GPIO pins, peripherals)
-- ESP-IDF development environment (for ESP32 devices)
-- Hardware schematic or documentation
+## What a device provides
 
-## Step 1: Create Device Directory
+| Part | Where | What |
+|---|---|---|
+| Build configuration | `devices/<board>/sdkconfig.defaults` | target, the Kconfig choice of the device, flash, PSRAM, console, partition table |
+| Flash layout | `devices/<board>/partitions.csv` | NVS for the core (large: about 5.7 KB per contact), the app partition |
+| Build list | `devices/<board>/device.cmake` | source folders, include folders, ESP-IDF components the device code uses |
+| Start-up | `devices/<board>/app/` | `app_main`: platform, core, NVS, UI, storage, network, `simplego_core_run()` |
+| Platform functions | `devices/<board>/platform/` | an `sg_platform_t` for the core: SD card, bus lock, network state |
+| UI | the device's own folder | uses `simplego_core.h` only: events in, function calls out |
 
-```bash
-# Create the directories (there is no template yet)
-mkdir -p devices/your_device_id/config devices/your_device_id/hal_impl
+The core needs from the chip: FreeRTOS, NVS, lwIP sockets, PSRAM for its contact, ratchet and handshake arrays (128 slots each), and an internal RAM stack for the task that runs `simplego_core_run()`.
 
-# Use lowercase with underscores
-# Examples: my_esp32_board, custom_messenger, diy_deck
-```
+---
 
-## Step 2: Configure device_config.h
+## Step by step
 
-Edit `devices/your_device_id/config/device_config.h`:
-
-### Device Identification
-
-```c
-#define DEVICE_NAME             "Your Device Name"
-#define DEVICE_ID               "your_device_id"
-#define DEVICE_MANUFACTURER     "You/Company"
-#define DEVICE_MCU              "ESP32-S3"
-```
-
-### Display Configuration
-
-Find your display controller and pins from the schematic:
-
-```c
-#define DISPLAY_TYPE            "ST7789"      // or ILI9341, SSD1306, etc.
-#define DISPLAY_WIDTH           240
-#define DISPLAY_HEIGHT          320
-#define DISPLAY_ROTATION        0             // 0, 90, 180, 270
-
-// SPI pins - CRITICAL: Get these from your schematic!
-#define DISPLAY_PIN_MOSI        11
-#define DISPLAY_PIN_SCLK        12
-#define DISPLAY_PIN_CS          10
-#define DISPLAY_PIN_DC          13
-#define DISPLAY_PIN_RST         9             // -1 if tied to board reset
-#define DISPLAY_PIN_BL          15            // -1 if always on
-```
-
-### Input Configuration
-
-Determine your input methods:
-
-**For Physical Keyboard:**
-```c
-#define KEYBOARD_ENABLED        true
-#define KEYBOARD_I2C_ADDR       0x55
-#define KEYBOARD_PIN_INT        46
-```
-
-**For Rotary Encoder:**
-```c
-#define ENCODER_ENABLED         true
-#define ENCODER_PIN_A           4
-#define ENCODER_PIN_B           5
-#define ENCODER_PIN_BTN         0
-```
-
-**For Touch Screen:**
-```c
-#define TOUCH_ENABLED           true
-#define TOUCH_TYPE              "GT911"
-#define TOUCH_I2C_ADDR          0x5D
-```
-
-### Feature Flags
-
-Enable only features your device supports:
-
-```c
-#define FEATURE_KEYBOARD        0     // 1 = available, 0 = not available
-#define FEATURE_ENCODER         1
-#define FEATURE_TOUCH           0
-#define FEATURE_AUDIO           1
-#define FEATURE_BATTERY         1
-```
-
-## Step 3: Implement HAL Functions
-
-Create implementations in `devices/your_device_id/hal_impl/`:
-
-### Required HAL Files
-
-| File | Required | Notes |
-|------|----------|-------|
-| `hal_display_xxx.c` | Yes | Display driver |
-| `hal_input_xxx.c` | Yes | Input handling |
-| `hal_storage_xxx.c` | Usually | NVS wrapper |
-| `hal_network_xxx.c` | Usually | WiFi wrapper |
-| `hal_audio_xxx.c` | Optional | Only if audio |
-| `hal_system_xxx.c` | Optional | Power management |
-
-### Display Implementation
-
-Implement these functions (see existing implementations for reference):
-
-```c
-hal_err_t hal_display_init(const hal_display_config_t *config);
-hal_err_t hal_display_deinit(void);
-const hal_display_info_t *hal_display_get_info(void);
-hal_err_t hal_display_set_backlight(uint8_t level);
-hal_err_t hal_display_flush(const hal_rect_t *area, const uint8_t *color_data);
-```
-
-### Input Implementation
-
-Based on your input type:
-
-```c
-hal_err_t hal_input_init(void);
-const hal_input_info_t *hal_input_get_info(void);
-int hal_input_poll(void);
-void hal_input_set_key_callback(hal_key_callback_t cb, void *user_data);
-```
-
-## Step 4: Register Device in Build System
-
-### Add to Kconfig
-
-Edit `Kconfig`:
-
-```kconfig
-config SIMPLEGO_DEVICE_YOUR_DEVICE
-    bool "Your Device Name"
-    help
-        Description of your device.
-```
-
-And update the device name mapping:
-
-```kconfig
-config SIMPLEGO_DEVICE_NAME
-    string
-    default "your_device_id" if SIMPLEGO_DEVICE_YOUR_DEVICE
-```
-
-### Add to CMakeLists.txt
-
-Add to `SUPPORTED_DEVICES`:
-
-```cmake
-set(SUPPORTED_DEVICES
-    t_deck_plus
-    t_embed_cc1101
-    your_device_id    # Add here
-    custom
-)
-```
-
-## Step 5: Build and Test
+### 1. Copy the template
 
 ```bash
-# Set device
-export SIMPLEGO_DEVICE=your_device_id
-
-# Configure
-idf.py menuconfig
-
-# Build
-idf.py build
-
-# Flash and monitor
-idf.py flash monitor
+cp -r devices/template devices/my_board
 ```
 
-## Common Issues
+Rename `template_platform.[ch]` and `template_platform_register()` to your board's name.
 
-### Display Not Working
+### 2. Add the board to the device choice
 
-1. Check SPI pins match schematic
-2. Verify CS pin is correct
-3. Try different `DISPLAY_ROTATION` values
-4. Check if display needs inversion (`DISPLAY_INVERT`)
+In `main/Kconfig.projbuild`, add an entry to the `SIMPLEGO_DEVICE` choice and its folder name to `SIMPLEGO_DEVICE_DIR`:
 
-### Touch/Keyboard Not Responding
+```kconfig
+    config SIMPLEGO_DEVICE_MY_BOARD
+        bool "My Board (ESP32-S3)"
+        depends on IDF_TARGET_ESP32S3
+```
 
-1. Verify I2C address (use I2C scanner)
-2. Check INT pin configuration
-3. Verify pull-up resistors
+```kconfig
+    default "my_board" if SIMPLEGO_DEVICE_MY_BOARD
+```
 
-### Build Errors
+If the board's target differs from the other devices', add a default for that target to the choice (`default SIMPLEGO_DEVICE_MY_BOARD if IDF_TARGET_...`) and, in `main/CMakeLists.txt`, map the target to the folder for the first build pass (requirements are read before any `sdkconfig` exists).
 
-1. Ensure all required HAL functions are implemented
-2. Check `device_config.h` for typos
-3. Verify feature flags match implementations
+### 3. Build configuration
 
-## Testing Checklist
+In `devices/my_board/sdkconfig.defaults` set at least:
 
-- [ ] Display initializes and shows splash screen
-- [ ] Backlight can be adjusted
-- [ ] Input methods respond correctly
-- [ ] WiFi connects
-- [ ] NVS read/write works
-- [ ] Audio plays (if available)
-- [ ] Battery level reads (if available)
-- [ ] Sleep/wake works
+```
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_SIMPLEGO_DEVICE_MY_BOARD=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/my_board/partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="devices/my_board/partitions.csv"
+CONFIG_SPIRAM=y
+```
 
-## Example: Minimal Device
+and the flash, PSRAM and console settings of the board. `devices/t_deck_plus/sdkconfig.defaults` is a complete, working configuration to compare with (TLS, libsodium, task stacks).
 
-For a minimal device with just display and buttons:
+### 4. Platform functions
+
+Fill the table in `platform/`:
 
 ```c
-// device_config.h
-#define DEVICE_NAME             "Minimal Device"
-#define DEVICE_ID               "minimal"
-#define DEVICE_MCU              "ESP32-S3"
-
-// Display
-#define DISPLAY_TYPE            "ST7789"
-#define DISPLAY_WIDTH           240
-#define DISPLAY_HEIGHT          240
-#define DISPLAY_PIN_MOSI        11
-// ... rest of display pins
-
-// Input - just buttons
-#define KEYBOARD_ENABLED        false
-#define ENCODER_ENABLED         false
-#define TOUCH_ENABLED           false
-#define BUTTON_COUNT            2
-#define BUTTON_A_PIN            0
-#define BUTTON_B_PIN            1
-
-// Features
-#define FEATURE_KEYBOARD        0
-#define FEATURE_BUTTONS         1
-#define FEATURE_AUDIO           0
+static const sg_platform_t s_platform = {
+    .sd_mount       = board_sd_mount,      /* FAT at SG_PLATFORM_SD_MOUNT_POINT */
+    .sd_unmount     = board_sd_unmount,
+    .storage_lock   = board_bus_lock,      /* only if the SD card shares a bus */
+    .storage_unlock = board_bus_unlock,
+    .network_up     = board_network_up,    /* true once there is an IP address */
+};
 ```
 
-## Getting Help
+Leave a member NULL for the default: no SD card (no history), no lock, network always up. If the board's own chip starts a radio (Wi-Fi on the ESP32-S3), call `smp_entropy_rf_starting()` before `esp_wifi_start()` and `smp_entropy_rf_started(ok)` after it, as `devices/t_deck_plus/platform/wifi_manager.c` does.
 
-- Check existing device implementations for reference
-- Open an issue on GitHub
-- Join SimpleX community for discussion
+### 5. Start-up and UI
 
-## Contributing
+`app/app_main.c` in the template has the order the core needs. Register the event handler before `simplego_core_mount_storage()`; the handler runs on the core's tasks, so copy each event to the UI's own task (the T-Deck: `main/main.c`, `core_event_handler`).
 
-If your device works, please contribute back:
+### 6. Build
 
-1. Clean up code and add comments
-2. Update this documentation if needed
-3. Submit a pull request
+Use a build directory of its own for each device:
+
+```bash
+idf.py -B build-my_board -DSDKCONFIG_DEFAULTS="devices/my_board/sdkconfig.defaults" build
+```
+
+The target comes from the defaults file. Edition overlays go after it, e.g. `;sdkconfig.defaults.vault` for encrypted NVS (read [BUILD_SYSTEM.md](BUILD_SYSTEM.md) first: Vault burns an eFuse key).
+
+---
+
+## Checklist
+
+- [ ] `devices/<board>/` with `sdkconfig.defaults`, `partitions.csv`, `device.cmake`, `app/`, `platform/`
+- [ ] entry in the `SIMPLEGO_DEVICE` choice and in `SIMPLEGO_DEVICE_DIR`
+- [ ] the UI includes `simplego_core.h` and no other core header
+- [ ] builds from a clean build directory; the size of the app image against its partition
+- [ ] on the device: boot, connect to a relay, a message both ways, a delivery receipt, a reconnect after the network drops

@@ -1,285 +1,115 @@
 # SimpleGo Build System
 
-## ESP-IDF Build System Basics
+SimpleGo builds with an unchanged ESP-IDF 5.5.x (tested with 5.5.6).
 
-SimpleGo verwendet das ESP-IDF Build System. Dieses hat eine **strikte Struktur** die eingehalten werden muss.
-
-### Die zwei CMakeLists.txt Dateien
+## Project Layout
 
 ```
-simplex_client/
-├── CMakeLists.txt          ← ROOT (nur 10 Zeilen!)
-└── main/
-    └── CMakeLists.txt      ← COMPONENT (hier werden Sources registriert)
-```
-
-**WICHTIG:** Diese beiden Dateien haben KOMPLETT unterschiedliche Aufgaben!
-
-#### Root CMakeLists.txt
-
-Die ROOT `CMakeLists.txt` darf **NUR** folgendes enthalten:
-
-```cmake
-cmake_minimum_required(VERSION 3.16)
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(simplex_client)
-```
-
-Das ist ALLES! Keine Source-Files, keine `idf_component_register()`, nichts!
-
-**Warum?**
-- ESP-IDF managed das komplette Build intern
-- `include($ENV{IDF_PATH}/tools/cmake/project.cmake)` lädt das ESP-IDF System
-- `project()` startet den eigentlichen Build-Prozess
-- ESP-IDF scannt dann automatisch alle Verzeichnisse nach Components
-
-#### Component CMakeLists.txt (main/)
-
-Die Component `main/CMakeLists.txt` ist wo die eigentliche Registrierung passiert:
-
-```cmake
-idf_component_register(
-    SRCS
-        "main.c"
-        "smp_crypto.c"
-        ...
-    INCLUDE_DIRS
-        "include"
-        "hal"
-    REQUIRES
-        nvs_flash
-        esp_wifi
-        ...
-)
-```
-
-**`idf_component_register()` darf NUR in Component-Verzeichnissen aufgerufen werden!**
-
-### Warum unsere Device-CMakeLists nicht funktionierte
-
-Wir hatten versucht, in der ROOT CMakeLists.txt folgendes zu machen:
-
-```cmake
-# ❌ FALSCH - Das geht nicht in der ROOT!
-idf_component_register(
-    SRCS ${ALL_SOURCES}
-    ...
-)
-```
-
-**Error:**
-```
-CMake Error: Called idf_component_register from a non-component directory.
-```
-
-ESP-IDF erkennt: "Hey, das ist die ROOT CMakeLists.txt, keine Component - VERBOTEN!"
-
-## Device-Selection: Der richtige Weg
-
-### Option 1: Kconfig (EMPFOHLEN für ESP-IDF)
-
-Wir nutzen das ESP-IDF Kconfig System:
-
-**Kconfig (im Root):**
-```kconfig
-menu "SimpleGo Configuration"
-    choice SIMPLEGO_DEVICE
-        prompt "Target Device"
-        default SIMPLEGO_DEVICE_T_DECK_PLUS
-        
-        config SIMPLEGO_DEVICE_T_DECK_PLUS
-            bool "LilyGo T-Deck Plus"
-            
-        config SIMPLEGO_DEVICE_T_EMBED_CC1101
-            bool "LilyGo T-Embed CC1101"
-    endchoice
-endmenu
-```
-
-**Dann in main/CMakeLists.txt:**
-```cmake
-# Device-spezifische Sources basierend auf Kconfig
-if(CONFIG_SIMPLEGO_DEVICE_T_DECK_PLUS)
-    set(DEVICE_DIR "${CMAKE_SOURCE_DIR}/devices/t_deck_plus")
-elseif(CONFIG_SIMPLEGO_DEVICE_T_EMBED_CC1101)
-    set(DEVICE_DIR "${CMAKE_SOURCE_DIR}/devices/t_embed_cc1101")
-endif()
-
-file(GLOB HAL_IMPL_SOURCES "${DEVICE_DIR}/hal_impl/*.c")
-
-idf_component_register(
-    SRCS
-        "main.c"
-        ${HAL_IMPL_SOURCES}
-        ...
-)
-```
-
-**Auswahl über menuconfig:**
-```bash
-idf.py menuconfig
-# → SimpleGo Configuration → Target Device → [T-Deck Plus]
-```
-
-### Option 2: Separate Components
-
-Jedes Device als eigene ESP-IDF Component:
-
-```
+CMakeLists.txt                  # project; picks the T-Deck defaults if none are given
+sdkconfig.defaults.vault        # edition overlay: encrypted NVS (burns an eFuse key)
+sdkconfig.defaults.test         # edition overlay: heap poisoning for tests
+sdkconfig.defaults.open         # edition overlay: the default (kept for old commands)
+dependencies.lock               # resolved component versions (committed)
+main/
+    CMakeLists.txt              # the device app component: loads devices/<board>/device.cmake
+    Kconfig.projbuild           # the device choice SIMPLEGO_DEVICE, Wi-Fi defaults
+    main.c, ui/                 # the T-Deck's app and UI
 components/
-├── hal_t_deck_plus/
-│   ├── CMakeLists.txt
-│   └── hal_display.c
-├── hal_t_embed_cc1101/
-│   ├── CMakeLists.txt
-│   └── hal_display.c
+    simplego_core/              # the protocol core (own Kconfig: task placement, test switches)
+    wolfssl/                    # wolfSSL 5.9.4 (submodule) + user_settings.h
+    sntrup761/                  # post-quantum KEM
+    zstd/
+devices/
+    t_deck_plus/                # sdkconfig.defaults, partitions.csv, device.cmake, drivers, platform
+    template/                   # starting point for a new device
 ```
 
-Dann per Kconfig auswählen welche Component included wird.
+The root `CMakeLists.txt` only sets the default defaults file and calls `project()`. Each folder under `components/` and `main/` is an ESP-IDF component with its own `idf_component_register()`.
 
-### Option 3: Build Varianten (sdkconfig)
+## Device Selection
 
-Mehrere sdkconfig Dateien:
+The device is the Kconfig choice `SIMPLEGO_DEVICE` (`main/Kconfig.projbuild`). Each board's `devices/<board>/sdkconfig.defaults` sets the choice, the target (`CONFIG_IDF_TARGET`) and the board's partition table. Choosing the defaults file therefore chooses the device; no `set-target` step is needed for a new build directory. `main/CMakeLists.txt` then includes `devices/<board>/device.cmake`, which lists the board's source folders, include folders and the ESP-IDF components its code uses.
+
+Without `SDKCONFIG_DEFAULTS`, the build is for the LilyGo T-Deck Plus. Use one build directory per device: target and device are fixed in a build directory's `sdkconfig`.
+
+> **Updating an existing build directory:** until Phone 10 the defaults and the partition table were in the project root. An `sdkconfig` made then still names `partitions.csv` in the root, which is gone. Delete the build directory's `sdkconfig` (or run `idf.py fullclean`) once and build with the new defaults path.
+
+How to add a device: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
+
+## TLS (wolfSSL) and Crypto
+
+All connections to SMP relays use wolfSSL (`components/simplego_core/net/smp_tls.c`), not Mbed TLS. SimpleX relays authenticate with Ed25519 or Ed448 certificates, and the Mbed TLS in ESP-IDF can neither verify EdDSA nor offer it in TLS 1.3. wolfSSL checks the chain [leaf, CA], compares the SHA-256 of the CA certificate with the keyHash of the server address and checks CertificateVerify.
+
+wolfSSL is a git submodule in `components/wolfssl/wolfssl`, pinned to the tag `v5.9.4-stable` (commit `3c5eead4`). The component registry only offers 5.8.2 and the wolfSSL repository has no `idf_component.yml`, so it does not come through the component manager. Configuration: `components/wolfssl/include/user_settings.h` (TLS 1.3 client, ChaCha20-Poly1305, X25519/X448, Ed25519/Ed448, AES-256-GCM encryption for the core).
 
 ```bash
-# T-Deck Plus Build
-cp sdkconfig.t_deck_plus sdkconfig
-idf.py build
-
-# T-Embed Build
-cp sdkconfig.t_embed_cc1101 sdkconfig
-idf.py build
-```
-
-## Aktuelle Projekt-Struktur
-
-```
-simplex_client/
-├── CMakeLists.txt              # Minimal! Nur project setup
-├── Kconfig                     # Device-Auswahl + Optionen
-├── sdkconfig.defaults          # Default Konfiguration (Sicherheitsmodus Open)
-├── sdkconfig.defaults.vault    # Overlay für Vault (brennt eFuse, siehe unten)
-│
-├── main/
-│   ├── CMakeLists.txt          # Component registration
-│   ├── main.c                  # Entry point
-│   ├── include/                # Protocol headers
-│   │   └── smp_*.h
-│   ├── hal/                    # HAL interface headers
-│   │   └── hal_*.h
-│   └── smp_*.c                 # Protocol implementation
-│
-├── devices/
-│   ├── t_deck_plus/
-│   │   ├── config/
-│   │   │   └── device_config.h # Hardware-Konstanten
-│   │   └── hal_impl/
-│   │       └── hal_*.c         # HAL Implementierungen
-│   └── t_embed_cc1101/
-│       ├── config/
-│       └── hal_impl/
-│
-└── components/                 # Externe Libraries
-    ├── sntrup761/              # Post-Quantum KEM (sntrup761)
-    ├── wolfssl/                # wolfSSL 5.9.4 (Submodule) + user_settings.h
-    └── zstd/
-```
-
-## ESP-IDF und TLS (wolfSSL)
-
-SimpleGo baut mit einem **unveränderten** ESP-IDF 5.5.x (getestet mit 5.5.6). Es gibt keine Patches mehr für ESP-IDF; der frühere Ordner `patches/` mit den mbedTLS-Änderungen ist entfernt.
-
-Alle Verbindungen zu SMP-Relays laufen über wolfSSL (`main/net/smp_tls.c`), nicht über mbedTLS. Grund: SimpleX-Relays authentifizieren sich mit Ed25519- oder Ed448-Zertifikaten, und das mbedTLS in ESP-IDF kann EdDSA weder prüfen noch in TLS 1.3 anbieten. wolfSSL prüft die Kette [Leaf, CA], vergleicht den SHA-256 des CA-Zertifikats mit dem keyHash der Serveradresse und prüft CertificateVerify. mbedTLS bleibt für SHA-256 und die übrigen ESP-IDF-Komponenten im Build.
-
-wolfSSL ist ein Git-Submodule in `components/wolfssl/wolfssl`, gepinnt auf das Tag `v5.9.4-stable` (Commit `3c5eead4`). Die Component Registry bietet nur 5.8.2, und das wolfSSL-Repository hat keine `idf_component.yml`, daher kein Bezug über den Component Manager. Konfiguration: `components/wolfssl/include/user_settings.h` (nur TLS-1.3-Client, ChaCha20-Poly1305, X25519/X448, Ed25519/Ed448).
-
-```bash
-# Neuer Clone
+# New clone
 git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
 
-# Bestehender Clone
+# Existing clone
 git submodule update --init --depth 1
 ```
 
-Fehlt das Submodule, bricht CMake mit einer Meldung samt diesem Befehl ab.
+Without the submodule, CMake stops with a message that contains this command.
 
-## Sicherheitsmodus: Open (Standard) und Vault
+The core uses no Mbed TLS API: hashes, HKDF and AES-256-GCM go through its crypto interface (`components/simplego_core/crypto/sg_crypto.c`, libsodium and wolfCrypt). Mbed TLS stays in the image for ESP-IDF itself (the Wi-Fi supplicant) and as libsodium's SHA-2 backend (`CONFIG_LIBSODIUM_USE_MBEDTLS_SHA`).
 
-Ein normales `idf.py build` baut **Open**: NVS ist nicht verschlüsselt, keine eFuse wird verändert. **Vault** wird nur mit dem Overlay gebaut:
+## Editions: Open (default) and Vault
+
+A build without an edition overlay is **Open**: NVS is not encrypted and no eFuse is changed. **Vault** is built with its overlay after the device's defaults:
 
 ```bash
-# Open (Standard)
+# Open (default)
 idf.py build
 
-# Vault: NVS-Verschlüsselung mit HMAC-Schlüssel in eFuse BLOCK_KEY1
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
+# Vault: NVS encryption with an HMAC key in eFuse BLOCK_KEY1
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
 ```
 
-> **Warnung:** Beim ersten Start einer Vault-Firmware brennt ESP-IDF einen zufälligen HMAC-Schlüssel in eFuse `BLOCK_KEY1`. Das ist **nicht umkehrbar**: Der Schlüsselblock kann nie wieder geändert oder gelöscht werden, und die verschlüsselten NVS-Daten sind nur mit ihm lesbar. Vault nur auf einem Gerät flashen, das in Vault bleiben soll.
+> **Warning:** on the first boot of a Vault firmware, ESP-IDF burns a random HMAC key into eFuse `BLOCK_KEY1`. This **cannot be undone**: the key block can never be changed or erased, and the encrypted NVS data can only be read with it. Flash Vault only on a device that is to stay Vault.
 
-> **Moduswechsel:** `sdkconfig.defaults` setzt nur Optionen, die noch nicht in `sdkconfig` stehen. Vor dem Bau des anderen Modus `sdkconfig` im Build-Verzeichnis löschen (oder `idf.py fullclean`).
+> **Changing the edition:** defaults files only set options that are not yet in `sdkconfig`. Delete `sdkconfig` in the build directory (or `idf.py fullclean`) before building the other edition.
 
-`sdkconfig.defaults.open` bleibt erhalten, damit bestehende Build-Befehle weiter funktionieren; es setzt dasselbe wie der Standard.
+## Test Builds: Heap Poisoning
 
-## Test-Builds: Heap Poisoning
+Normal builds (Open and Vault) have **no** heap poisoning: on the T-Deck it costs about 7.8 KB of internal RAM (measured in Phone 02a: free internal heap before the app tasks 8.9 KB instead of 16.7 KB), and the device needs internal RAM for Wi-Fi and TLS. The stack protector (`CONFIG_COMPILER_STACK_CHECK_MODE_NORM`) stays on in all builds.
 
-Normale Builds (Open und Vault) haben **kein** Heap Poisoning: Es kostet auf dem T-Deck etwa 7,8 KB interne RAM (gemessen in Phone 02a: freier interner Heap vor den App-Tasks 8,9 KB statt 16,7 KB), und interne RAM braucht das Gerät für Wi-Fi und TLS. Der Stack-Protector (`CONFIG_COMPILER_STACK_CHECK_MODE_NORM`) bleibt in allen Builds an.
-
-Test-Builds bekommen Heap Poisoning über das Overlay `sdkconfig.defaults.test` (`CONFIG_HEAP_POISONING_COMPREHENSIVE`: erkennt Überläufe und Zugriffe nach `free`):
+Test builds get heap poisoning through `sdkconfig.defaults.test` (`CONFIG_HEAP_POISONING_COMPREHENSIVE`: finds overruns and use after `free`):
 
 ```bash
-# Test-Build (Open)
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.test" build
+# Test build (Open)
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.test" build
 
-# Test-Build auf Vault
-idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault;sdkconfig.defaults.test" build
+# Test build on Vault
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault;sdkconfig.defaults.test" build
 ```
 
-Die Testschalter `CONFIG_SIMPLEGO_TEST_PQ_TASK` (Selbsttest der PQ-Task) und `CONFIG_SIMPLEGO_TEST_LOG_INVITE` (Einladungslinks auf der Konsole) werden für ihre Tests zusätzlich gesetzt. Eine Test-Firmware wird nie weitergegeben.
+The core's test switches (`CONFIG_SIMPLEGO_TEST_*`, in `components/simplego_core/Kconfig`) are set additionally for their tests. A test firmware is never given to anyone.
 
 ## Build Commands
 
 ```bash
-# Standard Build (Default Device aus Kconfig, Sicherheitsmodus Open)
+# T-Deck Plus, Open
 idf.py build
 
-# Menuconfig für Device-Auswahl
-idf.py menuconfig
+# Flash and monitor
+idf.py -p COM6 flash monitor
 
-# Full Rebuild nach Device-Wechsel
-idf.py fullclean
-idf.py build
-
-# Flash und Monitor
-idf.py flash monitor -p COM5
+# Another device, in its own build directory
+idf.py -B build-<board> -DSDKCONFIG_DEFAULTS="devices/<board>/sdkconfig.defaults" build
 ```
 
-## Häufige Fehler
+## Common Errors
 
-### "Called idf_component_register from a non-component directory"
+| Error | Cause and fix |
+|---|---|
+| `Called idf_component_register from a non-component directory` | `idf_component_register()` only belongs in a component's `CMakeLists.txt` (`main/`, `components/*/`), not in the root. |
+| `SDKCONFIG_DEFAULTS '...sdkconfig.defaults' does not exist` | An old command with the root `sdkconfig.defaults`: use `devices/<board>/sdkconfig.defaults`. |
+| `partitions.csv` not found | An `sdkconfig` from before Phone 10: delete it once (see Device Selection). |
+| `Component xyz not found` | A name in REQUIRES that is not in the build: check `components/`, `managed_components/` and `device.cmake`. |
+| A core header not found in UI code | The UI only sees `simplego_core.h`; what it needs from the core belongs in that header. |
 
-**Ursache:** `idf_component_register()` in der ROOT CMakeLists.txt
-**Lösung:** Nur in `main/CMakeLists.txt` oder anderen Component-Verzeichnissen verwenden
-
-### "Component xyz not found"
-
-**Ursache:** REQUIRES listet eine Component die nicht existiert
-**Lösung:** Component-Namen prüfen, eventuell `managed_components` oder `components` checken
-
-### "Header not found"
-
-**Ursache:** Include-Pfad fehlt in INCLUDE_DIRS
-**Lösung:** Pfad zu INCLUDE_DIRS in der Component CMakeLists.txt hinzufügen
-
-## Nächste Schritte
-
-1. **Kconfig vervollständigen** mit allen Device-Optionen
-2. **main/CMakeLists.txt anpassen** für Device-abhängige Source-Auswahl
-3. **HAL Implementierungen** für jedes Device fertigstellen
-4. **sdkconfig.defaults** pro Device erstellen
-
-## Referenzen
+## References
 
 - [ESP-IDF Build System](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/build-system.html)
 - [ESP-IDF Kconfig](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/kconfig.html)
-- [ESP-IDF Components](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/build-system.html#component-configuration)

@@ -1,50 +1,29 @@
-# Use our own lv_conf.h
-set(LV_CONF_PATH ${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h)
-
-# SimpleGo - Main Component
-# Professional HAL Architecture
+# SimpleGo - the device's application
 # SPDX-License-Identifier: AGPL-3.0
+#
+# The protocol core is components/simplego_core. This component builds the
+# device's part: devices/<board>/device.cmake lists its sources, include
+# directories and requirements. The board is the Kconfig choice
+# SIMPLEGO_DEVICE (CONFIG_SIMPLEGO_DEVICE_DIR), set by the board's defaults
+# file. See docs/ADDING_NEW_DEVICE.md.
 
-# Device selection (default: t_deck_plus)
-set(SIMPLEGO_DEVICE "t_deck_plus" CACHE STRING "Target device")
-set(DEVICE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../devices/${SIMPLEGO_DEVICE}")
+set(SIMPLEGO_DEVICE "${CONFIG_SIMPLEGO_DEVICE_DIR}")
+if(NOT SIMPLEGO_DEVICE)
+    # First pass of the build (requirements): no sdkconfig yet. Sources
+    # are not read in this pass; requirements follow the target.
+    set(SIMPLEGO_DEVICE "t_deck_plus")
+endif()
+set(DEVICE_DIR "${CMAKE_CURRENT_LIST_DIR}/../devices/${SIMPLEGO_DEVICE}")
 
-message(STATUS "========================================")
-message(STATUS "  SimpleGo - Building for: ${SIMPLEGO_DEVICE}")
-message(STATUS "========================================")
+# Sets DEVICE_SRC_DIRS, DEVICE_INCLUDE_DIRS, DEVICE_REQUIRES
+include("${DEVICE_DIR}/device.cmake")
+
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    message(STATUS "SimpleGo device: ${SIMPLEGO_DEVICE}")
+endif()
 
 idf_component_register(
-    SRC_DIRS
-        "."
-        "ui"
-        "ui/screens"
-        "ui/widgets"
-        "ui/fonts"
-        "${DEVICE_DIR}/hal_impl"
-        "${DEVICE_DIR}/platform"
-    INCLUDE_DIRS
-        "hal"
-        "ui"
-        "ui/screens"
-        "ui/widgets"
-        "ui/fonts"
-        "ui/themes"
-        "${DEVICE_DIR}/config"
-        "${DEVICE_DIR}/hal_impl"
-        "${DEVICE_DIR}/platform"
-    REQUIRES
-        simplego_core
-        nvs_flash
-        esp_wifi
-        esp_netif
-        libsodium
-        driver
-        esp_lcd
-        esp_timer
-        lvgl
-        sdmmc
-        fatfs
-        vfs
-        efuse
-        bootloader_support
+    SRC_DIRS ${DEVICE_SRC_DIRS}
+    INCLUDE_DIRS ${DEVICE_INCLUDE_DIRS}
+    REQUIRES simplego_core ${DEVICE_REQUIRES}
 )

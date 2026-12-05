@@ -1,0 +1,23 @@
+# SimpleGo - <board name>: build configuration
+# SPDX-License-Identifier: AGPL-3.0
+#
+#   idf.py -B build-<board> -DSDKCONFIG_DEFAULTS="devices/<board>/sdkconfig.defaults" build
+#
+# The target comes from this file (no set-target needed for a new build
+# directory). Add the board to the SIMPLEGO_DEVICE choice in
+# main/Kconfig.projbuild and select it here.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_SIMPLEGO_DEVICE_<BOARD>=y
+
+# Flash and partition table
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/<board>/partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="devices/<board>/partitions.csv"
+
+# The core keeps its contact and ratchet arrays in PSRAM
+CONFIG_SPIRAM=y
+
+# The core's TLS and crypto (see devices/t_deck_plus/sdkconfig.defaults for
+# the full set the T-Deck uses)
+CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y

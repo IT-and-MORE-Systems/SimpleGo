@@ -1,0 +1,8 @@
+# SimpleGo - <board name> partition table
+# The core needs a large NVS partition: about 5.7 KB per contact with
+# post-quantum keys, 128 contacts (see devices/t_deck_plus/partitions.csv).
+#
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x100000,
+phy_init, data, phy,     0x109000, 0x1000,
+factory,  app,  factory, 0x110000, 0x1D0000,

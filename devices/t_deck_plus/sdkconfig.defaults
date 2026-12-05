@@ -1,6 +1,13 @@
 #
-# SimpleGo - Complete Build Configuration (sdkconfig.defaults)
+# SimpleGo - LilyGo T-Deck Plus: complete build configuration
 # Source of truth: exported from working sdkconfig. SPDX-License-Identifier: AGPL-3.0
+#
+# Selects the device (SIMPLEGO_DEVICE), the target and the partition table.
+# The root CMakeLists.txt uses this file when SDKCONFIG_DEFAULTS is not
+# given; edition overlays (sdkconfig.defaults.vault, .test) go after it:
+#   idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
+#
+CONFIG_SIMPLEGO_DEVICE_T_DECK_PLUS=y
 #
 CONFIG_SOC_ADC_SUPPORTED=y
 CONFIG_SOC_UART_SUPPORTED=y
@@ -588,8 +595,8 @@ CONFIG_ESPTOOLPY_MONITOR_BAUD=115200
 # CONFIG_PARTITION_TABLE_TWO_OTA is not set
 # CONFIG_PARTITION_TABLE_TWO_OTA_LARGE is not set
 CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/t_deck_plus/partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="devices/t_deck_plus/partitions.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x8000
 CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
@@ -2946,7 +2953,7 @@ CONFIG_SEMIHOSTFS_MAX_MOUNT_POINTS=1
 
 # Default build is Open: NVS unencrypted, no eFuse is touched.
 # Vault (NVS encrypted, burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE):
-#   idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.vault" build
+#   idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
 # CONFIG_NVS_ENCRYPTION is not set
 
 # Critical mbedTLS settings for cross-platform TLS compatibility

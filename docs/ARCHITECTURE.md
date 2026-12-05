@@ -2,7 +2,7 @@
 
 This document describes the software architecture of SimpleGo, an implementation of the SimpleX Messaging Protocol for dedicated secure communication devices.
 
-> **Status:** the hardware abstraction layer described here is a design, not a working layer. The headers in `main/hal/` are not implemented or used. The only supported device is the LilyGo T-Deck Plus, whose drivers the firmware calls directly. There is no `devices/template`.
+> **Status (Phone 10):** the protocol core is its own ESP-IDF component, `components/simplego_core`, with no screen or device code. A device uses it through one public header (`simplego_core.h`) and provides a small platform interface (`sg_platform.h`). The LilyGo T-Deck Plus is the supported device; `devices/template` is the starting point for a new one. The earlier HAL design (`main/hal/*.h`, never implemented) was removed. The devices, tiers and hardware further down in this document are plans unless marked otherwise.
 
 ---
 
@@ -11,7 +11,7 @@ This document describes the software architecture of SimpleGo, an implementation
 1. [Design Philosophy](#design-philosophy)
 2. [System Overview](#system-overview)
 3. [Layer Architecture](#layer-architecture)
-4. [Hardware Abstraction Layer](#hardware-abstraction-layer)
+4. [Protocol Core and Platform Interface](#protocol-core-and-platform-interface)
 5. [Protocol Implementation](#protocol-implementation)
 6. [Cryptographic Architecture](#cryptographic-architecture)
 7. [User Interface Layer](#user-interface-layer)
@@ -54,78 +54,29 @@ Software security alone is insufficient against physical attacks. Planned for la
 ## System Overview
 
 ```
-+===========================================================================+
-|                           SIMPLEGO SYSTEM                                 |
-+===========================================================================+
-|                                                                           |
-|  +---------------------------------------------------------------------+  |
-|  |                      APPLICATION LAYER                              |  |
-|  |                                                                     |  |
-|  |  +-------------------+  +-------------------+  +-----------------+  |  |
-|  |  |   Screen Manager  |  |   Event Handler   |  |  State Manager  |  |  |
-|  |  +-------------------+  +-------------------+  +-----------------+  |  |
-|  |                                                                     |  |
-|  +---------------------------------------------------------------------+  |
-|                                    |                                      |
-|  +---------------------------------------------------------------------+  |
-|  |                       USER INTERFACE LAYER                          |  |
-|  |                                                                     |  |
-|  |  +-------------+  +-------------+  +-------------+  +------------+  |  |
-|  |  |   Screens   |  |   Widgets   |  |   Themes    |  |   Fonts    |  |  |
-|  |  +-------------+  +-------------+  +-------------+  +------------+  |  |
-|  |                                                                     |  |
-|  +---------------------------------------------------------------------+  |
-|                                    |                                      |
-|  +---------------------------------------------------------------------+  |
-|  |                        PROTOCOL LAYER                               |  |
-|  |                                                                     |  |
-|  |  +---------------+  +---------------+  +---------------+            |  |
-|  |  |  SMP Client   |  | Agent Protocol|  |    Queues     |            |  |
-|  |  +---------------+  +---------------+  +---------------+            |  |
-|  |                                                                     |  |
-|  |  +---------------+  +---------------+  +---------------+            |  |
-|  |  | Double Ratchet|  |     X3DH      |  |   Contacts    |            |  |
-|  |  +---------------+  +---------------+  +---------------+            |  |
-|  |                                                                     |  |
-|  +---------------------------------------------------------------------+  |
-|                                    |                                      |
-|  +---------------------------------------------------------------------+  |
-|  |                    CRYPTOGRAPHIC LAYER                              |  |
-|  |                                                                     |  |
-|  |  +----------+  +----------+  +----------+  +----------+  +-------+  |  |
-|  |  |   X448   |  |  X25519  |  | Ed25519  |  | AES-GCM  |  | HKDF  |  |  |
-|  |  +----------+  +----------+  +----------+  +----------+  +-------+  |  |
-|  |                                                                     |  |
-|  +---------------------------------------------------------------------+  |
-|                                    |                                      |
-|  +---------------------------------------------------------------------+  |
-|  |                HARDWARE ABSTRACTION LAYER (HAL)                     |  |
-|  |                                                                     |  |
-|  |  +---------+ +---------+ +---------+ +---------+ +---------+        |  |
-|  |  | Display | |  Input  | | Network | | Storage | |  Audio  |        |  |
-|  |  +---------+ +---------+ +---------+ +---------+ +---------+        |  |
-|  |                                                                     |  |
-|  |  +---------+ +---------+                                            |  |
-|  |  |  System | | Secure  |                                            |  |
-|  |  |         | | Element |                                            |  |
-|  |  +---------+ +---------+                                            |  |
-|  |                                                                     |  |
-|  +---------------------------------------------------------------------+  |
-|                                    |                                      |
-|  +=====================================================================+  |
-|  |                    DEVICE IMPLEMENTATION LAYER                      |  |
-|  +=====================================================================+  |
-|  |              |                |                |                    |  |
-|  |  +-----------+--+  +----------+---+  +---------+----+  +----------+ |  |
-|  |  | T-Deck Plus  |  | T-Deck Pro   |  | SimpleGo     |  | Desktop  | |  |
-|  |  | ESP32-S3     |  | ESP32-S3     |  | Secure       |  | Linux    | |  |
-|  |  | 320x240 LCD  |  | 320x240 LCD  |  | STM32 + SE   |  | SDL2     | |  |
-|  |  | Keyboard     |  | Keyboard     |  | Dual SE      |  | Testing  | |  |
-|  |  +--------------+  +--------------+  +--------------+  +----------+ |  |
-|  |                                                                     |  |
-|  +---------------------------------------------------------------------+  |
-|                                                                           |
-+===========================================================================+
++---------------------------------------------------------------------+
+|  DEVICE (devices/<board>/, for the T-Deck also main/)               |
+|                                                                     |
+|   app_main: start order        UI (T-Deck: main/ui, LVGL)           |
+|   drivers (display, keyboard)  Wi-Fi, SNTP                          |
+|   platform functions (sg_platform_t): SD card, bus lock, network   |
++----------------------------|----------------------^-----------------+
+         simplego_core.h     |  calls               |  events
+         sg_platform.h       v                      |  (sg_event_t)
++---------------------------------------------------------------------+
+|  PROTOCOL CORE (components/simplego_core)                           |
+|                                                                     |
+|   core/      start, network task, app task, events, accessors       |
+|   protocol/  SMP commands, agent protocol, ratchet, chat, links     |
+|   state/     contacts, history (SD), storage (NVS), relays          |
+|   net/       TCP and TLS 1.3 (wolfSSL) to SMP relays                |
+|   crypto/    sg_crypto (SHA-2, HKDF, AES-GCM), X448, entropy        |
++----------------------------|----------------------------------------+
+                             v
++---------------------------------------------------------------------+
+|  LIBRARIES: libsodium, wolfSSL (submodule), sntrup761, zstd, cJSON  |
+|  ESP-IDF: FreeRTOS, NVS, lwIP, VFS                                  |
++---------------------------------------------------------------------+
 ```
 
 ---
@@ -134,178 +85,80 @@ Software security alone is insufficient against physical attacks. Planned for la
 
 ### Layer Independence
 
-Each layer communicates only with adjacent layers through defined interfaces:
-
 | Layer | Depends On | Provides To |
 |-------|------------|-------------|
-| Application | UI, Protocol | User interaction |
-| User Interface | HAL (display, input) | Application |
-| Protocol | Crypto, HAL (network, storage) | Application |
-| Cryptographic | HAL (secure element) | Protocol |
-| HAL | Device Implementation | All upper layers |
-| Device Implementation | Hardware | HAL |
+| Device app and UI | `simplego_core.h`, its own drivers | The user |
+| Platform functions | Device drivers | The core (`sg_platform_t`) |
+| Protocol core | Libraries, ESP-IDF, the registered platform functions | The device (`simplego_core.h`) |
+| Libraries | ESP-IDF | The core |
+
+The core does not include a UI, LVGL or device header, and it does not link against device code: the device registers its platform functions at run time. The UI includes no core header but `simplego_core.h`.
 
 ---
 
-## Hardware Abstraction Layer
+## Protocol Core and Platform Interface
 
-The HAL defines seven interfaces that abstract hardware functionality:
+### Component layout
 
-### hal_common.h
-
-Common types, error codes, and utilities used across all HAL interfaces.
-
-```c
-// Error codes
-typedef enum {
-    HAL_OK = 0,
-    HAL_ERR_INVALID_ARG,
-    HAL_ERR_NO_MEM,
-    HAL_ERR_NOT_FOUND,
-    HAL_ERR_TIMEOUT,
-    HAL_ERR_NOT_SUPPORTED,
-    HAL_ERR_IO,
-    HAL_ERR_BUSY,
-    HAL_ERR_INVALID_STATE
-} hal_err_t;
-
-// Common geometric types
-typedef struct { int16_t x; int16_t y; } hal_point_t;
-typedef struct { uint16_t width; uint16_t height; } hal_size_t;
-typedef struct { int16_t x; int16_t y; uint16_t w; uint16_t h; } hal_rect_t;
+```
+components/simplego_core/
++-- include/
+|   +-- simplego_core.h     # the API (the only header a UI includes)
+|   +-- sg_platform.h       # what a device provides
++-- private_include/        # everything else: core and host tests only
++-- core/                   # start, tasks, events, accessors, platform calls
++-- protocol/  state/  net/  crypto/  util/
++-- Kconfig                 # task placement, test build switches
++-- idf_component.yml       # libsodium
 ```
 
-### hal_display.h
+### The API (`simplego_core.h`)
 
-Display initialization, configuration, and rendering.
+**Start.** A device starts the core in this order:
 
-| Function | Purpose |
-|----------|---------|
-| `hal_display_init()` | Initialize display hardware |
-| `hal_display_get_info()` | Query display capabilities |
-| `hal_display_set_orientation()` | Set rotation (0, 90, 180, 270) |
-| `hal_display_set_backlight()` | Adjust brightness (0-100) |
-| `hal_display_flush()` | Send pixel data to display |
-| `hal_display_flush_wait()` | Wait for DMA transfer completion |
+| Call | What it does |
+|---|---|
+| `simplego_core_set_platform(&table)` | the device's platform functions (before anything else) |
+| `simplego_core_init()` | entropy pool, libsodium, X448, TLS |
+| `nvs_flash_init()` | the device: plain or encrypted NVS |
+| `simplego_core_load()` | stored settings, contact, ratchet and handshake arrays in PSRAM |
+| UI up, `simplego_core_set_event_handler()` | |
+| `simplego_core_mount_storage()` | SD card through the platform, under the bus lock |
+| network up, clock set | the device (Wi-Fi, SNTP) |
+| `simplego_core_run()` | PQ task, relays, session restore, connect, subscribe, network task, app loop: blocks |
 
-Capability flags indicate available features:
+**Events (core to UI).** One handler, called on the core's tasks: `sg_event_t` with a type (`SG_EVT_MESSAGE`, `SG_EVT_DELIVERY_STATUS`, `SG_EVT_SHOW_QR`, `SG_EVT_CONNECT_*`, `SG_EVT_LINK_*`, `SG_EVT_HISTORY_BATCH`, `SG_EVT_BOOT_STATUS` and others), a contact index, a sequence number and up to 255 bytes of text. The handler must not block and must not call the UI toolkit unless that call is safe from any task: the T-Deck copies the event into a queue that an LVGL timer empties (`main/main.c`). Boot progress (`SG_EVT_BOOT_STATUS`) goes to the splash screen's thread-safe setters directly.
 
-| Flag | Description |
-|------|-------------|
-| `HAL_DISPLAY_CAP_TOUCH` | Touch overlay available |
-| `HAL_DISPLAY_CAP_BACKLIGHT` | Adjustable backlight |
-| `HAL_DISPLAY_CAP_ROTATION` | Hardware rotation support |
-| `HAL_DISPLAY_CAP_DMA` | DMA transfers supported |
-| `HAL_DISPLAY_CAP_DOUBLE_BUF` | Double buffering available |
+**Commands and queries (UI to core).** All callable from the UI task:
 
-### hal_input.h
+| Area | Functions |
+|---|---|
+| Sending | `simplego_core_send_text(text, ui_seq)`: the UI's sequence number comes back in `SG_EVT_DELIVERY_STATUS` |
+| Contacts | `sg_contact_count/_is_active/_name/_is_connected/_delete`, `smp_set/get_active_contact`, `smp_request_add_contact`, `smp_get_pending_contact_slot`, `smp_abort_pending_contact`, `smp_get_qr_full` |
+| Joining a link | `smp_request_link_fetch/_join/_cancel`, `sl_find` |
+| History | `smp_request_load_history`, the batch `smp_history_batch*`, `smp_history_get_counts`, `history_message_t` |
+| Encryption | `sg_pq_status()` of the active chat, `smp_settings_get/set_pq_enabled` |
+| Relays | `smp_server_t`, `smp_servers_count/get/get_active/get_active_index/set_active`, `smp_operators_get_name`, `smp_relay_status_text` |
+| Server switch | `rotation_start/_is_active/_has_pending/_get_contact_state` |
+| Settings | display name, time zone (`g_tz_offset_hours`, read only), `smp_storage_save/load_blob` for the device's own settings in the core's NVS namespace |
 
-Unified input handling for keyboards, touch, encoders, and buttons.
+Names with the `smp_`, `storage_` and `rotation_` prefixes are the functions the T-Deck UI already used; they keep their names and stored formats, so the update from v0.4.0-beta changes nothing on a device.
 
-| Function | Purpose |
-|----------|---------|
-| `hal_input_init()` | Initialize input subsystem |
-| `hal_input_get_capabilities()` | Query available input methods |
-| `hal_input_register_key_cb()` | Register keyboard callback |
-| `hal_input_register_pointer_cb()` | Register touch/trackball callback |
-| `hal_input_register_encoder_cb()` | Register rotary encoder callback |
+### The platform interface (`sg_platform.h`)
 
-Input capabilities by device:
+A device fills an `sg_platform_t` and registers it before `simplego_core_init()`. A member left NULL keeps the default.
 
-| Device | Keyboard | Touch | Trackball | Encoder | Buttons |
-|--------|----------|-------|-----------|---------|---------|
-| T-Deck Plus | Physical QWERTY | Capacitive | Yes | No | No |
-| T-Deck Pro | Physical QWERTY | Capacitive | Yes | No | No |
-| T-Lora Pager | None | No | No | Yes | Yes |
-| SimpleGo Secure | Physical | Capacitive | Optional | No | No |
-| Desktop | USB | No | No | No | No |
+| Member | Default | T-Deck Plus |
+|---|---|---|
+| `sd_mount`, `sd_unmount` | no card (no history) | SPI SD card at `/sdcard` on the display's bus |
+| `storage_lock`, `storage_unlock` | no lock | the LVGL mutex (display and SD share SPI2) |
+| `network_up` | always up | Wi-Fi has an IP address |
 
-### hal_storage.h
+Beyond the table: the device initialises NVS (the core's namespace is `simplego`), sets the clock (the core reads `time()`), brings the network up (the core opens TCP sockets through lwIP) and tells the entropy pool when its own radio starts (`smp_entropy_rf_starting/_started`; not on a chip without radio, such as the ESP32-P4). Task placement is Kconfig: `SIMPLEGO_CORE_NET_TASK_CORE`, `SIMPLEGO_CORE_NET_TASK_STACK_PSRAM`; the app logic runs on the task that calls `simplego_core_run()`, which needs an internal RAM stack (NVS writes).
 
-Persistent storage for settings, keys, and messages.
+### Crypto inside the core
 
-| Function | Purpose |
-|----------|---------|
-| `hal_nvs_open()` | Open NVS namespace |
-| `hal_nvs_set_*()` | Store values (int, string, blob) |
-| `hal_nvs_get_*()` | Retrieve values |
-| `hal_nvs_erase_key()` | Delete single key |
-| `hal_nvs_erase_all()` | Factory reset |
-| `hal_file_open()` | Open file on filesystem |
-| `hal_file_read()` | Read from file |
-| `hal_file_write()` | Write to file |
-| `hal_sd_mount()` | Mount SD card |
-
-Storage is divided into namespaces:
-
-| Namespace | Purpose | Encryption |
-|-----------|---------|------------|
-| `settings` | User preferences | Optional |
-| `network` | WiFi credentials | Yes |
-| `identity` | Device identity keys | Yes |
-| `contacts` | Contact list | Yes |
-| `messages` | Message history | Yes |
-
-### hal_network.h
-
-Network connectivity including WiFi and Ethernet.
-
-| Function | Purpose |
-|----------|---------|
-| `hal_net_init()` | Initialize network stack |
-| `hal_net_wifi_connect()` | Connect to WiFi network |
-| `hal_net_wifi_disconnect()` | Disconnect from WiFi |
-| `hal_net_wifi_scan()` | Scan for available networks |
-| `hal_net_get_ip()` | Get current IP address |
-| `hal_net_is_connected()` | Check connection status |
-
-Network events are delivered through callbacks:
-
-| Event | Description |
-|-------|-------------|
-| `HAL_NET_EVENT_CONNECTED` | Network connection established |
-| `HAL_NET_EVENT_DISCONNECTED` | Network connection lost |
-| `HAL_NET_EVENT_GOT_IP` | IP address obtained |
-| `HAL_NET_EVENT_LOST_IP` | IP address lost |
-
-### hal_audio.h
-
-Audio output for notifications and feedback.
-
-| Function | Purpose |
-|----------|---------|
-| `hal_audio_init()` | Initialize audio subsystem |
-| `hal_audio_play_tone()` | Play single frequency tone |
-| `hal_audio_play_sequence()` | Play tone sequence |
-| `hal_audio_play_sound()` | Play predefined sound |
-| `hal_audio_set_volume()` | Set output volume |
-| `hal_audio_stop()` | Stop current playback |
-
-Predefined sounds:
-
-| Sound | Use Case |
-|-------|----------|
-| `HAL_SOUND_MESSAGE` | New message received |
-| `HAL_SOUND_CONNECT` | Connection established |
-| `HAL_SOUND_DISCONNECT` | Connection lost |
-| `HAL_SOUND_ERROR` | Error occurred |
-| `HAL_SOUND_KEYPRESS` | Key pressed (optional) |
-
-### hal_system.h
-
-System-level functions including power management.
-
-| Function | Purpose |
-|----------|---------|
-| `hal_system_get_info()` | Get system information |
-| `hal_system_restart()` | Reboot device |
-| `hal_system_get_reset_reason()` | Query last reset cause |
-| `hal_power_get_battery_level()` | Get battery percentage |
-| `hal_power_is_charging()` | Check charging status |
-| `hal_power_enter_light_sleep()` | Enter low-power mode |
-| `hal_power_enter_deep_sleep()` | Enter minimal-power mode |
-| `hal_watchdog_init()` | Initialize watchdog timer |
-| `hal_watchdog_feed()` | Reset watchdog timer |
+Hashes, HKDF and AES-256-GCM go through `crypto/sg_crypto.c` (libsodium for SHA-2 and HKDF, wolfCrypt for AES-GCM), proved against known-answer vectors and against Mbed TLS in `tests/host/test_sg_crypto.c`. The core uses no Mbed TLS API; see [CRYPTO.md](CRYPTO.md) for the algorithms.
 
 ---
 
@@ -539,56 +392,17 @@ The UI adapts to device capabilities:
 
 ```
 devices/
-|
-+-- t_deck_plus/
-|   +-- config/
-|   |   +-- device_config.h       # Hardware constants and pin mappings
-|   +-- hal_impl/
-|       +-- hal_display.c         # ST7789V display driver
-|       +-- hal_input.c           # Keyboard, trackball, touch
-|       +-- hal_audio.c           # MAX98357A I2S audio
-|       +-- hal_storage.c         # NVS and SD card
-|       +-- hal_network.c         # ESP32 WiFi
-|       +-- hal_system.c          # AXP2101 power management
-|
-+-- t_deck_pro/
-|   +-- config/
-|   |   +-- device_config.h
-|   +-- hal_impl/
-|       +-- hal_display.c         # ST7789V display driver
-|       +-- hal_input.c           # Keyboard, trackball, touch
-|       +-- hal_audio.c           # I2S audio
-|       +-- hal_storage.c         # NVS and SD card
-|       +-- hal_network.c         # ESP32 WiFi
-|       +-- hal_system.c          # Power management
-|
-+-- t_lora_pager/
-|   +-- config/
-|   |   +-- device_config.h
-|   +-- hal_impl/
-|       +-- hal_display.c         # OLED display driver
-|       +-- hal_input.c           # Encoder and buttons
-|       +-- hal_audio.c           # Buzzer
-|       +-- hal_storage.c         # NVS
-|       +-- hal_network.c         # ESP32 WiFi + LoRa
-|       +-- hal_system.c          # Battery management
-|
-+-- simplego_secure/
-|   +-- config/
-|   |   +-- device_config.h
-|   +-- hal_impl/
-|       +-- hal_secure_element.c  # ATECC608B + OPTIGA integration
-|       +-- hal_display.c         # Display driver
-|       +-- hal_input.c           # Input handling
-|       +-- hal_network.c         # WiFi + LTE
-|       +-- ...
-|
-+-- template/
-    +-- config/
-    |   +-- device_config.h.template
-    +-- hal_impl/
-        +-- hal_template.c        # Implementation template
++-- t_deck_plus/                # LilyGo T-Deck Plus (ESP32-S3), supported
+|   +-- sdkconfig.defaults      # target, device choice, the full configuration
+|   +-- partitions.csv
+|   +-- device.cmake            # sources, include dirs, requirements
+|   +-- config/device_config.h  # hardware constants and pins
+|   +-- hal_impl/               # display, LVGL port, touch, keyboard, backlight
+|   +-- platform/               # sg_platform_t (SD, bus lock, network), wifi_manager
++-- template/                   # starting point for a new device
 ```
+
+The T-Deck's app (`main/main.c`) and UI (`main/ui/`) live in `main/`; `device.cmake` of the T-Deck adds them. A new device keeps its app in its own folder (see `devices/template/app/`). How to add one: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
 
 ### Device Comparison
 
@@ -684,63 +498,29 @@ hal_err_t safe_copy(void *dst, size_t dst_size,
 
 ## Build System
 
-### ESP-IDF Integration
-
-SimpleGo uses the standard ESP-IDF build system:
+### Layout
 
 ```
-simplex_client/
-|
-+-- CMakeLists.txt              # Project definition (minimal)
-+-- Kconfig                     # Configuration options
-+-- sdkconfig.defaults          # Default configuration
-|
-+-- main/
-|   +-- CMakeLists.txt          # Component registration
-|   +-- Kconfig                 # Component-specific options
-|   +-- core/                   # Protocol implementation
-|   +-- hal/                    # HAL interface headers
-|   +-- ui/                     # User interface
-|   +-- include/                # Public headers
-|
-+-- devices/
-|   +-- t_deck_plus/
-|   +-- t_embed_cc1101/
-|
-+-- components/                 # External libraries
-    +-- wolfssl/
-    +-- lvgl/
+CMakeLists.txt                  # project; default device: the T-Deck Plus
+sdkconfig.defaults.vault|.test|.open   # edition overlays
+main/                           # the device app component (sources from device.cmake)
+components/simplego_core/       # the protocol core
+components/wolfssl, sntrup761, zstd
+devices/<board>/                # per device: defaults, partitions, device.cmake, code
 ```
 
 ### Device Selection
 
-Device selection is managed through Kconfig:
+The device is the Kconfig choice `SIMPLEGO_DEVICE` (`main/Kconfig.projbuild`). The board's defaults file sets it together with the target and the partition table, so choosing the defaults file chooses the device:
 
 ```bash
-# Interactive configuration
-idf.py menuconfig
-# Navigate to: SimpleGo Configuration -> Target Device
-
-# Or via sdkconfig
-echo "CONFIG_SIMPLEGO_DEVICE_T_DECK_PLUS=y" >> sdkconfig
+# T-Deck Plus (also the default without SDKCONFIG_DEFAULTS)
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults" build
+# T-Deck Plus, Vault edition
+idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
 ```
 
-### Build Process
-
-```bash
-# Full build
-idf.py build
-
-# Build and flash
-idf.py flash -p /dev/ttyUSB0
-
-# Build, flash, and monitor
-idf.py flash monitor -p /dev/ttyUSB0
-
-# Clean build
-idf.py fullclean
-idf.py build
-```
+Use one build directory per device: the target and the device are fixed in a build directory's `sdkconfig`.
 
 For detailed build system documentation, see [BUILD_SYSTEM.md](BUILD_SYSTEM.md).
 
@@ -840,5 +620,6 @@ Tamper Event Detected
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 0.4.x | December 2026 | Phone 10: protocol core as a component, public API, platform interface, device selection |
 | 0.1.16 | January 2026 | Complete rewrite for HAL architecture |
 | 0.1.0 | December 2025 | Initial protocol-focused documentation |

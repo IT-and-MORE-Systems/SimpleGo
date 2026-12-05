@@ -1,3 +1,4 @@
 # Open build (the default since Phone 02a): NVS unencrypted, no eFuse is
-# touched. Kept so existing build commands keep working.
+# touched. Kept so existing build commands keep working. An edition
+# overlay: list it after the device's defaults.
 # CONFIG_NVS_ENCRYPTION is not set

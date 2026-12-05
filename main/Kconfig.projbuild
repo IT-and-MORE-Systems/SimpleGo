@@ -23,7 +23,7 @@ choice SIMPLEGO_DEVICE
         depends on IDF_TARGET_ESP32S3
 
     config SIMPLEGO_DEVICE_ESP32P4_JC4880
-        bool "ESP32-P4 JC4880 board: core self-test, no UI, no network"
+        bool "ESP32-P4 JC4880 board (SimpleGo Phone): no UI yet"
         depends on IDF_TARGET_ESP32P4
 
 endchoice
@@ -34,21 +34,35 @@ config SIMPLEGO_DEVICE_DIR
     default "esp32p4_jc4880" if SIMPLEGO_DEVICE_ESP32P4_JC4880
 
 menu "Network Configuration"
-    depends on SIMPLEGO_DEVICE_T_DECK_PLUS
 
     config SIMPLEGO_WIFI_SSID
         string "WiFi SSID"
         default ""
         help
-            Default WiFi network SSID.
-            Can be changed in settings.
+            Default WiFi network SSID. T-Deck Plus: can be changed in
+            settings. ESP32-P4 JC4880: the only network (no settings screen
+            yet). Never in a committed file: a local overlay made by
+            tools/wifi_local_config.py (sdkconfig.wifi.local, git-ignored).
 
     config SIMPLEGO_WIFI_PASSWORD
         string "WiFi Password"
         default ""
         help
-            Default WiFi network password.
-            Can be changed in settings.
+            Default WiFi network password, see SIMPLEGO_WIFI_SSID.
+
+endmenu
+
+menu "ESP32-P4 JC4880 board"
+    depends on SIMPLEGO_DEVICE_ESP32P4_JC4880
+
+    config SIMPLEGO_P4_BRINGUP
+        bool "Bring-up build (test builds only)"
+        default n
+        help
+            Runs simplego_core_selftest() and ten sntrup761 key pairs
+            before the core starts (about 14 s) and logs the position of
+            every touch. Never in a build that is given to anyone: once
+            there is a UI, touch positions can spell out a PIN.
 
 endmenu
 

@@ -1,0 +1,179 @@
+/**
+ * SimpleGo - p4_board.c
+ * Start-up of the JC4880 board: the shared I2C bus, the panel with LVGL 9
+ * (esp_lvgl_port: two DSI frame buffers in PSRAM, direct mode, tear
+ * avoidance), the boot screen, GT911 touch as an LVGL input device whose
+ * presses are logged (no UI yet), and ES8311 detection.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "p4_board.h"
+#include "p4_display.h"
+#include "p4_boot_screen.h"
+
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_lcd_touch_gt911.h"
+#include "esp_lvgl_port.h"
+#include "lvgl.h"
+
+static const char *TAG = "P4_BOARD";
+
+static i2c_master_bus_handle_t s_i2c;
+static lv_display_t *s_disp;
+static esp_lcd_touch_handle_t s_touch;
+static unsigned s_touch_presses;
+
+i2c_master_bus_handle_t p4_board_i2c(void)
+{
+    return s_i2c;
+}
+
+static esp_err_t i2c_init(void)
+{
+    const i2c_master_bus_config_t cfg = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = P4_PIN_I2C_SDA,
+        .scl_io_num = P4_PIN_I2C_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    return i2c_new_master_bus(&cfg, &s_i2c);
+}
+
+static esp_err_t lvgl_init(void)
+{
+    esp_lcd_panel_io_handle_t io = NULL;
+    esp_lcd_panel_handle_t panel = NULL;
+    ESP_RETURN_ON_ERROR(p4_display_init(&io, &panel), TAG, "display");
+
+    lvgl_port_cfg_t port = ESP_LVGL_PORT_INIT_CONFIG();
+    port.task_priority = 4;
+    port.task_stack = 8 * 1024;
+    port.task_affinity = 1;          /* the core's network task is on CPU 0 */
+    ESP_RETURN_ON_ERROR(lvgl_port_init(&port), TAG, "LVGL port");
+
+    /* The two DPI frame buffers of the panel are LVGL's draw buffers
+     * (direct mode), so LVGL draws only what changed. */
+    const lvgl_port_display_cfg_t disp_cfg = {
+        .io_handle = io,
+        .panel_handle = panel,
+        .buffer_size = P4_LCD_H_RES * P4_LCD_V_RES,
+        .double_buffer = true,
+        .hres = P4_LCD_H_RES,
+        .vres = P4_LCD_V_RES,
+        .color_format = LV_COLOR_FORMAT_RGB565,
+        .flags = { .direct_mode = true },
+    };
+    const lvgl_port_display_dsi_cfg_t dsi_cfg = { .flags = { .avoid_tearing = true } };
+    s_disp = lvgl_port_add_disp_dsi(&disp_cfg, &dsi_cfg);
+    ESP_RETURN_ON_FALSE(s_disp, ESP_FAIL, TAG, "LVGL display");
+    return ESP_OK;
+}
+
+/* Touch events, no UI yet: count presses; positions only in bring-up
+ * builds (with a UI they could spell out a PIN). */
+static void touch_event_cb(lv_event_t *e)
+{
+    lv_indev_t *indev = lv_event_get_target(e);
+    lv_point_t p = {0};
+    lv_indev_get_point(indev, &p);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_touch_presses++;
+#if CONFIG_SIMPLEGO_P4_BRINGUP
+        ESP_LOGI(TAG, "touch %u down at %d,%d", s_touch_presses, (int)p.x, (int)p.y);
+#else
+        ESP_LOGI(TAG, "touch %u down", s_touch_presses);
+#endif
+    } else {
+#if CONFIG_SIMPLEGO_P4_BRINGUP
+        ESP_LOGI(TAG, "touch %u up at %d,%d", s_touch_presses, (int)p.x, (int)p.y);
+#else
+        ESP_LOGI(TAG, "touch %u up", s_touch_presses);
+#endif
+    }
+}
+
+/* GT911 at 0x5D (0x14 as fallback). Its reset and interrupt pins are not
+ * known for sure (Phone 09, section 5): polled by LVGL, no sleep yet. The
+ * chip reports 1085 x 600 in its config block, yet its points match the
+ * 480 x 800 panel 1:1. */
+static esp_err_t touch_init(void)
+{
+    esp_lcd_panel_io_handle_t tp_io = NULL;
+    esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+    io_cfg.scl_speed_hz = 400000;
+    if (i2c_master_probe(s_i2c, P4_I2C_ADDR_GT911, 50) != ESP_OK)
+        io_cfg.dev_addr = P4_I2C_ADDR_GT911_ALT;
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(s_i2c, &io_cfg, &tp_io), TAG, "touch io");
+    const esp_lcd_touch_config_t tp_cfg = {
+        .x_max = P4_LCD_H_RES,
+        .y_max = P4_LCD_V_RES,
+        .rst_gpio_num = GPIO_NUM_NC,
+        .int_gpio_num = GPIO_NUM_NC,
+    };
+    ESP_RETURN_ON_ERROR(esp_lcd_touch_new_i2c_gt911(tp_io, &tp_cfg, &s_touch), TAG, "GT911");
+
+    const lvgl_port_touch_cfg_t lv_cfg = { .disp = s_disp, .handle = s_touch };
+    lv_indev_t *indev = lvgl_port_add_touch(&lv_cfg);
+    ESP_RETURN_ON_FALSE(indev, ESP_FAIL, TAG, "touch input device");
+    lvgl_port_lock(0);
+    lv_indev_add_event_cb(indev, touch_event_cb, LV_EVENT_PRESSED, NULL);
+    lv_indev_add_event_cb(indev, touch_event_cb, LV_EVENT_RELEASED, NULL);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "GT911 touch at 0x%02X, polled", (unsigned)io_cfg.dev_addr);
+    return ESP_OK;
+}
+
+/* ES8311: chip ID registers 0xFD, 0xFE = 0x83, 0x11. Detection only. */
+bool p4_codec_detect(i2c_master_bus_handle_t bus)
+{
+    i2c_master_dev_handle_t dev;
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = P4_I2C_ADDR_ES8311,
+        .scl_speed_hz = 100000,
+    };
+    if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) return false;
+    uint8_t reg = 0xFD, id1 = 0, id2 = 0;
+    esp_err_t err = i2c_master_transmit_receive(dev, &reg, 1, &id1, 1, 100);
+    reg = 0xFE;
+    if (err == ESP_OK) err = i2c_master_transmit_receive(dev, &reg, 1, &id2, 1, 100);
+    i2c_master_bus_rm_device(dev);
+    bool ok = err == ESP_OK && id1 == 0x83 && id2 == 0x11;
+    if (ok) {
+        ESP_LOGI(TAG, "ES8311 audio codec at 0x%02X (chip ID 0x8311), not started", P4_I2C_ADDR_ES8311);
+    } else {
+        ESP_LOGW(TAG, "ES8311 audio codec: %s, ID 0x%02X%02X",
+                 esp_err_to_name(err), id1, id2);
+    }
+    return ok;
+}
+
+esp_err_t p4_board_init(void)
+{
+    esp_err_t err = i2c_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2C bus: %s", esp_err_to_name(err));
+        s_i2c = NULL;
+    }
+
+    esp_err_t disp_err = lvgl_init();
+    if (disp_err == ESP_OK) {
+        p4_boot_screen_show();
+        p4_backlight_set(100);
+    } else {
+        ESP_LOGE(TAG, "display: %s", esp_err_to_name(disp_err));
+    }
+
+    if (s_i2c) {
+        if (disp_err == ESP_OK) {
+            err = touch_init();
+            if (err != ESP_OK) ESP_LOGW(TAG, "touch: %s", esp_err_to_name(err));
+        }
+        p4_codec_detect(s_i2c);
+    }
+    return disp_err;
+}

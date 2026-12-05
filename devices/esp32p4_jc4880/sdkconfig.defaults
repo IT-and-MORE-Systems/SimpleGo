@@ -1,11 +1,12 @@
-# SimpleGo - ESP32-P4 JC4880 board: core self-test build (ESP-IDF 6.1.1)
+# SimpleGo - ESP32-P4 JC4880 board (SimpleGo Phone bring-up, ESP-IDF 6.1.1)
 # SPDX-License-Identifier: AGPL-3.0
 #
 #   idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
 #
 # Chip, flash, PSRAM, cache and console as tested in Phone 09 (section 12).
-# The Wi-Fi companion (ESP32-C6 over SDIO, esp_hosted) is not set: this
-# build has no network.
+# Bring-up build (self-tests at boot, touch positions in the log): add
+#   CONFIG_SIMPLEGO_P4_BRINGUP=y
+# in an overlay, never in a build that is given to anyone.
 CONFIG_IDF_TARGET="esp32p4"
 CONFIG_SIMPLEGO_DEVICE_ESP32P4_JC4880=y
 
@@ -29,8 +30,23 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions.csv"
 CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x10000
 
+# -O2 as in the Phone 09 benchmark (the ESP-IDF default is -Og)
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
 # The self-test runs sntrup761 on the main task
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
+CONFIG_FREERTOS_HZ=1000
 
 # libsodium's SHA-2 as on the T-Deck
 CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y
+
+# LVGL 9 (boot screen only): RGB565, FreeRTOS, two software draw units,
+# no built-in fonts beyond LVGL's default (the UI step brings the design
+# system's bitmap fonts)
+CONFIG_LV_COLOR_DEPTH_16=y
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_USE_CLIB_STRING=y
+CONFIG_LV_USE_CLIB_SPRINTF=y
+CONFIG_LV_DEF_REFR_PERIOD=15
+CONFIG_LV_OS_FREERTOS=y
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2

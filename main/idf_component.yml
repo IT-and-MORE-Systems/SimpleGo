@@ -20,10 +20,25 @@ dependencies:
   # wolfSSL is not taken from the registry (5.8.2 there): it comes as the
   # git submodule components/wolfssl/wolfssl, pinned to v5.9.4-stable.
 
-  # LVGL - UI framework for T-Deck Plus display
-  # lv_conf.h is in main/ with LV_CONF_PATH set in CMakeLists.txt
-  # Only the T-Deck Plus (ESP32-S3) has a UI so far.
+  # LVGL 9 for the devices with a display: the T-Deck Plus (ESP32-S3,
+  # configured in its sdkconfig.defaults) and the ESP32-P4 JC4880 board
+  # (boot screen only so far). Each target has its own dependencies.lock.
   lvgl/lvgl:
     version: ^9.2
     rules:
-      - if: "target == esp32s3"
+      - if: "target in [esp32s3, esp32p4]"
+
+  # ESP32-P4 JC4880 board: MIPI DSI panel (ST7701), GT911 touch, LVGL port
+  # with DSI frame buffers.
+  espressif/esp_lvgl_port:
+    version: ^2.9.2
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_st7701:
+    version: ^2.0.3
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_touch_gt911:
+    version: ^1.2.2
+    rules:
+      - if: "target == esp32p4"

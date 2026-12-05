@@ -1,0 +1,62 @@
+/**
+ * SimpleGo - p4_board.h
+ * Guition JC4880P443C_I_W (ESP32-P4 rev v3.2, ESP32-C6 companion): pins,
+ * panel timing and the board start-up.
+ *
+ * Pins and timing as measured in the bring-up (Phone 09, sections 4 to 9):
+ * factory boot log, the board vendor's BSP headers (ZyoungInc/
+ * JC4880P443C_BSP, Apache-2.0) and the test firmware.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef P4_BOARD_H
+#define P4_BOARD_H
+
+#include <stdbool.h>
+#include "esp_err.h"
+#include "driver/i2c_master.h"
+
+/* Shared I2C master bus: GT911 touch, ES8311 codec, camera SCCB later */
+#define P4_PIN_I2C_SDA          7
+#define P4_PIN_I2C_SCL          8
+#define P4_I2C_ADDR_GT911       0x5D
+#define P4_I2C_ADDR_GT911_ALT   0x14
+#define P4_I2C_ADDR_ES8311      0x18
+
+/* ST7701 panel on MIPI DSI, 480 x 800 portrait, RGB565 */
+#define P4_LCD_H_RES            480
+#define P4_LCD_V_RES            800
+#define P4_PIN_LCD_RST          5
+#define P4_PIN_LCD_BL           23
+#define P4_DSI_LANES            2
+#define P4_DSI_LANE_MBPS        750
+#define P4_DPI_CLK_MHZ          34
+#define P4_LDO_DSI_PHY_CHAN     3
+#define P4_LDO_DSI_PHY_MV       2500
+
+/* SD card on SDMMC slot 0 (IOMUX pins), powered by internal LDO channel 4.
+ * Slot 1 of the same controller is the ESP32-C6 link (esp_hosted). */
+#define P4_LDO_SD_CHAN          4
+#define P4_PIN_SD_CLK           43
+#define P4_PIN_SD_CMD           44
+#define P4_PIN_SD_D0            39
+#define P4_PIN_SD_D1            40
+#define P4_PIN_SD_D2            41
+#define P4_PIN_SD_D3            42
+
+/** The shared I2C bus (created by p4_board_init). */
+i2c_master_bus_handle_t p4_board_i2c(void);
+
+/** I2C bus, display, backlight, LVGL with the boot screen, touch, codec
+ *  detection. Each part logs and is skipped on failure; returns ESP_OK if
+ *  the display is up. */
+esp_err_t p4_board_init(void);
+
+/** Backlight 0 to 100 % */
+void p4_backlight_set(int percent);
+
+/** ES8311 audio codec: true if it answers with its chip ID */
+bool p4_codec_detect(i2c_master_bus_handle_t bus);
+
+#endif /* P4_BOARD_H */

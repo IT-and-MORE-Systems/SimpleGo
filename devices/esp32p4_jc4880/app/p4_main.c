@@ -1,9 +1,9 @@
 /**
- * SimpleGo - p4_selftest_main.c
- * ESP32-P4 bring-up of the protocol core: prints the core's version,
- * opens the plain NVS partition, runs the core's self-tests
- * (simplego_core_selftest) and times ten sntrup761 key pairs. No UI, no
- * network, no SD card; the core's platform functions keep their defaults.
+ * SimpleGo - p4_main.c
+ * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone bring-up): the
+ * board with its boot screen, plain NVS and, in bring-up builds, the
+ * core's self-tests.
+ * No user interface yet: everything else goes to the serial log.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -11,6 +11,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_partition.h"
@@ -20,22 +22,38 @@
 #include "hal/cache_ll.h"
 
 #include "simplego_core.h"
+#include "p4_board.h"
+
+#if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
 #include "sodium.h"
+#endif
 
-static const char *TAG = "P4_TEST";
+static const char *TAG = "P4_MAIN";
 
-/* Phone 09, section 12: the L1 data cache needs its "undefined operation"
- * field back at 0 (round robin, hold the bus until the fetch is done),
- * as early as possible. ESP-IDF 6.1.1 sets the arbitrary strategy (2) for
- * all caches in cache_hal_init. A constructor runs before app_main. */
-__attribute__((constructor))
+/* Phone 09, section 12, and esp-idf#19369: the L1 data cache needs its
+ * "undefined operation" field back at 0 (round robin, hold the bus until
+ * the fetch is done), as early as possible. ESP-IDF 6.1.1 sets the
+ * arbitrary strategy (2) for all caches in cache_hal_init. Priority 101:
+ * before other constructors (esp_hosted starts its SDIO link in one). */
+__attribute__((constructor(101)))
 static void p4_l1_dcache_workaround(void)
 {
     cache_ll_preload_set_strategy(1, CACHE_TYPE_DATA, CACHE_LL_ID_ALL,
                                   CACHE_LL_PRELOAD_UNTIL_FETCH_DONE);
 }
 
+static void mem_report(const char *label)
+{
+    ESP_LOGI(TAG, "MEM [%s]: internal free %u KB (largest block %u KB, minimum ever %u KB), PSRAM free %u KB",
+             label,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+}
+
+#if CONFIG_SIMPLEGO_P4_BRINGUP
 static int cmp_i64(const void *a, const void *b)
 {
     int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
@@ -60,6 +78,7 @@ static void time_sntrup761(void)
         int64_t t0 = esp_timer_get_time();
         sntrup761_keypair(pk, sk);
         ms[i] = (esp_timer_get_time() - t0) / 1000;
+        vTaskDelay(1);                   /* let the idle task feed the watchdog */
     }
     sodium_memzero(sk, SNTRUP761_SECRETKEYBYTES);
     free(pk);
@@ -69,8 +88,7 @@ static void time_sntrup761(void)
              RUNS, (ms[RUNS / 2 - 1] + ms[RUNS / 2]) / 2, ms[0], ms[RUNS - 1]);
 }
 
-/* The partition table as the app sees it, and a plain NVS. */
-static void check_storage(void)
+static void list_partitions(void)
 {
     esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);
     for (; it; it = esp_partition_next(it)) {
@@ -78,6 +96,13 @@ static void check_storage(void)
         ESP_LOGI(TAG, "partition %-9s type %d/0x%02x at 0x%06lx, %lu KB", p->label, p->type, p->subtype,
                  (unsigned long)p->address, (unsigned long)(p->size / 1024));
     }
+}
+#endif
+
+/* Plain NVS: the core keeps its state in namespace "simplego". Encrypted
+ * NVS needs the P4's own eFuse key setup (a later step). */
+static esp_err_t nvs_init(void)
+{
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW(TAG, "NVS: %s, erasing", esp_err_to_name(err));
@@ -88,24 +113,34 @@ static void check_storage(void)
     if (err == ESP_OK) nvs_get_stats(NULL, &st);
     ESP_LOGI(TAG, "NVS (plain): %s, %u of %u entries used", esp_err_to_name(err),
              (unsigned)st.used_entries, (unsigned)st.total_entries);
+    return err;
 }
 
 void app_main(void)
 {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
-    ESP_LOGI(TAG, "SimpleGo core %s on ESP32-P4 rev v%d.%d, %d cores",
+    ESP_LOGI(TAG, "SimpleGo %s on ESP32-P4 rev v%d.%d, %d cores",
              simplego_core_version(), chip.revision / 100, chip.revision % 100, chip.cores);
-    ESP_LOGI(TAG, "free heap: internal %u, PSRAM %u",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    mem_report("app_main");
+
+    p4_board_init();
+    mem_report("board up");
 
     if (simplego_core_init() != 0) {
-        ESP_LOGE(TAG, "RESULT: FAIL (simplego_core_init)");
+        ESP_LOGE(TAG, "simplego_core_init failed");
         return;
     }
-    check_storage();
+    if (nvs_init() != ESP_OK) {
+        ESP_LOGE(TAG, "cannot continue without NVS");
+        return;
+    }
+
+#if CONFIG_SIMPLEGO_P4_BRINGUP
+    list_partitions();
     int fails = simplego_core_selftest();
     time_sntrup761();
     ESP_LOGI(TAG, "RESULT: %s (%d failed)", fails ? "FAIL" : "PASS", fails);
+#endif
+    mem_report("idle");
 }

@@ -152,6 +152,10 @@ typedef enum {
 /** The text of id in the current language */
 const char *ui_str(ui_str_t id);
 
+/** One of the core's fixed English texts (a link error) in the current
+ *  language; any other text as it is. */
+const char *ui_core_text(const char *text);
+
 ui_lang_t ui_lang(void);
 
 /** Set and store the language (call ui_nav_rebuild_all afterwards). */

@@ -7,6 +7,7 @@
  */
 #include "ui_strings.h"
 
+#include <string.h>
 #include "nvs.h"
 #include "esp_log.h"
 
@@ -95,7 +96,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     /* conversation */
     [S_E2E]             = { "End-to-end encrypted", "Ende-zu-Ende-verschlüsselt" },
     [S_E2E_PQ]          = { "End-to-end encrypted, quantum resistant",
-                            "Ende-zu-Ende-verschlüsselt, quantensicher" },
+                            "Verschlüsselt, quantensicher" },
     [S_MESSAGE_HINT]    = { "Message", "Nachricht" },
     [S_EDITED]          = { "edited", "bearbeitet" },
     [S_ST_SENDING]      = { "sending", "wird gesendet" },
@@ -178,6 +179,50 @@ const char *ui_str(ui_str_t id)
     if ((unsigned)id >= S_COUNT) return "";
     const char *t = s_text[id][s_lang];
     return t ? t : (s_text[id][UI_LANG_EN] ? s_text[id][UI_LANG_EN] : "");
+}
+
+/* The core's link error texts (smp_short_link.c sl_err_str, smp_invite.c,
+ * smp_tasks.c): fixed English strings the UI shows as they come */
+static const char *const s_core[][2] = {
+    { "Not a SimpleX short link", "Kein SimpleX-Kurzlink" },
+    { "Group and channel links are not supported", "Gruppen- und Kanal-Links gehen noch nicht" },
+    { "Link server unknown (no key hash)", "Link-Server unbekannt (ohne Schlüssel-Hash)" },
+    { "Link data does not match the link", "Link-Daten passen nicht zum Link" },
+    { "Link data malformed", "Link-Daten fehlerhaft" },
+    { "Link data signature invalid", "Signatur der Link-Daten ungültig" },
+    { "Link profile signature invalid", "Signatur des Link-Profils ungültig" },
+    { "Link owners invalid", "Link-Besitzer ungültig" },
+    { "Link points to a different address", "Link zeigt auf eine andere Adresse" },
+    { "Link data of the wrong kind", "Link-Daten der falschen Art" },
+    { "Link data too large", "Link-Daten zu groß" },
+    { "Link error", "Link-Fehler" },
+    { "Address needs a relay: not supported", "Adresse braucht ein Relay: geht noch nicht" },
+    { "App too old for this device", "App zu alt für dieses Gerät" },
+    { "Confirmation not sent", "Bestätigung nicht gesendet" },
+    { "Contact request not sent", "Kontaktanfrage nicht gesendet" },
+    { "Encryption version not supported", "Verschlüsselungsversion nicht unterstützt" },
+    { "Invitation queue not supported", "Einladungs-Queue nicht unterstützt" },
+    { "Keys not created", "Schlüssel nicht erzeugt" },
+    { "Link already used or deleted", "Link schon benutzt oder gelöscht" },
+    { "Link refused by its relay", "Das Relay des Links lehnt ab" },
+    { "No link to join", "Kein Link zum Verbinden" },
+    { "Only onion hosts: not supported", "Nur Onion-Hosts: geht noch nicht" },
+    { "Our queue was not created", "Unsere Queue wurde nicht erstellt" },
+    { "Out of memory", "Kein Speicher frei" },
+    { "Relay of the address not reachable", "Relay der Adresse nicht erreichbar" },
+    { "Relay of the link not reachable", "Relay des Links nicht erreichbar" },
+    { "Request does not fit", "Anfrage zu groß" },
+    { "Device busy, try again", "Gerät beschäftigt, versuch es nochmal" },
+    { "Contact not created", "Kontakt nicht erstellt" },
+};
+
+const char *ui_core_text(const char *text)
+{
+    if (!text || s_lang == UI_LANG_EN) return text ? text : "";
+    for (size_t i = 0; i < sizeof(s_core) / sizeof(s_core[0]); i++) {
+        if (strcmp(text, s_core[i][0]) == 0) return s_core[i][1];
+    }
+    return text;
 }
 
 ui_lang_t ui_lang(void)

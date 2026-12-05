@@ -788,11 +788,11 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
         break;
     case SG_EVT_LINK_ERROR:
         if (c->join_sheet) {
-            /* the core's own error texts (English) */
-            ui_sheet_update(c->join_sheet, ui_str(S_JOIN_FAILED), e->text, NULL);
+            /* the core's fixed error texts, in the UI's language */
+            ui_sheet_update(c->join_sheet, ui_str(S_JOIN_FAILED), ui_core_text(e->text), NULL);
             c->join_sheet = NULL;
         } else if (ui_nav_top() == p) {
-            ui_toast(e->text);
+            ui_toast(ui_core_text(e->text));
         }
         break;
     case SG_EVT_LINK_DONE:

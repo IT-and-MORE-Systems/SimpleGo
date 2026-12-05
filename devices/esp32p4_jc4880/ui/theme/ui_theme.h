@@ -76,6 +76,8 @@ lv_obj_t *ui_setup_glow(lv_obj_t *parent, bool short_box);
 /** The continue plate: 58 px gold pill, 24 px margins, 32 px from the
  *  bottom, with the gold glow shadow. */
 lv_obj_t *ui_plate(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user);
+/** PushReference: the setup plates' arrow after the label */
+void ui_plate_arrow(lv_obj_t *plate);
 void ui_plate_set_enabled(lv_obj_t *plate, bool on);
 void ui_plate_set_text(lv_obj_t *plate, const char *text);
 

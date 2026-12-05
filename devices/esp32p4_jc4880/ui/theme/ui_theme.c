@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_theme.h"
+#include "ui_spring.h"
+#include "misc/lv_area_private.h"
 
 #include <string.h>
 #include <ctype.h>
@@ -117,37 +119,136 @@ static lv_obj_t *plate_base(lv_obj_t *parent, const char *text, lv_event_cb_t cb
     lv_obj_set_size(p, UI_W - 2 * UI_SPACE_6, 58);
     lv_obj_align(p, LV_ALIGN_BOTTOM_MID, 0, -UI_SPACE_8);
     lv_obj_set_style_radius(p, UI_RADIUS_PILL, 0);
-    lv_obj_t *l = ui_label(p, UI_F_HEAD, UI_C_ON_GOLD, 0, text);
-    lv_obj_center(l);
+    lv_obj_set_style_text_color(p, UI_COL(UI_C_ON_GOLD), 0);
+    /* child 0: the content row (label, and an arrow on setup plates);
+     * its text color comes from the plate */
+    lv_obj_t *row = ui_box(p);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_center(row);
+    lv_obj_t *l = ui_label(row, UI_F_HEAD, UI_C_ON_GOLD, 0, text);
+    lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_COLOR, 0);
     if (cb) lv_obj_add_event_cb(p, cb, LV_EVENT_CLICKED, user);
     return p;
 }
 
+/* PushReference: the plate's gold body, pre-rendered and dithered
+ * (gen_ui_images.py: left cap, 4 px centre tile, right cap). Drawn under
+ * the label; it fades out as the plate's own background fades in, so the
+ * disabled look and a sheet's warning plate cover it. */
+static void plate_draw(lv_event_t *e)
+{
+    lv_obj_t *p = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_opa_t opa = LV_OPA_COVER - lv_obj_get_style_bg_opa(p, LV_PART_MAIN);
+    if (opa <= LV_OPA_MIN) return;
+    /* pressed, the plate shrinks by transform_width/height (no layer) */
+    lv_area_t cc;
+    lv_obj_get_coords(p, &cc);
+    lv_area_increase(&cc, lv_obj_get_style_transform_width(p, LV_PART_MAIN),
+                     lv_obj_get_style_transform_height(p, LV_PART_MAIN));
+    /* the press spring overshoots by a pixel: the nearer set, centred */
+    const lv_image_dsc_t *il, *im, *ir;
+    if (lv_area_get_height(&cc) >= 57) {
+        il = &ui_img_plate_l, im = &ui_img_plate_mid, ir = &ui_img_plate_r;
+    } else {
+        il = &ui_img_plate_p_l, im = &ui_img_plate_p_mid, ir = &ui_img_plate_p_r;
+    }
+    cc.y1 += (lv_area_get_height(&cc) - (int32_t)il->header.h) / 2;
+    cc.y2 = cc.y1 + il->header.h - 1;
+    const lv_area_t *c = &cc;
+    int32_t cap = il->header.w;
+    if (lv_area_get_width(c) < 2 * cap) return;
+
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.opa = opa;
+    lv_area_t a = { c->x1, c->y1, c->x1 + cap - 1, c->y2 };
+    d.src = il;
+    lv_draw_image(layer, &d, &a);
+    a = (lv_area_t){ c->x2 - cap + 1, c->y1, c->x2, c->y2 };
+    d.src = ir;
+    lv_draw_image(layer, &d, &a);
+
+    /* the centre: one tile repeated (as lv_image's LV_IMAGE_ALIGN_TILE) */
+    lv_area_t mid = { c->x1 + cap, c->y1, c->x2 - cap, c->y2 };
+    lv_area_t clip_ori = layer->_clip_area;
+    if (lv_area_intersect(&layer->_clip_area, &clip_ori, &mid)) {
+        int32_t tw = im->header.w;
+        int32_t x0 = mid.x1 + ((layer->_clip_area.x1 - mid.x1) / tw) * tw;
+        d.src = im;
+        d.image_area = (lv_area_t){ x0, c->y1, x0 + tw - 1, c->y2 };
+        d.tile = 1;
+        lv_area_t to = layer->_clip_area;
+        lv_draw_image(layer, &d, &to);
+    }
+    layer->_clip_area = clip_ori;
+}
+
 lv_obj_t *ui_plate(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user)
 {
+    static const lv_style_prop_t fade_props[] = {
+        LV_STYLE_BG_OPA, LV_STYLE_BORDER_OPA, LV_STYLE_SHADOW_OPA, LV_STYLE_TEXT_COLOR, 0 };
+    static const lv_style_prop_t press_props[] = { LV_STYLE_TRANSFORM_WIDTH, LV_STYLE_TRANSFORM_HEIGHT, 0 };
+    static lv_style_transition_dsc_t fade, press;
+    static bool init;
+    if (!init) {
+        /* background, color and shadow: 220 ms ease; the press: the press spring */
+        lv_style_transition_dsc_init(&fade, fade_props, lv_anim_path_ease_in_out, ui_ms(220), 0, NULL);
+        ui_spring_transition(&press, press_props, UI_SPRING_PRESS);
+        init = true;
+    }
     lv_obj_t *p = plate_base(parent, text, cb, user);
-    lv_obj_set_style_bg_color(p, UI_COL(UI_C_GOLD), 0);
-    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
-    /* 0 10px 32px rgba(212,175,55,.35) */
-    lv_obj_set_style_shadow_color(p, UI_COL(UI_SHADOW_GOLD_GLOW_COLOR), 0);
-    lv_obj_set_style_shadow_opa(p, UI_SHADOW_GOLD_GLOW_OPA, 0);
-    lv_obj_set_style_shadow_width(p, UI_SHADOW_GOLD_GLOW_BLUR, 0);
-    lv_obj_set_style_shadow_offset_y(p, UI_SHADOW_GOLD_GLOW_Y, 0);
-    lv_obj_set_style_bg_color(p, UI_COL(UI_C_GOLD_BOTTOM), LV_STATE_PRESSED);
-    /* disabled: the plate dims, it does not change shape */
-    lv_obj_set_style_opa(p, LV_OPA_40, LV_STATE_DISABLED);
+    lv_obj_add_event_cb(p, plate_draw, LV_EVENT_DRAW_MAIN, NULL);
+    lv_obj_set_style_bg_color(p, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(p, 2, 0);
+    lv_obj_set_style_border_color(p, UI_COL(UI_C_BORDER_DISABLED), 0);
+    lv_obj_set_style_border_opa(p, LV_OPA_TRANSP, 0);
+    /* 0 8px 24px rgba(212,175,55,.22) */
+    lv_obj_set_style_shadow_color(p, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_shadow_opa(p, 56, 0);
+    lv_obj_set_style_shadow_width(p, 24, 0);
+    lv_obj_set_style_shadow_offset_y(p, 8, 0);
+    lv_obj_set_style_transition(p, &press, 0);
+    /* pressed: scale(.97), 432 x 58 to 419 x 56. LVGL's transform_scale
+     * draws through a layer that darkens the gold shadow below the
+     * background; transform_width/height shrink the drawing itself. */
+    lv_obj_set_style_transform_width(p, -6, LV_STATE_PRESSED);
+    lv_obj_set_style_transform_height(p, -1, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(p, &press, LV_STATE_PRESSED);
+    /* disabled: #161618, 2px #2A2A2D border, #5C5C62 text, no shadow, no press */
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, LV_STATE_DISABLED);
+    lv_obj_set_style_border_opa(p, LV_OPA_COVER, LV_STATE_DISABLED);
+    lv_obj_set_style_shadow_opa(p, LV_OPA_TRANSP, LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(p, UI_COL(UI_C_TEXT_DISABLED), LV_STATE_DISABLED);
+    lv_obj_set_style_transform_width(p, 0, LV_STATE_DISABLED | LV_STATE_PRESSED);
+    lv_obj_set_style_transform_height(p, 0, LV_STATE_DISABLED | LV_STATE_PRESSED);
+    lv_obj_set_style_transition(p, &fade, LV_STATE_DISABLED);
     return p;
+}
+
+void ui_plate_arrow(lv_obj_t *plate)
+{
+    /* PushReference: an 18 px arrow after the label, gap 10 */
+    lv_obj_t *row = lv_obj_get_child(plate, 0);
+    lv_obj_t *a = lv_image_create(row);
+    lv_image_set_src(a, lv_obj_has_state(plate, LV_STATE_DISABLED) ? &ui_img_plate_arrow_off : &ui_img_plate_arrow);
 }
 
 void ui_plate_set_enabled(lv_obj_t *plate, bool on)
 {
     if (on) lv_obj_remove_state(plate, LV_STATE_DISABLED);
     else lv_obj_add_state(plate, LV_STATE_DISABLED);
+    lv_obj_t *a = lv_obj_get_child(lv_obj_get_child(plate, 0), 1);
+    if (a) lv_image_set_src(a, on ? &ui_img_plate_arrow : &ui_img_plate_arrow_off);
 }
 
 void ui_plate_set_text(lv_obj_t *plate, const char *text)
 {
-    lv_obj_t *l = lv_obj_get_child(plate, 0);
+    lv_obj_t *l = lv_obj_get_child(lv_obj_get_child(plate, 0), 0);
     if (l) lv_label_set_text(l, text);
 }
 
@@ -159,7 +260,7 @@ lv_obj_t *ui_plate_outline(lv_obj_t *parent, const char *text, lv_event_cb_t cb,
     lv_obj_set_style_bg_color(p, UI_COL(UI_C_SURFACE), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(p, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_opa(p, LV_OPA_40, LV_STATE_DISABLED);
-    lv_obj_set_style_text_color(lv_obj_get_child(p, 0), UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_text_color(p, UI_COL(UI_C_GOLD), 0);
     return p;
 }
 

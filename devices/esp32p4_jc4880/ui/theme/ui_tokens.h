@@ -60,6 +60,8 @@
 #define UI_C_KEY_SPECIAL            0x1C1C1F   /* Setup3bPassword, Search: shift, delete, 123, umlaut keys */
 #define UI_C_ROW_SELECTED           0x1D1A10   /* Setup3Wifi: the chosen network row */
 #define UI_C_CHEVRON                0x5C5C62   /* Settings: row chevrons */
+#define UI_C_TEXT_DISABLED          0x5C5C62   /* PushReference: a disabled plate's label */
+#define UI_C_BORDER_DISABLED        0x2A2A2D   /* PushReference: a disabled plate's border */
 
 /* Spacing (px) */
 #define UI_SPACE_1                  4

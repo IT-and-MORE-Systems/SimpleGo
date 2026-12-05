@@ -176,8 +176,9 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
     lv_obj_set_width(s->main, lv_pct(100));
     if (danger) {
         lv_obj_set_style_bg_color(s->main, UI_COL(UI_C_WARNING), 0);
+        lv_obj_set_style_bg_opa(s->main, LV_OPA_COVER, 0);
         lv_obj_set_style_shadow_opa(s->main, 0, 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(s->main, 0), UI_COL(UI_C_ON_WARNING), 0);
+        lv_obj_set_style_text_color(s->main, UI_COL(UI_C_ON_WARNING), 0);
     }
     if (!main_label) lv_obj_set_hidden(s->main, true);
     lv_obj_t *cancel = ui_plate_outline(pn, ui_str(S_CANCEL), sheet_cancel, bd);

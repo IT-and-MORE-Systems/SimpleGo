@@ -132,7 +132,9 @@ static void welcome_build(ui_page_t *p)
     lv_obj_t *seg = ui_segment(c, langs, 2, ui_lang() == UI_LANG_DE ? 1 : 0, welcome_lang, NULL);
     lv_obj_set_width(seg, 280);
     ui_step_dots(p->root, SETUP_STEPS, 0);
-    ui_plate(p->root, ui_str(S_SET_UP), welcome_next, NULL);
+    lv_obj_t *plate = ui_plate(p->root, ui_str(S_SET_UP), welcome_next, NULL);
+    ui_plate_arrow(plate);
+    ui_nav_plate(p, plate);
 }
 
 const ui_page_def_t ui_pg_welcome = {
@@ -270,6 +272,8 @@ static void name_build(ui_page_t *p)
     } else {
         c->dots = ui_step_dots(p->root, SETUP_STEPS, 1);
         c->plate = ui_plate(p->root, ui_str(S_CONTINUE), name_plate, p);
+        ui_plate_arrow(c->plate);
+        ui_nav_plate(p, c->plate);
     }
     ui_plate_set_enabled(c->plate, start[0] != '\0');
 }
@@ -473,6 +477,8 @@ static void wifi_build(ui_page_t *p)
         ui_step_dots(p->root, SETUP_STEPS, 2);
     }
     c->plate = ui_plate(p->root, ui_str(S_CONNECT), wifi_connect, p);
+    if (!settings) ui_plate_arrow(c->plate);
+    ui_nav_plate(p, c->plate);
     wifi_render(p);
     wifi_scan(p);
 }

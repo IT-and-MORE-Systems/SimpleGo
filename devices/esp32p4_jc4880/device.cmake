@@ -32,4 +32,6 @@ set(DEVICE_REQUIRES
     esp_netif
     esp_event
     espressif__esp_hosted
+    bootloader_support
+    esp_app_format
 )

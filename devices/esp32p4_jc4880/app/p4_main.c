@@ -27,6 +27,7 @@
 #include "p4_board.h"
 #include "p4_platform.h"
 #include "p4_wifi.h"
+#include "p4_c6_update.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
@@ -176,6 +177,15 @@ void app_main(void)
     ESP_LOGI(TAG, "RESULT: %s (%d failed)", fails ? "FAIL" : "PASS", fails);
 #endif
 
+    /* The C6 link before the SD card: if the C6 needs an update, the P4
+     * restarts after it, and esp_hosted can only release the shared SDMMC
+     * controller while slot 0 (the SD card) is not in use. */
+    if (p4_wifi_link_init() != ESP_OK) {
+        ESP_LOGE(TAG, "no link to the ESP32-C6: no network");
+        return;
+    }
+    p4_c6_update_check();       /* restarts the P4 if it updated the C6 */
+
     /* contacts, ratchets and settings from NVS; arrays in PSRAM */
     if (simplego_core_load() != 0) {
         ESP_LOGE(TAG, "simplego_core_load failed");
@@ -187,10 +197,6 @@ void app_main(void)
 #endif
     mem_report("storage");
 
-    if (p4_wifi_link_init() != ESP_OK) {
-        ESP_LOGE(TAG, "no link to the ESP32-C6: no network");
-        return;
-    }
     if (p4_wifi_start() != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi did not start");
         return;

@@ -5,7 +5,12 @@
 # and the table offset cannot move by OTA later. Changed here: nvs is
 # 1 MB as on the T-Deck (the core keeps about 5.7 KB per contact with
 # post-quantum keys, 128 contacts); the rest moves up, storage shrinks.
-# Not tested on the board yet.
+#
+# Phone 12: c6_fw holds the ESP32-C6's esp_hosted co-processor image (raw,
+# subtype 0x40 as in Espressif's host OTA example; the image is about
+# 1.1 MB, the C6's own OTA slots take up to 1.5 MB). The P4 sends it to the
+# C6 when the versions differ (platform/p4_c6_update.c). storage (unused
+# so far) shrinks to the rest.
 #
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x11000,  0x100000,
@@ -14,4 +19,5 @@ phy_init, data, phy,      0x113000, 0x1000,
 nvs_keys, data, nvs_keys, 0x114000, 0x1000,
 ota_0,    app,  ota_0,    0x120000, 0x500000,
 ota_1,    app,  ota_1,    0x620000, 0x500000,
-storage,  data, spiffs,   0xb20000, 0x4e0000,
+c6_fw,    data, 0x40,     0xb20000, 0x200000,
+storage,  data, spiffs,   0xd20000, 0x2e0000,

@@ -122,6 +122,10 @@ void smp_request_link_cancel(void);
 /** Update status text on connect screen */
 void smp_notify_ui_status(const char *status_text);
 
+/** Boot progress (SG_EVT_BOOT_STATUS), delivered even before
+ *  smp_tasks_init. text NULL or progress -1: unchanged. */
+void smp_notify_boot_status(const char *text, int progress);
+
 /* A queue of contact idx is gone or blocked: set the flag (one of
  * CONTACT_HS_PEER_GONE, _BLOCKED, _CQ_GONE, _RQ_GONE), log it and tell the
  * user, once per flag. err may be NULL (BLOCKED: reason and ttl). Any task. */

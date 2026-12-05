@@ -126,6 +126,18 @@ static void core_emit(const sg_event_t *evt)
     if (s_events_on && h) h(evt, s_evt_ctx);
 }
 
+/* Boot progress: delivered at once, before the app tasks exist */
+void smp_notify_boot_status(const char *text, int progress)
+{
+    sg_event_handler_t h = s_evt_handler;
+    if (!h) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_BOOT_STATUS;
+    evt.progress = progress;
+    if (text) snprintf(evt.text, sizeof(evt.text), "%s", text);
+    h(&evt, s_evt_ctx);
+}
+
 // Text to send (UI -> App Task), created on first use
 typedef struct {
     uint32_t ui_seq;

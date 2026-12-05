@@ -43,6 +43,7 @@ typedef enum {
     SG_EVT_LINK_DONE,       /* joining a link: confirmation or request sent: text */
     SG_EVT_LINK_PASTE,      /* test builds: a link from the serial console: text */
     SG_EVT_LINK_CONFIRM,    /* test builds: confirm the preview from the serial console */
+    SG_EVT_BOOT_STATUS,     /* start-up progress: text (empty: unchanged), progress */
 } sg_event_type_t;
 
 /** Delivery status of an outgoing message */
@@ -59,21 +60,57 @@ typedef struct {
     msg_delivery_status_t status;   /* SG_EVT_MESSAGE, SG_EVT_DELIVERY_STATUS */
     int contact_idx;
     uint32_t msg_seq;               /* the UI's sequence number of a message */
+    int progress;                   /* SG_EVT_BOOT_STATUS: 0..100, -1 = unchanged */
     char text[256];
 } sg_event_t;
 
 /**
  * Receives the core's events. Called from the core's tasks (network task,
  * app task, any core), so it must not block for long and must not call
- * into the UI toolkit directly: copy the event to the UI's own queue.
- * The event is only valid during the call.
+ * into the UI toolkit unless that call is safe from any task: copy the
+ * event to the UI's own queue. The event is only valid during the call.
  */
 typedef void (*sg_event_handler_t)(const sg_event_t *evt, void *ctx);
 
-/** Register the event handler (one; NULL removes it). Events are delivered
- *  from the start of the app tasks (smp_tasks_init) on; earlier ones are
- *  dropped, as the screen does not show them. */
+/** Register the event handler (one; NULL removes it). SG_EVT_BOOT_STATUS
+ *  is delivered at once; the other events from the start of the app tasks
+ *  on (inside simplego_core_run), earlier ones are dropped. */
 void simplego_core_set_event_handler(sg_event_handler_t handler, void *ctx);
+
+/*============================================================================
+ * START
+ *
+ * A device starts the core in this order (the T-Deck: devices/t_deck_plus,
+ * main/main.c):
+ *   simplego_core_init()            crypto, before anything else
+ *   nvs_flash_init()                device: plain or encrypted NVS
+ *   simplego_core_load()            stored settings, state arrays in PSRAM
+ *   (display and UI, register the event handler)
+ *   simplego_core_mount_storage()   SD card through the platform
+ *   (network up: sg_platform_network_up() true, clock set when possible)
+ *   simplego_core_run()             connect, subscribe, app loop: blocks
+ *==========================================================================*/
+
+#define SIMPLEGO_CORE_VERSION "0.4.0-beta"
+
+/** The core's version, e.g. "0.4.0-beta". */
+const char *simplego_core_version(void);
+
+/** Entropy pool, libsodium, X448, TLS. Returns 0 or -1 (do not go on). */
+int simplego_core_init(void);
+
+/** After NVS: the core's storage, the time zone, contact, ratchet,
+ *  handshake and reply queue arrays in PSRAM. Returns 0 or -1. */
+int simplego_core_load(void);
+
+/** Mount the SD card (sg_platform_sd_mount) under the storage bus lock. */
+void simplego_core_mount_storage(void);
+
+/** Post-quantum task, relays, restore the session, connect to the home
+ *  relay (waiting for the network, retrying), subscribe, start the
+ *  network task and run the app logic on the calling task, which needs an
+ *  internal RAM stack. Returns only when the app loop ends. */
+void simplego_core_run(void);
 
 /*============================================================================
  * COMMANDS (UI -> core)

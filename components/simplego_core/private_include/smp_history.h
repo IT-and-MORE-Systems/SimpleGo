@@ -115,6 +115,10 @@ typedef struct __attribute__((packed)) {
 /** Initialize history system. Loads or generates master key from NVS. */
 esp_err_t smp_history_init(void);
 
+/** Read the chat summaries (simplego_core.h) from the SD card if the UI
+ *  asked for them and the history engine is ready. True if read. */
+bool smp_history_summaries_reload(void);
+
 /** Append one message to the history file for the given slot. */
 esp_err_t smp_history_append(uint8_t slot, const history_message_t *msg);
 

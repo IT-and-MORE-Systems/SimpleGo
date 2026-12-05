@@ -1356,7 +1356,14 @@ void sg_chat_summaries_load(void)
         ESP_LOGE(TAG, "chat summaries: no memory");
         return;
     }
-    if (!s_initialized || !smp_storage_sd_available()) return;
+    smp_history_summaries_reload();
+}
+
+/* The history engine starts in the App Task, after the UI asked for the
+ * summaries: they are read once it is ready (smp_tasks.c app_init_run) */
+bool smp_history_summaries_reload(void)
+{
+    if (!s_sum || !s_initialized || !smp_storage_sd_available()) return false;
     int n = 0;
     for (int i = 0; i < HISTORY_MAX_SLOTS && i < SG_MAX_CONTACTS; i++) {
         if (!sg_contact_is_active(i)) continue;
@@ -1364,6 +1371,7 @@ void sg_chat_summaries_load(void)
         n++;
     }
     ESP_LOGI(TAG, "chat summaries of %d contact(s) loaded", n);
+    return true;
 }
 
 bool sg_chat_summary(int idx, sg_chat_summary_t *out)

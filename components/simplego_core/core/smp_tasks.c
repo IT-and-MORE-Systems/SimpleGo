@@ -1068,6 +1068,11 @@ static void app_init_run(uint8_t **local_block_out)
     esp_err_t hist_ret = smp_history_init();
     if (hist_ret != ESP_OK)
         ESP_LOGW(TAG_APP, "History init failed -- SD not available?");
+    if (hist_ret == ESP_OK && smp_history_summaries_reload() && core_events_on()) {
+        sg_event_t evt = {0};
+        evt.type = SG_EVT_CHATS_CHANGED;
+        core_emit(&evt);
+    }
 
     *local_block_out = (uint8_t *)heap_caps_malloc(SMP_BLOCK_SIZE + 2, MALLOC_CAP_SPIRAM);
     if (!*local_block_out) {

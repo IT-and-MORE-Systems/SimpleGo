@@ -46,6 +46,7 @@ typedef enum {
     SG_EVT_LINK_CONFIRM,    /* test builds: confirm the preview from the serial console */
     SG_EVT_BOOT_STATUS,     /* start-up progress: text (empty: unchanged), progress */
     SG_EVT_TEST_LINE,       /* test builds: a serial console line the core does not know: text */
+    SG_EVT_CHATS_CHANGED,   /* the chat summaries were read again (sg_chat_summary) */
 } sg_event_type_t;
 
 /** Delivery status of an outgoing message */
@@ -282,9 +283,11 @@ void sg_history_set_display_marks(bool on);
  *
  * The last message and the counts of every contact, kept in RAM for a chat
  * list, so it needs no SD access per row. A device that wants them calls
- * sg_chat_summaries_load() once after simplego_core_mount_storage() (it
- * reads the last record of every contact's history); from then on the core
- * keeps them current as messages are stored, read, changed and deleted.
+ * sg_chat_summaries_load() once after simplego_core_mount_storage(). The
+ * core reads the last record of every contact's history as soon as its
+ * history engine has started (inside simplego_core_run) and then sends
+ * SG_EVT_CHATS_CHANGED; from then on it keeps them current as messages are
+ * stored, read, changed and deleted.
  *==========================================================================*/
 
 #define SG_CHAT_PREVIEW_MAX 96

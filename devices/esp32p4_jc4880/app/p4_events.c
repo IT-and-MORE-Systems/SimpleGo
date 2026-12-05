@@ -159,6 +159,9 @@ static void handle(const sg_event_t *e)
         break;
     case SG_EVT_BOOT_STATUS:
         break;                          /* logged in the handler */
+    case SG_EVT_CHATS_CHANGED:
+        ESP_LOGI(TAG, "chat summaries read");
+        break;
     }
 }
 

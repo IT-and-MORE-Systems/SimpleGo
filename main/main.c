@@ -350,6 +350,8 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;  /* handled in core_event_handler, never queued */
             case SG_EVT_TEST_LINE:
                 break;  /* no test commands of its own on the T-Deck */
+            case SG_EVT_CHATS_CHANGED:
+                break;  /* the T-Deck does not load the chat summaries */
         }
     }
 }

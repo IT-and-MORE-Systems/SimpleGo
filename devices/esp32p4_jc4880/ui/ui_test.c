@@ -368,7 +368,7 @@ static bool do_page(const char *s)
 {
     (void)s;
     ui_page_t *p = ui_nav_top();
-    ESP_LOGI(TAG, "page %s", p ? p->def->name : "-");
+    ESP_LOGI(TAG, "page %s", p ? p->def->name : "-");  // log-ok: fixed page name, no user data
     return true;
 }
 

@@ -57,7 +57,7 @@ void ui_start(void)
     ui_nav_init(scr);
     ui_go_init(scr, ui_go_gesture);
     const ui_page_def_t *first = ui_setup_first();
-    ESP_LOGI(TAG, "start: %s, language %s, brightness %u %%", first ? first->name : "chats",
+    ESP_LOGI(TAG, "start: %s, language %s, brightness %u %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
              ui_lang() == UI_LANG_DE ? "de" : "en", (unsigned)b);
     ui_nav_reset(first ? first : &ui_pg_chats, 0, UI_TR_NONE);
     ESP_LOGI(TAG, "LVGL heap (PSRAM): %u KB in use", (unsigned)(ui_lv_mem_used() / 1024));

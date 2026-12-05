@@ -146,7 +146,7 @@ static ui_page_t *page_new(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
     lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
     lv_obj_set_hidden(p->root, true);
     page_build(p);
-    ESP_LOGI(TAG, "open %s (depth %d)", def->name, s_depth);
+    ESP_LOGI(TAG, "open %s (depth %d)", def->name, s_depth);  // log-ok: fixed page name, no user data
     return p;
 }
 
@@ -1308,7 +1308,7 @@ static void tr_done(lv_anim_t *a)
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
     static const char *const name[] = { "none", "push", "stage", "reveal" };
-    ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",
+    ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",  // log-ok: fixed transition name, no user data
              (unsigned long)s_last_frames, (unsigned long)ms,
              (unsigned long)(ms ? s_last_frames * 1000 / ms : 0));
     ESP_LOGI(TAG, "  per frame: own work %lu us (max %lu), composing %lu us (max %lu), drawing %lu us "
@@ -1423,7 +1423,7 @@ static void wait_go(bool ready)
     if (s_wait.timer) lv_timer_delete(s_wait.timer);
     memset(&s_wait, 0, sizeof(s_wait));
     if (!p || ui_nav_top() != p) return;
-    if (!ready) ESP_LOGW(TAG, "%s: content not in after %d ms, opening without it", p->def->name, UI_NAV_WAIT_MS);
+    if (!ready) ESP_LOGW(TAG, "%s: content not in after %d ms, opening without it", p->def->name, UI_NAV_WAIT_MS);  // log-ok: fixed page name, no user data
     if (!tr_start(old ? tr : UI_TR_NONE, false, old, p, p, p->ox, p->oy)) show_page(p);
 }
 
@@ -1436,7 +1436,7 @@ static void wait_timeout(lv_timer_t *t)
 void ui_nav_ready(ui_page_t *p)
 {
     if (!p || s_wait.page != p) return;
-    ESP_LOGI(TAG, "%s: content in after %d ms", p->def->name, (int)((esp_timer_get_time() - s_wait.t0) / 1000));
+    ESP_LOGI(TAG, "%s: content in after %d ms", p->def->name, (int)((esp_timer_get_time() - s_wait.t0) / 1000));  // log-ok: fixed page name, no user data
     wait_go(true);
 }
 
@@ -1481,7 +1481,7 @@ void ui_nav_pop(void)
     ui_page_t *top = s_stack[s_depth - 1];
     ui_page_t *below = s_stack[s_depth - 2];
     show_dirty(below);
-    ESP_LOGI(TAG, "close %s", top->def->name);
+    ESP_LOGI(TAG, "close %s", top->def->name);  // log-ok: fixed page name, no user data
     /* snapshots first, then the page goes */
     bool started = tr_start(top->came_by, true, below, top, below, top->ox, top->oy);
     page_free(top);

@@ -311,7 +311,7 @@ void ui_go_pose(ui_go_mode_t m)
 static void fire(ui_go_gesture_t gesture, int x, int y)
 {
     static const char *const name[] = { "tap", "down", "left", "right" };
-    ESP_LOGI(TAG, "GO %s", name[gesture]);
+    ESP_LOGI(TAG, "GO %s", name[gesture]);  // log-ok: fixed gesture name, no user data
     if (s_go.cb && !ui_nav_busy()) s_go.cb(gesture, x, y);
 }
 

@@ -207,6 +207,12 @@ static void mem(void)
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)((m.total_size - m.free_size) / 1024), (unsigned)(m.total_size / 1024));
+    /* stack never used so far by the tasks that build and draw pages */
+    static const char *const tasks[] = { "taskLVGL", "p4_events", "ui_work", "ui_test" };
+    for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
+        TaskHandle_t t = xTaskGetHandle(tasks[i]);
+        if (t) ESP_LOGI(TAG, "MEM: %s stack: %u bytes never used", tasks[i], (unsigned)uxTaskGetStackHighWaterMark(t));
+    }
 }
 
 /* a UI command under the LVGL lock */
@@ -339,7 +345,7 @@ void ui_test_start(void)
         usb_serial_jtag_driver_install(&cfg);
         usb_serial_jtag_vfs_use_driver();
     }
-    xTaskCreatePinnedToCore(test_task, "ui_test", 6144, NULL, 2, NULL, 0);
+    xTaskCreatePinnedToCore(test_task, "ui_test", 12288, NULL, 2, NULL, 0);
     ESP_LOGW(TAG, "TEST BUILD: the serial console drives the UI");
 }
 

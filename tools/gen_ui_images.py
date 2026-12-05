@@ -1,0 +1,713 @@
+#!/usr/bin/env python3
+# SimpleGo - gen_ui_images.py
+# SPDX-License-Identifier: AGPL-3.0
+#
+# Pre-renders the P4 UI's icons and glow effects from the approved
+# artboards' SVG paths (24 x 24 viewBox) and CSS, as LVGL images in flash:
+#
+#   python tools/gen_ui_images.py FONT_DIR
+#
+# FONT_DIR: the font folder of tools/gen_ui_fonts.py (the GO label is
+# rendered with SpaceGrotesk-Bold.ttf). Needs Pillow.
+#
+# Output: devices/esp32p4_jc4880/ui/images/ui_img_*.c and ui_images.h.
+#
+# What is rendered here (as CSS draws it, 8x supersampled, area-averaged):
+#  - Leuchtring icons: 2 or 2.5 px gold ring, radial disc from #2A2416 at
+#    the top to #0F0F11 (radial-gradient(120% 140% at 50% 0%, ... 70%)),
+#    outer glow box-shadow 0 0 14px gold at 25 %, inner icon stroke #FFF3C4
+#    with drop-shadow(0 0 4px gold at 80 %)
+#  - the GO button (disc, ring, glow, label with its text-shadow) in its
+#    two states, and the sheen ring that runs around its rim
+#  - the SimpleGo mark with its radial glow (welcome), and on the light
+#    disc in the centre of the QR code
+#  - plain stroke icons (back, chevrons, eye, search, keyboard keys)
+# CSS blur radius b is drawn as a Gaussian with sigma b / 2 (the CSS
+# definition of box-shadow and drop-shadow blur).
+#
+# Formats: RGB565A8 (colour plane, then alpha plane) for everything drawn
+# unscaled; ARGB8888 for the sheen ring, which LVGL rotates.
+#
+# The two wide glows (welcome mark, setup background) are only 3 to 9 %
+# gold: on the RGB565 panel that is two or three colour steps, which show
+# as hard-edged rings. Their alpha carries an 8 x 8 ordered dither of about
+# one colour step, so the steps blend into a smooth gradient.
+
+import math
+import os
+import re
+import sys
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'images')
+SS = 8                       # supersampling factor
+
+GOLD = (0xD4, 0xAF, 0x37)
+GOLD_LIGHT = (0xFF, 0xF3, 0xC4)
+DISC_TOP = (0x2A, 0x24, 0x16)
+SHEET = (0x0F, 0x0F, 0x11)
+TEXT = (0xF2, 0xF2, 0xF2)
+SECONDARY = (0x9C, 0x9C, 0xA3)
+CHEVRON = (0x5C, 0x5C, 0x62)
+
+# ---- icon paths of the artboards (24 x 24 viewBox) ----
+ICONS = {
+    'wifi': '<path d="M3 9.5a13 13 0 0118 0M6 13a8.5 8.5 0 0112 0M9 16.5a4 4 0 016 0"/><path d="M12 20h.01"/>',
+    'check': '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    'lock': '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7.5a4 4 0 018 0V10"/>',
+    'lock_small': '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+    'link': '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+    'settings': '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
+    'relays': '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+    'display': '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+    'storage': '<path d="M7 3h8l4 4v14H7z"/><path d="M10 6v3M13 6v3M16 8v1"/>',
+    'about': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    'send': '<path d="M5 12h13M13 6l6 6-6 6"/>',
+    'back': '<path d="M15 5l-7 7 7 7"/>',
+    'chevron_right': '<path d="M9 6l6 6-6 6"/>',
+    'eye': '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    # not drawn in the artboards: the eye with a stroke through it, for
+    # "hide password" (same stroke, same size)
+    'eye_off': '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',
+    'search': '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    'shift': '<path d="M12 4l8 8h-4.5v7h-7v-7H4z"/>',
+    'shift_on': '<path d="M12 4l8 8h-4.5v7h-7v-7H4z" fill="#F2F2F2"/>',
+    'backspace': '<path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/>',
+    'trash': '<path d="M4.5 7h15M10 4h4M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
+}
+DOTS = [(12, 5.5), (12, 12), (12, 18.5)]   # three-dot menu, r 1.8, filled
+
+
+# ---------------------------------------------------------------------------
+# SVG path flattening (the commands the artboards use)
+# ---------------------------------------------------------------------------
+
+def _tokens(d):
+    for m in re.finditer(r'[MmLlHhVvAaZzCcSsQq]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?', d):
+        yield m.group(0)
+
+
+def _arc_points(x1, y1, rx, ry, phi, fa, fs, x2, y2):
+    """SVG elliptical arc to points (endpoint parameterisation, F.6.5)."""
+    if rx == 0 or ry == 0:
+        return [(x2, y2)]
+    phi = math.radians(phi)
+    cp, sp = math.cos(phi), math.sin(phi)
+    dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
+    x1p = cp * dx + sp * dy
+    y1p = -sp * dx + cp * dy
+    rx, ry = abs(rx), abs(ry)
+    lam = (x1p ** 2) / (rx ** 2) + (y1p ** 2) / (ry ** 2)
+    if lam > 1:
+        s = math.sqrt(lam)
+        rx, ry = rx * s, ry * s
+    num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
+    den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
+    co = math.sqrt(max(0.0, num / den)) if den else 0.0
+    if fa == fs:
+        co = -co
+    cxp = co * rx * y1p / ry
+    cyp = -co * ry * x1p / rx
+    cx = cp * cxp - sp * cyp + (x1 + x2) / 2
+    cy = sp * cxp + cp * cyp + (y1 + y2) / 2
+
+    def ang(ux, uy, vx, vy):
+        a = math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+        return a
+    t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
+    dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
+    if not fs and dt > 0:
+        dt -= 2 * math.pi
+    elif fs and dt < 0:
+        dt += 2 * math.pi
+    n = max(8, int(abs(dt) / (math.pi / 64)))
+    pts = []
+    for i in range(1, n + 1):
+        t = t1 + dt * i / n
+        x = cp * rx * math.cos(t) - sp * ry * math.sin(t) + cx
+        y = sp * rx * math.cos(t) + cp * ry * math.sin(t) + cy
+        pts.append((x, y))
+    return pts
+
+
+def _cubic(p0, p1, p2, p3, n=24):
+    pts = []
+    for i in range(1, n + 1):
+        t = i / n
+        a = (1 - t) ** 3
+        b = 3 * (1 - t) ** 2 * t
+        c = 3 * (1 - t) * t * t
+        d = t ** 3
+        pts.append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0],
+                    a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
+    return pts
+
+
+def path_to_polys(d):
+    """List of (points, closed)."""
+    toks = list(_tokens(d))
+    i = 0
+    polys = []
+    cur = None
+    x = y = 0.0
+    sx = sy = 0.0
+    cmd = None
+    last_ctrl = None
+
+    def num():
+        nonlocal i
+        v = float(toks[i])
+        i += 1
+        return v
+
+    def flag():
+        # arc flags may be written without separators ("a4 4 0 005.7 0")
+        nonlocal i
+        t = toks[i]
+        if t in ('0', '1'):
+            i += 1
+            return int(t)
+        # "005.7" was tokenised as one number: split the leading flag
+        v = t[0]
+        toks[i] = t[1:]
+        return int(v)
+
+    while i < len(toks):
+        t = toks[i]
+        if re.fullmatch(r'[A-Za-z]', t):
+            cmd = t
+            i += 1
+            if cmd in 'Zz':
+                if cur:
+                    polys.append((cur, True))
+                cur = None
+                x, y = sx, sy
+                continue
+        rel = cmd.islower()
+        c = cmd.upper()
+        if c == 'M':
+            nx, ny = num(), num()
+            if rel:
+                nx, ny = x + nx, y + ny
+            if cur:
+                polys.append((cur, False))
+            cur = [(nx, ny)]
+            x, y = sx, sy = nx, ny
+            cmd = 'l' if rel else 'L'
+            last_ctrl = None
+        elif c == 'L':
+            nx, ny = num(), num()
+            if rel:
+                nx, ny = x + nx, y + ny
+            cur.append((nx, ny))
+            x, y = nx, ny
+            last_ctrl = None
+        elif c == 'H':
+            nx = num()
+            x = x + nx if rel else nx
+            cur.append((x, y))
+            last_ctrl = None
+        elif c == 'V':
+            ny = num()
+            y = y + ny if rel else ny
+            cur.append((x, y))
+            last_ctrl = None
+        elif c == 'A':
+            rx, ry, phi = num(), num(), num()
+            fa = flag()
+            fs = flag()
+            nx, ny = num(), num()
+            if rel:
+                nx, ny = x + nx, y + ny
+            cur.extend(_arc_points(x, y, rx, ry, phi, fa, fs, nx, ny))
+            x, y = nx, ny
+            last_ctrl = None
+        elif c == 'C':
+            x1, y1, x2, y2, nx, ny = num(), num(), num(), num(), num(), num()
+            if rel:
+                x1, y1, x2, y2, nx, ny = x + x1, y + y1, x + x2, y + y2, x + nx, y + ny
+            cur.extend(_cubic((x, y), (x1, y1), (x2, y2), (nx, ny)))
+            last_ctrl = (x2, y2)
+            x, y = nx, ny
+        elif c == 'S':
+            x2, y2, nx, ny = num(), num(), num(), num()
+            if rel:
+                x2, y2, nx, ny = x + x2, y + y2, x + nx, y + ny
+            x1, y1 = (2 * x - last_ctrl[0], 2 * y - last_ctrl[1]) if last_ctrl else (x, y)
+            cur.extend(_cubic((x, y), (x1, y1), (x2, y2), (nx, ny)))
+            last_ctrl = (x2, y2)
+            x, y = nx, ny
+        else:
+            raise ValueError(f'path command {cmd}')
+    if cur:
+        polys.append((cur, False))
+    return polys
+
+
+def circle_poly(cx, cy, r, n=96):
+    return [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+
+def rect_poly(x, y, w, h, rx):
+    if rx <= 0:
+        return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+    pts = []
+    for cx, cy, a0 in ((x + w - rx, y + rx, -90), (x + w - rx, y + h - rx, 0),
+                       (x + rx, y + h - rx, 90), (x + rx, y + rx, 180)):
+        for k in range(13):
+            a = math.radians(a0 + 90 * k / 12)
+            pts.append((cx + rx * math.cos(a), cy + rx * math.sin(a)))
+    return pts
+
+
+def parse_icon(svg):
+    """(stroked polys, filled polys) of an icon snippet."""
+    strokes, fills = [], []
+    for m in re.finditer(r'<(path|circle|rect)([^>]*)/?>', svg):
+        tag, attrs = m.group(1), m.group(2)
+        a = dict(re.findall(r'(\w+)="([^"]*)"', attrs))
+        if tag == 'path':
+            polys = path_to_polys(a['d'])
+        elif tag == 'circle':
+            polys = [(circle_poly(float(a['cx']), float(a['cy']), float(a['r'])), True)]
+        else:
+            polys = [(rect_poly(float(a['x']), float(a['y']), float(a['width']),
+                                float(a['height']), float(a.get('rx', 0))), True)]
+        strokes.extend(polys)
+        if a.get('fill') and a['fill'] != 'none':
+            fills.extend(polys)
+    return strokes, fills
+
+
+# ---------------------------------------------------------------------------
+# Rasterising (masks at SS x)
+# ---------------------------------------------------------------------------
+
+def stroke_mask(size, polys, scale, ox, oy, width, round_caps=True):
+    """Alpha mask (L, size x size at SS) of stroked polylines."""
+    W = size * SS
+    m = Image.new('L', (W, W), 0)
+    dr = ImageDraw.Draw(m)
+    hw = width * SS / 2
+
+    def P(p):
+        return ((ox + p[0] * scale) * SS, (oy + p[1] * scale) * SS)
+    for pts, closed in polys:
+        q = [P(p) for p in pts]
+        if closed and q[0] != q[-1]:
+            q = q + [q[0]]
+        if len(q) == 1:
+            q = [q[0], (q[0][0] + 0.01 * SS, q[0][1])]
+        for (x1, y1), (x2, y2) in zip(q, q[1:]):
+            dx, dy = x2 - x1, y2 - y1
+            ln = math.hypot(dx, dy)
+            if ln < 1e-9:
+                continue
+            nx, ny = -dy / ln * hw, dx / ln * hw
+            dr.polygon([(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)], fill=255)
+        if round_caps or closed:
+            for (x1, y1) in q:
+                dr.ellipse([x1 - hw, y1 - hw, x1 + hw, y1 + hw], fill=255)
+    return m
+
+
+def fill_mask(size, polys, scale, ox, oy):
+    W = size * SS
+    m = Image.new('L', (W, W), 0)
+    dr = ImageDraw.Draw(m)
+    for pts, _ in polys:
+        dr.polygon([((ox + x * scale) * SS, (oy + y * scale) * SS) for x, y in pts], fill=255)
+    return m
+
+
+def disc_mask(size, cx, cy, r):
+    W = size * SS
+    m = Image.new('L', (W, W), 0)
+    ImageDraw.Draw(m).ellipse([(cx - r) * SS, (cy - r) * SS, (cx + r) * SS, (cy + r) * SS], fill=255)
+    return m
+
+
+def down(m, size):
+    return m.resize((size, size), Image.BOX)
+
+
+def blur(m, sigma):
+    return m.filter(ImageFilter.GaussianBlur(sigma)) if sigma > 0 else m
+
+
+def solid(size, rgb):
+    return Image.new('RGBA', (size, size), rgb + (255,))
+
+
+def layer(rgb, alpha):
+    im = Image.new('RGBA', alpha.size, rgb + (255,))
+    im.putalpha(alpha)
+    return im
+
+
+def scale_alpha(m, f):
+    return m.point(lambda v: int(round(v * f)))
+
+
+def over(dst, src):
+    return Image.alpha_composite(dst, src)
+
+
+def lr_disc_rgb(size, cx, cy, d):
+    """radial-gradient(120% 140% at 50% 0%, #2A2416 0%, #0F0F11 70%) of a
+    d x d box centred at (cx, cy)."""
+    im = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    px = im.load()
+    x0, y0 = cx - d / 2, cy - d / 2
+    rx, ry = 1.2 * d, 1.4 * d                       # ellipse radii
+    for y in range(size):
+        for x in range(size):
+            u = ((x + 0.5 - (x0 + d / 2)) / rx) ** 2 + ((y + 0.5 - y0) / ry) ** 2
+            t = min(1.0, math.sqrt(u) / 0.7)
+            px[x, y] = tuple(int(round(DISC_TOP[i] + (SHEET[i] - DISC_TOP[i]) * t)) for i in range(3)) + (255,)
+    return im
+
+
+def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_opa=0.25,
+               glow_y=0, icon_glow=True, margin=None):
+    """A Leuchtring circle of diameter d (and its icon), with its glow."""
+    m = margin if margin is not None else glow_blur + abs(glow_y)
+    size = d + 2 * m
+    c = size / 2
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    # outer glow: the box blurred, gold
+    sh = disc_mask(size, c, c + glow_y, d / 2)
+    sh = down(blur(sh, glow_blur / 2 * SS), size)
+    img = over(img, layer(GOLD, scale_alpha(sh, glow_opa)))
+    disc = down(disc_mask(size, c, c, d / 2), size)
+    grad = lr_disc_rgb(size, c, c, d)
+    grad.putalpha(disc)
+    img = over(img, grad)
+    ring = ImageChops.subtract(disc_mask(size, c, c, d / 2), disc_mask(size, c, c, d / 2 - border))
+    img = over(img, layer(GOLD, down(ring, size)))
+    if icon:
+        strokes, fills = parse_icon(ICONS[icon])
+        sc = icon_px / 24
+        ox = oy = c - icon_px / 2
+        sm = stroke_mask(size, strokes, sc, ox, oy, stroke)
+        if fills:
+            sm = ImageChops.lighter(sm, fill_mask(size, fills, sc, ox, oy))
+        sm = down(sm, size)
+        if icon_glow:
+            g = blur(sm, 2)           # drop-shadow(0 0 4px gold .8)
+            img = over(img, layer(GOLD, scale_alpha(g, 0.8)))
+        img = over(img, layer(GOLD_LIGHT, sm))
+    return img
+
+
+def plain_icon(icon, px, rgb, stroke, box=None, dots=False):
+    """A stroked icon without ring, icon px x px centred in box x box."""
+    box = box or px
+    sc = px / 24
+    o = (box - px) / 2
+    if dots:
+        polys = [(circle_poly(x, y, 1.8), True) for x, y in DOTS]
+        m = fill_mask(box, polys, sc, o, o)
+    else:
+        strokes, fills = parse_icon(ICONS[icon])
+        m = stroke_mask(box, strokes, sc, o, o, stroke)
+        if fills:
+            m = ImageChops.lighter(m, fill_mask(box, fills, sc, o, o))
+    return layer(rgb, down(m, box))
+
+
+def chevron_left():
+    """The GO dock's chevron: 10 x 18 viewBox, stroke 2.2, #FFF3C4."""
+    w, h = 10, 18
+    W = max(w, h)
+    pts = [((8, 2), (2, 9), (8, 16))]
+    m = stroke_mask(W, [(list(pts[0]), False)], 1, 0, 0, 2.2)
+    m = down(m, W).crop((0, 0, w, h))
+    return layer(GOLD_LIGHT, m)
+
+
+def mark(size_px, bg=None, box=None):
+    """The SimpleGo mark (400 units: gold disc r 200, black r 185, three
+    gold dots r 33)."""
+    box = box or size_px
+    sc = size_px / 400
+    o = (box - size_px) / 2
+    img = Image.new('RGBA', (box, box), (0, 0, 0, 0))
+    if bg:
+        img = over(img, layer(bg, down(disc_mask(box, box / 2, box / 2, box / 2), box)))
+    img = over(img, layer(GOLD, down(disc_mask(box, o + 200 * sc, o + 200 * sc, 200 * sc), box)))
+    img = over(img, layer((0, 0, 0), down(disc_mask(box, o + 200 * sc, o + 200 * sc, 185 * sc), box)))
+    for cx, cy in ((117.5, 142.5), (282.5, 142.5), (200, 277.5)):
+        img = over(img, layer(GOLD, down(disc_mask(box, o + cx * sc, o + cy * sc, 33 * sc), box)))
+    return img
+
+
+BAYER8 = [
+    [0, 32, 8, 40, 2, 34, 10, 42], [48, 16, 56, 24, 50, 18, 58, 26],
+    [12, 44, 4, 36, 14, 46, 6, 38], [60, 28, 52, 20, 62, 30, 54, 22],
+    [3, 35, 11, 43, 1, 33, 9, 41], [51, 19, 59, 27, 49, 17, 57, 25],
+    [15, 47, 7, 39, 13, 45, 5, 37], [63, 31, 55, 23, 61, 29, 53, 21],
+]
+DITHER_AMP = 12              # alpha units: about one RGB565 step of gold on black
+
+
+def dithered_alpha(v, x, y):
+    """v (0..1) as 8-bit alpha with the ordered dither (0 stays 0)."""
+    if v <= 0:
+        return 0
+    d = (BAYER8[y % 8][x % 8] + 0.5) / 64 - 0.5
+    return max(0, min(255, int(round(v * 255 + d * DITHER_AMP))))
+
+
+def mark_glow():
+    """Welcome: the 168 px mark in a radial glow inset -40 px:
+    radial-gradient(circle, gold .28 0%, gold .08 45%, gold 0 70%)."""
+    box = 168 + 80
+    img = Image.new('RGBA', (box, box), (0, 0, 0, 0))
+    a = Image.new('L', (box, box), 0)
+    px = a.load()
+    r_far = box / 2 * math.sqrt(2)            # 'circle' = farthest-corner
+    for y in range(box):
+        for x in range(box):
+            t = math.hypot(x + 0.5 - box / 2, y + 0.5 - box / 2) / r_far
+            if t <= 0.45:
+                v = 0.28 + (0.08 - 0.28) * t / 0.45
+            elif t <= 0.70:
+                v = 0.08 * (1 - (t - 0.45) / 0.25)
+            else:
+                v = 0
+            px[x, y] = dithered_alpha(v, x, y)
+    # the span is a circle (border-radius 50 %)
+    a = ImageChops.multiply(a, down(disc_mask(box, box / 2, box / 2, box / 2), box))
+    img = over(img, layer(GOLD, a))
+    m = mark(168)
+    img.alpha_composite(m, (40, 40))
+    return img
+
+
+def go_button(font_dir, open_state):
+    """GO: 72 px disc, 2.5 px ring, glow 0 0 22px .3 (closed) or
+    0 10px 32px .35 (menu open, shadow-gold-glow); label "GO" Space
+    Grotesk 700 22 px, letter-spacing 3 px, padding-left 3 px,
+    #FFF3C4 with text-shadow 0 0 14px gold .75."""
+    if open_state:
+        img = leuchtring(72, 2.5, glow_blur=32, glow_opa=0.35, glow_y=10, margin=44)
+    else:
+        img = leuchtring(72, 2.5, glow_blur=22, glow_opa=0.30, margin=44)
+    size = img.size[0]
+    font = ImageFont.truetype(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 22 * SS)
+    tm = Image.new('L', (size * SS, size * SS), 0)
+    dr = ImageDraw.Draw(tm)
+    # text box: "G" + 3 px + "O" + 3 px trailing, plus 3 px padding left
+    wG = dr.textlength('G', font=font)
+    wO = dr.textlength('O', font=font)
+    total = 3 * SS + wG + 3 * SS + wO + 3 * SS
+    asc, desc = font.getmetrics()
+    x0 = size * SS / 2 - total / 2 + 3 * SS
+    # vertical: CSS centres the line box (normal line height) in the circle
+    y0 = size * SS / 2 - (asc + desc) / 2
+    dr.text((x0, y0), 'G', font=font, fill=255)
+    dr.text((x0 + wG + 3 * SS, y0), 'O', font=font, fill=255)
+    tmask = down(tm, size)
+    img = over(img, layer(GOLD, scale_alpha(blur(tmask, 7), 0.75)))
+    img = over(img, layer(GOLD_LIGHT, tmask))
+    return img
+
+
+def sheen_ring():
+    """The GO sheen at angle 0: a ring from r 36 to 38.5 (the 2.5 px band
+    around the button, inset -2.5 px) with
+    conic-gradient(light 0 0deg, light .95 28deg, light 0 64deg)."""
+    size = 77 + 2
+    c = size / 2
+    ring = ImageChops.subtract(disc_mask(size, c, c, 38.5), disc_mask(size, c, c, 36))
+    ring = down(ring, size)
+    a = Image.new('L', (size, size), 0)
+    px, rp = a.load(), ring.load()
+    for y in range(size):
+        for x in range(size):
+            if not rp[x, y]:
+                continue
+            ang = math.degrees(math.atan2(x + 0.5 - c, -(y + 0.5 - c))) % 360   # 0 = up, clockwise
+            if ang <= 28:
+                v = 0.95 * ang / 28
+            elif ang <= 64:
+                v = 0.95 * (1 - (ang - 28) / 36)
+            else:
+                v = 0
+            px[x, y] = int(round(v * rp[x, y]))
+    return layer(GOLD_LIGHT, a)
+
+
+def profile_disc(d, border, glow_blur, glow_opa):
+    """Profile circles (setup name, GO menu): Leuchtring disc without icon."""
+    return leuchtring(d, border, glow_blur=glow_blur, glow_opa=glow_opa)
+
+
+# ---------------------------------------------------------------------------
+# C output
+# ---------------------------------------------------------------------------
+
+def setup_glow(box_h):
+    """The two gold glows behind the setup screens:
+    radial-gradient(70% 36% at 22% 14%, gold .09, transparent 70%) and the
+    same at 78%, over a 480 x box_h box. Alpha only (A8, drawn in gold);
+    cut below the last row the glows reach."""
+    w = 480
+    rx, ry = 0.70 * w, 0.36 * box_h
+    cy = 0.14 * box_h
+    h = int(cy + 0.70 * ry) + 2
+    im = Image.new('RGBA', (w, h), GOLD + (0,))
+    px = im.load()
+    for y in range(h):
+        for x in range(w):
+            a_tot = 0.0
+            for cx in (0.22 * w, 0.78 * w):
+                t = math.hypot((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry) / 0.70
+                a = 0.09 * (1 - t) if t < 1 else 0.0
+                a_tot = a_tot + a * (1 - a_tot)
+            px[x, y] = GOLD + (dithered_alpha(a_tot, x, y),)
+    return im
+
+
+def rgb565(r, g, b):
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+
+
+def write_c(name, img, fmt):
+    w, h = img.size
+    px = img.load()
+    data = bytearray()
+    if fmt == 'RGB565A8':
+        alpha = bytearray()
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a == 0:
+                    r = g = b = 0
+                v = rgb565(r, g, b)
+                data += bytes((v & 0xFF, v >> 8))
+                alpha.append(a)
+        data += alpha
+        stride = w * 2
+        cf = 'LV_COLOR_FORMAT_RGB565A8'
+    elif fmt == 'A8':
+        for y in range(h):
+            for x in range(w):
+                data.append(px[x, y][3])
+        stride = w
+        cf = 'LV_COLOR_FORMAT_A8'
+    else:
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                data += bytes((b, g, r, a))
+        stride = w * 4
+        cf = 'LV_COLOR_FORMAT_ARGB8888'
+    lines = []
+    for i in range(0, len(data), 24):
+        lines.append('    ' + ', '.join(f'0x{v:02x}' for v in data[i:i + 24]) + ',')
+    src = (f'/* GENERATED by tools/gen_ui_images.py: do not edit. */\n'
+           f'#include "lvgl.h"\n\n'
+           f'static const uint8_t {name}_map[] = {{\n' + '\n'.join(lines) + '\n};\n\n'
+           f'const lv_image_dsc_t {name} = {{\n'
+           f'    .header = {{\n'
+           f'        .magic = LV_IMAGE_HEADER_MAGIC,\n'
+           f'        .cf = {cf},\n'
+           f'        .w = {w},\n'
+           f'        .h = {h},\n'
+           f'        .stride = {stride},\n'
+           f'    }},\n'
+           f'    .data_size = sizeof({name}_map),\n'
+           f'    .data = {name}_map,\n'
+           f'}};\n')
+    with open(os.path.join(OUT, name + '.c'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(src)
+    return len(data)
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print('usage: gen_ui_images.py FONT_DIR', file=sys.stderr)
+        return 2
+    font_dir = sys.argv[1]
+    os.makedirs(OUT, exist_ok=True)
+    for f in os.listdir(OUT):
+        if f.startswith('ui_img_') and f.endswith('.c'):
+            os.remove(os.path.join(OUT, f))
+    imgs = [
+        # Leuchtring icons: (name, image, comment)
+        ('ui_img_lr_wifi_72', leuchtring(72, 2.5, 'wifi', 32), 'Setup3Wifi: header icon'),
+        ('ui_img_lr_wifi_44', leuchtring(44, 2, 'wifi', 20), 'Setup3Wifi, Settings: rows'),
+        ('ui_img_lr_check_28', leuchtring(28, 2, 'check', 14, 2.6), 'Setup3Wifi: chosen network'),
+        ('ui_img_lr_lock_56', leuchtring(56, 2.5, 'lock', 24), 'Setup3bPassword: header icon'),
+        ('ui_img_lr_link_54', leuchtring(54, 2.5, 'link', 24), 'Menu: one-time link tile'),
+        ('ui_img_lr_settings_54', leuchtring(54, 2.5, 'settings', 24), 'Menu: settings tile'),
+        ('ui_img_lr_relays_44', leuchtring(44, 2, 'relays', 20), 'Settings: relays'),
+        ('ui_img_lr_display_44', leuchtring(44, 2, 'display', 20), 'Settings: display and language'),
+        ('ui_img_lr_storage_44', leuchtring(44, 2, 'storage', 20), 'Settings: storage'),
+        ('ui_img_lr_about_44', leuchtring(44, 2, 'about', 20), 'Settings: about'),
+        ('ui_img_lr_send_56', leuchtring(56, 2.5, 'send', 22, 2.0), 'Conversation: send button'),
+        ('ui_img_lr_trash_56', leuchtring(56, 2.5, 'trash', 24), 'Delete-contact sheet (built from the tokens)'),
+        ('ui_img_lr_link_56', leuchtring(56, 2.5, 'link', 24), 'Join-link sheet (built from the tokens)'),
+        ('ui_img_profile_104', profile_disc(104, 2.5, 26, 0.30), 'Setup2Name: initial circle'),
+        ('ui_img_profile_92', profile_disc(92, 3, 30, 0.30), 'Menu: profile circle'),
+        ('ui_img_go', go_button(font_dir, False), 'Main: GO button'),
+        ('ui_img_go_open', go_button(font_dir, True), 'Menu: GO button while the menu is open'),
+        ('ui_img_mark_glow', mark_glow(), 'Setup1Welcome: the mark with its glow'),
+        ('ui_img_mark_qr', mark(52, bg=(0xF2, 0xF2, 0xF2), box=64), 'Link: the mark in the QR code'),
+        ('ui_img_chevron_go', chevron_left(), 'Main: GO dock chevron (left)'),
+        ('ui_img_back', plain_icon('back', 22, GOLD, 2.2), 'back button'),
+        ('ui_img_chevron_row', plain_icon('chevron_right', 18, CHEVRON, 2.2), 'Settings: row chevron'),
+        ('ui_img_chevron_gold', plain_icon('chevron_right', 14, GOLD, 2.4), 'Menu: "Your profile"'),
+        ('ui_img_eye', plain_icon('eye', 22, SECONDARY, 1.9), 'Setup3bPassword: show password'),
+        ('ui_img_eye_off', plain_icon('eye_off', 22, SECONDARY, 1.9), 'Setup3bPassword: hide password'),
+        ('ui_img_dots', plain_icon(None, 22, SECONDARY, 0, dots=True), 'Conversation: menu'),
+        ('ui_img_lock_small', plain_icon('lock_small', 12, GOLD, 2.4), 'Conversation: encryption line'),
+        ('ui_img_search', plain_icon('search', 22, GOLD, 2.0), 'Search: field'),
+        ('ui_img_key_shift', plain_icon('shift', 22, TEXT, 1.9), 'keyboard: shift'),
+        ('ui_img_key_shift_on', plain_icon('shift_on', 22, TEXT, 1.9), 'keyboard: shift on'),
+        ('ui_img_key_backspace', plain_icon('backspace', 24, TEXT, 1.9), 'keyboard: delete'),
+    ]
+    hdr = ['/**', ' * SimpleGo - ui_images.h', ' * Pre-rendered icons and effects of the P4 UI.', ' *',
+           ' * GENERATED by tools/gen_ui_images.py: do not edit.', ' *',
+           ' * SPDX-License-Identifier: AGPL-3.0', ' */',
+           '#ifndef UI_IMAGES_H', '#define UI_IMAGES_H', '', '#include "lvgl.h"', '']
+    total = 0
+    for name, img, what in imgs:
+        fmt = 'RGB565A8'
+        n = write_c(name, img, fmt)
+        total += n
+        hdr.append(f'LV_IMAGE_DECLARE({name});   /* {img.size[0]}x{img.size[1]}, {what} */')
+        print(f'{name}: {img.size[0]}x{img.size[1]}, {n} bytes')
+    for name, box_h, what in (('ui_img_setup_glow', 800, 'Setup1Welcome, Setup2Name, Setup3Wifi: background glow'),
+                              ('ui_img_setup_glow_420', 420, 'Setup3bPassword: background glow')):
+        img = setup_glow(box_h)
+        n = write_c(name, img, 'A8')
+        total += n
+        hdr.append(f'LV_IMAGE_DECLARE({name});   /* {img.size[0]}x{img.size[1]} A8 (gold), {what} */')
+        print(f'{name}: {img.size[0]}x{img.size[1]}, {n} bytes')
+    n = write_c('ui_img_sheen', sheen_ring(), 'ARGB8888')
+    total += n
+    hdr.append('LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */')
+    print(f'ui_img_sheen: {n} bytes')
+    hdr += ['', '#endif /* UI_IMAGES_H */', '']
+    with open(os.path.join(OUT, 'ui_images.h'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(hdr))
+    print(f'total {total} bytes of image data')
+    if os.environ.get('UI_IMG_PREVIEW'):
+        # contact sheet on black for a visual check
+        d = os.environ['UI_IMG_PREVIEW']
+        os.makedirs(d, exist_ok=True)
+        for name, img, _ in imgs:
+            bg = Image.new('RGBA', img.size, (0x0A, 0x0A, 0x0B, 255))
+            Image.alpha_composite(bg, img).save(os.path.join(d, name + '.png'))
+        bg = Image.new('RGBA', (79, 79), (0x0A, 0x0A, 0x0B, 255))
+        Image.alpha_composite(bg, sheen_ring()).save(os.path.join(d, 'ui_img_sheen.png'))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -19,7 +19,7 @@
 #define CORNER_R    20
 #define DOCK_H      104
 
-static void corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t sides)
+static lv_obj_t *corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t sides)
 {
     lv_obj_t *c = ui_box(frame);
     lv_obj_set_size(c, CORNER, CORNER);
@@ -29,6 +29,7 @@ static void corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t sides)
     lv_obj_set_style_border_opa(c, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(c, sides, 0);
     lv_obj_set_style_radius(c, CORNER_R, 0);
+    return c;
 }
 
 /* Scan.dc.html's ground: radial-gradient(90% 60% at 50% 45%, #16140D 0%,
@@ -81,23 +82,29 @@ static void scan_build(ui_page_t *p)
     lv_obj_t *frame = ui_box(col);
     lv_obj_set_size(frame, FRAME, FRAME);
     ui_overflow(frame, 16);
-    corner(frame, LV_ALIGN_TOP_LEFT, LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_TOP);
-    corner(frame, LV_ALIGN_TOP_RIGHT, LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_TOP);
-    corner(frame, LV_ALIGN_BOTTOM_LEFT, LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_BOTTOM);
-    corner(frame, LV_ALIGN_BOTTOM_RIGHT, LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_BOTTOM);
+    lv_obj_t *c[4] = {
+        corner(frame, LV_ALIGN_TOP_LEFT, LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_TOP),
+        corner(frame, LV_ALIGN_TOP_RIGHT, LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_TOP),
+        corner(frame, LV_ALIGN_BOTTOM_LEFT, LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_BOTTOM),
+        corner(frame, LV_ALIGN_BOTTOM_RIGHT, LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_BOTTOM),
+    };
     lv_obj_t *in = ui_box(frame);
     lv_obj_set_size(in, FRAME, FRAME);
     lv_obj_set_flex_flow(in, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(in, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(in, 16, 0);
     ui_overflow(in, 16);
-    ui_icon(in, &ui_img_lr_camera_64, 64);
-    ui_label_center(in, &ui_font_sg_600_20, UI_C_TEXT, 26, FRAME, ui_str(S_SCAN_CAMERA));
+    lv_obj_t *icon = ui_icon(in, &ui_img_lr_camera_64, 64);
+    lv_obj_t *cam = ui_label_center(in, &ui_font_sg_600_20, UI_C_TEXT, 26, FRAME, ui_str(S_SCAN_CAMERA));
 
     lv_obj_t *text = ui_label_center(col, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 21, UI_W - 48, ui_str(S_SCAN_TEXT));
 
     ui_nav_rise(p, title, 80, UI_RISE_ITEM);
-    ui_nav_rise(p, frame, 130, UI_RISE_ITEM);
+    /* the frame rises as one, in its parts: as one element it would be a
+     * 300 x 300 picture, nearly all of it clear, blended every frame */
+    for (int i = 0; i < 4; i++) ui_nav_rise(p, c[i], 130, UI_RISE_ITEM);
+    ui_nav_rise(p, icon, 130, UI_RISE_ITEM);
+    ui_nav_rise(p, cam, 130, UI_RISE_ITEM);
     ui_nav_rise(p, text, 180, UI_RISE_ITEM);
 }
 

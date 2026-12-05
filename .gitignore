@@ -4,6 +4,9 @@ sdkconfig.old
 
 # ESP-IDF Config (contains WiFi credentials!)
 sdkconfig
+# Local Wi-Fi overlay made by tools/wifi_local_config.py
+sdkconfig.wifi.local
+*.local
 
 # Dependencies
 managed_components/

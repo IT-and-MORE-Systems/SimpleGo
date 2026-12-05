@@ -27,6 +27,7 @@
 #include "esp_timer.h"
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
+#include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "driver/ppa.h"
@@ -244,6 +245,10 @@ static void frame_cb(lv_event_t *e)
 {
     (void)e;
     ui_fps_frame();
+    /* while a transition runs the next frame starts at once: the port's
+     * task would sleep until its next tick (up to 1 ms) on top of its
+     * fixed 1 tick delay */
+    if (s_tr.on) lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
 }
 
 static void wave_draw(lv_draw_buf_t *fb);

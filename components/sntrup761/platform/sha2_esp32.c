@@ -1,17 +1,16 @@
 /*
- * sha2_esp32.c - SHA-512 via mbedTLS for PQClean compatibility
+ * sha2_esp32.c - SHA-512 for PQClean through libsodium
  *
- * Uses mbedtls_sha512() which automatically leverages the
- * ESP32-S3 SHA hardware accelerator when available.
+ * libsodium, not the Mbed TLS legacy API: ESP-IDF 6 (Mbed TLS 4) removed
+ * mbedtls_sha512(). On ESP-IDF the libsodium component still uses the SHA
+ * hardware (CONFIG_LIBSODIUM_USE_MBEDTLS_SHA, PSA on Mbed TLS 4).
  *
  * Public Domain (PQClean compatibility layer)
  */
 
 #include "sha2.h"
-#include "mbedtls/sha512.h"
+#include "sodium.h"
 
 void sha512(uint8_t *out, const uint8_t *in, size_t inlen) {
-    /* mbedtls_sha512(input, ilen, output, is384)
-     * is384 = 0 means SHA-512 (not SHA-384) */
-    mbedtls_sha512(in, inlen, out, 0);
+    crypto_hash_sha512(out, in, (unsigned long long)inlen);
 }

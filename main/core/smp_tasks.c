@@ -47,7 +47,6 @@
 #include <inttypes.h>       // PRId64
 #include "wifi_manager.h"      // Session 48: wifi_connected for reconnect guard
 extern volatile bool wifi_connected;  // Session 48: from wifi_manager.c
-#include "mbedtls/sha256.h"
 
 
 static const char *TAG = "SMP_TASKS";

@@ -4,7 +4,8 @@
 #   IDF_PATH=/path/to/esp-idf ./build.sh [outdir]
 #
 # test_pq_commit  ratchet PQ state is committed only after the body AEAD
-#                 check (needs mbedTLS from ESP-IDF, built here for the host)
+#                 check (Mbed TLS from ESP-IDF, built here for the host, is
+#                 only the independent reference inside the crypto tests)
 # tls_client      main/net/smp_tls.c against a relay or the MITM proxy:
 #                 tls_client HOST PORT KEYHASH_B64URL [flip]
 # test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, LKEY, LGET, LNK, authorised
@@ -49,12 +50,6 @@ EOF
 gcc -c -w "$OUT/mb/unused.c" -o "$OUT/mb/unused.o"
 rm -f "$OUT/libmb.a"
 ar rcs "$OUT/libmb.a" "$OUT"/mb/*.o
-
-gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include" \
-    -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\"" \
-    "$HERE/test_pq_commit.c" "$OUT/libmb.a" -o "$OUT/test_pq_commit"
-
-gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include"     -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\""     "$HERE/test_ratchet_sync.c" "$R/main/protocol/smp_ratchet_sync.c" "$OUT/libmb.a"     -o "$OUT/test_ratchet_sync"
 
 # wolfSSL, same file list as components/wolfssl/CMakeLists.txt
 SRCS="$W/src/ssl.c $W/src/internal.c $W/src/tls.c $W/src/tls13.c $W/src/keys.c $W/src/wolfio.c"
@@ -131,7 +126,24 @@ gcc -c -O1 -w $WF "$W/wolfcrypt/src/aes.c" -o "$OUT/aes.o"
 # shellcheck disable=SC2086
 gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" -I "$MB/include" \
     "$R/main/crypto/sg_crypto.c" "$HERE/test_sg_crypto.c" "$OUT/aes.o" "$OUT/host_port.o" \
-    "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libmb.a" \
+    "$HERE/sodium_host_stub.c" "$HERE/wolf_rng_stub.c" "$OUT/libsodium_host.a" "$OUT/libmb.a" \
     -o "$OUT/test_sg_crypto" -ladvapi32
+
+# The ratchet with the crypto interface (sg_crypto.c: libsodium, wolfCrypt
+# AES); Mbed TLS only as the independent reference inside the tests
+# shellcheck disable=SC2086
+gcc -c -O1 -w -DSODIUM_STATIC $WF $SI -I "$R/main/include" "$R/main/crypto/sg_crypto.c" \
+    -o "$OUT/sg_crypto.o"
+CORE_CRYPTO="$OUT/sg_crypto.o $OUT/aes.o $OUT/host_port.o $HERE/sodium_host_stub.c $HERE/wolf_rng_stub.c
+    $OUT/libsodium_host.a"
+# shellcheck disable=SC2086
+gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include" \
+    -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\"" \
+    "$HERE/test_pq_commit.c" $CORE_CRYPTO "$OUT/libmb.a" -o "$OUT/test_pq_commit" -ladvapi32
+# shellcheck disable=SC2086
+gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include" \
+    -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\"" \
+    "$HERE/test_ratchet_sync.c" "$R/main/protocol/smp_ratchet_sync.c" $CORE_CRYPTO \
+    "$OUT/libmb.a" -o "$OUT/test_ratchet_sync" -ladvapi32
 
 echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

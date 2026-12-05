@@ -41,7 +41,6 @@ idf_component_register(
         nvs_flash
         esp_wifi
         esp_netif
-        mbedtls
         libsodium
         wolfssl
         driver

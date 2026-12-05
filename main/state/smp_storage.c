@@ -16,7 +16,7 @@
 #include "smp_storage.h"
 #include "smp_ratchet.h"
 
-#include "mbedtls/platform_util.h"
+#include "sg_crypto.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -547,7 +547,7 @@ esp_err_t smp_storage_self_test(void) {
             goto test_b;
         }
 
-        mbedtls_platform_zeroize(read_buf, TEST_SIZE);
+        sg_memzero(read_buf, TEST_SIZE);
         ret = smp_storage_load_blob(test_key, read_buf, TEST_SIZE, &read_len);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "  FAIL: load_blob returned %s", esp_err_to_name(ret));
@@ -599,7 +599,7 @@ test_b:
             goto test_c;
         }
 
-        mbedtls_platform_zeroize(read_buf, TEST_SIZE);
+        sg_memzero(read_buf, TEST_SIZE);
         ret = smp_storage_load_blob(test_key, read_buf, TEST_SIZE, &read_len);
         if (ret != ESP_OK || read_len != TEST_SIZE || memcmp(test_data, read_buf, TEST_SIZE) != 0) {
             ESP_LOGE(TAG, "  FAIL: immediate read-back mismatch");
@@ -648,7 +648,7 @@ test_c:
             goto test_done;
         }
 
-        mbedtls_platform_zeroize(read_buf, TEST_SIZE);
+        sg_memzero(read_buf, TEST_SIZE);
         ret = smp_storage_sd_read(test_path, read_buf, TEST_SIZE, &read_len);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "  FAIL: sd_read returned %s", esp_err_to_name(ret));

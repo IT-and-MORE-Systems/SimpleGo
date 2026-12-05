@@ -10,7 +10,7 @@
 
 #include <string.h>
 
-#include "mbedtls/sha256.h"
+#include "sg_crypto.h"
 
 /* SubjectPublicKeyInfo prefix of an X448 public key (OID 1.3.101.111) */
 static const uint8_t X448_SPKI_PREFIX[12] = {
@@ -105,7 +105,7 @@ void ratchet_key_hash(const uint8_t k1[RATCHET_SYNC_KEY_LEN],
     uint8_t both[2 * RATCHET_SYNC_KEY_LEN];
     memcpy(both, k1, RATCHET_SYNC_KEY_LEN);
     memcpy(both + RATCHET_SYNC_KEY_LEN, k2, RATCHET_SYNC_KEY_LEN);
-    mbedtls_sha256(both, sizeof(both), out, 0);
+    sg_sha256(both, sizeof(both), out);
 }
 
 int ratchet_key_info(uint8_t *out, size_t cap, const uint8_t *answered_hash)

@@ -26,7 +26,6 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"        // Session 47: Timing analysis
 #include "nvs_flash.h"
-#include "mbedtls/sha256.h"
 
 #include "sodium.h"
 

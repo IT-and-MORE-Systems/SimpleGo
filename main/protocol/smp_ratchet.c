@@ -16,9 +16,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
-#include "mbedtls/gcm.h"
-#include "mbedtls/hkdf.h"
-#include "mbedtls/sha512.h"
+#include "sg_crypto.h"
 
 static const char *TAG = "SMP_RATCH";
 
@@ -118,9 +116,7 @@ static int hkdf_sha512(const uint8_t *salt, size_t salt_len,
                        const uint8_t *ikm, size_t ikm_len,
                        const uint8_t *info, size_t info_len,
                        uint8_t *okm, size_t okm_len) {
-    return mbedtls_hkdf(mbedtls_md_info_from_type(MBEDTLS_MD_SHA512),
-                        salt, salt_len, ikm, ikm_len, info, info_len,
-                        okm, okm_len);
+    return sg_hkdf_sha512(salt, salt_len, ikm, ikm_len, info, info_len, okm, okm_len);
 }
 
 static int aes_gcm_encrypt(const uint8_t *key,
@@ -129,21 +125,8 @@ static int aes_gcm_encrypt(const uint8_t *key,
                            const uint8_t *plaintext, size_t pt_len,
                            uint8_t *ciphertext,
                            uint8_t *tag) {
-    mbedtls_gcm_context gcm;
-    mbedtls_gcm_init(&gcm);
-    
-    int ret = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256);
-    if (ret != 0) goto cleanup;
-    
-    ret = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT,
-                                    pt_len, iv, iv_len,
-                                    aad, aad_len,
-                                    plaintext, ciphertext,
-                                    GCM_TAG_LEN, tag);
-    
-cleanup:
-    mbedtls_gcm_free(&gcm);
-    return ret;
+    return sg_aes256gcm_encrypt(key, iv, iv_len, aad, aad_len,
+                                plaintext, pt_len, ciphertext, tag);
 }
 
 static int aes_gcm_decrypt(const uint8_t *key,
@@ -152,21 +135,8 @@ static int aes_gcm_decrypt(const uint8_t *key,
                            const uint8_t *ciphertext, size_t ct_len,
                            const uint8_t *tag,
                            uint8_t *plaintext) {
-    mbedtls_gcm_context gcm;
-    mbedtls_gcm_init(&gcm);
-    
-    int ret = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256);
-    if (ret != 0) goto cleanup;
-    
-    ret = mbedtls_gcm_auth_decrypt(&gcm, ct_len,
-                                   iv, iv_len,
-                                   aad, aad_len,
-                                   tag, GCM_TAG_LEN,
-                                   ciphertext, plaintext);
-    
-cleanup:
-    mbedtls_gcm_free(&gcm);
-    return ret;
+    return sg_aes256gcm_decrypt(key, iv, iv_len, aad, aad_len,
+                                ciphertext, ct_len, tag, plaintext);
 }
 
 // ============== Key Derivation ==============

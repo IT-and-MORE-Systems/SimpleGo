@@ -17,7 +17,6 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
-#include "mbedtls/sha256.h"
 #include "sodium.h"
 #include "smp_x448.h"      // NEU: X448 E2E Ratchet
 #include "smp_ratchet.h"   // NEU

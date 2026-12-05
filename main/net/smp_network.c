@@ -18,7 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "mbedtls/sha256.h"
+#include "sg_crypto.h"
 #include "sodium.h"
 
 static const char *TAG = "SMP_NET";
@@ -241,7 +241,7 @@ static int find_der_sequence(const uint8_t *data, int start, int len,
 
 /* Phone 02a: every length is checked against len, outputs are always
  * set, and a truncated certificate is an error. Before, the DER length
- * was used unchecked, so mbedtls_sha256() could read up to 64 KB past the
+ * was used unchecked, so the SHA-256 could read up to 64 KB past the
  * received data, and cert1_len stayed uninitialised when no certificate
  * was found while the callers hashed it anyway. */
 int parse_cert_chain(const uint8_t *data, int len,
@@ -292,7 +292,7 @@ int smp_server_key_hash(const uint8_t *hello, int hello_len, uint8_t key_hash[32
     // keyHash = SHA-256 of the CA (second) certificate, else the only one
     int off = (c2_off >= 0) ? c2_off : c1_off;
     int clen = (c2_off >= 0) ? c2_len : c1_len;
-    if (mbedtls_sha256(certs + off, (size_t)clen, key_hash, 0) != 0) {
+    if (sg_sha256(certs + off, (size_t)clen, key_hash) != 0) {
         memset(key_hash, 0, 32);
         return -1;
     }

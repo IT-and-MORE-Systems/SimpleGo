@@ -39,9 +39,7 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
-#include "mbedtls/gcm.h"
-#include "mbedtls/hkdf.h"
-#include "mbedtls/md.h"
+#include "sg_crypto.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "tdeck_lvgl.h"        // Session 37b: LVGL recursive mutex = SPI2 bus lock
@@ -138,14 +136,12 @@ static esp_err_t history_hkdf(const uint8_t *salt, size_t salt_len,
                               const char *info, size_t info_len,
                               uint8_t *out_key)
 {
-    int ret = mbedtls_hkdf(
-        mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-        salt, salt_len,
-        s_master_key, HISTORY_MASTER_KEY_LEN,
-        (const uint8_t *)info, info_len,
-        out_key, HISTORY_MASTER_KEY_LEN);
+    int ret = sg_hkdf_sha256(salt, salt_len,
+                             s_master_key, HISTORY_MASTER_KEY_LEN,
+                             (const uint8_t *)info, info_len,
+                             out_key, HISTORY_MASTER_KEY_LEN);
     if (ret != 0) {
-        ESP_LOGE(TAG, "HKDF failed: -0x%04X", (unsigned)-ret);
+        ESP_LOGE(TAG, "HKDF failed");
         sodium_memzero(out_key, HISTORY_MASTER_KEY_LEN);
         return ESP_FAIL;
     }
@@ -416,17 +412,10 @@ static uint8_t *history_seal(const uint8_t *key, uint16_t msg_index,
     uint8_t aad[HISTORY_AAD_LEN];
     history_build_aad(msg_index, aad);
 
-    mbedtls_gcm_context gcm;
-    mbedtls_gcm_init(&gcm);
-    int ret = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256);
-    if (ret == 0) {
-        ret = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, pt_len,
-                                        iv, HISTORY_GCM_IV_LEN, aad, HISTORY_AAD_LEN,
-                                        pt, ct, HISTORY_GCM_TAG_LEN, tag);
-    }
-    mbedtls_gcm_free(&gcm);
+    int ret = sg_aes256gcm_encrypt(key, iv, HISTORY_GCM_IV_LEN, aad, HISTORY_AAD_LEN,
+                                   pt, pt_len, ct, tag);
     if (ret != 0) {
-        ESP_LOGE(TAG, "GCM encrypt failed: -0x%04X", (unsigned)-ret);
+        ESP_LOGE(TAG, "GCM encrypt failed");
         free(rec);
         return NULL;
     }
@@ -727,17 +716,10 @@ static uint8_t *history_open_record(uint8_t *rec, uint16_t rec_len, uint16_t msg
 
     const uint8_t *tag = ct + ct_len;
 
-    mbedtls_gcm_context gcm;
-    mbedtls_gcm_init(&gcm);
-    int ret = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256);
-    if (ret == 0) {
-        ret = mbedtls_gcm_auth_decrypt(&gcm, ct_len, iv, HISTORY_GCM_IV_LEN,
-                                       aad_ptr, aad_len,
-                                       tag, HISTORY_GCM_TAG_LEN, ct, ct);
-    }
-    mbedtls_gcm_free(&gcm);
+    int ret = sg_aes256gcm_decrypt(key, iv, HISTORY_GCM_IV_LEN, aad_ptr, aad_len,
+                                   ct, ct_len, tag, ct);
     if (ret != 0) {
-        ESP_LOGE(TAG, "GCM decrypt failed for msg %u: -0x%04X", msg_idx, (unsigned)-ret);
+        ESP_LOGE(TAG, "GCM decrypt failed for msg %u", msg_idx);
         return NULL;
     }
     *pt_len = ct_len;

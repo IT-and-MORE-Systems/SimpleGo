@@ -18,7 +18,7 @@
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "smp_cmd.h"         // SEND head, size limit
-#include "mbedtls/sha256.h"
+#include "sg_crypto.h"
 #include "sodium.h"
 #include "smp_storage.h"
 #include "smp_chat_rx.h"      // chat message ids
@@ -431,7 +431,7 @@ static bool encrypt_and_send_agent_msg(
     // On success: used normally by the OK handler below.
     // On failure: saved in retry buffer for deferred handshake_save_state().
     uint8_t pre_msg_hash[32];
-    mbedtls_sha256(msg_plain, msg_plain_len, pre_msg_hash, 0);
+    sg_sha256(msg_plain, msg_plain_len, pre_msg_hash);
     
     // 7. Send!
     int ret = smp_write_command_block(ssl, block, transmission, tp);
@@ -993,7 +993,7 @@ bool handshake_set_confirmation_sent(const uint8_t *conn_info, size_t conn_info_
      * SHA-256 of its decrypted body (AgentConnInfoReply) as the start of
      * the hash chain. Our first A_MSG (receipt or chat) is 2. */
     handshake_state.msg_id = 1;
-    mbedtls_sha256(conn_info, conn_info_len, handshake_state.prev_msg_hash, 0);
+    sg_sha256(conn_info, conn_info_len, handshake_state.prev_msg_hash);
     return handshake_save_state();
 }
 

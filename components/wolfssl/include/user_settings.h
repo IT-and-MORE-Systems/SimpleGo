@@ -79,8 +79,13 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 #define HAVE_ONE_TIME_AUTH
 /* AES-256-GCM for the protocol core (main/crypto/sg_crypto.c: the double
  * ratchet, the chat history). Not offered in TLS: the cipher list in
- * smp_tls.c names only ChaCha20-Poly1305. */
+ * smp_tls.c names only ChaCha20-Poly1305. GCM needs only the encryption
+ * direction of AES (no inverse tables), and the small S-box tables keep the
+ * image size: the T-Deck's Wi-Fi supplicant links Mbed TLS AES anyway. */
 #define HAVE_AESGCM
+#define HAVE_AESGCM_DECRYPT       /* GCM decryption without AES decryption */
+#define NO_AES_DECRYPT
+#define WOLFSSL_AES_SMALL_TABLES
 #define NO_AES_128
 #define NO_AES_192
 #define NO_AES_CBC

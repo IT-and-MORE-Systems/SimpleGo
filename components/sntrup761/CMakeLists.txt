@@ -6,7 +6,7 @@
 #
 # Platform dependencies:
 #   - esp_hw_support: esp_fill_random() for hardware RNG
-#   - mbedtls: mbedtls_sha512() for SHA-512 (hardware accelerated on ESP32-S3)
+#   - libsodium: crypto_hash_sha512() for SHA-512
 
 # Collect all PQClean source files
 file(GLOB PQCLEAN_SRCS "pqclean/*.c")
@@ -25,7 +25,7 @@ idf_component_register(
     SRCS ${PQCLEAN_SRCS} ${PLATFORM_SRCS}
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "pqclean" "platform"
-    REQUIRES mbedtls esp_hw_support libsodium freertos esp_timer
+    REQUIRES esp_hw_support libsodium freertos esp_timer
 )
 
 # Suppress warnings in PQClean code (public domain, we don't modify)

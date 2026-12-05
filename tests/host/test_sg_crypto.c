@@ -29,15 +29,6 @@
 #include "mbedtls/sha256.h"
 #include "mbedtls/sha512.h"
 
-/* aes.c references the RNG for random GCM IVs (wc_AesGcmSetIV), which the
- * core does not use; the host linker keeps unused functions. */
-int wc_RNG_GenerateBlock(void *rng, unsigned char *b, unsigned int sz);
-int wc_RNG_GenerateBlock(void *rng, unsigned char *b, unsigned int sz)
-{
-    (void)rng; (void)b; (void)sz;
-    return -1;
-}
-
 static int g_fail = 0;
 
 static void check(int ok, const char *what)

@@ -12,10 +12,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include "esp_log.h"
-#include "mbedtls/gcm.h"
+#include "sg_crypto.h"
 #include "smp_ratchet.h"
 #include "smp_peer.h"
-#include "mbedtls/sha256.h"
 #include "sodium.h"
 #include "smp_tasks.h"  // Session 32: UI notification
 #include "smp_contacts.h"  // 35e: contacts_db for contact_idx computation
@@ -86,27 +85,18 @@ static bool ratchet_header_try_decrypt(
     *eh_body_offset_out = eh_body_offset;
     *eh_body_len_out = eh_body_len;
 
-    mbedtls_gcm_context gcm;
     int ret;
     bool decrypted = false;
 
     // Try 1: HKr (SameRatchet)
-    mbedtls_gcm_init(&gcm);
-    mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, rs->header_key_recv, 256);
-    ret = mbedtls_gcm_auth_decrypt(&gcm, eh_body_len,
-                eh_iv, 16, rs->assoc_data, 112,
-                eh_tag, 16, eh_body, header_plain);
-    mbedtls_gcm_free(&gcm);
+    ret = sg_aes256gcm_decrypt(rs->header_key_recv, eh_iv, 16, rs->assoc_data, 112,
+                               eh_body, eh_body_len, eh_tag, header_plain);
     if (ret == 0) { decrypted = true; *decrypt_mode = 0; }
 
     // Try 2: NHKr (AdvanceRatchet)
     if (!decrypted) {
-        mbedtls_gcm_init(&gcm);
-        mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, rs->next_header_key_recv, 256);
-        ret = mbedtls_gcm_auth_decrypt(&gcm, eh_body_len,
-                    eh_iv, 16, rs->assoc_data, 112,
-                    eh_tag, 16, eh_body, header_plain);
-        mbedtls_gcm_free(&gcm);
+        ret = sg_aes256gcm_decrypt(rs->next_header_key_recv, eh_iv, 16, rs->assoc_data, 112,
+                                   eh_body, eh_body_len, eh_tag, header_plain);
         if (ret == 0) { decrypted = true; *decrypt_mode = 1; }
     }
 
@@ -892,7 +882,7 @@ static bool handle_empty(const uint8_t *client_msg, uint16_t original_len,
                 if (wants_receipt) {
                     // Compute SHA256 hash of the decrypted body
                     uint8_t msg_hash[32];
-                    mbedtls_sha256(body, body_len, msg_hash, 0);
+                    sg_sha256(body, body_len, msg_hash);
                     
                     ESP_LOGI(TAG, "[MSG] Receipt data: peer_sndMsgId=%llu, hash=%02x%02x%02x%02x...",
                              (unsigned long long)peer_snd_msg_id,

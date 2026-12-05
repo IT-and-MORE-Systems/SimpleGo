@@ -19,6 +19,7 @@
 #include <stdlib.h>
 
 #include "smp_ratchet_sync.h"
+#include "mbedtls/sha256.h"   /* independent reference for the key hash */
 
 /* ---- stubs ---- */
 bool x448_dh(const uint8_t *pub, const uint8_t *priv, uint8_t *out) {

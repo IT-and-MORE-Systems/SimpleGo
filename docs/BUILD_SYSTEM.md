@@ -195,7 +195,7 @@ wolfSSL ist ein Git-Submodule in `components/wolfssl/wolfssl`, gepinnt auf das T
 
 ```bash
 # Neuer Clone
-git clone --recursive --shallow-submodules https://github.com/saschadaemgen/SimpleGo.git
+git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
 
 # Bestehender Clone
 git submodule update --init --depth 1

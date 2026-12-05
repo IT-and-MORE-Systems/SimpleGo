@@ -61,7 +61,7 @@ Germany: Paragraph 23 MarkenG
 
 ## Contact
 
-Trademark concerns: https://github.com/cannatoshi/SimpleGo/issues
+Trademark concerns: https://github.com/IT-and-MORE-Systems/SimpleGo/issues
 
 SimpleX trademark: chat@simplex.chat
 

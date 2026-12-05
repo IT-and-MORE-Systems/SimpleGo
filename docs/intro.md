@@ -32,7 +32,7 @@ SimpleGo is a dedicated encrypted messaging device. No smartphone, no Android, n
 
 ## Quick Links
 
-- [GitHub Repository](https://github.com/saschadaemgen/SimpleGo)
+- [GitHub Repository](https://github.com/IT-and-MORE-Systems/SimpleGo)
 - [Web Installer](https://simplego.dev/installer) -- flash firmware directly from your browser
 - [Website](https://simplego.dev)
 - [SimpleX Protocol Specification](https://github.com/simplex-chat/simplexmq/blob/stable/protocol/simplex-messaging.md)

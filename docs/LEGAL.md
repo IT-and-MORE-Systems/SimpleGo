@@ -55,7 +55,7 @@ Under AGPL-3.0, you have the right to:
 
 ## Contact
 
-Legal inquiries: https://github.com/cannatoshi/SimpleGo/issues
+Legal inquiries: https://github.com/IT-and-MORE-Systems/SimpleGo/issues
 
 SimpleX trademark: chat@simplex.chat
 

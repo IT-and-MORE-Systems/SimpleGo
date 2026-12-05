@@ -36,8 +36,10 @@ void chat_rx_conn_info(int contact_idx, const uint8_t *info, size_t len);
  */
 void chat_rx_display_text(history_message_t *m);
 
-/** A line from the device itself into the chat and the SD history. */
-void chat_rx_info_line(int contact_idx, const char *text);
+/** A notice of the device itself (SG_INFO_RENEGOTIATED or
+ *  SG_INFO_RENEG_FAILED) into the chat and the SD history, as an info
+ *  record. */
+void chat_rx_info(int contact_idx, sg_info_type_t type);
 
 /** A new random chat message id (12 bytes, base64url, 16 chars + NUL). */
 void chat_rx_new_msg_id(char out[17]);

@@ -241,6 +241,9 @@ bool sl_find(const char *text, size_t *off, size_t *len);
 #define HISTORY_FLAG_EDITED   0x01   /* text replaced by the sender (x.msg.update) */
 #define HISTORY_FLAG_DELETED  0x02   /* deleted by the sender (x.msg.del), text removed */
 #define HISTORY_FLAG_INFO     0x04   /* a line of the device (file, call, group), not a message */
+#define HISTORY_FLAG_INFO_REC 0x08   /* with INFO: text is an info record (sg_info_parse), not
+                                      * words; without it an INFO line is English text (older
+                                      * records) and is shown as it is */
 
 #define HISTORY_MSG_ID_MAX    32     /* the chat message id (base64url text) + NUL */
 #define HISTORY_REACT_MAX     32     /* the peer's reactions: emoji, space separated + NUL */
@@ -277,6 +280,51 @@ esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread
  *  message as stored (empty for a deleted one). Call before the first
  *  smp_request_load_history. */
 void sg_history_set_display_marks(bool on);
+
+/*============================================================================
+ * INFO RECORDS
+ *
+ * The fixed notices the core writes into a chat (a file offered, a call
+ * declined, a group invitation, the encryption renegotiated) are stored as
+ * info records: HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, and text holds
+ * the record's type and its parameters, not words. Each UI words them in
+ * its own language. With display marks on (sg_history_set_display_marks)
+ * batches carry the English line instead, and SG_EVT_MESSAGE always does.
+ *
+ * Record text: one type letter, then each parameter after a 0x1F byte.
+ *   'F' file:  name, size in bytes (decimal), caption ("" if none)
+ *   'C' call declined (no parameters)
+ *   'G' group invitation: the inviting contact's name
+ *   'R' encryption renegotiated
+ *   'N' encryption not renegotiated (no connection)
+ *==========================================================================*/
+
+typedef enum {
+    SG_INFO_UNKNOWN = 0,    /* a type this firmware does not know */
+    SG_INFO_FILE,
+    SG_INFO_CALL,
+    SG_INFO_GROUP_INV,
+    SG_INFO_RENEGOTIATED,
+    SG_INFO_RENEG_FAILED,
+} sg_info_type_t;
+
+#define SG_INFO_NAME_MAX    64
+#define SG_INFO_CAPTION_MAX 256
+
+typedef struct {
+    sg_info_type_t type;
+    uint64_t size;                      /* SG_INFO_FILE: bytes */
+    char name[SG_INFO_NAME_MAX];        /* SG_INFO_FILE: file name; SG_INFO_GROUP_INV: who */
+    char caption[SG_INFO_CAPTION_MAX];  /* SG_INFO_FILE: the caption, "" if none */
+} sg_info_t;
+
+/** Read an info record (the text of a message with HISTORY_FLAG_INFO_REC,
+ *  or a chat summary's preview of one, which may be cut). False if text
+ *  is not a record. */
+bool sg_info_parse(const char *text, size_t len, sg_info_t *out);
+
+/** The English line of an info record (what older firmware stored) */
+void sg_info_format_en(const sg_info_t *info, char *out, size_t cap);
 
 /*============================================================================
  * CHAT LIST

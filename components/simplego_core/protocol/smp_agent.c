@@ -520,7 +520,7 @@ static void handle_ratchet_key(const uint8_t *p, size_t n, contact_t *contact)
      * and the peer's app can start the resync again. */
     if (env_len < 0 || !peer_send_ratchet_key(contact, env, env_len, info_off)) {
         ESP_LOGE(TAG, "Ratchet resync: our ratchet key was not sent to contact [%d]", idx);
-        chat_rx_info_line(idx, "Encryption not renegotiated: no connection. Ask your contact to try again.");
+        chat_rx_info(idx, SG_INFO_RENEG_FAILED);
         goto out;
     }
 
@@ -546,7 +546,7 @@ static void handle_ratchet_key(const uint8_t *p, size_t n, contact_t *contact)
     ESP_LOGI(TAG, "[SYNC] New ratchet for contact [%d]: %s", idx,
              we_receive ? "receiving, waits for EREADY" : "sending, EREADY follows");
     if (!we_receive) send_eready(contact, idx);
-    chat_rx_info_line(idx, "Encryption renegotiated");
+    chat_rx_info(idx, SG_INFO_RENEGOTIATED);
 
 out:
     sodium_memzero(own, sizeof(*own));

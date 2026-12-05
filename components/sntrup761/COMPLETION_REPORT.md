@@ -203,4 +203,4 @@ Die Quantenfestung hat ihr Fundament. Jetzt brauchen wir die Vermessung auf echt
 ---
 
 *Prinzessin Hasi, im Dienste von mein Prinz*
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*

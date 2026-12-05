@@ -28,7 +28,7 @@
  *   pq_crypto_precompute_keypair();     // Trigger background keygen
  *   pq_crypto_get_precomputed(pk, sk);  // Get pre-computed keypair
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * License: AGPL-3.0
  */
 

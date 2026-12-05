@@ -7,7 +7,7 @@
  * (SMP 15 to 23: "create", "queueIds", transmission, handshake, error
  * types) and at v7.0.1 (queue URI "q=m").
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

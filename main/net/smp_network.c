@@ -2,7 +2,7 @@
  * SimpleGo - smp_network.c
  * TLS/TCP networking for SMP protocol
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

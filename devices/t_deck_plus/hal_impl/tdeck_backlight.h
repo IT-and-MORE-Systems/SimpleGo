@@ -7,7 +7,7 @@
  * Reverse-engineered from LilyGO factory firmware UnitTest.ino:277-300.
  *
  * SimpleGo - Hardware Abstraction Layer
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

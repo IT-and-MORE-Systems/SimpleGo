@@ -13,7 +13,7 @@
  * WARNING: Key generation requires ~60-70 KB stack space.
  *          Must run on the dedicated crypto task, never on app/UI tasks.
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * License: AGPL-3.0
  */
 

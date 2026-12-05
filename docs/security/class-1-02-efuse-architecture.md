@@ -9,7 +9,7 @@ sidebar_position: 3
 
 **Document version:** Session 44 | March 2026
 **Applies to:** ESP32-S3 (LilyGo T-Deck Plus), with comparison notes for ESP32-P4
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -443,6 +443,6 @@ For production devices (Mode 3/4), provisioning should be performed on a sacrifi
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

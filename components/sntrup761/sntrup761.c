@@ -4,7 +4,7 @@
  * Maps the clean sntrup761_*() API to PQClean's
  * PQCLEAN_SNTRUP761_CLEAN_* functions.
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * License: AGPL-3.0
  */
 

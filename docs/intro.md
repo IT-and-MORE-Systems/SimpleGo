@@ -39,5 +39,5 @@ SimpleGo is a dedicated encrypted messaging device. No smartphone, no Android, n
 
 ---
 
-*SimpleGo -- IT and More Systems, Recklinghausen*
+*SimpleGo -- IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*

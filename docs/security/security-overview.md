@@ -238,6 +238,6 @@ The most secure system is the simplest one that does its job correctly.
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

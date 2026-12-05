@@ -9,7 +9,7 @@
  * Phase 2 will add PIN-based unlock with attempt limiting.
  *
  * SimpleGo UI
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

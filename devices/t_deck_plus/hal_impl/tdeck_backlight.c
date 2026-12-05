@@ -7,7 +7,7 @@
  * 16 brightness levels (0=off, 1=min, 16=max).
  *
  * SimpleGo - Hardware Abstraction Layer
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

@@ -17,7 +17,7 @@
  *   4. E2EE badge (lv_label)
  *
  * SimpleGo UI
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_contacts_row.h"

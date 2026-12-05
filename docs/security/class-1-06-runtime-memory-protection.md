@@ -9,7 +9,7 @@ sidebar_position: 7
 
 **Document version:** Session 44 | March 2026
 **Applies to:** All SimpleGo Hardware Classes (Class 1 implementation, concepts extend to Class 2/3)
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -284,6 +284,6 @@ SEC-01 and SEC-04 are Session 44 deliverables. The remaining items are documente
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

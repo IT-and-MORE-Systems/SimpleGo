@@ -10,7 +10,7 @@
  * Auth: WPA2/WPA3 transition mode (SAE_PWE_BOTH).
  *
  * SimpleGo
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

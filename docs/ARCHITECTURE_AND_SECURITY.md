@@ -7,7 +7,7 @@ sidebar_position: 1
 
 **Document version:** Session 43 | March 2026  
 **Hardware:** LilyGo T-Deck Plus  
-**Copyright:** © 2025-2026 Sascha Dämgen, IT and More Systems, Recklinghausen  
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen  
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -328,5 +328,5 @@ No finding is downplayed or marked acceptable. This is an honest inventory of wh
 
 ---
 
-*SimpleGo, IT and More Systems, Recklinghausen*  
+*SimpleGo, IT & MORE Systems, Recklinghausen*  
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*

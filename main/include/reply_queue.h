@@ -2,7 +2,7 @@
  * SimpleGo - reply_queue.h
  * Per-contact reply queue management
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

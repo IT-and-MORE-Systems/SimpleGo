@@ -2,7 +2,7 @@
  * SimpleGo - simplex_crypto.h
  * SimpleX non-standard XSalsa20-Poly1305 interface
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

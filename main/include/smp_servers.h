@@ -12,7 +12,7 @@
  * Server switch takes effect on next reboot until Queue Rotation
  * is implemented.
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 
@@ -35,7 +35,7 @@
 // Operator IDs (visual grouping for UI)
 #define SMP_OP_SIMPLEX   0   // SimpleX Chat Ltd
 #define SMP_OP_FLUX      1   // InFlux Technologies Limited
-#define SMP_OP_SIMPLEGO  2   // IT and More Systems
+#define SMP_OP_SIMPLEGO  2   // IT & MORE Systems
 #define SMP_OP_CUSTOM    3   // User-added
 
 // ============== Operator Structure ==============

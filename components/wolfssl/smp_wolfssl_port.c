@@ -5,7 +5,7 @@
  * handshake temporaries. Internal RAM is the scarce resource on the
  * ESP32-S3, so allocations go to PSRAM first and fall back to internal RAM.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

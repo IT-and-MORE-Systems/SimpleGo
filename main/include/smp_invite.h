@@ -24,7 +24,7 @@
  * Threads: the fetch and the join run on the App Task (peer connection,
  * NVS). invite_keys_stage() may be called from the Network Task.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

@@ -3,7 +3,7 @@
  * The device's side of the chat messages a contact sends (see
  * smp_chat_rx.h). The decoding itself is in smp_chat.c.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

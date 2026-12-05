@@ -32,7 +32,7 @@
  *
  * NVS persistence of PQ keys is handled by smp_app_task (SRAM stack).
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * License: AGPL-3.0
  */
 

@@ -15,7 +15,7 @@
  * Session 41:  Icons redrawn all-cyan, bottom bar 3 zones, gear long-press WiFi
  *
  * SimpleGo UI
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_main.h"

@@ -2,7 +2,7 @@
  * SimpleGo - smp_ratchet_sync.c
  * Ratchet re-synchronisation messages (see smp_ratchet_sync.h).
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

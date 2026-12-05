@@ -72,7 +72,7 @@ Commit: `refactor(tasks): split smp_app_run into focused static helpers`
  * SimpleGo - filename.c
  * Brief description
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 ```

@@ -23,7 +23,7 @@
  *
  * The module is pure (no ESP-IDF): libsodium and wolfSSL SHA3 only.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

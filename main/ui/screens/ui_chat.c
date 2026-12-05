@@ -15,7 +15,7 @@
  *              Style helpers centralized in ui_theme.c
  *
  * SimpleGo UI - v2 Redesign
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

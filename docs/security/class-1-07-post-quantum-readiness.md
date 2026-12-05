@@ -9,7 +9,7 @@ sidebar_position: 8
 
 **Document version:** Session 44 | March 2026
 **Applies to:** All SimpleGo Hardware Classes
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -180,6 +180,6 @@ The SD card chat history is encrypted with AES-256-GCM, which provides 128-bit s
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

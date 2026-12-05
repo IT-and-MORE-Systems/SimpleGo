@@ -9,7 +9,7 @@
  * Session 48: Created as part of Bug #30 status bar unification.
  * Reference design: Main screen combined bar (Session 40).
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

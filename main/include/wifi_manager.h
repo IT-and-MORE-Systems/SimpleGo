@@ -6,7 +6,7 @@
  * In main.c: replace smp_wifi_init() with wifi_manager_init().
  *
  * SimpleGo
- * Copyright (c) 2025-2026 Sascha
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

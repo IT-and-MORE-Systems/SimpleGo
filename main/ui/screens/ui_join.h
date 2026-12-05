@@ -2,7 +2,7 @@
  * SimpleGo - ui_join.h
  * Join screen: enter a SimpleX short link, see whose it is, join it
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

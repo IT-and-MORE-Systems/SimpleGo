@@ -8,7 +8,7 @@ sidebar_position: 11
 # Four Security Modes
 
 **Document version:** Session 44 | March 2026
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -87,7 +87,7 @@ Requires manufacturer provisioning via espefuse.py. The flash encryption key mus
 ## Mode 3: Fortress
 
 **Target audience:** Pre-configured devices, users who want firmware confidentiality, production deployments.
-**Product tier:** Kickstarter Premium or direct purchase from IT and More Systems.
+**Product tier:** Kickstarter Premium or direct purchase from IT & MORE Systems.
 
 ### What is active
 
@@ -131,11 +131,11 @@ Requires burning Secure Boot digest(s) and enabling SECURE_BOOT_EN eFuse. Must b
 ## Mode 4: Bunker
 
 **Target audience:** Journalists, activists, organizations requiring maximum protection, the Vault product line.
-**Product tier:** SimpleGo Vault (premium pricing, manufactured and configured by IT and More Systems).
+**Product tier:** SimpleGo Vault (premium pricing, manufactured and configured by IT & MORE Systems).
 
 ### What is active
 
-Everything in Mode 3, plus: Secure Boot V2 (RSA-3072) ensuring only firmware signed with IT and More Systems' private key executes. JTAG permanently disabled. USB download mode permanently disabled. Anti-rollback protection via SECURE_VERSION eFuse. Three to four eFuse blocks consumed.
+Everything in Mode 3, plus: Secure Boot V2 (RSA-3072) ensuring only firmware signed with IT & MORE Systems' private key executes. JTAG permanently disabled. USB download mode permanently disabled. Anti-rollback protection via SECURE_VERSION eFuse. Three to four eFuse blocks consumed.
 
 ### What is protected
 
@@ -204,8 +204,8 @@ Modes 3 and 4 are designed but not active. Full protection against someone holdi
 |------|---------|-------------|--------------|
 | 1 | Community Edition | GitHub source, self-build | None (community building) |
 | 2 | Alpha/Kickstarter Standard | Web flash on simplego.dev | Device sale + Kickstarter pledge |
-| 3 | Pre-configured devices | Shipped by IT and More Systems | Device sale + premium margin |
-| 4 | Vault Edition | Shipped by IT and More Systems | Premium product, highest margin |
+| 3 | Pre-configured devices | Shipped by IT & MORE Systems | Device sale + premium margin |
+| 4 | Vault Edition | Shipped by IT & MORE Systems | Premium product, highest margin |
 
 Mode 1 builds the community. Mode 2 is the Kickstarter revenue driver. Modes 3 and 4 are the sustainable business - devices that require manufacturing-time provisioning create a natural barrier that justifies premium pricing while providing genuine security value.
 
@@ -225,6 +225,6 @@ The SimpleGo App Store (planned, HTTPS-based on simplego.dev) works across all m
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

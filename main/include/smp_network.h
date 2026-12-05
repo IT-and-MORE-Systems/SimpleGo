@@ -2,7 +2,7 @@
  * SimpleGo - smp_network.h
  * TCP, TLS and SMP transport handshake for all relay connections
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

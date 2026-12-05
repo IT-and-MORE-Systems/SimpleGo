@@ -4,7 +4,7 @@
  * negotiated SMP version. Pure functions: no I/O, no keys generated, no
  * logging, so they also build and run on a PC (tests/host).
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

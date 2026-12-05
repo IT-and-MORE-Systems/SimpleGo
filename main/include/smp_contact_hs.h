@@ -13,7 +13,7 @@
  * called from any task. Everything that writes NVS (set, flush, init)
  * must run on a task with an internal-RAM stack (App Task).
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

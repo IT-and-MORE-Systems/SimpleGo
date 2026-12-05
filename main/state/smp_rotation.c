@@ -19,7 +19,7 @@
  *   dhPublicKey = length x509encoded (SPKI: 12B header + 32B key = 44B)
  *   shortString = length *OCTET      (1 byte length prefix)
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

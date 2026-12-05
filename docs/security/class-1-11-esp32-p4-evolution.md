@@ -9,7 +9,7 @@ sidebar_position: 12
 
 **Document version:** Session 44 | March 2026
 **Applies to:** Guition JC4880P443C_I_W (ESP32-P4 + ESP32-C6 dual-chip board)
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -168,6 +168,6 @@ This is an honest, verifiable claim. The "significantly harder" is defensible ba
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

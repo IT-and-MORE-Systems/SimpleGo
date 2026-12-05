@@ -9,14 +9,14 @@ sidebar_position: 10
 
 **Document version:** Session 44 | March 2026
 **Applies to:** ESP32-S3 (Mode 4), ESP32-P4
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
 
 ## What Secure Boot Protects
 
-Secure Boot ensures that only firmware signed with IT and More Systems' private key can execute on the device. Without Secure Boot, an attacker with physical access can flash malicious firmware that extracts cryptographic keys from RAM, bypasses security checks, or exfiltrates message content. With Secure Boot, any unsigned or incorrectly signed firmware is rejected at boot before any application code runs.
+Secure Boot ensures that only firmware signed with IT & MORE Systems' private key can execute on the device. Without Secure Boot, an attacker with physical access can flash malicious firmware that extracts cryptographic keys from RAM, bypasses security checks, or exfiltrates message content. With Secure Boot, any unsigned or incorrectly signed firmware is rejected at boot before any application code runs.
 
 For SimpleGo, Secure Boot is essential in Mode 4 (Bunker) and recommended for Mode 3 (Fortress) production devices. It completes the security chain: the HMAC vault protects keys in flash, runtime hygiene protects keys in RAM, and Secure Boot ensures that only trusted firmware handles those keys.
 
@@ -79,7 +79,7 @@ idf.py secure-generate-signing-key --version 2 --scheme rsa3072 signing_key_2.pe
 
 | Key | Primary Storage | Backup Storage | Geographic Location |
 |-----|----------------|----------------|-------------------|
-| Key 0 (active) | Hardware Security Module (HSM) or encrypted USB drive | Separate encrypted USB in fireproof safe | IT and More Systems office, Recklinghausen |
+| Key 0 (active) | Hardware Security Module (HSM) or encrypted USB drive | Separate encrypted USB in fireproof safe | IT & MORE Systems office, Recklinghausen |
 | Key 1 (reserve) | Separate HSM or encrypted USB drive | Separate encrypted USB in bank safe deposit box | Different physical location |
 | Key 2 (emergency) | Offline-only encrypted storage | Paper key backup (BIP39 or similar mnemonic) | Third physical location |
 
@@ -203,6 +203,6 @@ Step 10: Only ship device after OTA test succeeds
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

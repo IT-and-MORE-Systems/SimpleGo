@@ -2,7 +2,7 @@
  * SimpleGo - smp_frame_pool.c
  * Static frame pool for zero-copy inter-task communication
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

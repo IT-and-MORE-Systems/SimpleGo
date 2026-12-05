@@ -4,7 +4,7 @@
  * Call sntrup761_run_test() to verify the component works correctly.
  * Creates its own 80 KB task internally - safe to call from app_main.
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * License: AGPL-3.0
  */
 

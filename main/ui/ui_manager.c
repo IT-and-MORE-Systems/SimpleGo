@@ -2,7 +2,7 @@
  * SimpleGo - ui_manager.c
  * Screen manager with navigation stack
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_manager.h"

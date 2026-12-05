@@ -17,7 +17,7 @@
  * The test runs in its own task on core 1 (the crypto task is on core 0),
  * so a 1 ms timeout really expires while the worker is busy.
  *
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * License: AGPL-3.0
  */
 

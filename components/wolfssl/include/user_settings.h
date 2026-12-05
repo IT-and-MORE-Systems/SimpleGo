@@ -10,7 +10,7 @@
  * TLS 1.3 with TLS13-CHACHA20-POLY1305-SHA256, key exchange X448 or X25519
  * and certificate signatures Ed448 or Ed25519. Everything else is off.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

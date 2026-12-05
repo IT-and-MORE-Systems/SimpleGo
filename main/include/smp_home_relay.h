@@ -4,7 +4,7 @@
  * queues): host, port and keyHash, plus the contact-queue E2E keypair a
  * queue rotation hands out. One record in NVS under "home_relay".
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

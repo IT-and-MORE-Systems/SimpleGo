@@ -4,7 +4,7 @@
  * address), the device fetches and verifies its link data and shows whose
  * it is; joining needs a second confirmation.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_join.h"

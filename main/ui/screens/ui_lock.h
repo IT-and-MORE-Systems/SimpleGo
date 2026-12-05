@@ -3,7 +3,7 @@
  * @brief Lock Screen - SEC-04 Phase 1 (any key to unlock)
  *
  * SimpleGo UI
- * Copyright (c) 2025-2026 Sascha Daemgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

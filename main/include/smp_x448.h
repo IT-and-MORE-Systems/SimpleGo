@@ -2,7 +2,7 @@
  * SimpleGo - smp_x448.h
  * X448 Elliptic Curve Diffie-Hellman for E2E ratchet interface
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

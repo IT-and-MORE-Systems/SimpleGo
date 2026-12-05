@@ -2,7 +2,7 @@
  * SimpleGo - smp_e2e.h
  * Reply queue end-to-end decryption pipeline
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

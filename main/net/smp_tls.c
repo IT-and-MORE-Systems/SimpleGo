@@ -16,7 +16,7 @@
  * context's certificate manager and verifies the leaf signature with it.
  * The leaf is accepted only when wolfSSL verified it against that CA.
  *
- * Copyright (c) 2025-2026 Sascha Dämgen, IT and More Systems
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 

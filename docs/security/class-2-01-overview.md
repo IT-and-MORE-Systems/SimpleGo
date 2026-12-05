@@ -34,5 +34,5 @@ This documentation will be published when Hardware Class 2 PCB design begins.
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

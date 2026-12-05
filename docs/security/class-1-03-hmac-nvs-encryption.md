@@ -9,7 +9,7 @@ sidebar_position: 4
 
 **Document version:** Session 44 | March 2026
 **Applies to:** ESP32-S3 (LilyGo T-Deck Plus), ESP32-P4 (planned)
-**Copyright:** 2025-2026 Sascha Daemgen, IT and More Systems, Recklinghausen
+**Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
 ---
@@ -325,6 +325,6 @@ The migration to IDF v6.0 should be transparent for SimpleGo: the same CONFIG op
 
 ---
 
-*SimpleGo - IT and More Systems, Recklinghausen*
+*SimpleGo - IT & MORE Systems, Recklinghausen*
 *A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

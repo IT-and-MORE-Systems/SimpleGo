@@ -40,7 +40,7 @@ All tracks created with **Suno AI** (Pro subscription). Commercial use rights gr
 
 **Songs by:** Cannatoshi & Claude AI
 **Music Generated with:** Suno AI (Pro)
-**Project:** SimpleGo - IT and More Systems, Recklinghausen
+**Project:** SimpleGo - IT & MORE Systems, Recklinghausen
 
 ---
 

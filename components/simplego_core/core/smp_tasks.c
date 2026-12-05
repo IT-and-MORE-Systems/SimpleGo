@@ -225,6 +225,11 @@ int                smp_history_batch_slot  = -1;
 
 // Track which contact slot is currently in handshake (set by add-contact flow)
 static volatile int s_handshake_contact_idx = -1;
+/* invitations queued for the Network Task and not made yet, and whether
+ * the UI gave up on the one being made (it left the link page before the
+ * contact existed): that contact is dropped as soon as it is made */
+static volatile int s_invite_queued = 0;
+static volatile bool s_invite_abort = false;
 
 /* Invitation retry (App Task, defined further down) */
 static void app_invitation_retry_due(void);
@@ -332,7 +337,9 @@ static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
     contacts_nvs_deferred = true;
     int slot = add_contact(s_ssl, block, s_session_id, s_main.version, cmd->contact_name);
     contacts_nvs_deferred = false;
+    if (!join && s_invite_queued > 0) s_invite_queued--;
     if (slot < 0) {
+        if (!join) s_invite_abort = false;
         ESP_LOGE(TAG, "NET: Failed to create contact");
         smp_notify_ui_status("Contact creation failed");
         if (join) s_join_slot = -2;
@@ -341,6 +348,12 @@ static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
     contact_hs_begin(slot, 0);       // waiting for invitation
     if (!join) {
         s_handshake_contact_idx = slot;  // Track for 42d
+        if (s_invite_abort) {
+            s_invite_abort = false;
+            ESP_LOGI(TAG, "NET: the invitation was given up while being made");
+            smp_abort_pending_contact();
+            return;
+        }
     }
     // Session 47 2d: Reset scanned notification for this slot
     s_scanned_notified[slot / 8] &= ~(1 << (slot % 8));
@@ -773,6 +786,7 @@ int smp_request_add_contact(const char *name)
         return -1;
     }
 
+    s_invite_queued++;
     ESP_LOGI(TAG_APP, "APP: ADD_CONTACT queued (%d slots free)", free_count);
     return 0;
 }
@@ -792,6 +806,12 @@ void smp_abort_pending_contact(void)
 {
     int slot = smp_get_pending_contact_slot();
     if (slot < 0) {
+        if (s_invite_queued > 0) {
+            /* still being made: dropped once it exists (net_add_contact) */
+            s_invite_abort = true;
+            ESP_LOGI(TAG_APP, "APP: the invitation being made will be dropped");
+            return;
+        }
         ESP_LOGI(TAG_APP, "APP: No pending contact to abort");
         return;
     }

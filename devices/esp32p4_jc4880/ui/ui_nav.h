@@ -65,6 +65,8 @@ typedef struct {
     uint16_t ctx_size;
     /** The GO dock with this page (UI_GO_OFF: none) */
     ui_go_mode_t go;
+    /** GO shows its open look while this page is shown (the menu) */
+    bool go_open;
     /** A push to this page waits until the page calls ui_nav_ready (its
      *  content comes from the core), at most UI_NAV_WAIT_MS */
     bool wait_ready;

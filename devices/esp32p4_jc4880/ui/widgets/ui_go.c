@@ -3,8 +3,9 @@
  * The GO dock and its gestures (see ui_go.h).
  *
  * The button is drawn from pre-rendered parts (gen_ui_images.py): the
- * left and right halves of its body (disc, ring, glow) and one centre
- * column that is repeated for the stretched middle of the pill. Each half
+ * left and right halves of its body (disc, ring) and of its glow below
+ * it, and one centre column of each that is repeated for the stretched
+ * middle of the pill. Each half
  * sits in a box that ends at the pill's centre, so a pill narrower than
  * the circle (the go spring overshoots while it snaps back) is drawn as a
  * squeezed circle instead of two overlapping halves. "GO" is one of four
@@ -46,6 +47,7 @@ typedef struct {
     ui_go_cb_t cb;
     ui_go_mode_t mode;
     lv_obj_t *dock, *pill, *lbox, *rbox, *cap_l, *cap_r, *mid, *label, *sheen;
+    lv_obj_t *glow_l, *glow_r, *glow_mid;   /* the glow below the body */
     lv_obj_t *rclip, *rimg, *lclip, *limg, *search;
     lv_obj_t *chev[6];
     /* the gesture */
@@ -61,6 +63,9 @@ typedef struct {
     char axis_r;                /* axis of the drag that is snapping back */
     int32_t chev_opa;           /* 0..255 */
     int32_t scale;              /* 256 = 1 */
+    bool open;                  /* the menu is open */
+    int32_t open_t;             /* its look: 0 at rest .. 255 open */
+    int glow_k;                 /* the glow step drawn */
     int64_t last_tap;
 } go_t;
 
@@ -72,6 +77,30 @@ static inline int32_t clamp1024(int32_t v)
 }
 
 /* ---- drawing ---- */
+
+/* The glow from at rest (GoReference: 0 0 22px .3) to the menu open
+ * (Menu.dc.html: 0 10px 32px .35) in pre-rendered steps, its offset, blur
+ * and alpha interpolated (a CSS box-shadow transition). One layer: two
+ * cross-faded glows would be rounded down twice in RGB565 and darken the
+ * ground around GO. */
+#define GLOW_STEPS  9
+#define GLOW_STEP(k) { &ui_img_go_glow_##k##_l, &ui_img_go_glow_##k##_mid, &ui_img_go_glow_##k##_r }
+static const lv_image_dsc_t *const s_glow[GLOW_STEPS][3] = {
+    GLOW_STEP(0), GLOW_STEP(1), GLOW_STEP(2), GLOW_STEP(3), GLOW_STEP(4),
+    GLOW_STEP(5), GLOW_STEP(6), GLOW_STEP(7), GLOW_STEP(8),
+};
+
+static void glow_paint(void)
+{
+    go_t *g = &s_go;
+    int k = (int)((g->open_t * (GLOW_STEPS - 1) + 127) / 255);
+    k = LV_CLAMP(0, k, GLOW_STEPS - 1);
+    if (k == g->glow_k) return;
+    g->glow_k = k;
+    lv_image_set_src(g->glow_l, s_glow[k][0]);
+    lv_image_set_src(g->glow_mid, s_glow[k][1]);
+    lv_image_set_src(g->glow_r, s_glow[k][2]);
+}
 
 static void pill_geometry(int32_t ext, int32_t dir)
 {
@@ -89,13 +118,20 @@ static void pill_geometry(int32_t ext, int32_t dir)
     lv_obj_set_size(g->lbox, BODY_M + half, GO_D + 2 * BODY_M);
     lv_obj_set_pos(g->rbox, half, -BODY_M);
     lv_obj_set_size(g->rbox, w - half + BODY_M, GO_D + 2 * BODY_M);
-    lv_obj_set_pos(g->cap_r, w - GO_D / 2 - half, 0);
+    lv_obj_set_pos(g->cap_l, BODY_M, BODY_M);
+    lv_obj_set_pos(g->cap_r, w - GO_D / 2 - half, BODY_M);
+    lv_obj_set_pos(g->glow_l, 0, 0);
+    lv_obj_set_pos(g->glow_r, w - GO_D / 2 - half, 0);
     if (w > GO_D) {
         lv_obj_set_hidden(g->mid, false);
-        lv_obj_set_pos(g->mid, GO_D / 2, -BODY_M);
-        lv_obj_set_size(g->mid, w - GO_D, GO_D + 2 * BODY_M);
+        lv_obj_set_pos(g->mid, GO_D / 2, 0);
+        lv_obj_set_size(g->mid, w - GO_D, GO_D);
+        lv_obj_set_hidden(g->glow_mid, false);
+        lv_obj_set_pos(g->glow_mid, GO_D / 2, -BODY_M);
+        lv_obj_set_size(g->glow_mid, w - GO_D, GO_D + 2 * BODY_M);
     } else {
         lv_obj_set_hidden(g->mid, true);
+        lv_obj_set_hidden(g->glow_mid, true);
     }
     if (g->sheen) lv_obj_set_pos(g->sheen, half - (int32_t)ui_img_sheen.header.w / 2,
                                  GO_D / 2 - (int32_t)ui_img_sheen.header.h / 2);
@@ -209,6 +245,36 @@ static void chev_fade(bool on)
 static bool chev_wanted(void)
 {
     return s_go.mode == UI_GO_HOME && !s_go.dragging;
+}
+
+/* ---- the menu open: GO's glow goes to its open look with the stage
+ * spring of the menu ---- */
+
+static void open_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_go.open_t = v;
+    glow_paint();
+}
+
+void ui_go_set_open(bool open)
+{
+    go_t *g = &s_go;
+    if (!g->dock || open == g->open) return;
+    g->open = open;
+    int32_t to = open ? 255 : 0;
+    lv_anim_delete(&g->open_t, open_exec);
+    if (lv_obj_is_hidden(g->dock)) {
+        open_exec(NULL, to);
+        return;
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &g->open_t);
+    lv_anim_set_values(&a, g->open_t, to);
+    lv_anim_set_exec_cb(&a, open_exec);
+    ui_spring_anim(&a, UI_SPRING_STAGE);
+    lv_anim_start(&a);
 }
 
 /* ---- press scale (press spring) ---- */
@@ -493,10 +559,14 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     lv_obj_set_gesture_bubble(pill, false);
     lv_obj_set_scroll_chain(pill, false);
     lv_obj_set_ext_click_area(pill, 10);
+    /* the glow below the body */
     g->lbox = clip_box(pill);
-    g->cap_l = img(g->lbox, &ui_img_go_cap_l);
-    lv_obj_set_pos(g->cap_l, 0, 0);
     g->rbox = clip_box(pill);
+    g->glow_l = img(g->lbox, s_glow[0][0]);
+    g->glow_r = img(g->rbox, s_glow[0][2]);
+    g->glow_mid = img(pill, s_glow[0][1]);
+    lv_image_set_inner_align(g->glow_mid, LV_IMAGE_ALIGN_TILE);
+    g->cap_l = img(g->lbox, &ui_img_go_cap_l);
     g->cap_r = img(g->rbox, &ui_img_go_cap_r);
     g->mid = img(pill, &ui_img_go_mid);
     lv_image_set_inner_align(g->mid, LV_IMAGE_ALIGN_TILE);

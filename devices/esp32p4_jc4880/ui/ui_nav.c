@@ -2127,6 +2127,7 @@ static void show_page(ui_page_t *show)
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
     ui_page_t *top = ui_nav_top();
     ui_go_set_mode(top ? top->def->go : UI_GO_OFF);
+    ui_go_set_open(top && top->def->go_open);
     ui_go_front();
     if (show) {
         lv_obj_set_hidden(show->root, false);
@@ -2239,6 +2240,7 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
         /* the dock stays: it takes the new page's kind now (the chevrons
          * fade while the pages move) */
         ui_go_set_mode(show->def->go);
+        ui_go_set_open(show->def->go_open);
         ui_go_front();
     } else {
         ui_go_set_mode(UI_GO_OFF);

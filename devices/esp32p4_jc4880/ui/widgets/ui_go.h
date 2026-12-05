@@ -49,6 +49,9 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb);
 
 /** Show the dock for a page of this kind (UI_GO_OFF hides it) */
 void ui_go_set_mode(ui_go_mode_t m);
+
+/** GO's look while the menu is open (Menu.dc.html), cross-faded */
+void ui_go_set_open(bool open);
 ui_go_mode_t ui_go_mode(void);
 
 /** The dock object (to draw it into a page snapshot) */

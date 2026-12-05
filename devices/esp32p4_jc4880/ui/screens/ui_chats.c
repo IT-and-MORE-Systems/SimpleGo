@@ -510,4 +510,5 @@ const ui_page_def_t ui_pg_menu = {
     .name = "menu",
     .build = menu_build,
     .go = UI_GO_HOME,
+    .go_open = true,
 };

@@ -39,9 +39,36 @@ LV_IMAGE_DECLARE(ui_img_search);   /* 22x22, Search: field */
 LV_IMAGE_DECLARE(ui_img_key_shift);   /* 22x22, keyboard: shift */
 LV_IMAGE_DECLARE(ui_img_key_shift_on);   /* 22x22, keyboard: shift on */
 LV_IMAGE_DECLARE(ui_img_key_backspace);   /* 24x24, keyboard: delete */
-LV_IMAGE_DECLARE(ui_img_go_cap_l);   /* 80x160, GO: left half of the body (pill cap) */
-LV_IMAGE_DECLARE(ui_img_go_mid);   /* 1x160, GO: centre column of the body (pill middle, tiled) */
-LV_IMAGE_DECLARE(ui_img_go_cap_r);   /* 80x160, GO: right half of the body (pill cap) */
+LV_IMAGE_DECLARE(ui_img_go_cap_l);   /* 36x72, GO: left half of the body (pill cap) */
+LV_IMAGE_DECLARE(ui_img_go_mid);   /* 1x72, GO: centre column of the body (pill middle, tiled) */
+LV_IMAGE_DECLARE(ui_img_go_cap_r);   /* 36x72, GO: right half of the body (pill cap) */
+LV_IMAGE_DECLARE(ui_img_go_glow_0_l);   /* 80x160, GO: left half of the glow, step 0 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_0_mid);   /* 1x160, GO: centre column of the glow, step 0 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_0_r);   /* 80x160, GO: right half of the glow, step 0 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_1_l);   /* 80x160, GO: left half of the glow, step 1 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_1_mid);   /* 1x160, GO: centre column of the glow, step 1 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_1_r);   /* 80x160, GO: right half of the glow, step 1 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_2_l);   /* 80x160, GO: left half of the glow, step 2 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_2_mid);   /* 1x160, GO: centre column of the glow, step 2 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_2_r);   /* 80x160, GO: right half of the glow, step 2 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_3_l);   /* 80x160, GO: left half of the glow, step 3 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_3_mid);   /* 1x160, GO: centre column of the glow, step 3 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_3_r);   /* 80x160, GO: right half of the glow, step 3 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_4_l);   /* 80x160, GO: left half of the glow, step 4 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_4_mid);   /* 1x160, GO: centre column of the glow, step 4 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_4_r);   /* 80x160, GO: right half of the glow, step 4 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_5_l);   /* 80x160, GO: left half of the glow, step 5 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_5_mid);   /* 1x160, GO: centre column of the glow, step 5 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_5_r);   /* 80x160, GO: right half of the glow, step 5 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_6_l);   /* 80x160, GO: left half of the glow, step 6 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_6_mid);   /* 1x160, GO: centre column of the glow, step 6 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_6_r);   /* 80x160, GO: right half of the glow, step 6 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_7_l);   /* 80x160, GO: left half of the glow, step 7 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_7_mid);   /* 1x160, GO: centre column of the glow, step 7 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_7_r);   /* 80x160, GO: right half of the glow, step 7 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_8_l);   /* 80x160, GO: left half of the glow, step 8 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_8_mid);   /* 1x160, GO: centre column of the glow, step 8 of 8 */
+LV_IMAGE_DECLARE(ui_img_go_glow_8_r);   /* 80x160, GO: right half of the glow, step 8 of 8 */
 LV_IMAGE_DECLARE(ui_img_go_label_0);   /* 80x64, GO: label */
 LV_IMAGE_DECLARE(ui_img_plate_l);   /* 29x58, Setup: left cap of the gold plate */
 LV_IMAGE_DECLARE(ui_img_plate_mid);   /* 4x58, Setup: centre tile of the gold plate (repeated) */

@@ -524,17 +524,31 @@ def sheen_ring():
 
 
 GO_MARGIN = 44                   # glow margin of the GO body images
+GO_GLOW_STEPS = 9                # the glow from at rest to the menu open
 
 
 def go_body():
-    """The GO button without its label (GoReference: 2.5 px gold border,
-    radial disc, box-shadow 0 0 22px gold .3), 72 px disc in a 160 px
-    image. The pill is drawn from three parts of it: the left half, the
-    centre column (repeated for the stretched middle) and the right half."""
-    img = leuchtring(72, 2.5, glow_blur=22, glow_opa=0.30, margin=GO_MARGIN)
-    size = img.size[0]
-    c = size // 2
-    return (img.crop((0, 0, c, size)), img.crop((c, 0, c + 1, size)), img.crop((c, 0, size, size)))
+    """The GO button without its label and without its glow (GoReference:
+    2.5 px gold border, radial disc), 72 x 72. The pill is drawn from three
+    parts of it: the left half, the centre column (repeated for the
+    stretched middle) and the right half."""
+    img = leuchtring(72, 2.5, glow_blur=0, glow_opa=0, margin=0)
+    c = img.size[0] // 2
+    return (img.crop((0, 0, c, 72)), img.crop((c, 0, c + 1, 72)), img.crop((c, 0, 72, 72)))
+
+
+def go_glow(glow_blur, glow_opa, glow_y):
+    """The GO button's glow (box-shadow 0 glow_y glow_blur gold glow_opa) on
+    its own, below the body (gold, RGB565A8), the 72 px disc in a 160 px
+    image, in the body's three parts. GoReference: 0 0 22px .3; the menu
+    open (Menu.dc.html): 0 10px 32px .35."""
+    size = 72 + 2 * GO_MARGIN
+    c = size / 2
+    sh = disc_mask(size, c, c + glow_y, 36)
+    sh = down(blur(sh, glow_blur / 2 * SS), size)
+    img = layer(GOLD, scale_alpha(sh, glow_opa))
+    h = size // 2
+    return (img.crop((0, 0, h, size)), img.crop((h, 0, h + 1, size)), img.crop((h, 0, size, size)))
 
 
 def go_label(font_dir, blur_px):
@@ -819,6 +833,11 @@ def main() -> int:
         if f.startswith('ui_img_') and f.endswith('.c'):
             os.remove(os.path.join(OUT, f))
     body = go_body()
+    # the glow at rest (GoReference 0 0 22px .3) to the menu open
+    # (Menu.dc.html 0 10px 32px .35), its values interpolated as a CSS
+    # transition of box-shadow does
+    glows = [go_glow(22 + 10 * k / (GO_GLOW_STEPS - 1), 0.30 + 0.05 * k / (GO_GLOW_STEPS - 1),
+                     10 * k / (GO_GLOW_STEPS - 1)) for k in range(GO_GLOW_STEPS)]
     plate = gold_plate()
     plate_p = gold_plate(56)
     imgs = [
@@ -855,6 +874,11 @@ def main() -> int:
         ('ui_img_go_cap_l', body[0], 'GO: left half of the body (pill cap)'),
         ('ui_img_go_mid', body[1], 'GO: centre column of the body (pill middle, tiled)'),
         ('ui_img_go_cap_r', body[2], 'GO: right half of the body (pill cap)'),
+    ] + [
+        (f'ui_img_go_glow_{k}_{part}', glows[k][i], f'GO: {what} of the glow, step {k} of {GO_GLOW_STEPS - 1}')
+        for k in range(GO_GLOW_STEPS) for i, (part, what) in enumerate((('l', 'left half'), ('mid', 'centre column'),
+                                                                         ('r', 'right half')))
+    ] + [
         ('ui_img_go_label_0', go_label(font_dir, 0), 'GO: label', 'ARGB8888'),
         # the setup plate (PushReference): gold gradient, dithered, in three parts
         ('ui_img_plate_l', plate[0], 'Setup: left cap of the gold plate'),

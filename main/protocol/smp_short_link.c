@@ -349,6 +349,37 @@ sl_err_t sl_parse(const char *s, size_t len, sl_link_t *out)
     return SL_OK;
 }
 
+static bool link_ok(const char *s, size_t n)
+{
+    sl_link_t l;
+    bool ok = sl_parse(s, n, &l) == SL_OK;
+    sodium_memzero(&l, sizeof(l));
+    return ok;
+}
+
+bool sl_find(const char *text, size_t *off, size_t *len)
+{
+    if (!text) return false;
+    for (const char *p = text; *p; p++) {
+        if (strncmp(p, "https://", 8) != 0 && strncmp(p, "simplex:/", 9) != 0) continue;
+        if (p > text && !isspace((unsigned char)p[-1]) && p[-1] != '(' && p[-1] != '<') continue;
+        size_t n = 0;
+        while (p[n] && !isspace((unsigned char)p[n]) && n <= 1024) n++;
+        /* a link at the end of a sentence or in brackets */
+        bool ok = link_ok(p, n);
+        while (!ok && n > 0 && strchr(".,;:!?)>\"'", p[n - 1])) {
+            n--;
+            ok = link_ok(p, n);
+        }
+        if (ok) {
+            *off = (size_t)(p - text);
+            *len = n;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* ---------------- binary reader ---------------- */
 
 typedef struct {

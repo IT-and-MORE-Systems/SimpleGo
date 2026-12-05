@@ -18,7 +18,12 @@
 #include "ui_theme.h"
 #include "smp_history.h"       /* HISTORY_DISPLAY_TEXT for bubble truncation */
 #include "smp_storage.h"       /* Session 48: g_tz_offset_hours for display timestamps */
+#include "smp_short_link.h"
+#include "ui_manager.h"
+#include "ui_join.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "sodium.h"
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
@@ -265,6 +270,73 @@ static void bubble_draw_cb(lv_event_t *e)
  *    1+ = HISTORY -> show double check (delivered)
  * ============================================================ */
 
+/* ============== Links in received messages ============== */
+
+/* The T-Deck has no camera and a short link is too long to type: a
+ * received message with a one-time link or an address offers it. Tapping
+ * the bubble opens the Join screen with the link, which fetches it and
+ * asks before joining. The bubble keeps a PSRAM copy of the link. */
+
+static void free_link(char *link)
+{
+    if (!link) return;
+    sodium_memzero(link, strlen(link));
+    heap_caps_free(link);
+}
+
+static char *copy_link(const char *s, size_t n)
+{
+    char *c = heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM);
+    if (!c) return NULL;
+    memcpy(c, s, n);
+    c[n] = '\0';
+    return c;
+}
+
+static void open_join_async(void *arg)
+{
+    char *link = arg;
+    /* the chat screen may be gone (lock) by now */
+    if (ui_manager_get_current() == UI_SCREEN_CHAT) {
+        ui_manager_show_screen(UI_SCREEN_JOIN, LV_SCR_LOAD_ANIM_NONE);
+        ui_join_paste(link);
+    }
+    free_link(link);
+}
+
+static void link_bubble_click(lv_event_t *e)
+{
+    const char *link = lv_event_get_user_data(e);
+    if (!link) return;
+    /* the bubble is deleted with the chat screen: open the Join screen
+     * after this event, with a copy of its own */
+    char *c = copy_link(link, strlen(link));
+    if (!c) return;
+    ESP_LOGI(TAG, "Link in a message tapped: opening Join");
+    if (lv_async_call(open_join_async, c) != LV_RESULT_OK) free_link(c);
+}
+
+static void link_bubble_delete(lv_event_t *e)
+{
+    free_link(lv_event_get_user_data(e));
+}
+
+static void offer_link(lv_obj_t *bubble, const char *text)
+{
+    size_t off, n;
+    if (!sl_find(text, &off, &n)) return;
+    char *link = copy_link(text + off, n);
+    if (!link) return;
+    lv_obj_t *hint = lv_label_create(bubble);
+    lv_label_set_text(hint, LV_SYMBOL_PLUS " Tap to join");
+    lv_obj_set_style_text_color(hint, UI_COLOR_PRIMARY, 0);
+    lv_obj_set_style_text_font(hint, UI_FONT_SM, 0);
+    lv_obj_set_clickable(bubble, true);
+    lv_obj_add_event_cb(bubble, link_bubble_click, LV_EVENT_CLICKED, link);
+    lv_obj_add_event_cb(bubble, link_bubble_delete, LV_EVENT_DELETE, link);
+    ESP_LOGI(TAG, "Received message offers a link to join");
+}
+
 static void create_bubble_internal(lv_obj_t *container, const char *text,
                                    bool is_outgoing, int contact_idx,
                                    int active_contact, const char *ts,
@@ -350,6 +422,9 @@ static void create_bubble_internal(lv_obj_t *container, const char *text,
     lv_obj_set_width(label, LV_PCT(100));
     lv_obj_set_style_text_color(label, lv_color_hex(0xe0e0e0), 0);
     lv_obj_set_style_text_font(label, UI_FONT_MD, 0);
+
+    /* a link from the contact: full text, not the truncated label */
+    if (!is_outgoing) offer_link(bubble, text);
 
     /* ---- Meta row ---- */
     lv_obj_t *meta = lv_obj_create(bubble);

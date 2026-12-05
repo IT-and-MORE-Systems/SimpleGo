@@ -29,7 +29,8 @@ void ui_join_show_error(const char *msg);
 /** Confirmation or contact request sent. */
 void ui_join_show_done(const char *msg);
 
-/** Test builds: enter a link as if typed and fetch it. */
+/** Enter a link as if typed and fetch it: a link tapped in a received
+ *  message, or one from the serial console in test builds. */
 void ui_join_paste(const char *link);
 
 /** Test builds: press JOIN on the preview. */

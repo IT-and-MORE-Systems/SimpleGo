@@ -270,6 +270,32 @@ int main(void)
     CHECK(parse(s, &l) == SL_ERR_SERVER, "onion-only link refused");
     CHECK(sl_parse(NULL, 0, &l) == SL_ERR_FORMAT && parse("", &l) == SL_ERR_FORMAT, "empty refused");
 
+    /* 4b. a link in a chat message (sl_find) */
+    {
+        char link[256], msg[512];
+        size_t off = 0, n = 0;
+        snprintf(link, sizeof(link), "https://smp8.simplex.im/i#%s/%s", ID_B64, KEY_B64);
+        CHECK(sl_find(link, &off, &n) && off == 0 && n == strlen(link), "message that is only a link");
+        snprintf(msg, sizeof(msg), "Hi, join me:\n%s (one-time).", link);
+        CHECK(sl_find(msg, &off, &n) && off == 13 && n == strlen(link), "link inside text, bracket after it");
+        snprintf(msg, sizeof(msg), "see %s.", link);
+        CHECK(sl_find(msg, &off, &n) && off == 4 && n == strlen(link), "full stop after the link");
+        snprintf(msg, sizeof(msg), "(%s)", link);
+        CHECK(sl_find(msg, &off, &n) && off == 1 && n == strlen(link), "link in brackets");
+        snprintf(link, sizeof(link), "simplex:/a#%s?h=smp.simplex.im%%2C%s&p=5223&c=%s", KEY_B64, ONION, KH32);
+        snprintf(msg, sizeof(msg), "https://simplex.chat is the app, my address: %s", link);
+        CHECK(sl_find(msg, &off, &n) && off == strlen(msg) - strlen(link) && n == strlen(link),
+              "first joinable link: a web link before it is skipped");
+        snprintf(msg, sizeof(msg), "group https://smp8.simplex.im/g#%s", KEY_B64);
+        CHECK(!sl_find(msg, &off, &n), "group link is not offered");
+        snprintf(msg, sizeof(msg), "xhttps://smp8.simplex.im/a#%s", KEY_B64);
+        CHECK(!sl_find(msg, &off, &n), "link glued to a word is not offered");
+        snprintf(msg, sizeof(msg), "https://smp8.simplex.im/a#%.*s", 40, KEY_B64);
+        CHECK(!sl_find(msg, &off, &n), "truncated link is not offered");
+        CHECK(!sl_find("hello", &off, &n) && !sl_find("", &off, &n) && !sl_find(NULL, &off, &n),
+              "no link");
+    }
+
     /* 5. own invitation: encode, format, parse, decrypt */
     uint8_t root_pk[32], root_sk[64], snd_id[24], dh[32], k1[56], k2[56], kh[32], link_id[24];
     crypto_sign_keypair(root_pk, root_sk);

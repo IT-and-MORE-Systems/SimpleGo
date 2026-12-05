@@ -1900,9 +1900,13 @@ static void app_test_serial_poll(void)
             char *end = NULL;
             long idx = strtol(line + 4, &end, 10);
             if (end && *end == ' ' && idx >= 0 && idx < MAX_CONTACTS) {
+                /* a sequence number of its own range, so the receipt
+                 * reaches the device as SG_EVT_DELIVERY_STATUS */
+                static uint32_t test_seq = 0x40000000u;
                 smp_set_active_contact((int)idx);
-                ESP_LOGI(TAG_APP, "TEST: message to contact [%ld] over serial", idx);
-                simplego_core_send_text(end + 1, 0);
+                ESP_LOGI(TAG_APP, "TEST: message to contact [%ld] over serial, seq %lu",
+                         idx, (unsigned long)(test_seq + 1));
+                simplego_core_send_text(end + 1, ++test_seq);
                 /* the keyboard queue reads the active contact when it
                  * sends: no second line before this one is sent */
                 sodium_memzero(line, sizeof(line));

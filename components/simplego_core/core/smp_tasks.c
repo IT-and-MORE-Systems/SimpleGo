@@ -1862,7 +1862,8 @@ static void app_inviter_retry_due(void)
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE
 #include "driver/usb_serial_jtag.h"
 /* Test builds only: "link <link>" and "join" lines on the serial console
- * drive the Join screen. The link is not logged. */
+ * drive the Join screen. The link is not logged. Other lines go to the
+ * device as SG_EVT_TEST_LINE. */
 static void app_test_serial_poll(void)
 {
     static bool inited = false;
@@ -1908,6 +1909,9 @@ static void app_test_serial_poll(void)
                 n = 0;
                 return;
             }
+        } else if (n > 0) {
+            /* for the device's own test commands (not logged here) */
+            notify_link(SG_EVT_TEST_LINE, line, 0);
         }
         sodium_memzero(line, sizeof(line));
         n = 0;

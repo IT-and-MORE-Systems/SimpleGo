@@ -57,8 +57,10 @@ menu "Debug Options"
             if it was typed; a line "join" confirms the preview shown; a line
             "msg N text" sends the text to contact N as if typed in its
             chat; a line "invite" makes a new invitation as the New button
-            does. Lets tests join links, make invitations and send messages
-            from a PC without the keyboard.
+            does. Any other line goes to the device as SG_EVT_TEST_LINE (the
+            ESP32-P4 board: "wifi-drop" drops the Wi-Fi association once).
+            Lets tests join links, make invitations and send messages from a
+            PC without the keyboard.
             Never enable this in a build that is given to anyone.
 
 endmenu

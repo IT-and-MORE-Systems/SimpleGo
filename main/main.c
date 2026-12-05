@@ -348,6 +348,8 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;
             case SG_EVT_BOOT_STATUS:
                 break;  /* handled in core_event_handler, never queued */
+            case SG_EVT_TEST_LINE:
+                break;  /* no test commands of its own on the T-Deck */
         }
     }
 }

@@ -45,6 +45,7 @@ typedef enum {
     SG_EVT_LINK_PASTE,      /* test builds: a link from the serial console: text */
     SG_EVT_LINK_CONFIRM,    /* test builds: confirm the preview from the serial console */
     SG_EVT_BOOT_STATUS,     /* start-up progress: text (empty: unchanged), progress */
+    SG_EVT_TEST_LINE,       /* test builds: a serial console line the core does not know: text */
 } sg_event_type_t;
 
 /** Delivery status of an outgoing message */

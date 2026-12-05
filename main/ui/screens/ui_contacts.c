@@ -78,6 +78,16 @@ static lv_group_t *search_group = NULL;
 static bool search_active = false;
 static char search_query[32] = {0};
 
+/* The list is built one page at a time: a row costs about 1.9 KB of the
+ * 64 KB LVGL pool, and a full pool halts LVGL (with 20 contacts the
+ * screen froze). s_page_start: first row of the page in the list of
+ * matching contacts. s_show_idx: a contact that is connecting, its page
+ * is shown. */
+#define PAGE_ROWS             8
+#define LIST_POOL_RESERVE     12000   /* LVGL pool left for popups, QR, lock */
+static int s_page_start = 0;
+static int s_show_idx = -1;
+
 /* Session 49: Auto-refresh during rotation (1 second interval) */
 static lv_timer_t *s_rot_refresh_tmr = NULL;
 
@@ -255,25 +265,13 @@ static bool name_matches(const char *name, const char *query)
     return false;
 }
 
-static void filter_contact_list(const char *query)
+static void build_rows(void);
+
+/* The search shows every matching contact, page by page */
+static void filter_contact_list(void)
 {
-    if (!list_container) return;
-    uint32_t child_count = lv_obj_get_child_count(list_container);
-    for (uint32_t i = 0; i < child_count; i++) {
-        lv_obj_t *row = lv_obj_get_child(list_container, i);
-        if (row == empty_label) continue;
-        int idx = (int)(intptr_t)lv_obj_get_user_data(row);
-        if (idx >= 0 && idx < MAX_CONTACTS && contacts_db.contacts[idx].active) {
-            if (name_matches(contacts_db.contacts[idx].name, query)) {
-                lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
-            } else {
-                lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
-            }
-        }
-    }
-    if (empty_label && count_active() > 0) {
-        lv_obj_add_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
-    }
+    s_page_start = 0;
+    build_rows();
 }
 
 static void rebuild_bottom_bar(void)
@@ -299,9 +297,6 @@ static void rebuild_bottom_bar(void)
     lv_obj_clean(bottom_bar);
 
     add_bar_buttons();
-
-    /* Un-hide all rows */
-    filter_contact_list("");
 }
 
 static void on_search_input_changed(lv_event_t *e)
@@ -312,13 +307,14 @@ static void on_search_input_changed(lv_event_t *e)
         strncpy(search_query, text, sizeof(search_query) - 1);
         search_query[sizeof(search_query) - 1] = '\0';
     }
-    filter_contact_list(search_query);
+    filter_contact_list();
 }
 
 static void on_search_cancel(lv_event_t *e)
 {
     (void)e;
     rebuild_bottom_bar();
+    filter_contact_list();
 }
 
 static void on_bar_search(lv_event_t *e)
@@ -498,16 +494,78 @@ lv_obj_t *ui_contacts_create(void)
 
 /* ============== Refresh ============== */
 
-void ui_contacts_refresh(void)
+static void build_rows_async(void *arg)
+{
+    (void)arg;
+    if (ui_manager_get_current() == UI_SCREEN_CONTACTS) build_rows();
+}
+
+static void on_page_click(lv_event_t *e)
+{
+    if (ui_contacts_popup_active()) return;
+    int delta = (int)(intptr_t)lv_event_get_user_data(e);
+    s_page_start += delta;
+    if (s_page_start < 0) s_page_start = 0;
+    /* rebuild after this event: the clicked row is deleted */
+    lv_async_call(build_rows_async, NULL);
+}
+
+/* "Earlier" or "More" row: delta moves the page */
+static void add_page_row(const char *text, int delta)
+{
+    lv_obj_t *row = lv_label_create(list_container);
+    lv_label_set_text(row, text);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_style_text_color(row, UI_COLOR_PRIMARY, 0);
+    lv_obj_set_style_text_font(row, UI_FONT_SM, 0);
+    lv_obj_set_style_text_align(row, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_ver(row, 6, 0);
+    lv_obj_set_clickable(row, true);
+    lv_obj_set_user_data(row, (void *)(intptr_t)-1);
+    lv_obj_add_event_cb(row, on_page_click, LV_EVENT_CLICKED, (void *)(intptr_t)delta);
+}
+
+static const char *row_status(int i, const char **name_override)
+{
+    /* Session 47 2d: Determine connection status text and name override */
+    const char *status_text = NULL;
+    *name_override = NULL;
+    if (s_connect[i].state > CONN_ST_NONE && s_connect[i].state < CONN_ST_DONE) {
+        status_text = s_connect[i].text;
+        /* Show "Neuer Kontakt" if name is still auto-generated */
+        int dummy;
+        if (sscanf(contacts_db.contacts[i].name, "Contact %d", &dummy) == 1) {
+            *name_override = "Knock, knock, NEO";
+        }
+    } else if (s_connect[i].state == CONN_ST_FAILED) {
+        status_text = s_connect[i].text;
+    }
+
+    /* Session 49: Queue Rotation status overrides connection status */
+    if (rotation_is_active() || rotation_has_pending()) {
+        rotation_contact_state_t rs = rotation_get_contact_state(i);
+        switch (rs) {
+            case ROT_IDLE:            status_text = "1/5 Waiting...";         break;
+            case ROT_QUEUE_CREATED:   status_text = "2/5 Queue created";      break;
+            case ROT_QADD_SENT:       status_text = "3/5 Asked contact";      break;
+            case ROT_QEND_RECEIVED:   status_text = "4/5 Contact switched";   break;
+            case ROT_QKEY_RECEIVED:
+            case ROT_KEY_SENT:
+            case ROT_QUSE_SENT:
+            case ROT_QTEST_SENT:      status_text = "Switching...";           break;
+            case ROT_DONE:            status_text = "5/5 Migrated";           break;
+            case ROT_ERROR:           status_text = "ERROR";                  break;
+            case ROT_WAITING:         status_text = "Waiting (offline)";      break;
+            default:                                                          break;
+        }
+    }
+    return status_text;
+}
+
+/* The rows of the current page of the contacts that match the search */
+static void build_rows(void)
 {
     if (!list_container) return;
-
-    int64_t t4 = esp_timer_get_time();
-    ESP_LOGI("TIMING", "[4] ui_contacts_refresh() START at %" PRId64 " us", t4);
-
-    if (search_active && bottom_bar) {
-        rebuild_bottom_bar();
-    }
 
     /* Remove old rows (keep empty_label) */
     uint32_t cnt = lv_obj_get_child_count(list_container);
@@ -518,68 +576,78 @@ void ui_contacts_refresh(void)
         }
     }
 
-    int active = count_active();
     update_count_label();
-
-    if (active == 0) {
-        lv_obj_clear_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
+    if (count_active() == 0) {
+        lv_obj_set_hidden(empty_label, false);
         return;
     }
-    lv_obj_add_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(empty_label, true);
 
-    /* Pre-fetch SD card counts BEFORE entering LVGL render loop */
-    uint16_t totals[MAX_CONTACTS] = {0};
-    uint16_t unreads[MAX_CONTACTS] = {0};
+    uint8_t list[MAX_CONTACTS];
+    int n = 0;
     for (int i = 0; i < MAX_CONTACTS; i++) {
         if (!contacts_db.contacts[i].active) continue;
-        smp_history_get_counts(i, &totals[i], &unreads[i]);
+        if (!name_matches(contacts_db.contacts[i].name, search_query)) continue;
+        if (i == s_show_idx) s_page_start = (n / PAGE_ROWS) * PAGE_ROWS;
+        list[n++] = (uint8_t)i;
+    }
+    s_show_idx = -1;
+    if (s_page_start >= n) s_page_start = n > 0 ? ((n - 1) / PAGE_ROWS) * PAGE_ROWS : 0;
+
+    if (s_page_start > 0) {
+        char t[32];
+        snprintf(t, sizeof(t), LV_SYMBOL_UP " Earlier (%d)", s_page_start);
+        add_page_row(t, -PAGE_ROWS);
     }
 
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (!contacts_db.contacts[i].active) continue;
-
-        /* Session 47 2d: Determine connection status text and name override */
-        const char *status_text = NULL;
-        const char *name_override = NULL;
-        if (s_connect[i].state > CONN_ST_NONE && s_connect[i].state < CONN_ST_DONE) {
-            status_text = s_connect[i].text;
-            /* Show "Neuer Kontakt" if name is still auto-generated */
-            int dummy;
-            if (sscanf(contacts_db.contacts[i].name, "Contact %d", &dummy) == 1) {
-                name_override = "Knock, knock, NEO";
-            }
-        } else if (s_connect[i].state == CONN_ST_FAILED) {
-            status_text = s_connect[i].text;
+    int shown = 0;
+    for (int k = s_page_start; k < n && shown < PAGE_ROWS; k++) {
+        lv_mem_monitor_t mon;
+        lv_mem_monitor(&mon);
+        if (shown > 0 && mon.free_size < LIST_POOL_RESERVE) {
+            ESP_LOGW("UI_CONT", "LVGL pool low (%u free): page ends after %d rows",
+                     (unsigned)mon.free_size, shown);
+            break;
         }
-
-        /* Session 49: Queue Rotation status overrides connection status */
-        if (rotation_is_active() || rotation_has_pending()) {
-            rotation_contact_state_t rs = rotation_get_contact_state(i);
-            switch (rs) {
-                case ROT_IDLE:            status_text = "1/5 Waiting...";         break;
-                case ROT_QUEUE_CREATED:   status_text = "2/5 Queue created";      break;
-                case ROT_QADD_SENT:       status_text = "3/5 Asked contact";      break;
-                case ROT_QEND_RECEIVED:   status_text = "4/5 Contact switched";   break;
-                case ROT_QKEY_RECEIVED:
-                case ROT_KEY_SENT:
-                case ROT_QUSE_SENT:
-                case ROT_QTEST_SENT:      status_text = "Switching...";           break;
-                case ROT_DONE:            status_text = "5/5 Migrated";           break;
-                case ROT_ERROR:           status_text = "ERROR";                  break;
-                case ROT_WAITING:         status_text = "Waiting (offline)";      break;
-                default:                                                          break;
-            }
-        }
-
+        int i = list[k];
+        /* SD card counts before the LVGL objects of the row */
+        uint16_t total = 0, unread = 0;
+        smp_history_get_counts(i, &total, &unread);
+        const char *name_override;
+        const char *status_text = row_status(i, &name_override);
         ui_contacts_row_create(list_container, i, &contacts_db.contacts[i],
-                               totals[i], unreads[i],
+                               total, unread,
                                name_override, status_text,
                                on_contact_click, on_contact_long_press);
+        shown++;
     }
 
+    int rest = n - s_page_start - shown;
+    if (rest > 0) {
+        char t[32];
+        snprintf(t, sizeof(t), LV_SYMBOL_DOWN " More (%d)", rest);
+        add_page_row(t, shown);
+    }
+    lv_obj_scroll_to_y(list_container, 0, LV_ANIM_OFF);
+}
+
+void ui_contacts_refresh(void)
+{
+    if (!list_container) return;
+
+    int64_t t4 = esp_timer_get_time();
+    ESP_LOGI("TIMING", "[4] ui_contacts_refresh() START at %" PRId64 " us", t4);
+
+    if (search_active && bottom_bar) {
+        rebuild_bottom_bar();
+    }
+    build_rows();
+
     int64_t t5 = esp_timer_get_time();
-    ESP_LOGI("TIMING", "[5] ui_contacts_refresh() DONE at %" PRId64 " us (refresh took %" PRId64 " ms)",
-             t5, (t5 - t4) / 1000);
+    lv_mem_monitor_t mon;
+    lv_mem_monitor(&mon);
+    ESP_LOGI("TIMING", "[5] ui_contacts_refresh() DONE at %" PRId64 " us (refresh took %" PRId64 " ms), LVGL pool free %u",
+             t5, (t5 - t4) / 1000, (unsigned)mon.free_size);
 }
 
 /* ============== Session 47 2d: Connection Status API ============== */
@@ -595,6 +663,7 @@ void ui_contacts_set_connect_status(int idx, uint8_t state, const char *text)
     } else {
         s_connect[idx].text[0] = '\0';
     }
+    if (state > CONN_ST_NONE && state < CONN_ST_DONE) s_show_idx = idx;
     // log-ok: fixed status strings ("SCANNED", "EXCHANGING KEYS")
     ESP_LOGI("CONN_ST", "Contact [%d] state=%d text='%s'", idx, state,
              s_connect[idx].text);

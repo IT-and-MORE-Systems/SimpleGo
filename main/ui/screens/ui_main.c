@@ -424,6 +424,9 @@ lv_obj_t *ui_main_create(void)
  * Refresh - Scan for Unread
  * ================================================================ */
 
+#define MAIN_MAX_ROWS       8
+#define MAIN_POOL_RESERVE   12000
+
 void ui_main_refresh(void)
 {
     if (!list_container) return;
@@ -446,16 +449,38 @@ void ui_main_refresh(void)
         smp_history_get_counts(i, &totals[i], &unreads[i]);
     }
 
-    /* Build rows only for contacts with unread messages */
-    int unread_count = 0;
+    /* Build rows only for contacts with unread messages. A row costs about
+     * 2 KB of the 64 KB LVGL pool and a full pool halts LVGL: at most
+     * MAIN_MAX_ROWS rows, and only while the pool keeps its reserve; the
+     * rest is named in one line (the contacts screen lists them all). */
+    int unread_count = 0, rows = 0;
+    bool full = false;
     for (int i = 0; i < MAX_CONTACTS; i++) {
         if (!contacts_db.contacts[i].active) continue;
 
         if (unreads[i] > 0) {
+            unread_count++;
+            if (full || rows >= MAIN_MAX_ROWS) continue;
+            lv_mem_monitor_t mon;
+            lv_mem_monitor(&mon);
+            if (rows > 0 && mon.free_size < MAIN_POOL_RESERVE) {
+                full = true;
+                continue;
+            }
             create_unread_row(list_container, i, &contacts_db.contacts[i],
                               totals[i], unreads[i]);
-            unread_count++;
+            rows++;
         }
+    }
+    if (unread_count > rows) {
+        char more[40];
+        snprintf(more, sizeof(more), "+%d more in Contacts", unread_count - rows);
+        lv_obj_t *lbl = lv_label_create(list_container);
+        lv_label_set_text(lbl, more);
+        lv_obj_set_width(lbl, LV_PCT(100));
+        lv_obj_set_style_text_color(lbl, UI_COLOR_TEXT_DIM, 0);
+        lv_obj_set_style_text_font(lbl, UI_FONT_SM, 0);
+        lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
     }
 
     /* Show/hide empty label */

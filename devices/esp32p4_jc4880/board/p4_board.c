@@ -66,7 +66,7 @@ static esp_err_t lvgl_init(void)
         .double_buffer = true,
         .hres = P4_LCD_H_RES,
         .vres = P4_LCD_V_RES,
-        .color_format = LV_COLOR_FORMAT_RGB565,
+        .color_format = LV_COLOR_FORMAT_RGB888,
         .flags = { .direct_mode = true },
     };
     const lvgl_port_display_dsi_cfg_t dsi_cfg = { .flags = { .avoid_tearing = true } };

@@ -109,6 +109,29 @@ static esp_err_t backlight_init(void)
     return ledc_channel_config(&ch);
 }
 
+/* Which pixel formats the panel takes: COLMOD 0x55 (RGB565), 0x66 (RGB666)
+ * and 0x77 (RGB888) in turn, each read back with RDDCOLMOD (0x0C), then
+ * 0x77 again. The backlight is still off. */
+static uint8_t s_colmod[3];
+
+void p4_display_log_formats(void)
+{
+    ESP_LOGI(TAG, "panel pixel formats: COLMOD 0x55 reads 0x%02x, 0x66 reads 0x%02x, 0x77 reads 0x%02x",
+             s_colmod[0], s_colmod[1], s_colmod[2]);
+}
+
+static void colmod_probe(esp_lcd_panel_io_handle_t io)
+{
+    static const uint8_t v[] = { 0x55, 0x66, 0x77 };
+    for (int i = 0; i < 3; i++) {
+        esp_lcd_panel_io_tx_param(io, 0x3A, &v[i], 1);
+        if (esp_lcd_panel_io_rx_param(io, 0x0C, &s_colmod[i], 1) != ESP_OK) s_colmod[i] = 0xFF;
+    }
+    p4_display_log_formats();
+    const uint8_t c = 0x77;
+    esp_lcd_panel_io_tx_param(io, 0x3A, &c, 1);
+}
+
 esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t *panel)
 {
     ESP_RETURN_ON_ERROR(backlight_init(), TAG, "backlight");
@@ -139,7 +162,8 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
         .virtual_channel = 0,
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
         .dpi_clock_freq_mhz = P4_DPI_CLK_MHZ,
-        .in_color_format = LCD_COLOR_FMT_RGB565,
+        .in_color_format = LCD_COLOR_FMT_RGB888,
+        .out_color_format = LCD_COLOR_FMT_RGB888,
         .num_fbs = 2,
         .video_timing = {
             .h_size = P4_LCD_H_RES,
@@ -161,19 +185,18 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
     const esp_lcd_panel_dev_config_t dev_cfg = {
         .reset_gpio_num = P4_PIN_LCD_RST,
         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
-        .bits_per_pixel = 16,
+        .bits_per_pixel = 24,           /* the driver sends COLMOD 0x77 */
         .vendor_config = &vendor,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7701(*io, &dev_cfg, panel), TAG, "ST7701");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(*panel), TAG, "panel reset");
-    const uint8_t colmod = 0x55;     /* RGB565 */
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(*io, 0x3A, &colmod, 1), TAG, "COLMOD");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(*panel), TAG, "panel init");
+    colmod_probe(*io);
 
     int refresh_x10 = (int)((int64_t)P4_DPI_CLK_MHZ * 10000000 /
         ((P4_LCD_H_RES + HSYNC_PULSE + HSYNC_BACK + HSYNC_FRONT) *
          (P4_LCD_V_RES + VSYNC_PULSE + VSYNC_BACK + VSYNC_FRONT)));
-    ESP_LOGI(TAG, "ST7701 %dx%d, DSI %d lanes at %d Mbps, DPI %d MHz, %d.%d Hz, 2 frame buffers RGB565",
+    ESP_LOGI(TAG, "ST7701 %dx%d, DSI %d lanes at %d Mbps, DPI %d MHz, %d.%d Hz, 2 frame buffers RGB888",
              P4_LCD_H_RES, P4_LCD_V_RES, P4_DSI_LANES, P4_DSI_LANE_MBPS, P4_DPI_CLK_MHZ,
              refresh_x10 / 10, refresh_x10 % 10);
     return ESP_OK;

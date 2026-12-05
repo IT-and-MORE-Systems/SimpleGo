@@ -24,7 +24,7 @@
 #define P4_I2C_ADDR_GT911_ALT   0x14
 #define P4_I2C_ADDR_ES8311      0x18
 
-/* ST7701 panel on MIPI DSI, 480 x 800 portrait, RGB565 */
+/* ST7701 panel on MIPI DSI, 480 x 800 portrait, RGB888 */
 #define P4_LCD_H_RES            480
 #define P4_LCD_V_RES            800
 #define P4_PIN_LCD_RST          5

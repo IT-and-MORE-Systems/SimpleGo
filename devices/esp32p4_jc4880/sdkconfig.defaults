@@ -18,7 +18,7 @@ CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_SPEED_250M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_CACHE_L2_CACHE_LINE_128B=y
@@ -41,11 +41,12 @@ CONFIG_FREERTOS_HZ=1000
 # libsodium's SHA-2 as on the T-Deck
 CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y
 
-# LVGL 9: RGB565, FreeRTOS, two software draw units. Its heap is in PSRAM
-# (ui/ui_lv_mem.c). The design system's fonts are bitmap fonts in ui/fonts;
-# LVGL's default font stays for its own fallback. Snapshots carry the page
-# transitions and screenshots; the QR code generator draws the invitation.
-CONFIG_LV_COLOR_DEPTH_16=y
+# LVGL 9: RGB888 (24-bit colour), FreeRTOS, two software draw units. Its
+# heap is in PSRAM (ui/ui_lv_mem.c). The design system's fonts are bitmap
+# fonts in ui/fonts; LVGL's default font stays for its own fallback.
+# Snapshots carry the page transitions and screenshots; the QR code
+# generator draws the invitation.
+CONFIG_LV_COLOR_DEPTH_24=y
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_SNAPSHOT=y
 CONFIG_LV_USE_QRCODE=y

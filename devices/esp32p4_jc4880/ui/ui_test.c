@@ -25,6 +25,9 @@
  *   fps                      the frame rate of the last transition
  *   mem                      memory (internal, PSRAM, LVGL)
  *   wifi-drop                drop the Wi-Fi association once
+ *   panel                    the panel test screen on or off: grey and
+ *                            gold ramps as 16, 18 and 24 bit would show
+ *                            them, and fine ramps
  * Any other line goes to the core's test hook (link, join, invite, msg).
  *
  * Nothing typed is logged, nor the network's name or password: lines
@@ -37,6 +40,7 @@
 #include "ui_spring.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "p4_display.h"
 
 #include <stdarg.h>
 #include <string.h>
@@ -46,6 +50,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_cache.h"
 #include "esp_lvgl_port.h"
 #include "sodium.h"
 
@@ -311,6 +316,91 @@ static void dump(void)
     for (int i = 0; i < n; i++) shot_send(b[i]);
 }
 
+/* ---- the panel test screen: what 16 (RGB565), 18 (RGB666) and 24 bit
+ * (RGB888) would show, side by side on the 24-bit panel. Each block of
+ * three bands is one ramp, its channels cut to 5/6/5, 6/6/6 and 8/8/8 bits;
+ * at the bottom the fine ramps 0..255 and 0..48 at 24 bit. ---- */
+static lv_obj_t *s_panel;
+static lv_draw_buf_t *s_panel_buf;
+
+static uint8_t cut(uint32_t v, int bits)
+{
+    /* v to bits and back, as the panel expands a narrower input */
+    uint32_t q = v >> (8 - bits);
+    return (uint8_t)((q << (8 - bits)) | (q >> (2 * bits - 8)));
+}
+
+static void panel_band(int y0, int h, uint32_t rgb_end, uint32_t v_max, const int bits[3])
+{
+    for (int y = y0; y < y0 + h; y++) {
+        uint8_t *row = s_panel_buf->data + (size_t)y * s_panel_buf->header.stride;
+        for (int x = 0; x < UI_W; x++) {
+            uint32_t t = (uint32_t)x * v_max / (UI_W - 1);       /* 0..v_max of 255 */
+            uint32_t r = ((rgb_end >> 16) & 0xFF) * t / 255, g = ((rgb_end >> 8) & 0xFF) * t / 255,
+                     b = (rgb_end & 0xFF) * t / 255;
+            row[x * 3 + 0] = cut(b, bits[2]);
+            row[x * 3 + 1] = cut(g, bits[1]);
+            row[x * 3 + 2] = cut(r, bits[0]);
+        }
+    }
+}
+
+static void panel_label(const char *text, int y)
+{
+    lv_obj_t *l = lv_label_create(s_panel);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+    lv_obj_set_pos(l, 8, y);
+}
+
+static void panel_toggle(void)
+{
+    lvgl_port_lock(0);
+    if (s_panel) {
+        lv_obj_delete(s_panel);
+        s_panel = NULL;
+        lv_draw_buf_destroy(s_panel_buf);
+        s_panel_buf = NULL;
+        lvgl_port_unlock();
+        ESP_LOGI(TAG, "panel test screen off");
+        return;
+    }
+    s_panel_buf = lv_draw_buf_create(UI_W, UI_H, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
+    if (!s_panel_buf) {
+        lvgl_port_unlock();
+        return;
+    }
+    memset(s_panel_buf->data, 0, s_panel_buf->data_size);
+    static const int b16[3] = { 5, 6, 5 }, b18[3] = { 6, 6, 6 }, b24[3] = { 8, 8, 8 };
+    static const int *const bits[3] = { b16, b18, b24 };
+    static const char *const name[3] = { "16", "18", "24" };
+    /* grey 0..255, dark grey 0..64, gold 0..#D4AF37, dark gold 0..1/4 */
+    static const uint32_t end[4] = { 0xFFFFFF, 0xFFFFFF, 0xD4AF37, 0xD4AF37 };
+    static const uint32_t vmax[4] = { 255, 64, 255, 64 };
+    int y = 24;
+    s_panel = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_panel);
+    lv_obj_set_size(s_panel, UI_W, UI_H);
+    lv_obj_t *img = lv_image_create(s_panel);
+    lv_image_set_src(img, s_panel_buf);
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < 3; i++) {
+            panel_band(y, 40, end[k], vmax[k], bits[i]);
+            panel_label(name[i], y + 12);
+            y += 44;
+        }
+        y += 14;
+    }
+    /* the fine ramps at 24 bit, one pixel per step, twice as tall */
+    panel_band(y, 60, 0xFFFFFF, 255, b24);
+    y += 64;
+    panel_band(y, 60, 0xFFFFFF, 48, b24);
+    /* the PPA may draw it: its lines written out */
+    esp_cache_msync(s_panel_buf->data, s_panel_buf->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "panel test screen on");
+}
+
 static void mem(void)
 {
     lv_mem_monitor_t m;
@@ -462,6 +552,9 @@ bool ui_test_line(const char *line)
         ui_nav_last_fps(&f, &ms);
         ESP_LOGI(TAG, "last transition: %lu frames in %lu ms (%lu fps)", (unsigned long)f, (unsigned long)ms,
                  (unsigned long)(ms ? f * 1000 / ms : 0));
+    } else if (strcmp(line, "panel") == 0) {
+        p4_display_log_formats();
+        panel_toggle();
     } else if (strcmp(line, "mem") == 0) {
         mem();
     } else if (strcmp(line, "wifi-drop") == 0) {

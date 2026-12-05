@@ -1,9 +1,8 @@
 /*
- * randombytes.h - PQClean-compatible random bytes interface for ESP32-S3
+ * randombytes.h - PQClean-compatible random bytes interface
  *
- * Wraps esp_fill_random() which uses the ESP32-S3 hardware RNG.
- * When WiFi or BT is enabled, the RNG is fed by true hardware entropy.
- * When neither is active, it uses a PRNG seeded by hardware noise.
+ * Implemented in randombytes_sodium.c: libsodium's randombytes_buf(),
+ * which the SimpleGo core routes to its entropy pool (smp_entropy.h).
  *
  * Public Domain (PQClean compatibility layer)
  */

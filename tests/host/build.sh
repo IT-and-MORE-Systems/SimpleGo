@@ -20,6 +20,8 @@
 # test_short_link  short links: link strings (upstream vectors), preset
 #                 servers, link data decryption and verification, the
 #                 device's own invitation link data, tampering, owners
+# test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
+#                 X25519, TLS random) draw only from the installed source
 #
 # test_short_link needs libsodium sources: SODIUM, the espressif__libsodium
 # component (default: the one idf.py downloads into managed_components/).
@@ -146,4 +148,20 @@ gcc -O1 -w -I "$HERE/stub" -I "$R/components/simplego_core/include" -I "$R/compo
     "$HERE/test_ratchet_sync.c" "$R/components/simplego_core/protocol/smp_ratchet_sync.c" $CORE_CRYPTO \
     "$OUT/libmb.a" -o "$OUT/test_ratchet_sync" -ladvapi32
 
-echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+# Every key generator draws only from the installed random source:
+# sntrup761 and libsodium X25519 through randombytes, wolfCrypt's DRBG
+# (X448, X25519, TLS random) through smp_wolfssl_seed
+PQ="$R/components/sntrup761"
+WCS=""
+for f in random sha sha256 sha512 sha3 hash curve448 fe_448 ge_448 curve25519 \
+         fe_operations ge_operations fe_low_mem ge_low_mem memory error logging \
+         wc_port misc wolfmath; do
+    WCS="$WCS $W/wolfcrypt/src/$f.c"
+done
+# shellcheck disable=SC2086
+gcc -O1 -w -DSODIUM_STATIC $WF $SI -I "$PQ/include" -I "$PQ/pqclean" -I "$PQ/platform" \
+    "$HERE/test_entropy_sources.c" "$PQ"/pqclean/*.c "$PQ/sntrup761.c" "$PQ/platform/sha2_esp32.c" \
+    "$PQ/platform/randombytes_sodium.c" $WCS "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" \
+    -o "$OUT/test_entropy_sources" -ladvapi32
+
+echo "built: $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

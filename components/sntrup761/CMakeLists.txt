@@ -5,15 +5,15 @@
 # License: Public Domain (PQClean), AGPL-3.0 (SimpleGo wrapper)
 #
 # Platform dependencies:
-#   - esp_hw_support: esp_fill_random() for hardware RNG
-#   - libsodium: crypto_hash_sha512() for SHA-512
+#   - libsodium: randombytes_buf() for random bytes (the core routes it to
+#     its entropy pool), crypto_hash_sha512() for SHA-512
 
 # Collect all PQClean source files
 file(GLOB PQCLEAN_SRCS "pqclean/*.c")
 
 # Platform glue + SimpleGo wrapper + crypto task + test
 set(PLATFORM_SRCS
-    "platform/randombytes_esp32.c"
+    "platform/randombytes_sodium.c"
     "platform/sha2_esp32.c"
     "sntrup761.c"
     "pq_crypto_task.c"

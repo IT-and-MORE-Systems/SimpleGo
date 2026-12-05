@@ -28,7 +28,10 @@
  * never calls smp_entropy_rf_starting().
  *
  * smp_entropy_install_sodium() makes libsodium's randombytes (all key
- * pairs made with crypto_*_keypair) use smp_entropy_fill(). Every random
+ * pairs made with crypto_*_keypair, and sntrup761, whose PQClean
+ * randombytes is libsodium's) use smp_entropy_fill(). wolfCrypt's DRBG
+ * (X448, the TLS key shares and random) is seeded through
+ * smp_wolfssl_seed(), which reads smp_entropy_fill() too. Every random
  * value of the protocol (keys, salts, nonces, correlation ids, from which
  * the relay derives queue ids) comes from smp_entropy_fill(), never from
  * esp_fill_random() directly.

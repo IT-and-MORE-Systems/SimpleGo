@@ -23,7 +23,7 @@ set(WOLFSSL_SRCS
     "${WOLFSSL_DIR}/src/keys.c"
     "${WOLFSSL_DIR}/src/wolfio.c"
 )
-foreach(f asn hash sha sha256 sha512 sha3 chacha poly1305 chacha20_poly1305
+foreach(f aes asn hash sha sha256 sha512 sha3 chacha poly1305 chacha20_poly1305
           hmac kdf random memory error logging wc_port wc_encrypt coding
           signature curve25519 fe_operations ge_operations fe_low_mem ge_low_mem ed25519
           curve448 fe_448 ge_448 ed448 wolfmath sp_int)

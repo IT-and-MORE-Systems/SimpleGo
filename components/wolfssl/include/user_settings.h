@@ -1,8 +1,9 @@
 /**
  * SimpleGo - wolfSSL configuration (user_settings.h)
  *
- * wolfSSL provides two things in SimpleGo:
+ * wolfSSL provides three things in SimpleGo:
  *  - X448 (Curve448) for the E2E double ratchet (main/crypto/smp_x448.c),
+ *  - AES-256-GCM for the core's crypto interface (main/crypto/sg_crypto.c),
  *  - the TLS 1.3 client for every SMP relay connection
  *    (main/net/smp_tls.c), with Ed25519 and Ed448 certificate chains.
  *
@@ -76,7 +77,12 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 #define HAVE_CHACHA
 #define HAVE_POLY1305
 #define HAVE_ONE_TIME_AUTH
-#define NO_AES
+/* AES-256-GCM for the protocol core (main/crypto/sg_crypto.c: the double
+ * ratchet, the chat history). Not offered in TLS: the cipher list in
+ * smp_tls.c names only ChaCha20-Poly1305. */
+#define HAVE_AESGCM
+#define NO_AES_128
+#define NO_AES_192
 #define NO_AES_CBC
 #define WOLFSSL_SHA384
 #define WOLFSSL_SHA512
@@ -100,5 +106,6 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 #define NO_MD5
 #define NO_RC4
 #define NO_DES3
+#define NO_PWDBASED               /* no password-based keys (PKCS #5, #12) */
 
 #endif /* SIMPLEGO_WOLFSSL_USER_SETTINGS_H */

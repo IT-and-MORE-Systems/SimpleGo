@@ -14,6 +14,8 @@
 # test_ratchet_sync  ratchet resync: AgentRatchetKey and EREADY encoding,
 #                 the role rule, and a resync end to end with the device's
 #                 receiving ratchet against its sending ratchet
+# test_sg_crypto  the core's crypto interface (SHA-2, HKDF, AES-256-GCM)
+#                 against known answers and Mbed TLS
 # test_short_link  short links: link strings (upstream vectors), preset
 #                 servers, link data decryption and verification, the
 #                 device's own invitation link data, tampering, owners
@@ -56,7 +58,7 @@ gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/incl
 
 # wolfSSL, same file list as components/wolfssl/CMakeLists.txt
 SRCS="$W/src/ssl.c $W/src/internal.c $W/src/tls.c $W/src/tls13.c $W/src/keys.c $W/src/wolfio.c"
-for f in asn hash sha sha256 sha512 sha3 chacha poly1305 chacha20_poly1305 \
+for f in aes asn hash sha sha256 sha512 sha3 chacha poly1305 chacha20_poly1305 \
          hmac kdf random memory error logging wc_port wc_encrypt coding \
          signature curve25519 fe_operations ge_operations fe_low_mem ge_low_mem \
          ed25519 curve448 fe_448 ge_448 ed448 wolfmath sp_int misc; do
@@ -83,7 +85,8 @@ SS="$SODIUM/libsodium/src/libsodium"
 mkdir -p "$OUT/sodium" "$OUT/sodium_inc/sodium"
 cp "$SODIUM/port_include/sodium/version.h" "$OUT/sodium_inc/sodium/"
 SI="-I $OUT/sodium_inc -I $SS/include/sodium -I $SS/include"
-for f in crypto_auth/hmacsha512/auth_hmacsha512 crypto_core/ed25519/ref10/ed25519_ref10 \
+for f in crypto_auth/hmacsha512/auth_hmacsha512 crypto_auth/hmacsha256/auth_hmacsha256 \
+         crypto_kdf/hkdf/kdf_hkdf_sha256 crypto_core/ed25519/ref10/ed25519_ref10 \
          crypto_core/hsalsa20/core_hsalsa20 crypto_core/hsalsa20/ref2/core_hsalsa20_ref2 \
          crypto_core/salsa/ref/core_salsa_ref crypto_hash/sha256/hash_sha256 \
          crypto_hash/sha512/hash_sha512 crypto_hash/sha256/cp/hash_sha256_cp \
@@ -121,4 +124,14 @@ gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" \
     "$OUT/sha3.o" "$OUT/host_port.o" "$OUT/zstd.o" "$OUT/cJSON.o" "$HERE/sodium_host_stub.c" \
     "$OUT/libsodium_host.a" -o "$OUT/test_short_link" -ladvapi32
 
-echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link"
+# The core's crypto interface: libsodium (SHA-2, HKDF) and wolfCrypt
+# (AES-256-GCM), checked against known answers and against Mbed TLS
+# shellcheck disable=SC2086
+gcc -c -O1 -w $WF "$W/wolfcrypt/src/aes.c" -o "$OUT/aes.o"
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" -I "$MB/include" \
+    "$R/main/crypto/sg_crypto.c" "$HERE/test_sg_crypto.c" "$OUT/aes.o" "$OUT/host_port.o" \
+    "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libmb.a" \
+    -o "$OUT/test_sg_crypto" -ladvapi32
+
+echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

@@ -134,9 +134,10 @@ static void swipe(int x1, int y1, int x2, int y2, int ms)
     vTaskDelay(pdMS_TO_TICKS(60));
 }
 
-/* ---- screenshot: RGB565 run-length coded, base64 lines ----
- *   SHOT-BEGIN <w> <h> <bytes>
- *   SHOT <base64>                    (runs: u16 count, u16 pixel, LE)
+/* ---- screenshot: RGB888 run-length coded, base64 lines ----
+ *   SHOT-BEGIN <w> <h> <bytes> 24
+ *   SHOT <base64>                    (runs: u16 count LE, then the pixel's
+ *                                     blue, green, red)
  *   SHOT-END <sum>                   (sum of the coded bytes, mod 2^32)
  */
 static void shot_line(const uint8_t *b, size_t n)
@@ -157,39 +158,42 @@ static int log_drop(const char *fmt, va_list ap)
 static void shot_send(lv_draw_buf_t *buf)
 {
     int w = buf->header.w, h = buf->header.h;
-    size_t cap = (size_t)buf->header.w * buf->header.h * 4 + 16, n = 0;   /* worst case: every pixel a run */
+    size_t cap = (size_t)buf->header.w * buf->header.h * 5 + 16, n = 0;   /* worst case: every pixel a run */
     uint8_t *rle = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     if (!rle) {
         lv_draw_buf_destroy(buf);
         return;
     }
-    uint16_t run_px = 0;
+    uint32_t run_px = 0;
     uint32_t run = 0;
     bool ok = true;
     for (int y = 0; y < h && ok; y++) {
-        const uint16_t *row = (const uint16_t *)(buf->data + (size_t)y * buf->header.stride);
+        const uint8_t *row = buf->data + (size_t)y * buf->header.stride;
         for (int x = 0; x < w; x++) {
-            uint16_t px = row[x];
+            const uint8_t *p = row + x * 3;
+            uint32_t px = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
             if (run && (px != run_px || run == 0xFFFF)) {
-                if (n + 4 > cap) {
+                if (n + 5 > cap) {
                     ok = false;
                     break;
                 }
                 rle[n++] = run & 0xFF;
                 rle[n++] = run >> 8;
                 rle[n++] = run_px & 0xFF;
-                rle[n++] = run_px >> 8;
+                rle[n++] = (run_px >> 8) & 0xFF;
+                rle[n++] = run_px >> 16;
                 run = 0;
             }
             run_px = px;
             run++;
         }
     }
-    if (ok && run && n + 4 <= cap) {
+    if (ok && run && n + 5 <= cap) {
         rle[n++] = run & 0xFF;
         rle[n++] = run >> 8;
         rle[n++] = run_px & 0xFF;
-        rle[n++] = run_px >> 8;
+        rle[n++] = (run_px >> 8) & 0xFF;
+        rle[n++] = run_px >> 16;
     } else if (run) {
         ok = false;
     }
@@ -207,7 +211,7 @@ static void shot_send(lv_draw_buf_t *buf)
     vprintf_like_t prev = esp_log_set_vprintf(log_drop);
     vTaskDelay(pdMS_TO_TICKS(20));
     fflush(stdout);
-    printf("SHOT-BEGIN %d %d %u\n", w, h, (unsigned)n);
+    printf("SHOT-BEGIN %d %d %u 24\n", w, h, (unsigned)n);
     for (size_t i = 0; i < n; i += 96) {
         shot_line(rle + i, n - i < 96 ? n - i : 96);
         if ((i / 96) % 64 == 63) vTaskDelay(1);     /* the idle task's watchdog */
@@ -221,7 +225,7 @@ static void shot_send(lv_draw_buf_t *buf)
 static void shot(void)
 {
     lvgl_port_lock(0);
-    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
     lvgl_port_unlock();
     if (!buf) {
         ESP_LOGW(TAG, "screenshot: no memory");
@@ -250,13 +254,13 @@ static void series_render_ready(lv_event_t *e)
     lv_display_t *d = lv_event_get_target(e);
     lv_draw_buf_t *fb = lv_display_get_buf_active(d);
     if (!fb) return;
-    lv_draw_buf_t *b = lv_draw_buf_create(fb->header.w, fb->header.h, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    lv_draw_buf_t *b = lv_draw_buf_create(fb->header.w, fb->header.h, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
     if (!b) {
         s_ser_want = s_ser_n;
         return;
     }
     for (uint32_t y = 0; y < fb->header.h; y++) {
-        memcpy(b->data + y * b->header.stride, fb->data + y * fb->header.stride, (size_t)fb->header.w * 2);
+        memcpy(b->data + y * b->header.stride, fb->data + y * fb->header.stride, (size_t)fb->header.w * 3);
     }
     s_ser[s_ser_n++] = b;
 }
@@ -272,7 +276,7 @@ static void series_tick(lv_timer_t *t)
         s_ser_grab = true;
         return;
     }
-    s_ser[s_ser_n] = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    s_ser[s_ser_n] = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
     if (s_ser[s_ser_n]) s_ser_n++;
     else s_ser_want = s_ser_n;
 }

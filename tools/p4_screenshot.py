@@ -43,15 +43,22 @@ def open_port(port: str) -> serial.Serial:
     return s
 
 
-def decode(w: int, h: int, data: bytes) -> Image.Image:
+def decode(w: int, h: int, data: bytes, bpp: int = 16) -> Image.Image:
+    """The board's run-length code: runs of a u16 count (LE) and a pixel,
+    RGB565 (u16 LE) or, at 24 bit, its blue, green and red bytes."""
     px = bytearray()
-    for i in range(0, len(data) - 3, 4):
-        run = data[i] | data[i + 1] << 8
-        v = data[i + 2] | data[i + 3] << 8
-        r = (v >> 11) & 0x1F
-        g = (v >> 5) & 0x3F
-        b = v & 0x1F
-        px += bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))) * run
+    if bpp == 24:
+        for i in range(0, len(data) - 4, 5):
+            run = data[i] | data[i + 1] << 8
+            px += bytes((data[i + 4], data[i + 3], data[i + 2])) * run
+    else:
+        for i in range(0, len(data) - 3, 4):
+            run = data[i] | data[i + 1] << 8
+            v = data[i + 2] | data[i + 3] << 8
+            r = (v >> 11) & 0x1F
+            g = (v >> 5) & 0x3F
+            b = v & 0x1F
+            px += bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))) * run
     if len(px) != w * h * 3:
         raise ValueError(f'screenshot has {len(px) // 3} pixels, expected {w * h}')
     return Image.frombytes('RGB', (w, h), bytes(px))
@@ -79,12 +86,14 @@ class Shot:
         self.active = False
         self.parts = []
         self.w = self.h = self.n = 0
+        self.bpp = 16
 
     def feed(self, line: str):
         """Returns an image when a screenshot is complete."""
         if line.startswith('SHOT-BEGIN '):
-            _, w, h, n = line.split()
-            self.w, self.h, self.n = int(w), int(h), int(n)
+            f = line.split()
+            self.w, self.h, self.n = int(f[1]), int(f[2]), int(f[3])
+            self.bpp = int(f[4]) if len(f) > 4 else 16     # older boards: RGB565
             self.parts = []
             self.active = True
             return None
@@ -101,7 +110,7 @@ class Shot:
             data = b''.join(self.parts)
             if len(data) != self.n or sum(data) & 0xFFFFFFFF != int(line.split()[1]):
                 raise ValueError('screenshot damaged in transfer')
-            return decode(self.w, self.h, data)
+            return decode(self.w, self.h, data, self.bpp)
         return None
 
 

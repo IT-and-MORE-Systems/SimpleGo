@@ -63,4 +63,15 @@ menu "Debug Options"
             PC without the keyboard.
             Never enable this in a build that is given to anyone.
 
+    config SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        bool "The device reads the serial console (test builds only)"
+        depends on SIMPLEGO_TEST_LINK_PASTE
+        default n
+        help
+            Test builds only. The core does not read the serial console
+            itself; the device does, from boot on, and hands every line to
+            simplego_core_test_line() (link, join, invite, msg) before its
+            own test commands. For a device whose tests need the console
+            before the network is up (the ESP32-P4 board's first start).
+
 endmenu

@@ -130,6 +130,12 @@ int simplego_core_selftest(void);
  *  queue is full or the text is empty. */
 int simplego_core_send_text(const char *text, uint32_t ui_seq);
 
+/** Test builds (CONFIG_SIMPLEGO_TEST_LINK_PASTE): handle a serial console
+ *  line "link <link>", "join", "invite" or "msg N text" as the core's own
+ *  console hook does. True if it was one of these. Any task; nothing of
+ *  the line is logged. */
+bool simplego_core_test_line(const char *line);
+
 /*============================================================================
  * CONTACTS
  *
@@ -151,6 +157,22 @@ const char *sg_contact_name(int idx);
 
 /** True once the contact's relay keys are agreed (shown as "connected"). */
 bool sg_contact_is_connected(int idx);
+
+/** What a chat list shows for a contact. */
+typedef enum {
+    SG_CONTACT_NONE = 0,    /* slot empty */
+    SG_CONTACT_PENDING,     /* connection not complete: waiting for the
+                             * other side to confirm (or our invitation is
+                             * still open) */
+    SG_CONTACT_READY,       /* connected: messages both ways */
+    SG_CONTACT_DELETED,     /* the contact deleted the chat, or a queue of
+                             * this contact is gone from its relay */
+    SG_CONTACT_BLOCKED,     /* a queue of this contact was blocked by the relay */
+    SG_CONTACT_UNUSABLE,    /* made by an old firmware: delete and add again */
+} sg_contact_state_t;
+
+/** State of contact idx for a chat list (any task). */
+sg_contact_state_t sg_contact_state(int idx);
 
 /** Delete contact idx with all its local state: keys, ratchet, reply
  *  queue, history on SD, NVS entries. Call from the UI task. */
@@ -248,6 +270,45 @@ extern int                smp_history_batch_slot;   // Contact slot this batch b
 /** Message counts of a slot without loading messages. */
 esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread);
 
+/** Batches carry the display marks of the T-Deck: " (edited)", reactions
+ *  as "[+1]" and "Message deleted" written into text (default on). A UI
+ *  that shows flags and reactions itself turns them off; text is then the
+ *  message as stored (empty for a deleted one). Call before the first
+ *  smp_request_load_history. */
+void sg_history_set_display_marks(bool on);
+
+/*============================================================================
+ * CHAT LIST
+ *
+ * The last message and the counts of every contact, kept in RAM for a chat
+ * list, so it needs no SD access per row. A device that wants them calls
+ * sg_chat_summaries_load() once after simplego_core_mount_storage() (it
+ * reads the last record of every contact's history); from then on the core
+ * keeps them current as messages are stored, read, changed and deleted.
+ *==========================================================================*/
+
+#define SG_CHAT_PREVIEW_MAX 96
+
+typedef struct {
+    int64_t  timestamp;             /* of the last message (Unix s), 0 = none */
+    uint16_t total;                 /* messages stored */
+    uint16_t unread;                /* received messages not read yet */
+    uint8_t  flags;                 /* HISTORY_FLAG_* of the last message */
+    uint8_t  delivery_status;       /* HISTORY_STATUS_* if it is outgoing */
+    bool     outgoing;              /* the last message is ours */
+    char     preview[SG_CHAT_PREVIEW_MAX]; /* its text on one line, cut at a
+                                     * character ("" if deleted) */
+} sg_chat_summary_t;
+
+/** Read the summaries of all contacts (SD). Once, on a task with an
+ *  internal RAM stack, after simplego_core_mount_storage() and before
+ *  simplego_core_run(). */
+void sg_chat_summaries_load(void);
+
+/** Copy the summary of contact idx (any task). False if there is none
+ *  (no message, or the summaries were not loaded). */
+bool sg_chat_summary(int idx, sg_chat_summary_t *out);
+
 /*============================================================================
  * ENCRYPTION STATUS
  *==========================================================================*/
@@ -260,6 +321,9 @@ typedef enum {
 
 /** Encryption of the active contact's chat. */
 sg_pq_status_t sg_pq_status(void);
+
+/** Encryption of contact idx's chat (any task). */
+sg_pq_status_t sg_contact_pq_status(int idx);
 
 /** Offer post-quantum encryption to new contacts: 1 (default) or 0. */
 uint8_t smp_settings_get_pq_enabled(void);

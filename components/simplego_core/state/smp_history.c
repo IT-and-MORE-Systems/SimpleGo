@@ -507,7 +507,7 @@ esp_err_t smp_history_init(void)
  * The nonce is random, so two appends racing for the same msg_count can
  * no longer reuse a nonce. All history calls still run on the App Task.
  * ============================================================ */
-esp_err_t smp_history_append(uint8_t slot, const history_message_t *msg)
+static esp_err_t history_append(uint8_t slot, const history_message_t *msg)
 {
     if (!s_initialized) return ESP_ERR_INVALID_STATE;
     if (!smp_storage_sd_available()) return ESP_ERR_NOT_FOUND;
@@ -1026,7 +1026,7 @@ static bool header_mark_delivered(history_header_t *h, uint16_t msg_index)
 }
 
 /* Mark Read: Set unread_count to 0 in file header */
-esp_err_t smp_history_mark_read(uint8_t slot)
+static esp_err_t history_mark_read(uint8_t slot)
 {
     if (!s_initialized) return ESP_ERR_INVALID_STATE;
     if (slot >= HISTORY_MAX_SLOTS) return ESP_ERR_INVALID_ARG;
@@ -1035,7 +1035,7 @@ esp_err_t smp_history_mark_read(uint8_t slot)
 
 /* Update Delivered: Set delivery high-water mark in header.
  * Only the unencrypted header is modified, records are never rewritten. */
-esp_err_t smp_history_update_delivered(uint8_t slot, uint16_t msg_index)
+static esp_err_t history_update_delivered(uint8_t slot, uint16_t msg_index)
 {
     if (!s_initialized) return ESP_ERR_INVALID_STATE;
     if (slot >= HISTORY_MAX_SLOTS) return ESP_ERR_INVALID_ARG;
@@ -1124,7 +1124,7 @@ static esp_err_t history_rewrite_record(uint8_t slot, long off, uint16_t old_len
     return ok ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t smp_history_update_by_id(uint8_t slot, const char *msg_id,
+static esp_err_t history_update_by_id(uint8_t slot, const char *msg_id,
                                    history_update_fn fn, void *ctx)
 {
     if (!s_initialized) return ESP_ERR_INVALID_STATE;
@@ -1257,7 +1257,7 @@ esp_err_t smp_history_update_by_id(uint8_t slot, const char *msg_id,
 /* ============================================================
  * Delete: Remove the history file and the contact salt of a slot
  * ============================================================ */
-esp_err_t smp_history_delete(uint8_t slot)
+static esp_err_t history_delete(uint8_t slot)
 {
     if (slot >= HISTORY_MAX_SLOTS) return ESP_ERR_INVALID_ARG;
 
@@ -1280,4 +1280,156 @@ esp_err_t smp_history_delete(uint8_t slot)
     smp_storage_delete(key);
 
     return ESP_OK;
+}
+
+/* ============================================================
+ * Chat summaries (simplego_core.h, CHAT LIST)
+ *
+ * One record per slot in PSRAM, NULL until sg_chat_summaries_load(). The
+ * App Task writes them through the public functions below (store, read,
+ * receipt, change, delete); the UI copies them under s_sum_lock.
+ * ============================================================ */
+
+static sg_chat_summary_t *s_sum;
+static SemaphoreHandle_t s_sum_lock;
+static StaticSemaphore_t s_sum_lock_buf;
+
+/* The message on one line, cut at a UTF-8 character */
+static void sum_preview(char *dst, const history_message_t *m)
+{
+    size_t n = 0;
+    if (!(m->flags & HISTORY_FLAG_DELETED)) {
+        size_t len = strnlen(m->text, sizeof(m->text));
+        if (m->text_len < len) len = m->text_len;
+        for (size_t i = 0; i < len && n < SG_CHAT_PREVIEW_MAX - 1; i++) {
+            char c = m->text[i];
+            dst[n++] = (c == '\n' || c == '\r' || c == '\t') ? ' ' : c;
+        }
+        /* do not end inside a multi-byte character */
+        if (n == SG_CHAT_PREVIEW_MAX - 1 && len > n) {
+            while (n > 0 && ((uint8_t)dst[n] & 0xC0) == 0x80) n--;
+        }
+    }
+    dst[n] = '\0';
+}
+
+static void sum_set_last(sg_chat_summary_t *s, const history_message_t *m)
+{
+    s->timestamp = m->timestamp;
+    s->flags = m->flags;
+    s->delivery_status = m->delivery_status;
+    s->outgoing = m->direction == HISTORY_DIR_SENT;
+    sum_preview(s->preview, m);
+}
+
+/* Read slot's counts and last record from the SD card (App Task, main task) */
+static void sum_refresh(uint8_t slot)
+{
+    if (!s_sum || slot >= HISTORY_MAX_SLOTS) return;
+    sg_chat_summary_t n = {0};
+    uint16_t total = 0, unread = 0;
+    if (smp_history_get_counts(slot, &total, &unread) == ESP_OK && total > 0) {
+        history_message_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
+        int loaded = 0;
+        if (m && smp_history_load_recent(slot, m, 1, &loaded) == ESP_OK && loaded == 1) {
+            sum_set_last(&n, m);
+        }
+        if (m) {
+            sodium_memzero(m, sizeof(*m));
+            heap_caps_free(m);
+        }
+        n.total = total;
+        n.unread = unread;
+    }
+    xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+    s_sum[slot] = n;
+    xSemaphoreGive(s_sum_lock);
+    sodium_memzero(&n, sizeof(n));
+}
+
+void sg_chat_summaries_load(void)
+{
+    if (s_sum) return;
+    if (!s_sum_lock) s_sum_lock = xSemaphoreCreateMutexStatic(&s_sum_lock_buf);
+    s_sum = heap_caps_calloc(HISTORY_MAX_SLOTS, sizeof(sg_chat_summary_t), MALLOC_CAP_SPIRAM);
+    if (!s_sum) {
+        ESP_LOGE(TAG, "chat summaries: no memory");
+        return;
+    }
+    if (!s_initialized || !smp_storage_sd_available()) return;
+    int n = 0;
+    for (int i = 0; i < HISTORY_MAX_SLOTS && i < SG_MAX_CONTACTS; i++) {
+        if (!sg_contact_is_active(i)) continue;
+        sum_refresh((uint8_t)i);
+        n++;
+    }
+    ESP_LOGI(TAG, "chat summaries of %d contact(s) loaded", n);
+}
+
+bool sg_chat_summary(int idx, sg_chat_summary_t *out)
+{
+    if (!s_sum || !out || idx < 0 || idx >= HISTORY_MAX_SLOTS) return false;
+    xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+    *out = s_sum[idx];
+    xSemaphoreGive(s_sum_lock);
+    return out->total > 0;
+}
+
+esp_err_t smp_history_append(uint8_t slot, const history_message_t *msg)
+{
+    esp_err_t err = history_append(slot, msg);
+    if (err == ESP_OK && s_sum && slot < HISTORY_MAX_SLOTS) {
+        xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+        sg_chat_summary_t *s = &s_sum[slot];
+        sum_set_last(s, msg);
+        s->total++;
+        if (msg->direction == HISTORY_DIR_RECEIVED) s->unread++;
+        xSemaphoreGive(s_sum_lock);
+    }
+    return err;
+}
+
+esp_err_t smp_history_mark_read(uint8_t slot)
+{
+    esp_err_t err = history_mark_read(slot);
+    if (err == ESP_OK && s_sum && slot < HISTORY_MAX_SLOTS) {
+        xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+        s_sum[slot].unread = 0;
+        xSemaphoreGive(s_sum_lock);
+    }
+    return err;
+}
+
+esp_err_t smp_history_update_delivered(uint8_t slot, uint16_t msg_index)
+{
+    esp_err_t err = history_update_delivered(slot, msg_index);
+    if (err == ESP_OK && s_sum && slot < HISTORY_MAX_SLOTS) {
+        xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+        sg_chat_summary_t *s = &s_sum[slot];
+        if (s->outgoing && s->total > 0 && msg_index >= s->total - 1 &&
+            s->delivery_status == HISTORY_STATUS_SENT) {
+            s->delivery_status = HISTORY_STATUS_DELIVERED;
+        }
+        xSemaphoreGive(s_sum_lock);
+    }
+    return err;
+}
+
+esp_err_t smp_history_update_by_id(uint8_t slot, const char *msg_id,
+                                   history_update_fn fn, void *ctx)
+{
+    esp_err_t err = history_update_by_id(slot, msg_id, fn, ctx);
+    if (err == ESP_OK) sum_refresh(slot);      /* it may have been the last one */
+    return err;
+}
+
+esp_err_t smp_history_delete(uint8_t slot)
+{
+    esp_err_t err = history_delete(slot);
+    if (s_sum && slot < HISTORY_MAX_SLOTS) {
+        xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+        memset(&s_sum[slot], 0, sizeof(s_sum[slot]));
+        xSemaphoreGive(s_sum_lock);
+    }
+    return err;
 }

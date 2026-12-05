@@ -33,6 +33,7 @@
 #include "smp_x448.h"
 #include "smp_home_relay.h"
 #include "smp_handshake.h"   // handshake_load_state
+#include "smp_contact_hs.h"  // sg_contact_state
 #include "smp_servers.h"
 #include "smp_entropy.h"     // libsodium RNG backend
 #include "sntrup761_test.h"  // pq_crypto_selftest_run (test builds)
@@ -424,6 +425,22 @@ bool sg_contact_is_connected(int idx)
     return c && c->active && c->have_srv_dh;
 }
 
+sg_contact_state_t sg_contact_state(int idx)
+{
+    const contact_t *c = contact_at(idx);
+    if (!c || !c->active) return SG_CONTACT_NONE;
+    uint8_t f = contact_hs_flags(idx);
+    if (f & CONTACT_HS_BLOCKED) return SG_CONTACT_BLOCKED;
+    if (f & (CONTACT_HS_PEER_GONE | CONTACT_HS_CQ_GONE | CONTACT_HS_RQ_GONE)) return SG_CONTACT_DELETED;
+    switch (contact_hs_get(idx)) {
+    case CONTACT_HS_DONE:     return SG_CONTACT_READY;
+    case CONTACT_HS_UNUSABLE: return SG_CONTACT_UNUSABLE;
+    case CONTACT_HS_NONE:     /* no record in RAM yet: keys agreed means connected */
+        return c->have_srv_dh ? SG_CONTACT_READY : SG_CONTACT_PENDING;
+    default:                  return SG_CONTACT_PENDING;
+    }
+}
+
 void sg_contact_delete(int idx)
 {
     if (!contact_at(idx)) return;
@@ -436,6 +453,16 @@ void sg_contact_delete(int idx)
 
     contacts_db.num_contacts = sg_contact_count();
     save_contacts_to_nvs();
+}
+
+sg_pq_status_t sg_contact_pq_status(int idx)
+{
+    uint8_t active = 0, kem = 0;
+    if (!contact_at(idx) || !ratchet_pq_of((uint8_t)idx, &active, &kem) || !active)
+        return SG_PQ_STANDARD;
+    if (kem >= 2) return SG_PQ_ACTIVE;
+    if (kem == 1) return SG_PQ_NEGOTIATING;
+    return SG_PQ_STANDARD;
 }
 
 sg_pq_status_t sg_pq_status(void)

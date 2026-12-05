@@ -211,6 +211,14 @@ void smp_tasks_reset_rotation_guard(void)
 }
 
 // Shared buffer for history batch (App Task writes, UI timer reads)
+/* sg_history_set_display_marks: the T-Deck's marks written into text */
+static volatile bool s_display_marks = true;
+
+void sg_history_set_display_marks(bool on)
+{
+    s_display_marks = on;
+}
+
 history_message_t *smp_history_batch      = NULL;
 int                smp_history_batch_count = 0;
 int                smp_history_batch_slot  = -1;
@@ -1861,8 +1869,48 @@ static void app_inviter_retry_due(void)
 
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE
 #include "driver/usb_serial_jtag.h"
-/* Test builds only: "link <link>" and "join" lines on the serial console
- * drive the Join screen. The link is not logged. Other lines go to the
+/* Test builds only: "link <link>", "join", "invite" and "msg N text" from
+ * the serial console (simplego_core.h, simplego_core_test_line). Nothing
+ * of the line is logged. */
+bool simplego_core_test_line(const char *line)
+{
+    size_t n = line ? strlen(line) : 0;
+    if (n > 5 && strncmp(line, "link ", 5) == 0) {
+        ESP_LOGI(TAG_APP, "TEST: link entered over serial");
+        notify_link(SG_EVT_LINK_PASTE, line + 5, 0);
+        return true;
+    }
+    if (strcmp(line, "join") == 0) {
+        ESP_LOGI(TAG_APP, "TEST: join confirmed over serial");
+        notify_link(SG_EVT_LINK_CONFIRM, NULL, 0);
+        return true;
+    }
+    if (strcmp(line, "invite") == 0) {
+        /* as the New button: a new one-time invitation */
+        ESP_LOGI(TAG_APP, "TEST: new invitation over serial");
+        smp_request_add_contact("Test invite");
+        return true;
+    }
+    if (n > 6 && strncmp(line, "msg ", 4) == 0) {
+        /* "msg N text": send text to contact N, as typed in its chat */
+        char *end = NULL;
+        long idx = strtol(line + 4, &end, 10);
+        if (end && *end == ' ' && idx >= 0 && idx < MAX_CONTACTS) {
+            /* a sequence number of its own range, so the receipt
+             * reaches the device as SG_EVT_DELIVERY_STATUS */
+            static uint32_t test_seq = 0x40000000u;
+            smp_set_active_contact((int)idx);
+            ESP_LOGI(TAG_APP, "TEST: message to contact [%ld] over serial, seq %lu",
+                     idx, (unsigned long)(test_seq + 1));
+            simplego_core_send_text(end + 1, ++test_seq);
+            return true;
+        }
+    }
+    return false;
+}
+
+#if !CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* The core reads the console itself: lines it does not know go to the
  * device as SG_EVT_TEST_LINE. */
 static void app_test_serial_poll(void)
 {
@@ -1885,42 +1933,19 @@ static void app_test_serial_poll(void)
             continue;
         }
         line[n] = '\0';
-        if (n > 5 && strncmp(line, "link ", 5) == 0) {
-            ESP_LOGI(TAG_APP, "TEST: link entered over serial");
-            notify_link(SG_EVT_LINK_PASTE, line + 5, 0);
-        } else if (strcmp(line, "join") == 0) {
-            ESP_LOGI(TAG_APP, "TEST: join confirmed over serial");
-            notify_link(SG_EVT_LINK_CONFIRM, NULL, 0);
-        } else if (strcmp(line, "invite") == 0) {
-            /* as the New button: a new one-time invitation */
-            ESP_LOGI(TAG_APP, "TEST: new invitation over serial");
-            smp_request_add_contact("Test invite");
-        } else if (n > 6 && strncmp(line, "msg ", 4) == 0) {
-            /* "msg N text": send text to contact N, as typed in its chat */
-            char *end = NULL;
-            long idx = strtol(line + 4, &end, 10);
-            if (end && *end == ' ' && idx >= 0 && idx < MAX_CONTACTS) {
-                /* a sequence number of its own range, so the receipt
-                 * reaches the device as SG_EVT_DELIVERY_STATUS */
-                static uint32_t test_seq = 0x40000000u;
-                smp_set_active_contact((int)idx);
-                ESP_LOGI(TAG_APP, "TEST: message to contact [%ld] over serial, seq %lu",
-                         idx, (unsigned long)(test_seq + 1));
-                simplego_core_send_text(end + 1, ++test_seq);
-                /* the keyboard queue reads the active contact when it
-                 * sends: no second line before this one is sent */
-                sodium_memzero(line, sizeof(line));
-                n = 0;
-                return;
-            }
-        } else if (n > 0) {
+        bool msg = n > 6 && strncmp(line, "msg ", 4) == 0;
+        if (n > 0 && !simplego_core_test_line(line)) {
             /* for the device's own test commands (not logged here) */
             notify_link(SG_EVT_TEST_LINE, line, 0);
         }
         sodium_memzero(line, sizeof(line));
         n = 0;
+        /* the keyboard queue reads the active contact when it sends: no
+         * second line before this one is sent */
+        if (msg) return;
     }
 }
+#endif
 #endif
 
 static void app_process_deferred_work(void)
@@ -2051,7 +2076,7 @@ static void app_process_deferred_work(void)
             int loaded = 0;
             esp_err_t err = smp_history_load_recent(
                 (uint8_t)slot, smp_history_batch, HISTORY_MAX_LOAD, &loaded);
-            for (int i = 0; err == ESP_OK && i < loaded; i++) {
+            for (int i = 0; err == ESP_OK && s_display_marks && i < loaded; i++) {
                 chat_rx_display_text(&smp_history_batch[i]);
             }
 
@@ -2392,7 +2417,7 @@ void smp_app_run(void)
     while (1) {
         app_process_deferred_work();
         app_process_send_queue();
-#if CONFIG_SIMPLEGO_TEST_LINK_PASTE
+#if CONFIG_SIMPLEGO_TEST_LINK_PASTE && !CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
         app_test_serial_poll();
 #endif
 

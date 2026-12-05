@@ -1906,5 +1906,18 @@ void smp_settings_set_pq_enabled(uint8_t val) {
 // ============== Getters ==============
 
 ratchet_state_t *ratchet_get_state(void) { return &ratchet_state; }
+
+/* PQ fields of contact idx: the working copy if idx is the active ratchet,
+ * else its slot in the PSRAM array. Two bytes, read without a lock: a
+ * status line may be one message behind. */
+bool ratchet_pq_of(uint8_t idx, uint8_t *pq_active, uint8_t *kem_state)
+{
+    if (idx >= MAX_RATCHETS || !ratchet_states) return false;
+    const ratchet_state_t *rs = (idx == active_ratchet_idx) ? &ratchet_state : &ratchet_states[idx];
+    if (!rs->initialized) return false;
+    *pq_active = rs->pq.pq_active;
+    *kem_state = rs->pq.pq_kem_state;
+    return true;
+}
 bool ratchet_is_initialized(void) { return ratchet_state.initialized; }
 

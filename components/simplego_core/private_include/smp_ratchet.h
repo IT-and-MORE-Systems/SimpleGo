@@ -437,6 +437,12 @@ void ratchet_set_recv_pq(const parsed_msg_header_t *hdr);
 ratchet_state_t *ratchet_get_state(void);
 
 /**
+ * PQ state of contact idx's ratchet (pq.pq_active, pq.pq_kem_state),
+ * from the working copy or the PSRAM array. False if it has none.
+ */
+bool ratchet_pq_of(uint8_t idx, uint8_t *pq_active, uint8_t *kem_state);
+
+/**
  * Check if ratchet has been initialized
  */
 bool ratchet_is_initialized(void);

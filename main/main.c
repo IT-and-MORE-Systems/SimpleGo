@@ -379,7 +379,7 @@ static void smp_connect(void) {
 
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "|  SimpleGo v0.2.1-beta Connection!    |");
+    ESP_LOGI(TAG, "|  SimpleGo v0.4.0-beta Connection!    |");
     ESP_LOGI(TAG, "+----------------------------------------+");
     ESP_LOGI(TAG, "");
 
@@ -528,7 +528,7 @@ cleanup:
 
 void app_main(void) {
     ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "SimpleGo v0.2.1-beta starting...");
+    ESP_LOGI(TAG, "SimpleGo v0.4.0-beta starting...");
 
     /* libsodium key pairs from the seeded entropy pool (smp_entropy.h) */
     if (smp_entropy_install_sodium() != 0) {

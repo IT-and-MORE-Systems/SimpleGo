@@ -1,0 +1,88 @@
+/**
+ * SimpleGo - ui_main.h
+ * The P4 UI: start, the core's events, shared state (network status,
+ * brightness, time formatting) and the frame counter.
+ *
+ * Every function here runs on the LVGL task or under lvgl_port_lock(),
+ * except ui_start and ui_core_event, which take the lock themselves.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef UI_MAIN_H
+#define UI_MAIN_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "simplego_core.h"
+#include "ui_nav.h"
+
+/** Build the first page: setup while no profile or no Wi-Fi network is
+ *  stored, otherwise the chats. After simplego_core_load and the SD card
+ *  mount; takes the LVGL lock. */
+void ui_start(void);
+
+/** A core event (from the device's event task): takes the LVGL lock */
+void ui_core_event(const sg_event_t *e);
+
+/** Test builds: a serial console line for the UI (tap, swipe, go, type,
+ *  shot, ...). Takes the LVGL lock. True if it was a UI line. */
+bool ui_test_line(const char *line);
+
+/** Test builds (CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE): read the serial
+ *  console on a task of its own, from boot on (before ui_start). */
+void ui_test_start(void);
+
+/** The setup is done: go to the chats (from the last setup page) */
+void ui_setup_done(void);
+
+/** First setup step still to do, or NULL if none: page definition */
+const ui_page_def_t *ui_setup_first(void);
+
+/* ---- network status (Chats status line) ---- */
+
+typedef enum {
+    UI_NET_OFFLINE = 0,     /* no Wi-Fi */
+    UI_NET_CONNECTING,      /* Wi-Fi up, the home relay is not online yet */
+    UI_NET_CONNECTED,       /* the home relay is online */
+} ui_net_t;
+
+ui_net_t ui_net_state(void);
+
+/* ---- display ---- */
+
+int ui_brightness(void);
+void ui_brightness_set(int percent, bool store);
+
+/* ---- time ---- */
+
+/** A message time for a list: "09:12", "Yesterday", "Mon", "5 Dec" */
+void ui_time_list(int64_t ts, char *out, size_t cap);
+
+/** A message time in a bubble: "09:12" */
+void ui_time_clock(int64_t ts, char *out, size_t cap);
+
+/** A date separator: "Today", "Yesterday", "Monday 1 Dec" style */
+void ui_time_day(int64_t ts, char *out, size_t cap);
+
+/** The local day number of a timestamp (for date separators) */
+int32_t ui_day_of(int64_t ts);
+
+/* ---- frame counter (transitions, scrolling) ---- */
+
+void ui_fps_start(void);
+void ui_fps_stop(void);
+void ui_fps_frame(void);
+uint32_t ui_fps_frames(void);
+
+/* ---- LVGL heap (PSRAM, ui_lv_mem.c) ---- */
+
+size_t ui_lv_mem_used(void);
+
+/* ---- contacts ---- */
+
+/** A contact's name for the screen ("Contact N" if it has none) */
+void ui_contact_name(int idx, char *out, size_t cap);
+
+#endif /* UI_MAIN_H */

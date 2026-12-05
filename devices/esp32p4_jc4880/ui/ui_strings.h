@@ -1,0 +1,167 @@
+/**
+ * SimpleGo - ui_strings.h
+ * Every text of the P4 UI in English and German.
+ *
+ * German uses "du". Titles and multi-line texts carry their line breaks
+ * ("\n") by hand, as in the approved design. No em dashes, no emoji, no
+ * exclamation marks. The language is stored in NVS (namespace "p4ui",
+ * key "lang") and switches without a restart (ui_nav_rebuild_all).
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef UI_STRINGS_H
+#define UI_STRINGS_H
+
+typedef enum {
+    UI_LANG_EN = 0,
+    UI_LANG_DE,
+    UI_LANG_COUNT,
+} ui_lang_t;
+
+typedef enum {
+    /* setup */
+    S_WELCOME_TITLE,
+    S_WELCOME_TEXT,
+    S_SET_UP,
+    S_NAME_TITLE,
+    S_NAME_TEXT,
+    S_NAME_HINT,
+    S_CONTINUE,
+    S_WIFI_TITLE,
+    S_WIFI_TEXT,
+    S_SIGNAL_STRONG,
+    S_SIGNAL_MEDIUM,
+    S_SIGNAL_WEAK,
+    S_OPEN_SUFFIX,
+    S_SCANNING,
+    S_NO_NETWORKS,
+    S_SCAN_AGAIN,
+    S_CONNECT,
+    S_PW_TITLE,                 /* %s: network name */
+    S_PW_HINT,
+    S_JOINING,
+    S_ERR_WRONG_PW,
+    S_ERR_NOT_FOUND,
+    S_ERR_FAILED,
+    /* keyboard */
+    S_KEY_SPACE,
+    S_KEY_DONE,
+    S_KEY_SEND,
+    S_KEY_JOIN,
+    /* chats */
+    S_CHATS,
+    S_ST_CONNECTED,
+    S_ST_CONNECTING,
+    S_ST_OFFLINE,
+    S_SEG_ALL,
+    S_SEG_CONTACTS,
+    S_WAITING,
+    S_CONTACT_DELETED,
+    S_CONTACT_BLOCKED,
+    S_CONTACT_UNUSABLE,
+    S_NO_MESSAGES,
+    S_MSG_DELETED,
+    S_YOU_PREFIX,
+    S_TODAY,
+    S_YESTERDAY,
+    S_EMPTY_CHATS,
+    S_EMPTY_CONTACTS,
+    /* menu */
+    S_YOUR_PROFILE,
+    S_TILE_LINK,
+    S_TILE_SETTINGS,
+    S_GESTURE_HINT,
+    /* link */
+    S_LINK_TITLE,
+    S_LINK_TEXT,
+    S_NEW_LINK,
+    S_LINK_MAKING,
+    S_LINK_OFFLINE,
+    S_LINK_SCANNED,
+    /* search */
+    S_SEARCH,
+    S_RESULTS_ONE,
+    S_RESULTS_MANY,             /* %d */
+    S_NO_RESULTS,
+    S_SEARCH_HINT,
+    /* conversation */
+    S_E2E,
+    S_E2E_PQ,
+    S_MESSAGE_HINT,
+    S_EDITED,
+    S_ST_SENDING,
+    S_ST_SENT,
+    S_ST_DELIVERED,
+    S_ST_FAILED,
+    S_TAP_TO_JOIN,
+    S_DELETE_CONTACT,
+    S_DELETE_TITLE,             /* %s: contact name */
+    S_DELETE_TEXT,
+    S_CANCEL,
+    S_DELETE,
+    S_JOIN_CHECKING,
+    S_JOIN_TITLE,               /* %s: name in the link */
+    S_JOIN_TEXT_INVITE,
+    S_JOIN_TEXT_ADDRESS,
+    S_JOIN_SENT,
+    S_JOIN_FAILED,
+    S_OK,
+    S_CHAT_EMPTY,
+    S_CHAT_WAITING,
+    S_CANNOT_SEND,
+    /* settings */
+    S_SETTINGS,
+    S_CAP_CONNECTION,
+    S_CAP_DEVICE,
+    S_WIFI,
+    S_RELAYS,
+    S_RELAYS_SUB,               /* %d %d: reachable, count */
+    S_RELAYS_CHECKING,
+    S_DISPLAY_LANG,
+    S_DISPLAY_SUB,              /* %d: brightness */
+    S_STORAGE,
+    S_STORAGE_SUB,              /* %s: free space */
+    S_NO_SD,
+    S_ABOUT,
+    S_ABOUT_SUB,
+    S_WIFI_NONE,
+    S_WIFI_CONNECTED,
+    S_WIFI_NOT_CONNECTED,
+    S_CAP_CURRENT,
+    S_CAP_NETWORKS,
+    S_CAP_HOME_RELAY,
+    S_CAP_OTHER_RELAYS,
+    S_RELAY_REACHABLE,
+    S_RELAY_UNREACHABLE,
+    S_RELAY_CHECKING,
+    S_RELAYS_NOTE,
+    S_BRIGHTNESS,
+    S_LANGUAGE,
+    S_SD_CARD,
+    S_SD_SIZE,                  /* %s %s: free, total */
+    S_HISTORY_SIZE,
+    S_HISTORY_SUB,              /* %s: size */
+    S_CAP_FIRMWARE,
+    S_CAP_LICENCES,
+    S_VERSION,
+    S_BUILD,
+    S_COUNT
+} ui_str_t;
+
+/** The text of id in the current language */
+const char *ui_str(ui_str_t id);
+
+ui_lang_t ui_lang(void);
+
+/** Set and store the language (call ui_nav_rebuild_all afterwards). */
+void ui_lang_set(ui_lang_t lang);
+
+/** Read the stored language (NVS); English if none. */
+void ui_lang_load(void);
+
+/** Short weekday (0 = Sunday) and month (0 = January) names */
+const char *ui_weekday_short(int wday);
+const char *ui_month_short(int mon);
+
+#endif /* UI_STRINGS_H */

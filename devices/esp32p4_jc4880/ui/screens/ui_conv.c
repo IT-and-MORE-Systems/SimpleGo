@@ -1,0 +1,818 @@
+/**
+ * SimpleGo - ui_conv.c
+ * Conversation.dc.html, and the sheets built from the tokens (delete a
+ * contact, join a link from a message).
+ *
+ * Messages come from the history batches of the core (newest at the
+ * bottom): received bubbles left, own bubbles gold on the right, time and
+ * delivery state as the core reports it, date separators, "edited",
+ * deleted messages, the peer's reactions, the one-line notes the core
+ * stores for files, calls and group invitations, and "Tap to join" for a
+ * message with a SimpleX link. A new message from the contact reloads the
+ * batch (it also marks the chat read); an own message shows at once and
+ * follows its delivery events.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "ui_screens.h"
+#include "widgets/ui_keyboard.h"
+
+#include <string.h>
+#include <stdio.h>
+#include <time.h>
+#include "esp_log.h"
+
+static const char *TAG = "UI_CONV";
+
+#define BUBBLE_MAX_W    330
+#define TRACK_MAX       16
+#define SEND_MAX_BYTES  255     /* the core's send queue entry */
+#define COMPOSE_H       96
+
+typedef struct {
+    uint32_t seq;
+    lv_obj_t *meta;
+    int64_t ts;
+} track_t;
+
+typedef struct {
+    int idx;
+    lv_obj_t *list, *spacer, *compose, *ta, *kb, *enc, *sheet, *join_sheet;
+    track_t track[TRACK_MAX];
+    int32_t last_day;
+    lv_timer_t *reload;
+    bool can_send;
+} conv_ctx_t;
+
+/* above the serial test hook's own numbers ("msg N text") */
+static uint32_t s_seq = 0x10000;
+
+/* ======================================================================
+ * sheets
+ * ====================================================================*/
+
+typedef struct {
+    ui_sheet_cb_t on_main;
+    void *user;
+    lv_obj_t *title, *text, *main;
+} sheet_t;
+
+static void sheet_closed_anim(lv_anim_t *a)
+{
+    lv_obj_delete(a->var);
+}
+
+static void sheet_y(void *var, int32_t v)
+{
+    lv_obj_t *backdrop = var;
+    lv_obj_t *panel = lv_obj_get_child(backdrop, 0);
+    lv_obj_set_y(panel, v);
+    int32_t h = lv_obj_get_height(panel);
+    int32_t top = UI_H - h + UI_RADIUS_SHEET;
+    int32_t span = UI_H - top;
+    lv_opa_t o = span > 0 ? (lv_opa_t)(UI_C_DIM_OPA * (UI_H - v) / span) : UI_C_DIM_OPA;
+    lv_obj_set_style_bg_opa(backdrop, LV_MIN(o, UI_C_DIM_OPA), 0);
+}
+
+static void sheet_anim(lv_obj_t *backdrop, int32_t from, int32_t to, bool close)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, backdrop);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, 320);
+    lv_anim_set_exec_cb(&a, sheet_y);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    if (close) lv_anim_set_completed_cb(&a, sheet_closed_anim);
+    lv_anim_start(&a);
+}
+
+void ui_sheet_close(lv_obj_t *sheet)
+{
+    if (!sheet) return;
+    lv_obj_t *panel = lv_obj_get_child(sheet, 0);
+    lv_obj_set_clickable(sheet, false);
+    sheet_anim(sheet, lv_obj_get_y(panel), UI_H, true);
+}
+
+static void sheet_main(lv_event_t *e)
+{
+    lv_obj_t *backdrop = lv_event_get_user_data(e);
+    sheet_t *s = lv_obj_get_user_data(backdrop);
+    ui_sheet_cb_t cb = s->on_main;
+    void *user = s->user;
+    ui_sheet_close(backdrop);
+    if (cb) cb(user);
+}
+
+static void sheet_cancel(lv_event_t *e)
+{
+    lv_obj_t *backdrop = lv_event_get_user_data(e);
+    sheet_t *s = lv_obj_get_user_data(backdrop);
+    s->on_main = NULL;
+    lv_obj_send_event(backdrop, LV_EVENT_CANCEL, NULL);
+    ui_sheet_close(backdrop);
+}
+
+static void sheet_deleted(lv_event_t *e)
+{
+    lv_obj_t *backdrop = lv_event_get_current_target(e);
+    lv_anim_delete(backdrop, NULL);
+    lv_free(lv_obj_get_user_data(backdrop));
+}
+
+lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *title, const char *text,
+                   const char *main_label, bool danger, ui_sheet_cb_t on_main, void *user)
+{
+    sheet_t *s = lv_malloc_zeroed(sizeof(*s));
+    s->on_main = on_main;
+    s->user = user;
+    /* the dim over the page takes every touch */
+    lv_obj_t *bd = ui_box(page_root);
+    lv_obj_set_clickable(bd, true);
+    lv_obj_set_ignore_layout(bd, true);
+    lv_obj_set_size(bd, UI_W, UI_H);
+    lv_obj_set_pos(bd, 0, 0);
+    lv_obj_set_style_bg_color(bd, UI_COL(UI_C_DIM), 0);
+    lv_obj_set_style_bg_opa(bd, LV_OPA_TRANSP, 0);
+    lv_obj_set_user_data(bd, s);
+    lv_obj_add_event_cb(bd, sheet_deleted, LV_EVENT_DELETE, NULL);
+
+    /* the panel: sheet colour, radius 32 (its lower corners below the
+     * screen edge), the sheet shadow 0 -12px 48px */
+    lv_obj_t *pn = ui_box(bd);
+    lv_obj_set_width(pn, UI_W);
+    lv_obj_set_height(pn, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(pn, UI_RADIUS_SHEET, 0);
+    lv_obj_set_style_bg_color(pn, UI_COL(UI_C_SHEET), 0);
+    lv_obj_set_style_bg_opa(pn, LV_OPA_COVER, 0);
+    lv_obj_set_style_shadow_width(pn, UI_SHADOW_SHEET_BLUR, 0);
+    lv_obj_set_style_shadow_offset_y(pn, UI_SHADOW_SHEET_Y, 0);
+    lv_obj_set_style_shadow_color(pn, UI_COL(UI_SHADOW_SHEET_COLOR), 0);
+    lv_obj_set_style_shadow_opa(pn, UI_SHADOW_SHEET_OPA, 0);
+    lv_obj_set_style_pad_top(pn, UI_SPACE_8, 0);
+    lv_obj_set_style_pad_hor(pn, UI_SPACE_6, 0);
+    lv_obj_set_style_pad_bottom(pn, UI_SPACE_8 + UI_RADIUS_SHEET, 0);
+    lv_obj_set_flex_flow(pn, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(pn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(pn, UI_SPACE_4, 0);
+    lv_obj_set_clickable(pn, true);
+    ui_overflow(pn, 16);
+    /* the grabber */
+    lv_obj_t *g = ui_box(pn);
+    lv_obj_set_size(g, 40, 4);
+    lv_obj_set_style_radius(g, 2, 0);
+    lv_obj_set_style_bg_color(g, UI_COL(UI_C_KEY), 0);
+    lv_obj_set_style_bg_opa(g, LV_OPA_COVER, 0);
+    if (icon) ui_icon(pn, icon, 56);
+    s->title = ui_label_center(pn, UI_F_TITLE, UI_C_TEXT, 28, UI_W - 48, title);
+    s->text = ui_label_center(pn, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48, text ? text : "");
+    lv_obj_t *gap = ui_box(pn);
+    lv_obj_set_size(gap, 1, UI_SPACE_1);
+    /* plates: in the panel's flow, not at the screen bottom */
+    s->main = ui_plate(pn, main_label ? main_label : "", sheet_main, bd);
+    lv_obj_set_ignore_layout(s->main, false);
+    lv_obj_set_width(s->main, lv_pct(100));
+    if (danger) {
+        lv_obj_set_style_bg_color(s->main, UI_COL(UI_C_WARNING), 0);
+        lv_obj_set_style_shadow_opa(s->main, 0, 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(s->main, 0), UI_COL(UI_C_ON_WARNING), 0);
+    }
+    if (!main_label) lv_obj_set_hidden(s->main, true);
+    lv_obj_t *cancel = ui_plate_outline(pn, ui_str(S_CANCEL), sheet_cancel, bd);
+    lv_obj_set_ignore_layout(cancel, false);
+    lv_obj_set_width(cancel, lv_pct(100));
+
+    lv_obj_update_layout(bd);
+    int32_t h = lv_obj_get_height(pn);
+    lv_obj_set_y(pn, UI_H);
+    sheet_anim(bd, UI_H, UI_H - h + UI_RADIUS_SHEET, false);
+    return bd;
+}
+
+void ui_sheet_update(lv_obj_t *sheet, const char *title, const char *text, const char *main_label)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    if (title) lv_label_set_text(s->title, title);
+    if (text) lv_label_set_text(s->text, text);
+    if (main_label) {
+        ui_plate_set_text(s->main, main_label);
+        lv_obj_set_hidden(s->main, false);
+    } else {
+        lv_obj_set_hidden(s->main, true);
+    }
+    /* keep the panel's bottom at the screen edge */
+    lv_obj_t *pn = lv_obj_get_child(sheet, 0);
+    lv_obj_update_layout(sheet);
+    if (!lv_anim_get(sheet, NULL)) lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
+}
+
+/* ======================================================================
+ * bubbles
+ * ====================================================================*/
+
+static const char *status_text(int s, bool live)
+{
+    if (live) {
+        switch (s) {
+        case MSG_STATUS_SENDING:   return ui_str(S_ST_SENDING);
+        case MSG_STATUS_SENT:      return ui_str(S_ST_SENT);
+        case MSG_STATUS_DELIVERED: return ui_str(S_ST_DELIVERED);
+        default:                   return ui_str(S_ST_FAILED);
+        }
+    }
+    switch (s) {
+    case HISTORY_STATUS_SENT:      return ui_str(S_ST_SENT);
+    case HISTORY_STATUS_DELIVERED: return ui_str(S_ST_DELIVERED);
+    case HISTORY_STATUS_PENDING:   return ui_str(S_ST_SENDING);
+    default:                       return ui_str(S_ST_FAILED);
+    }
+}
+
+/* The peer's reactions are emoji; the fonts have none: SimpleX's set in
+ * words the fonts can show */
+static void reactions_text(const char *in, char *out, size_t cap)
+{
+    static const struct { const char *e; const char *t; } map[] = {
+        { "\xF0\x9F\x91\x8D", "+1" }, { "\xF0\x9F\x91\x8E", "-1" },
+        { "\xF0\x9F\x98\x80", ":)" }, { "\xF0\x9F\x98\x82", ":D" },
+        { "\xF0\x9F\x98\xA2", ":(" }, { "\xE2\x9D\xA4", "<3" },
+        { "\xF0\x9F\x9A\x80", "^" },  { "\xE2\x9C\x85", "ok" },
+    };
+    size_t n = 0;
+    out[0] = '\0';
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (strstr(in, map[i].e)) {
+            n += snprintf(out + n, n < cap ? cap - n : 0, "%s%s", n ? "  " : "", map[i].t);
+        }
+    }
+    if (!out[0] && in[0]) snprintf(out, cap, "+1");
+}
+
+typedef struct {
+    char *link;
+} join_ud_t;
+
+static void bubble_deleted(lv_event_t *e)
+{
+    join_ud_t *u = lv_event_get_user_data(e);
+    if (u) {
+        lv_free(u->link);
+        lv_free(u);
+    }
+}
+
+static void join_cancel(lv_event_t *e)
+{
+    (void)e;
+    smp_request_link_cancel();
+}
+
+static void join_confirm(void *user)
+{
+    ui_page_t *p = user;
+    conv_ctx_t *c = p->ctx;
+    c->join_sheet = NULL;
+    smp_request_link_join();
+    ui_toast(ui_str(S_JOIN_CHECKING));
+}
+
+static void bubble_tapped(lv_event_t *e)
+{
+    join_ud_t *u = lv_event_get_user_data(e);
+    ui_page_t *p = ui_nav_top();
+    if (!u || !p || p->def != &ui_pg_conv) return;
+    conv_ctx_t *c = p->ctx;
+    if (c->join_sheet) return;
+    if (smp_request_link_fetch(u->link) != 0) {
+        ui_toast(ui_str(S_JOIN_FAILED));
+        return;
+    }
+    c->join_sheet = ui_sheet(p->root, &ui_img_lr_link_56, ui_str(S_JOIN_CHECKING), "", NULL, false,
+                             join_confirm, p);
+    lv_obj_add_event_cb(c->join_sheet, join_cancel, LV_EVENT_CANCEL, NULL);
+}
+
+static int bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
+{
+    /* border-radius 18 18 18 6 (received) or 18 18 6 18 (own): LVGL has
+     * one radius per object, so a 6 px corner piece covers the 18 px one */
+    lv_obj_t *k = ui_box(b);
+    lv_obj_set_ignore_layout(k, true);
+    lv_obj_set_size(k, 18, 18);
+    lv_obj_set_style_radius(k, 6, 0);
+    lv_obj_set_style_bg_color(k, UI_COL(bg), 0);
+    lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
+    lv_obj_align(k, right ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, right ? 14 : -14, 10);
+    return 0;
+}
+
+static void day_separator(conv_ctx_t *c, int64_t ts)
+{
+    int32_t day = ui_day_of(ts);
+    if (day == c->last_day) return;
+    c->last_day = day;
+    char t[40];
+    ui_time_day(ts, t, sizeof(t));
+    lv_obj_t *row = ui_box(c->list);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_bottom(row, 6, 0);
+    lv_obj_t *pill = ui_box(row);
+    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(pill, 12, 0);
+    lv_obj_set_style_pad_ver(pill, 4, 0);
+    lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
+    lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, t);
+    lv_obj_align(pill, LV_ALIGN_CENTER, 0, 0);
+}
+
+static void info_line(conv_ctx_t *c, const char *text)
+{
+    lv_obj_t *l = ui_label_center(c->list, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, lv_pct(100), text);
+    lv_obj_set_style_pad_ver(l, 4, 0);
+}
+
+/* One message. Returns the meta label (for delivery updates). */
+static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, const char *status,
+                        uint8_t flags, const char *reactions)
+{
+    static const int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+    static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+    if (ts > 0) day_separator(c, ts);
+    if (flags & HISTORY_FLAG_INFO) {
+        info_line(c, text);
+        return NULL;
+    }
+    uint32_t bg = out ? UI_C_GOLD : UI_C_RECEIVED_BUBBLE;
+    uint32_t fg = out ? UI_C_ON_GOLD : UI_C_TEXT;
+
+    lv_obj_t *row = ui_box(c->list);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START,
+                          out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(row, 4, 0);
+
+    lv_obj_t *b = ui_box(row);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(b, BUBBLE_MAX_W, 0);
+    lv_obj_set_style_pad_hor(b, 14, 0);
+    lv_obj_set_style_pad_ver(b, 10, 0);
+    lv_obj_set_style_radius(b, 18, 0);
+    lv_obj_set_style_bg_color(b, UI_COL(bg), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    ui_overflow(b, 0);
+    bubble_corner(b, bg, out);
+    lv_obj_set_grid_dsc_array(b, cols, rows);
+    int r = 0;
+
+    char shown[HISTORY_DISPLAY_TEXT + 8];
+    const char *body_txt = text;
+    join_ud_t *ud = NULL;
+    bool deleted = flags & HISTORY_FLAG_DELETED;
+    size_t off = 0, len = 0;
+    if (!deleted && sl_find(text, &off, &len)) {
+        /* the words around the link; the link itself becomes "Tap to join" */
+        ud = lv_malloc_zeroed(sizeof(*ud));
+        if (ud) {
+            ud->link = lv_malloc(len + 1);
+            if (ud->link) {
+                memcpy(ud->link, text + off, len);
+                ud->link[len] = '\0';
+            }
+        }
+        size_t n = 0;
+        size_t pre = off < sizeof(shown) - 1 ? off : sizeof(shown) - 1;
+        memcpy(shown, text, pre);
+        n = pre;
+        const char *rest = text + off + len;
+        n += (size_t)snprintf(shown + n, sizeof(shown) - n, "%s", rest);
+        while (n && (shown[n - 1] == ' ' || shown[n - 1] == '\n')) shown[--n] = '\0';
+        char *s = shown;
+        while (*s == ' ' || *s == '\n') s++;
+        body_txt = s;
+    } else if (strlen(text) > HISTORY_DISPLAY_TEXT) {
+        snprintf(shown, sizeof(shown), "%.*s…", HISTORY_DISPLAY_TEXT, text);
+        body_txt = shown;
+    }
+    if (deleted) body_txt = ui_str(S_MSG_DELETED);
+    if (body_txt[0]) {
+        lv_obj_t *t = ui_label(b, UI_F_BODY, fg, 22, body_txt);
+        lv_obj_set_style_max_width(t, BUBBLE_MAX_W - 28, 0);
+        lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
+        if (deleted) lv_obj_set_style_text_opa(t, LV_OPA_60, 0);
+        lv_obj_set_grid_cell(t, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+    }
+    if (ud && ud->link) {
+        lv_obj_t *j = ui_label(b, UI_F_LABEL, out ? UI_C_ON_GOLD : UI_C_GOLD, 22, ui_str(S_TAP_TO_JOIN));
+        lv_obj_set_style_text_decor(j, LV_TEXT_DECOR_UNDERLINE, 0);
+        lv_obj_set_grid_cell(j, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+        lv_obj_set_clickable(b, true);
+        lv_obj_add_event_cb(b, bubble_tapped, LV_EVENT_CLICKED, ud);
+        lv_obj_add_event_cb(b, bubble_deleted, LV_EVENT_DELETE, ud);
+    } else if (ud) {
+        lv_free(ud);
+    }
+    /* meta: 12/16, right; "08:35 · edited · delivered" */
+    char meta[64], tm[8] = "";
+    if (ts > 0) ui_time_clock(ts, tm, sizeof(tm));
+    int n = snprintf(meta, sizeof(meta), "%s", tm);
+    if ((flags & HISTORY_FLAG_EDITED) && !deleted)
+        n += snprintf(meta + n, sizeof(meta) - (size_t)n, "%s%s", n ? " · " : "", ui_str(S_EDITED));
+    if (out && status) snprintf(meta + n, sizeof(meta) - (size_t)n, "%s%s", n ? " · " : "", status);
+    lv_obj_t *m = ui_label(b, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, meta);
+    if (out) lv_obj_set_style_text_opa(m, 153, 0);      /* rgba(10,10,11,.6) */
+    lv_obj_set_style_pad_top(m, 4, 0);
+    lv_obj_set_grid_cell(m, LV_GRID_ALIGN_END, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+
+    if (reactions && reactions[0]) {
+        char rt[48];
+        reactions_text(reactions, rt, sizeof(rt));
+        lv_obj_t *pill = ui_box(row);
+        lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_hor(pill, 10, 0);
+        lv_obj_set_style_pad_ver(pill, 2, 0);
+        lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
+        lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
+        lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(pill, 2, 0);
+        lv_obj_set_style_border_color(pill, UI_COL(UI_C_ROUTE_LINE), 0);
+        ui_label(pill, UI_F_CAP, UI_C_GOLD, 18, rt);
+    }
+    return m;
+}
+
+/* ======================================================================
+ * the page
+ * ====================================================================*/
+
+static void scroll_bottom(conv_ctx_t *c)
+{
+    lv_obj_update_layout(c->list);
+    lv_obj_scroll_to_y(c->list, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
+static void clear_list(conv_ctx_t *c)
+{
+    lv_obj_clean(c->list);
+    c->spacer = ui_box(c->list);
+    lv_obj_set_width(c->spacer, 1);
+    lv_obj_set_flex_grow(c->spacer, 1);
+    c->last_day = INT32_MIN;
+    memset(c->track, 0, sizeof(c->track));
+}
+
+static void state_note(conv_ctx_t *c)
+{
+    sg_contact_state_t st = sg_contact_state(c->idx);
+    if (st == SG_CONTACT_PENDING) info_line(c, ui_str(S_CHAT_WAITING));
+    else if (st == SG_CONTACT_DELETED) info_line(c, ui_str(S_CONTACT_DELETED));
+    else if (st == SG_CONTACT_BLOCKED) info_line(c, ui_str(S_CONTACT_BLOCKED));
+    else if (st == SG_CONTACT_UNUSABLE) info_line(c, ui_str(S_CONTACT_UNUSABLE));
+}
+
+static void render_batch(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    int n = smp_history_batch_count;
+    const history_message_t *m = smp_history_batch;
+    clear_list(c);
+    if (!m || n <= 0) {
+        if (sg_contact_state(c->idx) == SG_CONTACT_READY) info_line(c, ui_str(S_CHAT_EMPTY));
+    } else {
+        bool reversed = n > 1 && m[0].timestamp > m[n - 1].timestamp;
+        for (int k = 0; k < n; k++) {
+            const history_message_t *h = &m[reversed ? n - 1 - k : k];
+            bool out = h->direction == HISTORY_DIR_SENT;
+            bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
+                   h->reactions);
+        }
+    }
+    state_note(c);
+    scroll_bottom(c);
+    ESP_LOGI(TAG, "history of [%d]: %d message(s)", c->idx, n);
+}
+
+static void reload_cb(lv_timer_t *t)
+{
+    ui_page_t *p = lv_timer_get_user_data(t);
+    conv_ctx_t *c = p->ctx;
+    lv_timer_pause(t);
+    smp_request_load_history(c->idx);
+}
+
+static void reload_soon(conv_ctx_t *c)
+{
+    lv_timer_reset(c->reload);
+    lv_timer_resume(c->reload);
+}
+
+static void kb_close_async(void *arg)
+{
+    ui_page_t *p = arg;
+    if (ui_nav_top() != p) return;
+    conv_ctx_t *c = p->ctx;
+    if (!c->kb) return;
+    lv_obj_delete(c->kb);
+    c->kb = NULL;
+    lv_obj_set_y(c->compose, UI_H - COMPOSE_H);
+    lv_obj_set_height(c->list, UI_H - UI_TOPBAR_H - COMPOSE_H);
+    scroll_bottom(c);
+}
+
+static void send_now(void *user)
+{
+    ui_page_t *p = user;
+    conv_ctx_t *c = p->ctx;
+    const char *t = lv_textarea_get_text(c->ta);
+    if (!t || !t[0] || !c->can_send) return;
+    uint32_t seq = ++s_seq;
+    if (simplego_core_send_text(t, seq) != 0) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    lv_obj_t *meta = bubble(c, t, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL);
+    for (int i = 0; i < TRACK_MAX; i++) {
+        if (!c->track[i].seq) {
+            c->track[i].seq = seq;
+            c->track[i].meta = meta;
+            c->track[i].ts = (int64_t)time(NULL);
+            break;
+        }
+    }
+    lv_textarea_set_text(c->ta, "");
+    scroll_bottom(c);
+}
+
+static void ta_changed(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    while (strlen(lv_textarea_get_text(c->ta)) > SEND_MAX_BYTES) lv_textarea_delete_char(c->ta);
+}
+
+static void compose_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    if (c->kb || !c->can_send) return;
+    c->kb = ui_kb_create(p->root, c->ta, S_KEY_SEND, false, send_now, p);
+    lv_obj_set_y(c->compose, UI_H - UI_KB_H - COMPOSE_H);
+    lv_obj_set_height(c->list, UI_H - UI_TOPBAR_H - COMPOSE_H - UI_KB_H);
+    lv_obj_move_foreground(c->compose);
+    scroll_bottom(c);
+}
+
+static void list_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    lv_async_call(kb_close_async, p);
+}
+
+static void send_tapped(lv_event_t *e)
+{
+    send_now(lv_event_get_user_data(e));
+}
+
+static void delete_confirmed(void *user)
+{
+    ui_page_t *p = user;
+    conv_ctx_t *c = p->ctx;
+    ESP_LOGI(TAG, "delete contact [%d]", c->idx);
+    c->sheet = NULL;
+    sg_contact_delete(c->idx);
+    ui_nav_pop_to(&ui_pg_chats);
+}
+
+static void dots_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    if (c->kb) kb_close_async(p);
+    char name[40], t[80];
+    ui_contact_name(c->idx, name, sizeof(name));
+    snprintf(t, sizeof(t), ui_str(S_DELETE_TITLE), name);
+    c->sheet = ui_sheet(p->root, &ui_img_lr_trash_56, t, ui_str(S_DELETE_TEXT), ui_str(S_DELETE), true,
+                        delete_confirmed, p);
+}
+
+static void back(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_pop();
+}
+
+static void enc_paint(conv_ctx_t *c)
+{
+    lv_label_set_text(c->enc, ui_str(sg_contact_pq_status(c->idx) == SG_PQ_ACTIVE ? S_E2E_PQ : S_E2E));
+}
+
+static void conv_build(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    c->idx = (int)p->arg;
+    sg_contact_state_t st = sg_contact_state(c->idx);
+    c->can_send = st == SG_CONTACT_READY;
+    char name[40];
+    ui_contact_name(c->idx, name, sizeof(name));
+
+    /* messages: top 88, bottom 96, padding 16 16 12, gap 8 */
+    c->list = ui_box(p->root);
+    lv_obj_set_pos(c->list, 0, UI_TOPBAR_H);
+    lv_obj_set_size(c->list, UI_W, UI_H - UI_TOPBAR_H - COMPOSE_H);
+    lv_obj_set_style_pad_top(c->list, 16, 0);
+    lv_obj_set_style_pad_hor(c->list, 16, 0);
+    lv_obj_set_style_pad_bottom(c->list, 12, 0);
+    lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(c->list, 8, 0);
+    lv_obj_set_scrollable(c->list, true);
+    lv_obj_set_clickable(c->list, true);
+    lv_obj_set_scroll_dir(c->list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(c->list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
+    clear_list(c);
+
+    /* header: 88 px, padding 0 16, gap 12 */
+    lv_obj_t *hd = ui_box(p->root);
+    lv_obj_set_size(hd, UI_W, UI_TOPBAR_H);
+    lv_obj_set_style_bg_color(hd, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(hd, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(hd, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(hd, 1, 0);
+    lv_obj_set_style_border_color(hd, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_style_pad_hor(hd, 16, 0);
+    lv_obj_set_flex_flow(hd, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hd, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(hd, 12, 0);
+    ui_back_button(hd, back, NULL);
+    ui_initial(hd, name, 44, &ui_font_sg_600_18);
+    lv_obj_t *col = ui_box(hd);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 2, 0);
+    lv_obj_t *nl = ui_label(col, UI_F_HEAD, UI_C_TEXT, 22, name);
+    lv_obj_set_width(nl, lv_pct(100));
+    ui_label_one_line(nl);
+    lv_obj_t *er = ui_box(col);
+    lv_obj_set_size(er, lv_pct(100), 16);
+    lv_obj_set_flex_flow(er, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(er, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(er, 5, 0);
+    lv_obj_t *lk = lv_image_create(er);
+    lv_image_set_src(lk, &ui_img_lock_small);
+    c->enc = ui_label(er, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, "");
+    lv_obj_set_flex_grow(c->enc, 1);
+    ui_label_one_line(c->enc);
+    enc_paint(c);
+    lv_obj_t *dots = ui_box(hd);
+    lv_obj_set_size(dots, 48, 48);
+    lv_obj_set_clickable(dots, true);
+    lv_obj_set_style_radius(dots, 24, 0);
+    lv_obj_set_style_bg_color(dots, UI_COL(UI_C_SURFACE), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(dots, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_t *di = lv_image_create(dots);
+    lv_image_set_src(di, &ui_img_dots);
+    lv_obj_center(di);
+    lv_obj_add_event_cb(dots, dots_tapped, LV_EVENT_CLICKED, p);
+
+    /* compose: 96 px, padding 0 16, gap 12; field 52, border 2 route line.
+     * The attachment button comes with the file step. */
+    c->compose = ui_box(p->root);
+    lv_obj_set_size(c->compose, UI_W, COMPOSE_H);
+    lv_obj_set_pos(c->compose, 0, UI_H - COMPOSE_H);
+    lv_obj_set_style_bg_color(c->compose, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(c->compose, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(c->compose, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(c->compose, 1, 0);
+    lv_obj_set_style_border_color(c->compose, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_style_pad_hor(c->compose, 16, 0);
+    lv_obj_set_flex_flow(c->compose, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(c->compose, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(c->compose, 12, 0);
+    ui_overflow(c->compose, 16);
+    if (!c->can_send) lv_obj_set_hidden(c->compose, true);
+    lv_obj_t *f = ui_box(c->compose);
+    lv_obj_set_height(f, 52);
+    lv_obj_set_flex_grow(f, 1);
+    lv_obj_set_style_radius(f, 26, 0);
+    lv_obj_set_style_bg_color(f, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(f, 2, 0);
+    lv_obj_set_style_border_color(f, UI_COL(UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_pad_hor(f, 18, 0);
+    lv_obj_set_clickable(f, true);
+    lv_obj_add_event_cb(f, compose_tapped, LV_EVENT_CLICKED, p);
+    c->ta = lv_textarea_create(f);
+    lv_obj_remove_style_all(c->ta);
+    lv_obj_set_width(c->ta, lv_pct(100));
+    lv_obj_set_height(c->ta, LV_SIZE_CONTENT);
+    lv_obj_center(c->ta);
+    lv_textarea_set_one_line(c->ta, true);
+    lv_textarea_set_placeholder_text(c->ta, ui_str(S_MESSAGE_HINT));
+    lv_obj_set_style_text_font(c->ta, UI_F_BODY, 0);
+    lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT), 0);
+    lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT_SECONDARY), LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_border_side(c->ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+    lv_obj_set_style_border_width(c->ta, 2, LV_PART_CURSOR);
+    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_GOLD), LV_PART_CURSOR);
+    lv_obj_set_style_anim_duration(c->ta, 500, LV_PART_CURSOR);
+    lv_obj_add_state(c->ta, LV_STATE_FOCUSED);
+    lv_obj_add_event_cb(c->ta, compose_tapped, LV_EVENT_CLICKED, p);
+    lv_obj_add_event_cb(c->ta, ta_changed, LV_EVENT_VALUE_CHANGED, p);
+    lv_obj_t *sb = ui_icon(c->compose, &ui_img_lr_send_56, 56);
+    lv_obj_set_clickable(sb, true);
+    lv_obj_set_ext_click_area(sb, 8);
+    lv_obj_add_event_cb(sb, send_tapped, LV_EVENT_CLICKED, p);
+
+    c->reload = lv_timer_create(reload_cb, 250, p);
+    lv_timer_pause(c->reload);
+    state_note(c);
+    smp_set_active_contact(c->idx);
+    smp_request_load_history(c->idx);
+}
+
+static void conv_destroy(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    lv_async_call_cancel(kb_close_async, p);
+    if (c->reload) lv_timer_delete(c->reload);
+    c->reload = NULL;
+    if (c->join_sheet) smp_request_link_cancel();
+}
+
+static void conv_event(ui_page_t *p, const sg_event_t *e)
+{
+    conv_ctx_t *c = p->ctx;
+    switch (e->type) {
+    case SG_EVT_HISTORY_BATCH:
+        /* the event names the slot; the batch's own slot is -1 when empty */
+        if (e->contact_idx == c->idx) render_batch(p);
+        break;
+    case SG_EVT_MESSAGE:
+        if (e->contact_idx == c->idx && !e->is_outgoing) reload_soon(c);
+        break;
+    case SG_EVT_DELIVERY_STATUS: {
+        bool found = false;
+        for (int i = 0; i < TRACK_MAX; i++) {
+            track_t *t = &c->track[i];
+            if (t->seq != e->msg_seq || !t->meta) continue;
+            char tm[8], meta[48];
+            ui_time_clock(t->ts, tm, sizeof(tm));
+            snprintf(meta, sizeof(meta), "%s · %s", tm, status_text(e->status, true));
+            lv_label_set_text(t->meta, meta);
+            found = true;
+        }
+        /* a reload since: the history has it with its state */
+        if (!found && ui_nav_top() == p) reload_soon(c);
+        break;
+    }
+    case SG_EVT_CONNECT_DONE:
+    case SG_EVT_SET_CONTACT:
+        if (e->contact_idx == c->idx || e->type == SG_EVT_SET_CONTACT) {
+            enc_paint(c);
+            if (!c->can_send && sg_contact_state(c->idx) == SG_CONTACT_READY) ui_nav_rebuild(p);
+        }
+        break;
+    case SG_EVT_LINK_PREVIEW:
+        if (c->join_sheet) {
+            char t[96];
+            snprintf(t, sizeof(t), ui_str(S_JOIN_TITLE), e->text[0] ? e->text : "SimpleX");
+            ui_sheet_update(c->join_sheet, t,
+                            ui_str(e->contact_idx == 'a' ? S_JOIN_TEXT_ADDRESS : S_JOIN_TEXT_INVITE),
+                            ui_str(S_CONNECT));
+        }
+        break;
+    case SG_EVT_LINK_ERROR:
+        if (c->join_sheet) {
+            /* the core's own error texts (English) */
+            ui_sheet_update(c->join_sheet, ui_str(S_JOIN_FAILED), e->text, NULL);
+            c->join_sheet = NULL;
+        } else if (ui_nav_top() == p) {
+            ui_toast(e->text);
+        }
+        break;
+    case SG_EVT_LINK_DONE:
+        if (ui_nav_top() == p) ui_toast(ui_str(S_JOIN_SENT));
+        break;
+    default:
+        break;
+    }
+}
+
+static void conv_tick(ui_page_t *p)
+{
+    enc_paint(p->ctx);
+}
+
+const ui_page_def_t ui_pg_conv = {
+    .name = "conversation",
+    .build = conv_build,
+    .destroy = conv_destroy,
+    .event = conv_event,
+    .tick = conv_tick,
+    .ctx_size = sizeof(conv_ctx_t),
+};

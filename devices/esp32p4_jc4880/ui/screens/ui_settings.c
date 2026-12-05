@@ -1,0 +1,662 @@
+/**
+ * SimpleGo - ui_settings.c
+ * Settings.dc.html with the groups that have a backend now (Connection,
+ * Device; Privacy comes with the lock code), and its pages, which the
+ * design does not draw: they are built from the same cards, rows and
+ * captions.
+ *
+ *  Wi-Fi                the network list and password pages (setup.c)
+ *  Relays               the relays of the core and whether each answers:
+ *                       the home relay from the core's own connection, the
+ *                       others by a TCP connection to their port
+ *  Display and language brightness (p4_backlight_set, stored), language
+ *  Storage              SD card size and free space, chat history size
+ *  About                firmware version, build, licences
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "ui_screens.h"
+
+#include <string.h>
+#include <stdio.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_app_desc.h"
+#include "esp_vfs_fat.h"
+#include "esp_idf_version.h"
+
+static const char *TAG = "UI_SET";
+
+#define RELAY_MAX           32      /* the core keeps at most 32 relays */
+#define RELAY_PROBE_MS      4000
+#define RELAY_FRESH_US      (60LL * 1000 * 1000)
+#define SD_BASE             "/sdcard"
+#define HISTORY_DIR         "/sdcard/simplego/msgs"
+
+static void back(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_pop();
+}
+
+static lv_obj_t *page_column(ui_page_t *p, const char *title)
+{
+    ui_topbar(p->root, title, back, NULL);
+    lv_obj_t *col = ui_box(p->root);
+    lv_obj_set_pos(col, 0, UI_TOPBAR_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
+    /* Settings.dc.html: padding 16px 24px 20px, gap 10 */
+    lv_obj_set_style_pad_top(col, 16, 0);
+    lv_obj_set_style_pad_hor(col, 24, 0);
+    lv_obj_set_style_pad_bottom(col, 20, 0);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 10, 0);
+    lv_obj_set_scrollable(col, true);
+    lv_obj_set_scroll_dir(col, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_move_background(col);
+    return col;
+}
+
+static lv_obj_t *cap_gap(lv_obj_t *col, const char *text, bool first)
+{
+    lv_obj_t *c = ui_cap(col, text);
+    if (!first) lv_obj_set_style_margin_top(c, 4, 0);
+    return c;
+}
+
+/* A row's value on the right (.val: 15 px, 600, gold) */
+static lv_obj_t *row_value(lv_obj_t *row, const char *text)
+{
+    return ui_label(row, UI_F_LABEL, UI_C_GOLD, 0, text);
+}
+
+static void size_text(uint64_t bytes, char *out, size_t cap)
+{
+    static const char *const unit[] = { "B", "KB", "MB", "GB", "TB" };
+    double v = (double)bytes;
+    int u = 0;
+    while (v >= 1024.0 && u < 4) {
+        v /= 1024.0;
+        u++;
+    }
+    if (u == 0) snprintf(out, cap, "%u B", (unsigned)bytes);
+    else if (v < 10.0) snprintf(out, cap, "%.1f %s", v, unit[u]);
+    else snprintf(out, cap, "%.0f %s", v, unit[u]);
+    if (ui_lang() == UI_LANG_DE) {
+        for (char *s = out; *s; s++) if (*s == '.') *s = ',';
+    }
+}
+
+/* ======================================================================
+ * relays: reachability (shared by Settings and the Relays page)
+ * ====================================================================*/
+
+typedef enum { RS_UNKNOWN = 0, RS_CHECKING, RS_OK, RS_FAIL } relay_state_t;
+
+static relay_state_t s_relay[RELAY_MAX];
+static int64_t s_relay_when;
+
+typedef struct {
+    int idx;
+    char host[64];
+    uint16_t port;
+    bool ok;
+} probe_t;
+
+static bool tcp_probe(const char *host, uint16_t port)
+{
+    char ps[8];
+    snprintf(ps, sizeof(ps), "%u", (unsigned)port);
+    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) return false;
+    bool ok = false;
+    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd >= 0) {
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+        int r = connect(fd, res->ai_addr, res->ai_addrlen);
+        if (r == 0) {
+            ok = true;
+        } else if (errno == EINPROGRESS) {
+            fd_set w;
+            FD_ZERO(&w);
+            FD_SET(fd, &w);
+            struct timeval tv = { .tv_sec = RELAY_PROBE_MS / 1000, .tv_usec = 0 };
+            if (select(fd + 1, NULL, &w, NULL, &tv) > 0) {
+                int err = 0;
+                socklen_t len = sizeof(err);
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
+                ok = err == 0;
+            }
+        }
+        close(fd);
+    }
+    freeaddrinfo(res);
+    return ok;
+}
+
+static void probe_run(void *arg)
+{
+    probe_t *pr = arg;
+    pr->ok = tcp_probe(pr->host, pr->port);
+}
+
+static void relays_repaint(void);
+
+static void probe_done(void *arg)
+{
+    probe_t *pr = arg;
+    if (pr->idx >= 0 && pr->idx < RELAY_MAX) s_relay[pr->idx] = pr->ok ? RS_OK : RS_FAIL;
+    // log-ok: a relay's host is public configuration
+    ESP_LOGI(TAG, "relay %s: %s", pr->host, pr->ok ? "reachable" : "not reachable");
+    lv_free(pr);
+    relays_repaint();
+}
+
+static bool relay_listed(int i)
+{
+    smp_server_t *s = smp_servers_get(i);
+    return s && (s->enabled || i == smp_servers_get_active_index());
+}
+
+/* the home relay: online if the core's connection is */
+static bool home_online(void)
+{
+    char buf[48];
+    return p4_wifi_is_up() && smp_relay_status_text(buf, sizeof(buf)) == NULL;
+}
+
+static relay_state_t relay_state(int i)
+{
+    if (i == smp_servers_get_active_index() && home_online()) return RS_OK;
+    return i < RELAY_MAX ? s_relay[i] : RS_UNKNOWN;
+}
+
+static void relays_check(bool force)
+{
+    int64_t now = esp_timer_get_time();
+    if (!force && s_relay_when && now - s_relay_when < RELAY_FRESH_US) return;
+    if (!p4_wifi_is_up()) return;
+    s_relay_when = now;
+    int n = smp_servers_count();
+    for (int i = 0; i < n && i < RELAY_MAX; i++) {
+        if (!relay_listed(i) || s_relay[i] == RS_CHECKING) continue;
+        smp_server_t *s = smp_servers_get(i);
+        probe_t *pr = lv_malloc_zeroed(sizeof(*pr));
+        if (!pr) break;
+        pr->idx = i;
+        snprintf(pr->host, sizeof(pr->host), "%s", s->host);
+        pr->port = s->port ? s->port : 5223;
+        if (!ui_work(probe_run, probe_done, pr)) {
+            lv_free(pr);
+            break;
+        }
+        s_relay[i] = RS_CHECKING;
+    }
+}
+
+static void relays_summary(char *out, size_t cap)
+{
+    int n = smp_servers_count(), listed = 0, ok = 0, checking = 0;
+    for (int i = 0; i < n && i < RELAY_MAX; i++) {
+        if (!relay_listed(i)) continue;
+        listed++;
+        relay_state_t st = relay_state(i);
+        if (st == RS_OK) ok++;
+        else if (st == RS_CHECKING || st == RS_UNKNOWN) checking++;
+    }
+    if (checking && p4_wifi_is_up()) snprintf(out, cap, "%s", ui_str(S_RELAYS_CHECKING));
+    else snprintf(out, cap, ui_str(S_RELAYS_SUB), ok, listed);
+}
+
+/* ======================================================================
+ * storage figures (worker task: the SD card is slow)
+ * ====================================================================*/
+
+typedef struct {
+    bool valid;
+    bool has_sd;
+    uint64_t total, free, history;
+} storage_t;
+
+static storage_t s_store;
+static bool s_store_busy;
+
+static uint64_t dir_size(const char *path, int depth)
+{
+    uint64_t sum = 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *de;
+    char *full = malloc(300);
+    while (full && (de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        snprintf(full, 300, "%s/%s", path, de->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (depth < 2) sum += dir_size(full, depth + 1);
+        } else {
+            sum += (uint64_t)st.st_size;
+        }
+    }
+    free(full);
+    closedir(d);
+    return sum;
+}
+
+static void storage_run(void *arg)
+{
+    storage_t *s = arg;
+    uint64_t total = 0, fr = 0;
+    s->has_sd = esp_vfs_fat_info(SD_BASE, &total, &fr) == ESP_OK;
+    s->total = total;
+    s->free = fr;
+    s->history = s->has_sd ? dir_size(HISTORY_DIR, 0) : 0;
+    s->valid = true;
+}
+
+static void storage_repaint(void);
+
+static void storage_done(void *arg)
+{
+    storage_t *s = arg;
+    s_store = *s;
+    s_store_busy = false;
+    lv_free(s);
+    storage_repaint();
+}
+
+static void storage_check(void)
+{
+    if (s_store_busy) return;
+    storage_t *s = lv_malloc_zeroed(sizeof(*s));
+    if (!s) return;
+    s_store_busy = true;
+    if (!ui_work(storage_run, storage_done, s)) {
+        s_store_busy = false;
+        lv_free(s);
+    }
+}
+
+/* ======================================================================
+ * Settings
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub;
+} settings_ctx_t;
+
+static void open_wifi(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_push(&ui_pg_wifi, 1, UI_TR_PUSH);
+}
+
+static void open_page(lv_event_t *e)
+{
+    ui_nav_push(lv_event_get_user_data(e), 0, UI_TR_PUSH);
+}
+
+static lv_obj_t *nav_row(lv_obj_t *card, const lv_image_dsc_t *icon, ui_str_t title, const char *sub,
+                         lv_event_cb_t cb, void *user, lv_obj_t **sub_out)
+{
+    lv_obj_t *r = ui_card_row(card, icon, ui_str(title), sub, true, sub_out);
+    ui_style_pressable(r, UI_C_LINE);
+    lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, user);
+    return r;
+}
+
+static void settings_paint(ui_page_t *p)
+{
+    settings_ctx_t *c = p->ctx;
+    char t[96], name[33];
+    if (!p4_wifi_has_network()) {
+        snprintf(t, sizeof(t), "%s", ui_str(S_WIFI_NONE));
+    } else {
+        p4_wifi_network_name(name, sizeof(name));
+        if (p4_wifi_is_up()) snprintf(t, sizeof(t), "%s", name);
+        else snprintf(t, sizeof(t), "%s, %s", name, ui_str(S_WIFI_NOT_CONNECTED));
+    }
+    lv_label_set_text(c->wifi_sub, t);
+    relays_summary(t, sizeof(t));
+    lv_label_set_text(c->relays_sub, t);
+    snprintf(t, sizeof(t), ui_str(S_DISPLAY_SUB), ui_brightness());
+    lv_label_set_text(c->display_sub, t);
+    if (!s_store.valid) {
+        lv_label_set_text(c->storage_sub, "");
+    } else if (!s_store.has_sd) {
+        lv_label_set_text(c->storage_sub, ui_str(S_NO_SD));
+    } else {
+        char sz[24];
+        size_text(s_store.free, sz, sizeof(sz));
+        snprintf(t, sizeof(t), ui_str(S_STORAGE_SUB), sz);
+        lv_label_set_text(c->storage_sub, t);
+    }
+}
+
+static void settings_build(ui_page_t *p)
+{
+    settings_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_SETTINGS));
+    cap_gap(col, ui_str(S_CAP_CONNECTION), true);
+    lv_obj_t *card = ui_card(col);
+    nav_row(card, &ui_img_lr_wifi_44, S_WIFI, "", open_wifi, NULL, &c->wifi_sub);
+    nav_row(card, &ui_img_lr_relays_44, S_RELAYS, "", open_page, (void *)&ui_pg_set_relays, &c->relays_sub);
+    cap_gap(col, ui_str(S_CAP_DEVICE), false);
+    card = ui_card(col);
+    nav_row(card, &ui_img_lr_display_44, S_DISPLAY_LANG, "", open_page, (void *)&ui_pg_set_display,
+            &c->display_sub);
+    nav_row(card, &ui_img_lr_storage_44, S_STORAGE, "", open_page, (void *)&ui_pg_set_storage, &c->storage_sub);
+    nav_row(card, &ui_img_lr_about_44, S_ABOUT, ui_str(S_ABOUT_SUB), open_page, (void *)&ui_pg_set_about, NULL);
+    relays_check(false);
+    storage_check();
+    settings_paint(p);
+}
+
+static void settings_tick(ui_page_t *p)
+{
+    relays_check(false);
+    settings_paint(p);
+}
+
+static void settings_shown(ui_page_t *p)
+{
+    settings_paint(p);
+}
+
+const ui_page_def_t ui_pg_settings = {
+    .name = "settings",
+    .build = settings_build,
+    .shown = settings_shown,
+    .tick = settings_tick,
+    .ctx_size = sizeof(settings_ctx_t),
+};
+
+/* ======================================================================
+ * Relays
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *val[RELAY_MAX];
+} relays_ctx_t;
+
+static void relays_paint(ui_page_t *p)
+{
+    relays_ctx_t *c = p->ctx;
+    for (int i = 0; i < RELAY_MAX; i++) {
+        if (!c->val[i]) continue;
+        relay_state_t st = relay_state(i);
+        ui_str_t s = st == RS_OK ? S_RELAY_REACHABLE : st == RS_FAIL ? S_RELAY_UNREACHABLE : S_RELAY_CHECKING;
+        if (!p4_wifi_is_up() && st != RS_OK) s = S_RELAY_UNREACHABLE;
+        lv_label_set_text(c->val[i], ui_str(s));
+        lv_obj_set_style_text_color(c->val[i], UI_COL(st == RS_OK ? UI_C_GOLD : UI_C_TEXT_SECONDARY), 0);
+    }
+}
+
+static void relays_repaint(void)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_set_relays);
+    if (p) relays_paint(p);
+    p = ui_nav_find(&ui_pg_settings);
+    if (p) settings_paint(p);
+}
+
+static void relay_row(relays_ctx_t *c, lv_obj_t *card, int i)
+{
+    smp_server_t *s = smp_servers_get(i);
+    lv_obj_t *r = ui_card_row(card, NULL, s->host, smp_operators_get_name(s->op), false, NULL);
+    lv_obj_t *t = lv_obj_get_child(lv_obj_get_child(r, 0), 0);
+    ui_label_one_line(t);
+    if (i < RELAY_MAX) c->val[i] = row_value(r, "");
+}
+
+static void relays_build(ui_page_t *p)
+{
+    relays_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_RELAYS));
+    int home = smp_servers_get_active_index();
+    int n = smp_servers_count();
+    cap_gap(col, ui_str(S_CAP_HOME_RELAY), true);
+    lv_obj_t *card = ui_card(col);
+    if (home >= 0 && home < n) relay_row(c, card, home);
+    bool others = false;
+    for (int i = 0; i < n && i < RELAY_MAX; i++) {
+        if (i == home || !relay_listed(i)) continue;
+        if (!others) {
+            cap_gap(col, ui_str(S_CAP_OTHER_RELAYS), false);
+            card = ui_card(col);
+            others = true;
+        }
+        relay_row(c, card, i);
+    }
+    lv_obj_t *note = ui_label(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, ui_str(S_RELAYS_NOTE));
+    lv_obj_set_width(note, lv_pct(100));
+    lv_obj_set_style_pad_hor(note, 4, 0);
+    lv_obj_set_style_margin_top(note, 4, 0);
+    relays_check(true);
+    relays_paint(p);
+}
+
+static void relays_tick(ui_page_t *p)
+{
+    relays_paint(p);
+}
+
+const ui_page_def_t ui_pg_set_relays = {
+    .name = "relays",
+    .build = relays_build,
+    .tick = relays_tick,
+    .ctx_size = sizeof(relays_ctx_t),
+};
+
+/* ======================================================================
+ * Display and language
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *val, *slider;
+} display_ctx_t;
+
+static void slider_changed(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    display_ctx_t *c = p->ctx;
+    int v = lv_slider_get_value(c->slider);
+    bool store = lv_event_get_code(e) == LV_EVENT_RELEASED;
+    ui_brightness_set(v, store);
+    char t[16];
+    snprintf(t, sizeof(t), "%d %%", v);
+    lv_label_set_text(c->val, t);
+}
+
+static void lang_async(void *arg)
+{
+    (void)arg;
+    ui_nav_rebuild_all();
+}
+
+static void lang_changed(lv_event_t *e)
+{
+    lv_obj_t *seg = lv_event_get_current_target(e);
+    ui_lang_t l = ui_segment_get(seg) == 1 ? UI_LANG_DE : UI_LANG_EN;
+    if (l == ui_lang()) return;
+    ui_lang_set(l);
+    lv_async_call(lang_async, NULL);
+}
+
+static void display_build(ui_page_t *p)
+{
+    display_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_DISPLAY_LANG));
+    cap_gap(col, ui_str(S_BRIGHTNESS), true);
+    lv_obj_t *card = ui_card(col);
+    lv_obj_t *r = ui_card_row(card, &ui_img_lr_display_44, ui_str(S_BRIGHTNESS), NULL, false, NULL);
+    char t[16];
+    snprintf(t, sizeof(t), "%d %%", ui_brightness());
+    c->val = row_value(r, t);
+    /* the slider: route-line track, gold fill, a 28 px knob like the
+     * switch's (Settings.dc.html .sw) */
+    lv_obj_t *sr = ui_box(card);
+    lv_obj_set_size(sr, lv_pct(100), 56);
+    lv_obj_set_style_pad_hor(sr, 24, 0);
+    lv_obj_set_style_pad_bottom(sr, 12, 0);
+    c->slider = lv_slider_create(sr);
+    lv_obj_set_width(c->slider, lv_pct(100));
+    lv_obj_set_height(c->slider, 8);
+    lv_obj_center(c->slider);
+    lv_slider_set_range(c->slider, 10, 100);
+    lv_slider_set_value(c->slider, ui_brightness(), LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_KEY), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(c->slider, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(c->slider, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_GOLD), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(c->slider, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(c->slider, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_ON_GOLD), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(c->slider, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_border_width(c->slider, 3, LV_PART_KNOB);
+    lv_obj_set_style_border_color(c->slider, UI_COL(UI_C_GOLD), LV_PART_KNOB);
+    lv_obj_set_style_radius(c->slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(c->slider, 10, LV_PART_KNOB);
+    lv_obj_set_ext_click_area(c->slider, 20);
+    lv_obj_add_event_cb(c->slider, slider_changed, LV_EVENT_VALUE_CHANGED, p);
+    lv_obj_add_event_cb(c->slider, slider_changed, LV_EVENT_RELEASED, p);
+
+    cap_gap(col, ui_str(S_LANGUAGE), false);
+    static const char *const langs[] = { "English", "Deutsch" };
+    lv_obj_t *seg = ui_segment(col, langs, 2, ui_lang() == UI_LANG_DE ? 1 : 0, lang_changed, NULL);
+    lv_obj_set_width(seg, lv_pct(100));
+}
+
+const ui_page_def_t ui_pg_set_display = {
+    .name = "display",
+    .build = display_build,
+    .ctx_size = sizeof(display_ctx_t),
+};
+
+/* ======================================================================
+ * Storage
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *sd_sub, *hist_sub;
+} storage_ctx_t;
+
+static void storage_paint(ui_page_t *p)
+{
+    storage_ctx_t *c = p->ctx;
+    char t[64], a[24], b[24];
+    if (!s_store.valid) {
+        lv_label_set_text(c->sd_sub, ui_str(S_RELAY_CHECKING));
+        lv_label_set_text(c->hist_sub, "");
+        return;
+    }
+    if (!s_store.has_sd) {
+        lv_label_set_text(c->sd_sub, ui_str(S_NO_SD));
+        lv_label_set_text(c->hist_sub, ui_str(S_NO_SD));
+        return;
+    }
+    size_text(s_store.free, a, sizeof(a));
+    size_text(s_store.total, b, sizeof(b));
+    snprintf(t, sizeof(t), ui_str(S_SD_SIZE), a, b);
+    lv_label_set_text(c->sd_sub, t);
+    size_text(s_store.history, a, sizeof(a));
+    snprintf(t, sizeof(t), ui_str(S_HISTORY_SUB), a);
+    lv_label_set_text(c->hist_sub, t);
+}
+
+static void storage_repaint(void)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_set_storage);
+    if (p) storage_paint(p);
+    p = ui_nav_find(&ui_pg_settings);
+    if (p) settings_paint(p);
+}
+
+static void storage_build(ui_page_t *p)
+{
+    storage_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_STORAGE));
+    lv_obj_t *card = ui_card(col);
+    ui_card_row(card, NULL, ui_str(S_SD_CARD), "", false, &c->sd_sub);
+    ui_card_row(card, NULL, ui_str(S_HISTORY_SIZE), "", false, &c->hist_sub);
+    storage_check();
+    storage_paint(p);
+}
+
+const ui_page_def_t ui_pg_set_storage = {
+    .name = "storage",
+    .build = storage_build,
+    .ctx_size = sizeof(storage_ctx_t),
+};
+
+/* ======================================================================
+ * About
+ * ====================================================================*/
+
+static const struct {
+    const char *name;
+    const char *licence;
+} s_licences[] = {
+    { "SimpleGo", "AGPL-3.0" },
+    { "LVGL", "MIT" },
+    { "esp_hosted, ESP-IDF", "Apache-2.0" },
+    { "wolfSSL", "GPL-3.0-or-later" },
+    { "libsodium", "ISC" },
+    { "sntrup761", "Public domain" },
+    { "zstd", "BSD-3-Clause" },
+    { "cJSON", "MIT" },
+    { "QR Code generator", "MIT" },
+    { "FreeRTOS", "MIT" },
+    { "lwIP", "BSD-3-Clause" },
+    { "ST7701 init table", "Apache-2.0" },
+    { "Inter, Space Grotesk", "SIL OFL 1.1" },
+};
+
+static void info_row(lv_obj_t *card, const char *title, const char *value)
+{
+    lv_obj_t *r = ui_card_row(card, NULL, title, NULL, false, NULL);
+    lv_obj_set_style_min_height(r, 56, 0);
+    lv_obj_t *v = ui_label(r, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, value);
+    lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+}
+
+static void about_build(ui_page_t *p)
+{
+    lv_obj_t *col = page_column(p, ui_str(S_ABOUT));
+    const esp_app_desc_t *d = esp_app_get_description();
+    char t[64];
+    cap_gap(col, ui_str(S_CAP_FIRMWARE), true);
+    lv_obj_t *card = ui_card(col);
+    info_row(card, ui_str(S_VERSION), simplego_core_version());
+    /* "Dec  5 2026" (the compiler's date) without the double space */
+    snprintf(t, sizeof(t), "%.6s %.4s %.5s", d->date, d->date + 7, d->time);
+    if (t[4] == ' ') memmove(t + 4, t + 5, strlen(t + 5) + 1);
+    info_row(card, ui_str(S_BUILD), t);
+    info_row(card, "ESP-IDF", esp_get_idf_version());
+    uint32_t ma, mi, pa;
+    if (p4_wifi_cp_version(&ma, &mi, &pa)) {
+        snprintf(t, sizeof(t), "esp_hosted %lu.%lu.%lu", (unsigned long)ma, (unsigned long)mi, (unsigned long)pa);
+        info_row(card, "ESP32-C6", t);
+    }
+    cap_gap(col, ui_str(S_CAP_LICENCES), false);
+    card = ui_card(col);
+    for (size_t i = 0; i < sizeof(s_licences) / sizeof(s_licences[0]); i++) {
+        info_row(card, s_licences[i].name, s_licences[i].licence);
+    }
+}
+
+const ui_page_def_t ui_pg_set_about = {
+    .name = "about",
+    .build = about_build,
+};

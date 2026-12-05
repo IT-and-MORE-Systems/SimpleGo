@@ -1,0 +1,88 @@
+/**
+ * SimpleGo - ui_screens.h
+ * The pages of the P4 UI (one definition each, see ui_nav.h) and the
+ * helpers they share.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef UI_SCREENS_H
+#define UI_SCREENS_H
+
+#include "ui_nav.h"
+#include "ui_main.h"
+#include "ui_strings.h"
+#include "theme/ui_theme.h"
+#include "p4_wifi.h"
+
+/* Setup1Welcome, Setup2Name (arg 1: change the name from the menu),
+ * Setup3Wifi (arg 1: from Settings), Setup3bPassword (arg: ui_wifi_pick_t *) */
+extern const ui_page_def_t ui_pg_welcome;
+extern const ui_page_def_t ui_pg_name;
+extern const ui_page_def_t ui_pg_wifi;
+extern const ui_page_def_t ui_pg_password;
+
+/* Main, Menu, Link, Search, Conversation (arg: contact index) */
+extern const ui_page_def_t ui_pg_chats;
+extern const ui_page_def_t ui_pg_menu;
+extern const ui_page_def_t ui_pg_link;
+extern const ui_page_def_t ui_pg_search;
+extern const ui_page_def_t ui_pg_conv;
+
+/* Settings and its pages */
+extern const ui_page_def_t ui_pg_settings;
+extern const ui_page_def_t ui_pg_set_relays;
+extern const ui_page_def_t ui_pg_set_display;
+extern const ui_page_def_t ui_pg_set_storage;
+extern const ui_page_def_t ui_pg_set_about;
+
+/** The network chosen for the password page */
+typedef struct {
+    char ssid[33];
+    bool from_settings;
+} ui_wifi_pick_t;
+
+/** Signal in words: strong, medium, weak */
+ui_str_t ui_wifi_signal_str(int8_t rssi);
+
+/** Join a network from a page; the result goes to the password page or
+ *  back to the network list. Open networks join straight away. */
+void ui_wifi_join(const ui_wifi_pick_t *pick, const char *password);
+
+/** Test builds: select the network ssid in the network list (the row
+ *  shows as chosen). False if the list is not on top or has no such row. */
+bool ui_wifi_pick_test(const char *ssid);
+
+/** A chat row (Main.dc.html; compact: Search.dc.html) for contact idx */
+lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time);
+
+/* The GO gestures of the chats and the menu */
+void ui_go_gesture(int gesture, void *user);
+
+/* ---- sheets (built from the tokens: sheet colour, radius 32) ---- */
+
+typedef void (*ui_sheet_cb_t)(void *user);
+
+/** A bottom sheet over the page: Leuchtring icon (may be NULL), title,
+ *  text, a main plate and a Cancel plate. danger: the main plate in the
+ *  warning colour. Returns the sheet (closes itself on either plate). */
+lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *title, const char *text,
+                   const char *main_label, bool danger, ui_sheet_cb_t on_main, void *user);
+
+/** Change a sheet's texts (title, text; NULL keeps) and the main plate:
+ *  main_label NULL hides it. */
+void ui_sheet_update(lv_obj_t *sheet, const char *title, const char *text, const char *main_label);
+
+void ui_sheet_close(lv_obj_t *sheet);
+
+/* ---- worker task for blocking calls (scan, relay probe, SD) ---- */
+
+typedef void (*ui_work_fn_t)(void *arg);
+
+/** Run fn(arg) on the worker task, then done(arg) on the LVGL task (under
+ *  the lock). False if the queue is full. */
+bool ui_work(ui_work_fn_t fn, ui_work_fn_t done, void *arg);
+
+void ui_work_start(void);
+
+#endif /* UI_SCREENS_H */

@@ -1,0 +1,358 @@
+/**
+ * SimpleGo - ui_test.c
+ * Test builds only (CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE): the serial
+ * console drives the UI, so a PC script can walk through every screen.
+ *
+ *   tap X Y                  a finger down and up at X,Y
+ *   swipe X1 Y1 X2 Y2 [ms]   a finger moving from X1,Y1 to X2,Y2
+ *   go tap|down|left         the GO gestures on the GO button
+ *   back                     the back button of the top page
+ *   type TEXT                type into the open on-screen keyboard
+ *   typepass                 type the test Wi-Fi password (the overlay's)
+ *   wifipick                 choose the test network in the network list
+ *   action                   the keyboard's action key (Join, Done, Send)
+ *   shot                     a screenshot (tools/p4_screenshot.py)
+ *   lang en|de               the language
+ *   page                     the name of the top page
+ *   fps                      the frame rate of the last transition
+ *   mem                      memory (internal, PSRAM, LVGL)
+ *   wifi-drop                drop the Wi-Fi association once
+ * Any other line goes to the core's test hook (link, join, invite, msg).
+ *
+ * Nothing typed is logged, nor the network's name or password: lines
+ * show their length only.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "ui_main.h"
+#include "screens/ui_screens.h"
+#include "widgets/ui_keyboard.h"
+
+#include <stdarg.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_lvgl_port.h"
+#include "sodium.h"
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+
+static const char *TAG = "UI_TEST";
+
+#define GO_CX   (UI_W / 2)
+#define GO_CY   (UI_H - 18 - 36)
+
+/* ---- a virtual finger ---- */
+
+static volatile struct {
+    int16_t x, y;
+    bool down;
+} s_vp;
+static lv_indev_t *s_indev;
+
+static void vp_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    data->point.x = s_vp.x;
+    data->point.y = s_vp.y;
+    data->state = s_vp.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static void vp_init(void)
+{
+    if (s_indev) return;
+    lvgl_port_lock(0);
+    s_indev = lv_indev_create();
+    lv_indev_set_type(s_indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(s_indev, vp_read);
+    lvgl_port_unlock();
+}
+
+static void finger(int x, int y, bool down)
+{
+    s_vp.x = (int16_t)LV_CLAMP(0, x, UI_W - 1);
+    s_vp.y = (int16_t)LV_CLAMP(0, y, UI_H - 1);
+    s_vp.down = down;
+}
+
+static void tap(int x, int y)
+{
+    vp_init();
+    finger(x, y, true);
+    vTaskDelay(pdMS_TO_TICKS(90));
+    finger(x, y, false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+}
+
+static void swipe(int x1, int y1, int x2, int y2, int ms)
+{
+    vp_init();
+    if (ms < 60) ms = 60;
+    int steps = ms / 16;
+    finger(x1, y1, true);
+    vTaskDelay(pdMS_TO_TICKS(40));
+    for (int i = 1; i <= steps; i++) {
+        finger(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, true);
+        vTaskDelay(pdMS_TO_TICKS(16));
+    }
+    vTaskDelay(pdMS_TO_TICKS(40));
+    finger(x2, y2, false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+}
+
+/* ---- screenshot: RGB565 run-length coded, base64 lines ----
+ *   SHOT-BEGIN <w> <h> <bytes>
+ *   SHOT <base64>                    (runs: u16 count, u16 pixel, LE)
+ *   SHOT-END <sum>                   (sum of the coded bytes, mod 2^32)
+ */
+static void shot_line(const uint8_t *b, size_t n)
+{
+    char out[sodium_base64_ENCODED_LEN(96, sodium_base64_VARIANT_ORIGINAL)];
+    sodium_bin2base64(out, sizeof(out), b, n, sodium_base64_VARIANT_ORIGINAL);
+    printf("SHOT %s\n", out);
+}
+
+static int log_drop(const char *fmt, va_list ap)
+{
+    (void)fmt;
+    (void)ap;
+    return 0;
+}
+
+static void shot(void)
+{
+    lvgl_port_lock(0);
+    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    lvgl_port_unlock();
+    if (!buf) {
+        ESP_LOGW(TAG, "screenshot: no memory");
+        return;
+    }
+    int w = buf->header.w, h = buf->header.h;
+    size_t cap = (size_t)buf->header.w * buf->header.h * 4 + 16, n = 0;   /* worst case: every pixel a run */
+    uint8_t *rle = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!rle) {
+        lv_draw_buf_destroy(buf);
+        return;
+    }
+    uint16_t run_px = 0;
+    uint32_t run = 0;
+    bool ok = true;
+    for (int y = 0; y < h && ok; y++) {
+        const uint16_t *row = (const uint16_t *)(buf->data + (size_t)y * buf->header.stride);
+        for (int x = 0; x < w; x++) {
+            uint16_t px = row[x];
+            if (run && (px != run_px || run == 0xFFFF)) {
+                if (n + 4 > cap) {
+                    ok = false;
+                    break;
+                }
+                rle[n++] = run & 0xFF;
+                rle[n++] = run >> 8;
+                rle[n++] = run_px & 0xFF;
+                rle[n++] = run_px >> 8;
+                run = 0;
+            }
+            run_px = px;
+            run++;
+        }
+    }
+    if (ok && run && n + 4 <= cap) {
+        rle[n++] = run & 0xFF;
+        rle[n++] = run >> 8;
+        rle[n++] = run_px & 0xFF;
+        rle[n++] = run_px >> 8;
+    } else if (run) {
+        ok = false;
+    }
+    lv_draw_buf_destroy(buf);
+    if (!ok) {
+        ESP_LOGW(TAG, "screenshot: too many colours for the buffer");
+        heap_caps_free(rle);
+        return;
+    }
+    uint32_t sum = 0;
+    for (size_t i = 0; i < n; i++) sum += rle[i];
+    /* other tasks' log lines would break into the SHOT lines: they are
+     * dropped meanwhile. Not with esp_log_level_set("*"): that also clears
+     * every tag's own level, eh_wifi's (p4_wifi.c) among them */
+    vprintf_like_t prev = esp_log_set_vprintf(log_drop);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    fflush(stdout);
+    printf("SHOT-BEGIN %d %d %u\n", w, h, (unsigned)n);
+    for (size_t i = 0; i < n; i += 96) shot_line(rle + i, n - i < 96 ? n - i : 96);
+    printf("SHOT-END %lu\n", (unsigned long)sum);
+    fflush(stdout);
+    esp_log_set_vprintf(prev);
+    heap_caps_free(rle);
+}
+
+static void mem(void)
+{
+    lv_mem_monitor_t m;
+    lvgl_port_lock(0);
+    lv_mem_monitor(&m);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "MEM: internal free %u KB (largest %u KB, minimum ever %u KB), PSRAM free %u KB, "
+             "LVGL used %u KB of %u KB",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)((m.total_size - m.free_size) / 1024), (unsigned)(m.total_size / 1024));
+}
+
+/* a UI command under the LVGL lock */
+static bool locked(bool (*fn)(const char *), const char *arg)
+{
+    lvgl_port_lock(0);
+    bool ok = fn(arg);
+    lvgl_port_unlock();
+    return ok;
+}
+
+static bool do_type(const char *s)
+{
+    return ui_kb_type_test(s);
+}
+
+static bool do_action(const char *s)
+{
+    (void)s;
+    return ui_kb_action_test();
+}
+
+static bool do_back(const char *s)
+{
+    (void)s;
+    ui_nav_back();
+    return true;
+}
+
+static bool do_pick(const char *s)
+{
+    return ui_wifi_pick_test(s);
+}
+
+static bool do_page(const char *s)
+{
+    (void)s;
+    ui_page_t *p = ui_nav_top();
+    ESP_LOGI(TAG, "page %s", p ? p->def->name : "-");
+    return true;
+}
+
+static void lang_async(void *arg)
+{
+    (void)arg;
+    ui_nav_rebuild_all();
+}
+
+static bool do_lang(const char *s)
+{
+    ui_lang_set(strcmp(s, "de") == 0 ? UI_LANG_DE : UI_LANG_EN);
+    lv_async_call(lang_async, NULL);
+    return true;
+}
+
+bool ui_test_line(const char *line)
+{
+    int a, b, c, d, e;
+    bool ok = true;
+    if (sscanf(line, "tap %d %d", &a, &b) == 2) {
+        tap(a, b);
+    } else if ((e = 0, sscanf(line, "swipe %d %d %d %d %d", &a, &b, &c, &d, &e)) >= 4) {
+        swipe(a, b, c, d, e ? e : 250);
+    } else if (strcmp(line, "go tap") == 0) {
+        tap(GO_CX, GO_CY);
+    } else if (strcmp(line, "go down") == 0) {
+        swipe(GO_CX, GO_CY - 6, GO_CX, GO_CY + 50, 200);
+    } else if (strcmp(line, "go left") == 0) {
+        swipe(GO_CX + 6, GO_CY, GO_CX - 70, GO_CY, 200);
+    } else if (strncmp(line, "type ", 5) == 0) {
+        ok = locked(do_type, line + 5);
+        ESP_LOGI(TAG, "type: %u bytes%s", (unsigned)strlen(line + 5), ok ? "" : ", no keyboard");
+    } else if (strcmp(line, "typepass") == 0) {
+        ok = locked(do_type, p4_wifi_test_default_password());
+        ESP_LOGI(TAG, "typepass%s", ok ? "" : ": no keyboard");
+    } else if (strcmp(line, "wifipick") == 0) {
+        ok = locked(do_pick, p4_wifi_test_default_ssid());
+        ESP_LOGI(TAG, "wifipick: %s", ok ? "chosen" : "not in the list");
+    } else if (strcmp(line, "action") == 0) {
+        ok = locked(do_action, NULL);
+        ESP_LOGI(TAG, "action%s", ok ? "" : ": no keyboard or key off");
+    } else if (strcmp(line, "back") == 0) {
+        locked(do_back, NULL);
+    } else if (strcmp(line, "shot") == 0) {
+        shot();
+    } else if (strncmp(line, "lang ", 5) == 0) {
+        locked(do_lang, line + 5);
+    } else if (strcmp(line, "page") == 0) {
+        locked(do_page, NULL);
+    } else if (strcmp(line, "fps") == 0) {
+        uint32_t f, ms;
+        ui_nav_last_fps(&f, &ms);
+        ESP_LOGI(TAG, "last transition: %lu frames in %lu ms (%lu fps)", (unsigned long)f, (unsigned long)ms,
+                 (unsigned long)(ms ? f * 1000 / ms : 0));
+    } else if (strcmp(line, "mem") == 0) {
+        mem();
+    } else if (strcmp(line, "wifi-drop") == 0) {
+        p4_wifi_force_disconnect();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void test_task(void *arg)
+{
+    (void)arg;
+    static char line[300];
+    size_t n = 0;
+    for (;;) {
+        uint8_t ch;
+        if (usb_serial_jtag_read_bytes(&ch, 1, portMAX_DELAY) != 1) continue;
+        if (ch != '\r' && ch != '\n') {
+            if (n < sizeof(line) - 1) line[n++] = (char)ch;
+            continue;
+        }
+        line[n] = '\0';
+        if (n > 0 && !ui_test_line(line) && !simplego_core_test_line(line)) {
+            ESP_LOGW(TAG, "unknown line (%u characters)", (unsigned)n);
+        }
+        sodium_memzero(line, sizeof(line));
+        n = 0;
+    }
+}
+
+void ui_test_start(void)
+{
+    if (!usb_serial_jtag_is_driver_installed()) {
+        usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+        usb_serial_jtag_driver_install(&cfg);
+        usb_serial_jtag_vfs_use_driver();
+    }
+    xTaskCreatePinnedToCore(test_task, "ui_test", 6144, NULL, 2, NULL, 0);
+    ESP_LOGW(TAG, "TEST BUILD: the serial console drives the UI");
+}
+
+#else
+
+bool ui_test_line(const char *line)
+{
+    (void)line;
+    return false;
+}
+
+void ui_test_start(void)
+{
+}
+
+#endif

@@ -39,6 +39,10 @@ static const char *TAG = "UI_NAV";
 #define SHADOW_W        96      /* -24px 0 48px: the shadow reaches 24 + 72 px left */
 #define SHADOW_OPA      117     /* .55 at the edge of the box, .46 at the page's edge */
 #define REVEAL_R        960
+/* the display's pixels: RGB888, in memory blue, green, red */
+#define FB_CF           LV_COLOR_FORMAT_RGB888
+#define FB_PX           3
+#define FB_PPA          PPA_BLEND_COLOR_MODE_RGB888
 #define WAVE_R          22      /* the 44 px ring */
 
 static lv_obj_t *s_screen;
@@ -282,11 +286,16 @@ static void render_full(bool on)
 {
     lv_display_t *d = lv_display_get_default();
     lv_display_set_render_mode(d, on ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_DIRECT);
+    /* each frame must be drawn between two vsyncs (two frame buffers): the
+     * next one starts as soon as the last is shown, not on LVGL's 15 ms
+     * refresh timer */
+    lv_timer_t *rt = lv_display_get_refr_timer(d);
+    if (rt) lv_timer_set_period(rt, on ? 1 : LV_DEF_REFR_PERIOD);
     /* the transition's canvas covers the screen: its ground would be a
      * full-screen fill per frame for nothing */
     lv_obj_set_style_bg_opa(s_screen, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     /* without a screen ground LVGL draws the display's bottom layer, white
-     * and opaque on an RGB565 display, for every tile of the frame: the
+     * and opaque on an RGB888 display, for every tile of the frame: the
      * lower tile's fill came after the frame was composed and showed white
      * on the panel (a snapshot draws the screen again and missed it) */
     lv_obj_set_style_bg_opa(lv_display_get_layer_bottom(d), on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
@@ -345,7 +354,7 @@ static bool has_dock(ui_page_t *p)
     return p && p->def->go != UI_GO_OFF;
 }
 
-/* A page as an RGB565 image. with_dock: the GO dock (at rest) drawn on
+/* A page as an RGB888 image. with_dock: the GO dock (at rest) drawn on
  * it; bare: its rising elements left out; no_plate: its plate left out
  * (drawn on its own). The rising elements are made transparent, not
  * hidden, so the rest of a flex layout stays where it is. */
@@ -365,7 +374,7 @@ static lv_draw_buf_t *snap(ui_page_t *p, bool with_dock, bool bare, bool no_plat
     if (plate_hidden) lv_obj_set_hidden(p->plate, true);
     lv_obj_set_hidden(p->root, false);
     lv_obj_update_layout(p->root);
-    lv_draw_buf_t *b = lv_snapshot_take(p->root, LV_COLOR_FORMAT_RGB565);
+    lv_draw_buf_t *b = lv_snapshot_take(p->root, FB_CF);
     lv_obj_set_hidden(p->root, true);
     if (bare) {
         for (int i = 0; i < p->n_rise; i++) lv_obj_remove_local_style_prop(p->rise[i].obj, LV_STYLE_OPA, 0);
@@ -568,7 +577,7 @@ static void blend_go(ppa_blend_oper_config_t *c)
 }
 
 /* where the PPA composes: LVGL's frame buffer while it draws the
- * transition's layer (or a screenshot's buffer), RGB565, its (0, 0) at
+ * transition's layer (or a screenshot's buffer), RGB888, its (0, 0) at
  * the screen's (ox, oy) */
 static struct {
     uint8_t *buf;
@@ -581,11 +590,11 @@ static ppa_out_pic_blk_config_t ppa_out(int32_t x, int32_t y)
     return (ppa_out_pic_blk_config_t){
         .buffer = s_dst.buf,
         .buffer_size = s_dst.size,
-        .pic_w = s_dst.stride / 2,
+        .pic_w = s_dst.stride / FB_PX,
         .pic_h = s_dst.h,
         .block_offset_x = (uint32_t)(x - s_dst.ox),
         .block_offset_y = (uint32_t)(y - s_dst.oy),
-        .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        .blend_cm = FB_PPA,
     };
 }
 
@@ -610,13 +619,13 @@ static ppa_in_pic_blk_config_t ppa_dst_in(int32_t x, int32_t y, int32_t w, int32
 {
     return (ppa_in_pic_blk_config_t){
         .buffer = s_dst.buf,
-        .pic_w = s_dst.stride / 2,
+        .pic_w = s_dst.stride / FB_PX,
         .pic_h = s_dst.h,
         .block_w = (uint32_t)w,
         .block_h = (uint32_t)h,
         .block_offset_x = (uint32_t)(x - s_dst.ox),
         .block_offset_y = (uint32_t)(y - s_dst.oy),
-        .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        .blend_cm = FB_PPA,
     };
 }
 
@@ -631,7 +640,7 @@ static bool ppa_clip(int32_t *x, int32_t *y, int32_t *sx, int32_t *sy, int32_t *
     return *w > 0 && *h > 0;
 }
 
-/* a block of the page image src (an RGB565 screen-sized snapshot) at
+/* a block of the page image src (an RGB888 screen-sized snapshot) at
  * (x, y) on the screen: its columns [sx, sx + w) and rows [sy, sy + h),
  * darkened towards the background by veil (0..255). A plain copy (veil 0)
  * goes through the blend engine too, its foreground at alpha 0: the SRM
@@ -644,14 +653,14 @@ static void ppa_page(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx,
     if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
     ppa_in_pic_blk_config_t in = {
         .buffer = src->data,
-        .pic_w = src->header.stride / 2,
+        .pic_w = src->header.stride / FB_PX,
         .pic_h = src->header.h,
         .block_w = (uint32_t)w,
         .block_h = (uint32_t)h,
         .block_offset_x = (uint32_t)sx,
         .block_offset_y = (uint32_t)sy,
     };
-    in.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
+    in.blend_cm = FB_PPA;
     lv_color_t bg = UI_COL(UI_C_BACKGROUND);
     /* the foreground: a fixed colour; its A8 "buffer" is only read, the
      * alpha is fixed (LVGL's PPA image draw does the same) */
@@ -737,7 +746,7 @@ static void tr_compose(int32_t v);
 static void layer_draw(lv_event_t *e)
 {
     lv_layer_t *l = lv_event_get_layer(e);
-    if (!l || !l->draw_buf || l->draw_buf->header.cf != LV_COLOR_FORMAT_RGB565) return;
+    if (!l || !l->draw_buf || l->draw_buf->header.cf != FB_CF) return;
     /* LVGL draws the frame in tiles (one per draw unit), each tile calls
      * this; their layers share the whole buffer: composed on the first */
     bool frame = l->draw_buf == lv_display_get_buf_active(lv_display_get_default());
@@ -1157,21 +1166,26 @@ typedef struct {
 static rv_row_t *s_rows;
 static rv_run_t *s_runs;
 
-static inline uint16_t mix565(uint16_t fg, uint16_t bg, uint32_t a)
+/* pixel d: fg over bg at a (0..255), each channel */
+static inline void px_mix(uint8_t *d, const uint8_t *fg, const uint8_t *bg, uint32_t a)
 {
-    /* a: 0..255 */
-    a = (a + 4) >> 3;
-    uint32_t b = bg, f = fg;
-    b = (b | (b << 16)) & 0x07E0F81Fu;
-    f = (f | (f << 16)) & 0x07E0F81Fu;
-    b += ((f - b) * a) >> 5;
-    b &= 0x07E0F81Fu;
-    return (uint16_t)(b | (b >> 16));
+    a += a >> 7;                /* 0..256 */
+    uint32_t g = 256 - a;
+    d[0] = (uint8_t)((fg[0] * a + bg[0] * g + 128) >> 8);
+    d[1] = (uint8_t)((fg[1] * a + bg[1] * g + 128) >> 8);
+    d[2] = (uint8_t)((fg[2] * a + bg[2] * g + 128) >> 8);
 }
 
-static inline uint16_t *row_of(lv_draw_buf_t *b, int32_t y)
+static inline void px_set(uint8_t *d, const uint8_t *s)
 {
-    return (uint16_t *)(b->data + (size_t)y * b->header.stride);
+    d[0] = s[0];
+    d[1] = s[1];
+    d[2] = s[2];
+}
+
+static inline uint8_t *row_of(lv_draw_buf_t *b, int32_t y)
+{
+    return b->data + (size_t)y * b->header.stride;
 }
 
 static inline float fsqrt(float x)
@@ -1182,7 +1196,7 @@ static inline float fsqrt(float x)
 }
 
 
-/* the target as the PPA's output: a whole RGB565 buffer */
+/* the target as the PPA's output: a whole RGB888 buffer */
 static void dst_buf(lv_draw_buf_t *b)
 {
     s_dst.buf = b->data;
@@ -1204,7 +1218,7 @@ static bool srm_done_cb(ppa_client_handle_t c, ppa_event_data_t *e, void *u)
     return woken == pdTRUE;
 }
 
-/* the block (x, y, w, h) of the screen-sized RGB565 image src at the same
+/* the block (x, y, w, h) of the screen-sized RGB888 image src at the same
  * place on the screen, queued; glow: this frame's wave glow over it */
 static void q_op(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t w, int32_t h, bool glow, int32_t row_end)
 {
@@ -1213,13 +1227,13 @@ static void q_op(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t w, int3
     ppa_blend_oper_config_t c = {
         .in_bg = {
             .buffer = src->data,
-            .pic_w = src->header.stride / 2,
+            .pic_w = src->header.stride / FB_PX,
             .pic_h = src->header.h,
             .block_w = (uint32_t)w,
             .block_h = (uint32_t)h,
             .block_offset_x = (uint32_t)sx,
             .block_offset_y = (uint32_t)sy,
-            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+            .blend_cm = FB_PPA,
         },
         .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
         .bg_alpha_fix_val = 255,
@@ -1288,13 +1302,13 @@ static void el_on_page(const el_t *el)
     ppa_blend_oper_config_t c = {
         .in_bg = {
             .buffer = pg->data,
-            .pic_w = pg->header.stride / 2,
+            .pic_w = pg->header.stride / FB_PX,
             .pic_h = pg->header.h,
             .block_w = (uint32_t)w,
             .block_h = (uint32_t)h,
             .block_offset_x = (uint32_t)x,
             .block_offset_y = (uint32_t)y,
-            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+            .blend_cm = FB_PPA,
         },
         .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
         .bg_alpha_fix_val = 255,
@@ -1429,17 +1443,17 @@ static inline float half_chord(float r, float dy)
     return r > 0.0f && h2 > 0.0f ? fsqrt(h2) : -1.0f;
 }
 
-static inline void seg_copy(uint16_t *d, const uint16_t *s, int32_t x0, int32_t x1, int32_t a, int32_t b)
+static inline void seg_copy(uint8_t *d, const uint8_t *s, int32_t x0, int32_t x1, int32_t a, int32_t b)
 {
     x0 = LV_MAX(x0, a);
     x1 = LV_MIN(x1, b);
-    if (x0 < x1) memcpy(d + x0, s + x0, (size_t)(x1 - x0) * 2);
+    if (x0 < x1) memcpy(d + x0 * FB_PX, s + x0 * FB_PX, (size_t)(x1 - x0) * FB_PX);
 }
 
 /* the edge's pixels [x0, x1) (within [a, b)): each by its coverage of the
  * circle, 0.5 - (d - r); a small circle takes the square root, a larger
  * one (d^2 - r^2) / 2r, exact within the pixel the edge runs through */
-static void seg_edge(uint16_t *d, const uint16_t *u, const uint16_t *n, int32_t x0, int32_t x1, int32_t a,
+static void seg_edge(uint8_t *d, const uint8_t *u, const uint8_t *n, int32_t x0, int32_t x1, int32_t a,
                      int32_t b, float dy2, float r)
 {
     x0 = LV_MAX(x0, a);
@@ -1450,9 +1464,10 @@ static void seg_edge(uint16_t *d, const uint16_t *u, const uint16_t *n, int32_t 
         float dx = (float)x + 0.5f - cx;
         float d2 = dx * dx + dy2;
         float c = exact ? 0.5f - (fsqrt(d2) - r) : 0.5f - (d2 - r2) * inv;
-        if (c <= 0.0f) d[x] = u[x];
-        else if (c >= 1.0f) d[x] = n[x];
-        else d[x] = mix565(n[x], u[x], (uint32_t)(c * 255.0f + 0.5f));
+        int32_t i = x * FB_PX;
+        if (c <= 0.0f) px_set(d + i, u + i);
+        else if (c >= 1.0f) px_set(d + i, n + i);
+        else px_mix(d + i, n + i, u + i, (uint32_t)(c * 255.0f + 0.5f));
     }
 }
 
@@ -1462,8 +1477,8 @@ static void rv_zone(int32_t y, int32_t a, int32_t b, float r)
     a = LV_MAX(a, 0);
     b = LV_MIN(b, UI_W);
     if (a >= b) return;
-    uint16_t *w = row_of(s_work, y);
-    const uint16_t *u = row_of(s_tr.buf_under, y), *n = row_of(s_canvas, y);
+    uint8_t *w = row_of(s_work, y);
+    const uint8_t *u = row_of(s_tr.buf_under, y), *n = row_of(s_canvas, y);
     float cx = (float)s_tr.cx, dy = (float)y + 0.5f - (float)s_tr.cy;
     float ho = half_chord(r + 0.5f, dy), hi = half_chord(r - 0.5f, dy);
     s_tr.rv_px += (uint32_t)(b - a);
@@ -1558,8 +1573,8 @@ static int rv_runs(float r, int32_t b0, int32_t b1, int32_t yend)
         if (row->l0 >= row->l1) continue;
         int32_t oa = row->oa, ob = row->ob;
         if (oa >= ob) oa = ob = 0;
-        uint16_t *w = row_of(s_work, y);
-        const uint16_t *u = row_of(s_tr.buf_under, y);
+        uint8_t *w = row_of(s_work, y);
+        const uint8_t *u = row_of(s_tr.buf_under, y);
         seg_copy(w, u, row->l0, LV_MIN(row->l1, oa), 0, UI_W);
         seg_copy(w, u, LV_MAX(row->l0, ob), row->l1, 0, UI_W);
         int32_t l0 = LV_MAX(row->l0, oa), l1 = LV_MIN(row->l1, ob);
@@ -1767,7 +1782,7 @@ static void wave_ring_draw(const wave_t *w, int32_t ya, int32_t yb)
     if (!opa) return;
     int64_t t = esp_timer_get_time();
     float cx = (float)s_tr.cx, cy = (float)s_tr.cy;
-    uint16_t ring = lv_color_to_u16(lv_color_hex(0xF7E7A6));
+    static const uint8_t ring[3] = { 0xA6, 0xE7, 0xF7 };       /* #F7E7A6 */
     int32_t xa = s_dst.ox, xb = s_dst.ox + (int32_t)s_dst.w;
     int32_t y0 = LV_MAX(LV_MAX(ya, s_dst.oy), ifloor(cy - R - 1.0f));
     int32_t y1 = LV_MIN(LV_MIN(yb, s_dst.oy + (int32_t)s_dst.h), iceil(cy + R + 1.0f));
@@ -1793,7 +1808,7 @@ static void wave_ring_draw(const wave_t *w, int32_t ya, int32_t yb)
             gl = ifloor(cx - hi_o - 0.5f) + 1;
             gr = iceil(cx + hi_o - 0.5f);
         }
-        uint16_t *d = (uint16_t *)(s_dst.buf + (size_t)(y - s_dst.oy) * s_dst.stride) - s_dst.ox;
+        uint8_t *d = s_dst.buf + (size_t)(y - s_dst.oy) * s_dst.stride - (size_t)s_dst.ox * FB_PX;
         int32_t x = LV_MAX(xs, xa), x_end = LV_MIN(xe, xb);
         while (x < x_end) {
             if (x >= hl && x < hr) {
@@ -1803,7 +1818,7 @@ static void wave_ring_draw(const wave_t *w, int32_t ya, int32_t yb)
             if (x >= fl && x < fr && (x < gl || x >= gr)) {
                 /* a run of whole pixels */
                 int32_t e = LV_MIN(x < gl ? LV_MIN(gl, fr) : fr, x_end);
-                for (; x < e; x++) d[x] = mix565(ring, d[x], opa);
+                for (; x < e; x++) px_mix(d + x * FB_PX, ring, d + x * FB_PX, opa);
                 continue;
             }
             float dx = (float)x + 0.5f - cx;
@@ -1812,7 +1827,7 @@ static void wave_ring_draw(const wave_t *w, int32_t ya, int32_t yb)
             c = LV_MIN(c, 1.0f);
             if (c > 0.0f) {
                 uint32_t al = (uint32_t)(c * (float)opa + 0.5f);
-                if (al) d[x] = mix565(ring, d[x], al);
+                if (al) px_mix(d + x * FB_PX, ring, d + x * FB_PX, al);
             }
             x++;
         }
@@ -1977,8 +1992,8 @@ static void reveal_frame(int32_t v)
 
 static bool reveal_setup(void)
 {
-    if (!s_canvas) s_canvas = lv_draw_buf_create(UI_W, UI_H, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
-    if (!s_work) s_work = lv_draw_buf_create(UI_W, UI_H, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    if (!s_canvas) s_canvas = lv_draw_buf_create(UI_W, UI_H, FB_CF, LV_STRIDE_AUTO);
+    if (!s_work) s_work = lv_draw_buf_create(UI_W, UI_H, FB_CF, LV_STRIDE_AUTO);
     size_t glow_size = ((size_t)UI_W * UI_H + 127) & ~(size_t)127;
     for (int i = 0; i < 2; i++) {
         if (!s_glow[i]) s_glow[i] = heap_caps_aligned_calloc(128, 1, glow_size, MALLOC_CAP_SPIRAM);

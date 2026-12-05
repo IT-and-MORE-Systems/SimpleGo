@@ -4,7 +4,7 @@
  *
  * A page is a full-screen object built by its definition. Pages under the
  * top stay alive (hidden), so going back is instant. Transitions run on
- * snapshots of the pages (lv_snapshot, RGB565 in PSRAM) and of the
+ * snapshots of the pages (lv_snapshot, RGB888 in PSRAM) and of the
  * elements that move on their own (ARGB8888); while one runs, LVGL draws
  * whole frames (full refresh, the two frame buffers swap) instead of
  * copying the changed areas from one buffer into the other.

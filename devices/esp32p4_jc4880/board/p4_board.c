@@ -55,6 +55,7 @@ static esp_err_t lvgl_init(void)
      * a chat list of 12 rows left 1.6 KB of 8 KB unused */
     port.task_stack = 12 * 1024;
     port.task_affinity = 1;          /* the core's network task is on CPU 0 */
+    port.timer_period_ms = 1;        /* LVGL's tick: frames start on time */
     ESP_RETURN_ON_ERROR(lvgl_port_init(&port), TAG, "LVGL port");
 
     /* The two DPI frame buffers of the panel are LVGL's draw buffers

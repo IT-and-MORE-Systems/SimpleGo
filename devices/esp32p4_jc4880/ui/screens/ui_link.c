@@ -3,9 +3,11 @@
  * Link.dc.html: the one-time link with its QR code (push GO left).
  *
  * The invitation comes from the core (smp_request_add_contact, then
- * SG_EVT_SHOW_QR with the short link). The QR code is drawn with error
- * correction level H (30 %): the SimpleGo mark in the centre covers far
- * less than that. Leaving the page drops an invitation nobody has used
+ * SG_EVT_SHOW_QR with the short link). The QR code is the link in byte
+ * mode at error correction level Q (25 %): the SimpleGo mark in the
+ * centre covers about 4 % of it. The white plate (360 x 360 at most)
+ * shrinks to the code at the largest whole module size plus a quiet zone
+ * of 2 modules on each side. Leaving the page drops an invitation nobody has used
  * (smp_abort_pending_contact); when someone uses it, the page goes to
  * the chats, where the new contact appears.
  *
@@ -22,7 +24,9 @@
 
 static const char *TAG = "UI_LINK";
 
-#define QR_BOX      256
+#define QR_PLATE    360     /* Link.dc.html: the plate at most */
+#define QR_QUIET    2       /* modules of quiet zone on each side */
+#define QR_ECC      qrcodegen_Ecc_QUARTILE
 
 typedef struct {
     lv_obj_t *card, *qr, *mark, *link, *text, *plate;
@@ -76,14 +80,21 @@ static bool qr_draw(link_ctx_t *c, const char *link)
 {
     uint8_t *tmp = lv_malloc(qrcodegen_BUFFER_LEN_MAX);
     uint8_t *qr = lv_malloc(qrcodegen_BUFFER_LEN_MAX);
-    bool ok = tmp && qr &&
-              qrcodegen_encodeText(link, tmp, qr, qrcodegen_Ecc_HIGH, qrcodegen_VERSION_MIN,
-                                   qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true);
+    size_t len = strlen(link);
+    /* byte mode (the link has lower case letters: no denser mode fits);
+     * the level stays Q, a version with room to spare does not raise it */
+    bool ok = tmp && qr && len <= qrcodegen_BUFFER_LEN_MAX;
+    if (ok) {
+        memcpy(tmp, link, len);
+        ok = qrcodegen_encodeBinary(tmp, len, qr, QR_ECC, qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
+                                    qrcodegen_Mask_AUTO, false);
+    }
     if (ok) {
         int size = qrcodegen_getSize(qr);
-        int scale = QR_BOX / size;
+        int scale = QR_PLATE / (size + 2 * QR_QUIET);
         if (scale < 1) scale = 1;
         int px = size * scale;
+        lv_obj_set_size(c->card, px + 2 * QR_QUIET * scale, px + 2 * QR_QUIET * scale);
         qr_free(c);
         c->buf = lv_draw_buf_create(px, px, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
         if (c->buf) {
@@ -99,7 +110,8 @@ static bool qr_draw(link_ctx_t *c, const char *link)
             lv_image_set_src(c->qr, c->buf);
             lv_obj_set_hidden(c->qr, false);
             lv_obj_set_hidden(c->mark, false);
-            ESP_LOGI(TAG, "QR code: version %d, level H, %d modules at %d px", (size - 17) / 4, size, scale);
+            ESP_LOGI(TAG, "QR code: %u bytes, version %d, level Q, %d modules at %d px, plate %d px", (unsigned)len,
+                     (size - 17) / 4, size, scale, px + 2 * QR_QUIET * scale);
         } else {
             ok = false;
         }
@@ -160,13 +172,14 @@ static void link_build(ui_page_t *p)
     lv_obj_set_style_pad_bottom(col, 112, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(col, 24, 0);
+    lv_obj_set_style_pad_row(col, 20, 0);
 
-    /* 296 px card, padding 20, radius 26, #F2F2F2; ring 2px route line and
-     * 0 18px 48px gold .18 */
+    /* the plate: 360 px until the code is in (then the code plus its
+     * quiet zone), radius 24, #F2F2F2; ring 2px route line and 0 18px
+     * 48px gold .18 */
     c->card = ui_box(col);
-    lv_obj_set_size(c->card, 296, 296);
-    lv_obj_set_style_radius(c->card, 26, 0);
+    lv_obj_set_size(c->card, QR_PLATE, QR_PLATE);
+    lv_obj_set_style_radius(c->card, 24, 0);
     lv_obj_set_style_bg_color(c->card, UI_COL(UI_C_TEXT), 0);
     lv_obj_set_style_bg_opa(c->card, LV_OPA_COVER, 0);
     lv_obj_set_style_outline_width(c->card, 2, 0);

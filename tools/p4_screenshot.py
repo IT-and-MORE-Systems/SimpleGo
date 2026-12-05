@@ -15,6 +15,8 @@
 #       In CMDS:
 #         shot NAME [X,Y,W,H ...]   screenshot NAME.png, the rectangles
 #                                   painted over (a network name, say)
+#         dump NAME N [X,Y,W,H ...] the board's series of N screenshots
+#                                   (ui_test.c: series), NAME_00.png on
 #         wait MS                   pause before the next line
 #         anything else             sent to the board as it is
 #
@@ -87,7 +89,12 @@ class Shot:
             self.active = True
             return None
         if self.active and line.startswith('SHOT '):
-            self.parts.append(base64.b64decode(line[5:]))
+            try:
+                self.parts.append(base64.b64decode(line[5:]))
+            except ValueError:
+                self.active = False
+                raise ValueError(f'screenshot damaged in transfer: a line of {len(line)} characters '
+                                 f'does not decode ({line[:40]!r} ... {line[-40:]!r})')
             return None
         if self.active and line.startswith('SHOT-END '):
             self.active = False
@@ -126,7 +133,7 @@ def cmd_serve(args) -> int:
         open(args.cmds, 'w').close()
     sent = os.path.getsize(args.cmds)
     shot = Shot()
-    pending = []                # (name, rects) waiting for their SHOT-END
+    pending = []                # (name, rects, tries) waiting for their SHOT-END; tries None: a dump
     buf = b''
     wait_until = 0.0
     shot_deadline = 0.0
@@ -142,12 +149,17 @@ def cmd_serve(args) -> int:
                 log.write(f'[p4_screenshot] {e}\n')
                 img = None
                 if pending:
-                    pending.pop(0)
+                    name, rects, tries = pending.pop(0)
+                    # a plain screenshot is taken again (the serial line
+                    # drops a byte now and then on long pictures)
+                    if tries is not None and tries < 2:
+                        queue.insert(0, (name, rects, tries + 1))
             if img is not None and pending:
-                name, rects = pending.pop(0)
+                name, rects, _ = pending.pop(0)
                 path = os.path.join(args.shotdir, name + '.png')
                 redact(img, rects).save(path)
                 log.write(f'[p4_screenshot] saved {path}\n')
+                shot_deadline = time.time() + 30
             elif not line.startswith('SHOT'):
                 log.write(line + '\n')
         size = os.path.getsize(args.cmds)
@@ -163,12 +175,26 @@ def cmd_serve(args) -> int:
         # the next line only once the screenshot is in: the board would
         # otherwise answer it in the middle of the picture
         if queue and time.time() >= wait_until and not shot.active and not pending:
-            c = queue.pop(0).strip()
+            c = queue.pop(0)
+            if isinstance(c, tuple):
+                pending.append(c)
+                shot_deadline = time.time() + 30
+                s.write(b'shot\n')
+                log.write(f'[p4_screenshot] > shot {c[0]} (again)\n')
+                continue
+            c = c.strip()
             if c.startswith('wait '):
                 wait_until = time.time() + int(c.split()[1]) / 1000
+            elif c.startswith('dump '):
+                parts = c.split()
+                rects = parse_rects(parts[3:])
+                pending += [(f'{parts[1]}_{i:02d}', rects, None) for i in range(int(parts[2]))]
+                shot_deadline = time.time() + 30
+                s.write(b'dump\n')
+                log.write(f'[p4_screenshot] > dump {parts[1]} ({parts[2]})\n')
             elif c.startswith('shot '):
                 parts = c.split()
-                pending.append((parts[1], parse_rects(parts[2:])))
+                pending.append((parts[1], parse_rects(parts[2:]), 0))
                 shot_deadline = time.time() + 30
                 s.write(b'shot\n')
                 log.write(f'[p4_screenshot] > shot {parts[1]}\n')

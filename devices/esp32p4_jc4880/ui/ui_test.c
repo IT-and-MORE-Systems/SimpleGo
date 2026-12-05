@@ -13,6 +13,8 @@
  *                            fb: the frames as rendered, not drawn again
  *   dump                     send the series' screenshots (as shot)
  *   back                     the back button of the top page
+ *   setup                    open the welcome page on top (its plate pushes
+ *                            the name page; nothing is erased)
  *   type TEXT                type into the open on-screen keyboard
  *   typepass                 type the test Wi-Fi password (the overlay's)
  *   wifipick                 choose the test network in the network list
@@ -376,6 +378,13 @@ static void lang_async(void *arg)
     ui_nav_rebuild_all();
 }
 
+static bool do_setup(const char *s)
+{
+    (void)s;
+    ui_nav_push(&ui_pg_welcome, 0, UI_TR_NONE);
+    return true;
+}
+
 static bool do_lang(const char *s)
 {
     ui_lang_set(strcmp(s, "de") == 0 ? UI_LANG_DE : UI_LANG_EN);
@@ -440,6 +449,8 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "action%s", ok ? "" : ": no keyboard or key off");
     } else if (strcmp(line, "back") == 0) {
         locked(do_back, NULL);
+    } else if (strcmp(line, "setup") == 0) {
+        locked(do_setup, NULL);
     } else if (strcmp(line, "shot") == 0) {
         shot();
     } else if (strncmp(line, "lang ", 5) == 0) {

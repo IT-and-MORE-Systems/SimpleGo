@@ -113,6 +113,12 @@ void simplego_core_mount_storage(void);
  *  internal RAM stack. Returns only when the app loop ends. */
 void simplego_core_run(void);
 
+/** Self-tests that need no network, storage or screen: the core's crypto
+ *  against known answers (SHA-2, HKDF, AES-GCM, X448, Ed25519), a
+ *  sntrup761 round trip, link detection. One log line per case. Call after
+ *  simplego_core_init(). Returns the number of failures. */
+int simplego_core_selftest(void);
+
 /*============================================================================
  * COMMANDS (UI -> core)
  *==========================================================================*/

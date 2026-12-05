@@ -2635,7 +2635,7 @@ int smp_tasks_start(smp_session_t *session)
     // App logic: NOT a separate task anymore!
     // Runs on main task (64KB Internal SRAM stack) because NVS writes
     // crash with PSRAM stack (SPI Flash disables cache = PSRAM inaccessible)
-    // Call smp_app_run() from main.c after smp_tasks_start()
+    // simplego_core_run() calls smp_app_run() after smp_tasks_start()
 
     ESP_LOGI(TAG, "Tasks started (net PSRAM, app on main task)");
     log_heap("after_tasks");

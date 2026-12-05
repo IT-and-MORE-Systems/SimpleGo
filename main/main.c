@@ -77,7 +77,7 @@ lv_font_t simplego_font_10;
 // Text typed on the keyboard goes to the core (simplego_core_send_text)
 static bool s_keyboard_ok = false;
 
-// Chat send callback (LVGL thread -> core send queue -> smp_app_run).
+// Chat send callback (LVGL thread -> core send queue -> simplego_core_run).
 // The chat screen has just added the bubble: its number is the last one.
 static void chat_send_cb(const char *text)
 {

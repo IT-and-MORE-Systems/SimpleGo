@@ -24,7 +24,7 @@
  *    and reports it with network_up().
  *  - Tasks: the network task's core and stack memory are set in Kconfig
  *    (SIMPLEGO_CORE_NET_TASK_*); the app logic runs on the task that calls
- *    smp_app_run(), which needs an internal RAM stack (NVS writes).
+ *    simplego_core_run(), which needs an internal RAM stack (NVS writes).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

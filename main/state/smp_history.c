@@ -42,7 +42,7 @@
 #include "sg_crypto.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "tdeck_lvgl.h"        // Session 37b: LVGL recursive mutex = SPI2 bus lock
+#include "sg_platform.h"      // storage bus lock (T-Deck: the LVGL mutex, Session 37b)
 #include "esp_heap_caps.h"     // Session 40a: PSRAM allocation for raw record buffer
 #include "esp_mac.h"           // SEC-05: Device-bound HKDF via chip MAC
 #include "sodium.h"            // sodium_memzero
@@ -87,12 +87,12 @@ _Static_assert(sizeof(history_header_t) == HISTORY_HEADER_SIZE,
 
 static inline bool sd_lock(void)
 {
-    return tdeck_lvgl_lock(SPI2_BUS_TIMEOUT_MS);
+    return sg_platform_storage_lock(SPI2_BUS_TIMEOUT_MS);
 }
 
 static inline void sd_unlock(void)
 {
-    tdeck_lvgl_unlock();
+    sg_platform_storage_unlock();
 }
 
 /* ============================================================

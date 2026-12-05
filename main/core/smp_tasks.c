@@ -43,8 +43,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"      // Session 47: Timing analysis (us precision)
 #include <inttypes.h>       // PRId64
-#include "wifi_manager.h"      // Session 48: wifi_connected for reconnect guard
-extern volatile bool wifi_connected;  // Session 48: from wifi_manager.c
+#include "sg_platform.h"       // network state of the device
 
 
 static const char *TAG = "SMP_TASKS";
@@ -1913,8 +1912,8 @@ static void app_process_deferred_work(void)
         static uint32_t backoff_ms = 0;
         static int64_t next_try_us = 0;
 
-        /* Wait for WiFi before attempting TCP */
-        if (!wifi_connected) {
+        /* Wait for the network before attempting TCP */
+        if (!sg_platform_network_up()) {
             static int64_t last_log_us = 0;
             int64_t now = esp_timer_get_time();
             if (now - last_log_us > 10000000) {
@@ -2605,12 +2604,17 @@ int smp_tasks_start(smp_session_t *session)
     ESP_LOGI(TAG, "Starting tasks (all in PSRAM)...");
     log_heap("before_tasks");
 
-    // Network task on Core 0 (stack in PSRAM)
+    // Network task on CONFIG_SIMPLEGO_CORE_NET_TASK_CORE (T-Deck: core 0,
+    // stack in PSRAM)
     BaseType_t ret = xTaskCreatePinnedToCoreWithCaps(
         network_task, "net_task",
         NETWORK_TASK_STACK, NULL,
-        NETWORK_TASK_PRIO, &network_task_handle, 0,
+        NETWORK_TASK_PRIO, &network_task_handle, CONFIG_SIMPLEGO_CORE_NET_TASK_CORE,
+#if CONFIG_SIMPLEGO_CORE_NET_TASK_STACK_PSRAM
         MALLOC_CAP_SPIRAM);
+#else
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#endif
     if (ret != pdPASS) {
         ESP_LOGE(TAG, "Failed to create network task");
         return -1;

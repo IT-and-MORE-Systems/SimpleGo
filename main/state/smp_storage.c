@@ -26,23 +26,11 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_random.h"
-#include "esp_vfs_fat.h"
 #include "nvs_flash.h"
 #include "nvs.h"
-#include "driver/sdspi_host.h"
-#include "driver/spi_common.h"
-#include "sdmmc_cmd.h"
+#include "sg_platform.h"         // SD card of the device
 
 static const char *TAG = "SMP_STOR";
-
-// ============== T-Deck SD Card Configuration ==============
-// T-Deck shares SPI2_HOST with display (SCLK=40, MOSI=41, MISO=38)
-// Display CS = GPIO 12, SD card needs its OWN CS pin
-// T-Deck Plus SD_CS is typically GPIO 39
-// SD_PIN_CS per device_config.h
-
-#define SD_PIN_CS       GPIO_NUM_39
-#define SD_SPI_HOST     SPI2_HOST       // Same bus as display - DO NOT re-initialize!
 
 // ============== Internal State ==============
 
@@ -50,7 +38,6 @@ static struct {
     nvs_handle_t nvs_handle;
     bool nvs_ready;
     bool sd_mounted;
-    sdmmc_card_t *sd_card;
 } storage = {0};
 
 // ============== Helper: Create directory recursively ==============
@@ -111,41 +98,14 @@ esp_err_t smp_storage_init_sd(void) {
         return ESP_OK;
     }
 
-    // Deactivate LoRa CS to free SPI bus for SD card
-    gpio_set_direction(GPIO_NUM_9, GPIO_MODE_OUTPUT);
-    gpio_set_level(GPIO_NUM_9, 1);  // HIGH = deselected
-
-    esp_vfs_fat_sdmmc_mount_config_t mount_config = {
-        .format_if_mount_failed = false,
-        .max_files = 5,
-        .allocation_unit_size = 16 * 1024
-    };
-
-    // Use existing SPI bus from display - DO NOT call spi_bus_initialize()!
-    // Display already initialized SPI2_HOST with SCLK=40, MOSI=41, MISO=38
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = SD_SPI_HOST;
-
-    sdspi_device_config_t slot_config = SDSPI_DEVICE_CONFIG_DEFAULT();
-    slot_config.gpio_cs = SD_PIN_CS;
-    slot_config.host_id = SD_SPI_HOST;
-
-    esp_err_t ret = esp_vfs_fat_sdspi_mount(
-        SMP_STORAGE_SD_MOUNT_POINT,
-        &host,
-        &slot_config,
-        &mount_config,
-        &storage.sd_card
-    );
-
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "SD card not available: %s", esp_err_to_name(ret));
+    /* The device mounts the card (sg_platform.h); on the T-Deck it shares
+     * the display's SPI bus. */
+    if (sg_platform_sd_mount() != 0) {
         ESP_LOGW(TAG, "  (This is OK - message history will use NVS fallback)");
         storage.sd_mounted = false;
     } else {
         storage.sd_mounted = true;
         ESP_LOGI(TAG, "SD card mounted at %s", SMP_STORAGE_SD_MOUNT_POINT);
-        sdmmc_card_print_info(stdout, storage.sd_card);
         mkdir_p(SMP_STORAGE_SD_MSG_DIR);
         ESP_LOGI(TAG, "SD directories created");
     }
@@ -166,7 +126,7 @@ void smp_storage_deinit(void) {
     }
 
     if (storage.sd_mounted) {
-        esp_vfs_fat_sdcard_unmount(SMP_STORAGE_SD_MOUNT_POINT, storage.sd_card);
+        sg_platform_sd_unmount();
         storage.sd_mounted = false;
         ESP_LOGI(TAG, "SD card unmounted");
     }

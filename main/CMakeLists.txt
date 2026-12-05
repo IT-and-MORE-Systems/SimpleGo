@@ -27,6 +27,7 @@ idf_component_register(
         "ui/widgets"
         "ui/fonts"
         "${DEVICE_DIR}/hal_impl"
+        "${DEVICE_DIR}/platform"
     INCLUDE_DIRS
         "include"
         "hal"

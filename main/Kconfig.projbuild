@@ -27,6 +27,26 @@ menu "Network Configuration"
 
 endmenu
 
+menu "SimpleGo core"
+
+    config SIMPLEGO_CORE_NET_TASK_CORE
+        int "CPU core of the network task"
+        range 0 1
+        default 0
+        help
+            The core's network task (relay reads, keep-alive) is pinned to
+            this CPU core. The app logic runs on the task that starts it.
+
+    config SIMPLEGO_CORE_NET_TASK_STACK_PSRAM
+        bool "Network task stack in PSRAM"
+        depends on SPIRAM
+        default y
+        help
+            The network task's 32 KB stack goes to PSRAM, which keeps
+            internal RAM for TLS and Wi-Fi. Off: internal RAM.
+
+endmenu
+
 menu "Debug Options"
 
     config SIMPLEGO_TEST_RELAY

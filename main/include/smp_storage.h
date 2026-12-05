@@ -44,7 +44,7 @@
 // ============== Constants ==============
 
 #define SMP_STORAGE_NVS_NAMESPACE   "simplego"      // Max 15 chars for NVS
-#define SMP_STORAGE_SD_MOUNT_POINT  "/sdcard"
+#define SMP_STORAGE_SD_MOUNT_POINT  "/sdcard"     // = SG_PLATFORM_SD_MOUNT_POINT
 #define SMP_STORAGE_SD_BASE_DIR     "/sdcard/simplego"
 #define SMP_STORAGE_SD_MSG_DIR      "/sdcard/simplego/msgs"
 

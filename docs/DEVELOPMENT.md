@@ -10,14 +10,14 @@ Guide for developers who want to contribute to SimpleGo.
 
 | Requirement | Version | Notes |
 |-------------|---------|-------|
-| ESP-IDF | 5.5.2+ | Espressif framework |
+| ESP-IDF | 5.5.x (tested with 5.5.6) | Espressif framework, unmodified |
 | Python | 3.8+ | Build tools |
 | Git | 2.30+ | Version control |
 | Hardware | ESP32-S3 | T-Deck recommended |
 
 ### Clone Repository
 
-Run: git clone https://github.com/cannatoshi/SimpleGo.git
+Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
 
 ---
 
@@ -26,14 +26,14 @@ Run: git clone https://github.com/cannatoshi/SimpleGo.git
 ### Windows
 
 1. Create directory: mkdir C:\Espressif
-2. Clone: git clone --recursive https://github.com/espressif/esp-idf.git
+2. Clone: git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
 3. Install: .\install.ps1 esp32s3
 4. Activate: C:\Espressif\esp-idf\export.ps1
 
 ### Linux / macOS
 
 1. Create directory: mkdir -p ~/esp
-2. Clone: git clone --recursive https://github.com/espressif/esp-idf.git
+2. Clone: git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
 3. Install: ./install.sh esp32s3
 4. Activate: source ~/esp/esp-idf/export.sh
 

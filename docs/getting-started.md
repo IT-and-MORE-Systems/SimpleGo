@@ -12,10 +12,10 @@ The fastest way to get started is the [SimpleGo Web Installer](https://simplego.
 
 ## Option 2: Build from Source
 
-**Prerequisites:** ESP-IDF 5.5.2, Git, Python 3.8+
+**Prerequisites:** ESP-IDF 5.5.x (tested with 5.5.6, unmodified), Git, Python 3.8+
 
 ```bash
-git clone https://github.com/saschadaemgen/SimpleGo.git
+git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
 cd SimpleGo
 idf.py build flash monitor -p COM6
 ```

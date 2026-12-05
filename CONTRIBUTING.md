@@ -36,7 +36,7 @@ This project is governed by our Code of Conduct (CODE_OF_CONDUCT.md). By partici
 
 | Component | Version |
 |-----------|---------|
-| ESP-IDF | 5.5.2+ |
+| ESP-IDF | 5.5.x (tested with 5.5.6), unmodified |
 | Python | 3.8+ |
 | Hardware | ESP32-S3 (T-Deck recommended) |
 

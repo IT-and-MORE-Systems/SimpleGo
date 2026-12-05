@@ -53,7 +53,7 @@ Critical constants that define SimpleGo's behavior. Changing these values incorr
 
 | Parameter | Value |
 |-----------|-------|
-| Toolchain | ESP-IDF 5.5.2 |
+| Toolchain | ESP-IDF 5.5.x (tested with 5.5.6) |
 | Normal build | `idf.py build flash monitor -p COM6` |
 | Full erase | `idf.py erase-flash` then normal build |
 | Hardware AES | Disabled (`CONFIG_MBEDTLS_HARDWARE_AES=n`) -- DMA/memory conflict |

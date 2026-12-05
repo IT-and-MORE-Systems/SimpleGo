@@ -2,18 +2,21 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| latest  | :white_check_mark: |
+| Version | Supported |
+| ------- | --------- |
+| latest release | yes |
+| older releases | no |
 
-SimpleGo is in active pre-release development. Security updates are applied
-to the latest version on the main branch only.
+SimpleGo is beta software. Security updates are made for the latest version
+only. Versions up to v0.2.1-beta have known security problems; update to
+v0.4.0-beta or later.
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in SimpleGo, please report it
-privately using GitHub's **Private Vulnerability Reporting** feature on
-this repository. Do NOT open a public issue for security vulnerabilities.
+Report vulnerabilities privately through GitHub's **Private Vulnerability
+Reporting** on this repository:
+[Report a vulnerability](https://github.com/IT-and-MORE-Systems/SimpleGo/security/advisories/new).
+Do NOT open a public issue for a security vulnerability.
 
 **What to expect:**
 - Acknowledgment within 72 hours
@@ -28,15 +31,25 @@ this repository. Do NOT open a public issue for security vulnerabilities.
 
 ## Scope
 
-SimpleGo is a hardware-secured encrypted messenger implementing the
-SimpleX Messaging Protocol (SMP). Security-relevant areas include:
-- Cryptographic implementation (Double Ratchet, NaCl, AES-256-GCM)
-- Key storage and secure element integration
-- SD card encrypted history
-- NVS credential storage
-- SMP protocol handling
+SimpleGo Hardware is an encrypted messenger on a microcontroller that
+implements the SimpleX Messaging Protocol (SMP). Security-relevant areas
+include:
+- Cryptographic implementation (double ratchet, post-quantum key exchange,
+  NaCl, AES-256-GCM, random numbers)
+- Relay authentication and the SMP protocol handling
+- Key storage in NVS (Open and Vault mode)
+- Encrypted chat history on the SD card
 - Memory safety in embedded C (ESP-IDF / FreeRTOS)
+- What the device writes to its logs
+
+## Known Limits
+
+Secure boot, flash encryption and signed updates are designed but not active.
+Someone who holds the device can read or change its software. There is no Tor:
+the relay sees the device's IP address.
 
 ## Contact
 
 For non-vulnerability security questions, open a regular GitHub issue.
+
+Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems

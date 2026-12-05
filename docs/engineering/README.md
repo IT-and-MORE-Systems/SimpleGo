@@ -1,0 +1,10 @@
+# Native Tor engineering correspondence
+
+Incoming assignments and outgoing status reports share the **SimpleGo Engineering Communication** number sequence. File each message in `incoming/` or `outgoing/` from the Native Tor developer's perspective. Use the issued number and a short subject, for example `012-sg-tor-003-assignment.md`. A reply receives its own number and references its assignment. Keep accepted messages as historical records. Put later corrections and decisions in the next numbered message.
+
+| No. | Record |
+|---|---|
+| 009 | [Worktree, API and toolchain status](outgoing/009-native-tor-setup.md) |
+| 010 | [Foundation verification assignment](incoming/010-sg-tor-002-assignment.md) |
+| 011 | [Foundation verification report](outgoing/011-sg-tor-002-verification.md) |
+| 012 | [Correspondence and backend evaluation assignment](incoming/012-sg-tor-003-assignment.md) |

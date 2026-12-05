@@ -16,7 +16,7 @@
 #include <time.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
-#include "esp_random.h"
+#include "smp_entropy.h"   // random bytes from a real entropy source
 #include "smp_cmd.h"         // SEND head, size limit
 #include "sg_crypto.h"
 #include "sodium.h"
@@ -306,7 +306,7 @@ static bool encrypt_and_send_agent_msg(
     
     // 3. crypto_box: PubHeader + nonce + encrypted
     uint8_t nonce[24];
-    esp_fill_random(nonce, 24);
+    smp_entropy_fill(nonce, 24);
     
     uint8_t *client_msg = malloc(SEND_BUFFER_SIZE);
     if (!client_msg) {
@@ -366,7 +366,7 @@ static bool encrypt_and_send_agent_msg(
     // corrId(24 random) entityId(peer queue) "SEND " flags ' '
     // (flags 'T' = notification, 'F' = silent); the body must fit one SEND.
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
     int sbp = smp_cmd_send_fits((size_t)cmp)
             ? smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr,
                                 peer_queue_id, (uint8_t)peer_queue_id_len, notify)

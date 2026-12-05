@@ -11,7 +11,7 @@
 #include <string.h>
 #include "sodium.h"
 #include "esp_log.h"
-#include "esp_random.h"
+#include "smp_entropy.h"     // nonces from a real entropy source
 
 static const char *TAG = "SMP_CRYP";
 
@@ -84,7 +84,7 @@ int encrypt_for_peer(const uint8_t *plain, int plain_len,
                      uint8_t *encrypted) {
     // Generate random nonce
     uint8_t nonce[24];
-    esp_fill_random(nonce, 24);
+    smp_entropy_fill(nonce, 24);
     
     // Output format: [24-byte nonce][ciphertext + 16-byte tag]
     memcpy(encrypted, nonce, 24);

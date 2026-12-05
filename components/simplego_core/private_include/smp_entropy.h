@@ -20,9 +20,18 @@
  * The Wi-Fi start is bracketed by smp_entropy_rf_starting() and
  * smp_entropy_rf_started(), which share a lock with smp_entropy_fill().
  *
+ * On the ESP32-P4 the radio is on a companion chip, and ESP-IDF 6.1's
+ * bootloader turns the chip's entropy source (SAR ADC and ring oscillator)
+ * off before the app starts: esp_fill_random() alone is only
+ * pseudo-random there for the whole run. hw_fill() turns the source on
+ * for each read, as on the ESP32-S3 before Wi-Fi starts; such a device
+ * never calls smp_entropy_rf_starting().
+ *
  * smp_entropy_install_sodium() makes libsodium's randombytes (all key
- * pairs made with crypto_*_keypair) use smp_entropy_fill(). Use
- * smp_entropy_fill() for long-lived secrets, salts and nonces.
+ * pairs made with crypto_*_keypair) use smp_entropy_fill(). Every random
+ * value of the protocol (keys, salts, nonces, correlation ids, from which
+ * the relay derives queue ids) comes from smp_entropy_fill(), never from
+ * esp_fill_random() directly.
  *
  * SPDX-License-Identifier: AGPL-3.0
  */

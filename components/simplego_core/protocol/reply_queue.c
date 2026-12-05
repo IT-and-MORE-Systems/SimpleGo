@@ -20,7 +20,7 @@
 #include "smp_tls.h"
 #include "smp_network.h"   // smp_write_command_block, smp_read_block
 #include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
-#include "esp_random.h"    // corrIds
+#include "smp_entropy.h"    // corrIds (the sender id is derived from one)
 #include "smp_short_link.h" // link data of our own invitation
 
 static const char *TAG = "RQ";
@@ -222,7 +222,7 @@ static int rq_create(smp_tls_t *ssl, uint8_t *block,
     ESP_LOGI(TAG, "RQ[%d] keypairs generated (auth+DH+E2E)", slot);
 
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
 
     /* Link data: the relay takes the sender id we derive from the corrId,
      * so the fixed data can name the queue before it exists. */

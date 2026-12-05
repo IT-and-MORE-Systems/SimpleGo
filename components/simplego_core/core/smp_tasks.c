@@ -34,6 +34,7 @@
 #include "smp_invite.h"     // our one-time invitations, joining short links
 #include "smp_short_link.h" // short link strings
 #include "smp_x448.h"       // X448 keys of our invitations
+#include "smp_entropy.h"    // correlation ids from a real entropy source
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -642,7 +643,7 @@ static void network_task(void *arg)
                 ping_trans[pp++] = 0;     // no signature
                 ping_trans[pp++] = 24;    // corrId length = 0x18
                 uint8_t ping_corr[24];
-                esp_fill_random(ping_corr, 24);
+                smp_entropy_fill(ping_corr, 24);
                 memcpy(&ping_trans[pp], ping_corr, 24);
                 pp += 24;
                 ping_trans[pp++] = 0;     // no entityId
@@ -1230,7 +1231,7 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
      * sender-securable (mode M): the contact secures it with SKEY (agent
      * 8). The main queue replaces our contact queue, nobody sends to it. */
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
     uint8_t trans_body[256];
     int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
                                     auth_public, dh_public, s_rot.version, is_rq);
@@ -1345,7 +1346,7 @@ static bool app_rotation_send_key(int contact_idx)
     /* corrId = 24 random bytes */
     body[bp++] = 24;
     uint8_t corr[24];
-    esp_fill_random(corr, 24);
+    smp_entropy_fill(corr, 24);
     memcpy(&body[bp], corr, 24);
     bp += 24;
 

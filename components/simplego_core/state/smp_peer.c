@@ -15,7 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
-#include "esp_random.h"
+#include "smp_entropy.h"   // random bytes from a real entropy source
 #include "esp_heap_caps.h"
 #include "sodium.h"
 #include "smp_x448.h"      // NEU: X448 E2E Ratchet
@@ -317,7 +317,7 @@ static bool peer_send_skey(uint8_t *block, const uint8_t *snd_id, uint8_t snd_id
                            const uint8_t sender_pub[32], const uint8_t sender_priv[64])
 {
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
 
     uint8_t body[128];
     int body_len = smp_cmd_skey_body(body, sizeof(body), corr, snd_id, snd_id_len, sender_pub);
@@ -408,7 +408,7 @@ static bool peer_send_envelope(uint8_t *block, const uint8_t *queue_id, int queu
     memcpy(&client_msg[cmp], our_dh_public, 32);
     cmp += 32;
     uint8_t *nonce = &client_msg[cmp];
-    esp_fill_random(nonce, 24);
+    smp_entropy_fill(nonce, 24);
     cmp += 24;
     if (crypto_box_easy(&client_msg[cmp], padded, E2E_ENC_CONFIRMATION_LENGTH, nonce,
                         peer_dh, our_dh_secret) != 0) {
@@ -418,7 +418,7 @@ static bool peer_send_envelope(uint8_t *block, const uint8_t *queue_id, int queu
     cmp += E2E_ENC_CONFIRMATION_LENGTH + crypto_box_MACBYTES;
 
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
     int sbp = smp_cmd_send_head(send_body, sb_cap, corr, queue_id, (uint8_t)queue_id_len, true);
     if (sbp < 0 || !smp_cmd_send_fits(cmp) || (size_t)sbp + cmp > sb_cap) {
         ESP_LOGE(TAG, "   [FAIL] SEND does not fit (%u bytes)", (unsigned)cmp);
@@ -715,7 +715,7 @@ int peer_link_data(uint8_t *block, const uint8_t *link_id, uint8_t link_id_len,
 {
     if (!peer_state.connected || !block || !out) return -1;
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
     uint8_t body[128];
     int body_len = auth_pub
         ? smp_cmd_lkey_body(body, sizeof(body), corr, link_id, link_id_len, auth_pub)
@@ -1209,13 +1209,13 @@ static bool peer_send_switch_confirmation(uint8_t *block, const uint8_t *sid, ui
     memcpy(&env[e], k->dh_public, 32);
     e += 32;
     uint8_t *nonce = &env[e];
-    esp_fill_random(nonce, 24);
+    smp_entropy_fill(nonce, 24);
     e += 24;
     if (crypto_box_easy(&env[e], padded, plen, nonce, peer_dh, k->dh_secret) != 0) goto out;
     e += plen + crypto_box_MACBYTES;
 
     uint8_t corr[SMP_CORR_ID_LEN];
-    esp_fill_random(corr, sizeof(corr));
+    smp_entropy_fill(corr, sizeof(corr));
     int sbp = smp_cmd_send_head(send_body, send_cap, corr, sid, sid_len, true);
     if (sbp < 0 || !smp_cmd_send_fits(e) || (size_t)sbp + e > send_cap) goto out;
     memcpy(&send_body[sbp], env, e);

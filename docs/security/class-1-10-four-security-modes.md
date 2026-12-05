@@ -41,7 +41,7 @@ The four SimpleX Protocol encryption layers protect all messages in transit. SD 
 
 ### What is NOT protected
 
-All private keys (ratchet state, queue keys, handshake keys) are stored in plaintext in NVS flash. A $15 SPI flash reader extracts everything in 5 minutes. RAM contents are accessible via JTAG. Firmware can be replaced with any binary.
+All private keys (ratchet state, queue keys, handshake keys) are stored unencrypted in NVS flash. Anyone who holds the device can read them. RAM contents are accessible via JTAG. Firmware can be replaced with any binary.
 
 ### Transition to Mode 2
 
@@ -189,10 +189,12 @@ Losing all three signing keys means the device can never be updated. This is an 
 | OTA updates | Yes | Yes | Yes | **Signed only** |
 | Anti-rollback | No | No | No | **Yes** |
 | Flash readout protection | No | NVS only | **Full** | **Full** |
-| Cost to read keys (flash) | $15 | $2,000+ | $2,000+ | $2,000+ |
-| Cost to run malicious FW | $0 | $0 | $2,000+ (need FE key) | **Impossible** (need signing key) |
+| Keys readable by reading the flash | Yes | No (encrypted with a key in the chip) | No | No |
+| Foreign firmware can run | Yes | Yes | Only with the flash encryption key | Only with the signing key |
 | Reversible | Yes | Partially | No | **No** |
 | Provisioned by | Nobody | Device (auto) | Manufacturer | Manufacturer |
+
+Modes 3 and 4 are designed but not active. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 ---
 
@@ -224,5 +226,5 @@ The SimpleGo App Store (planned, HTTPS-based on simplego.dev) works across all m
 ---
 
 *SimpleGo - IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

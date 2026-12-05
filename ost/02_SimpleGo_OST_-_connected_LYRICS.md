@@ -21,7 +21,7 @@ Tracing ghosts from hell to heaven
 Connected on the screen tonight
 Twenty-three sessions to get it right
 Connected the ESP32
-First native wire and we pushed it through
+Native wire and we pushed it through
 We are connected now the world can see
 What a chip and a dream were always meant to be
 SimpleGo alive and the signal's strong
@@ -47,7 +47,7 @@ But every failure held the ground
 Connected on the screen tonight
 Twenty-three sessions to get it right
 Connected the ESP32
-First native wire and we pushed it through
+Native wire and we pushed it through
 We are connected now the world can see
 What a chip and a dream were always meant to be
 SimpleGo alive and the signal's strong
@@ -81,7 +81,7 @@ Every single one we earned in loss of sleep
 Connected notification glow
 ESP32 and SimpleX say hello
 Connected what they said can't be done
-First native implementation number one
+Native implementation, job is done
 Connected and the screen just reads
 Two words that turned our sleepless nights to deeds
 Connected SimpleGo takes flight

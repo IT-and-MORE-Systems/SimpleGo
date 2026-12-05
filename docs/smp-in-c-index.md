@@ -6,7 +6,7 @@ title: Implementing SMP in C
 
 # Implementing the SimpleX Messaging Protocol in C
 
-This is the definitive guide to implementing the SimpleX Messaging Protocol (SMP) in native C on microcontrollers. This knowledge exists nowhere else -- SimpleGo is the world's first implementation outside the official Haskell reference codebase.
+This is a guide to implementing the SimpleX Messaging Protocol (SMP) in native C on microcontrollers, based on SimpleGo, a native C implementation of the SimpleX Messaging Protocol for microcontrollers.
 
 Everything documented here was reverse-engineered from the Haskell source, verified byte-for-byte against the official SimpleX Chat App, and battle-tested on ESP32-S3 hardware.
 

@@ -6,7 +6,7 @@ title: SimpleGo Documentation
 
 # SimpleGo Documentation
 
-Welcome to the SimpleGo technical documentation -- the world's first native C implementation of the SimpleX Messaging Protocol on bare-metal microcontrollers.
+Welcome to the SimpleGo technical documentation. SimpleGo is a native C implementation of the SimpleX Messaging Protocol for microcontrollers.
 
 ## What is SimpleGo?
 
@@ -22,7 +22,7 @@ SimpleGo is a dedicated encrypted messaging device. No smartphone, no Android, n
 
 **[Architecture](https://wiki.simplego.dev/phone/firmware/architecture-and-security/)** -- FreeRTOS task model, memory layout, inter-task communication.
 
-**[SMP in C](https://wiki.simplego.dev/protocol/smp-in-c/)** -- The definitive guide to implementing the SimpleX Messaging Protocol in C. This knowledge exists nowhere else.
+**[SMP in C](https://wiki.simplego.dev/protocol/smp-in-c/)** -- A guide to implementing the SimpleX Messaging Protocol in C.
 
 **[Hardware](https://wiki.simplego.dev/hardware/)** -- T-Deck Plus details, hardware tiers, PCB design, adding new devices.
 
@@ -40,4 +40,4 @@ SimpleGo is a dedicated encrypted messaging device. No smartphone, no Android, n
 ---
 
 *SimpleGo -- IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*

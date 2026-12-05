@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-SimpleGo represents the **world's first native hardware implementation** of the SimpleX Messaging Protocol (SMP) outside the official Haskell codebase. This document series describes specifications for dedicated encrypted communication devices that operate independently of smartphones.
+SimpleGo is a native C implementation of the SimpleX Messaging Protocol for microcontrollers. This document series describes specifications for dedicated encrypted communication devices that operate independently of smartphones.
 
 ### Why Dedicated Hardware?
 
@@ -18,8 +18,8 @@ SimpleGo represents the **world's first native hardware implementation** of the 
 | Massive attack surface (millions LOC) | Minimal firmware (~50k LOC) |
 | Closed-source baseband with network access | No cellular modem OR isolated modem |
 | App sandboxing can be bypassed | Bare-metal execution, no OS |
-| Keys in software/TEE (extractable) | Hardware Secure Elements |
-| No tamper detection | Active tamper monitoring |
+| Keys in software | Private keys encrypted with a key held in the chip's eFuses (Vault mode); secure elements planned |
+| No tamper detection | Tamper monitoring (planned, not in the firmware) |
 | Designed for convenience | Designed for security |
 
 ---
@@ -119,14 +119,16 @@ The foundation of SimpleGo security is **separation of application processing fr
 
 ## Hardware Abstraction Layer
 
-SimpleGo supports multiple hardware platforms through a **Hardware Abstraction Layer (HAL)**:
+> **Status:** the hardware abstraction layer described here is a design, not a working layer. The headers in `main/hal/` are not implemented or used. The only supported device is the LilyGo T-Deck Plus, whose drivers the firmware calls directly. There is no `devices/template`.
+
+The design for several hardware platforms is a **Hardware Abstraction Layer (HAL)**:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    APPLICATION / UI                             │  ← 100% Shared
+│                    APPLICATION / UI                             │  ← Shared
 │              (Screens, Menus, Chat Views, LVGL)                 │
 ├─────────────────────────────────────────────────────────────────┤
-│                    CORE / PROTOCOL                              │  ← 100% Shared
+│                    CORE / PROTOCOL                              │  ← Shared
 │         (SimpleX SMP, Double Ratchet, X3DH, Crypto)             │
 ├─────────────────────────────────────────────────────────────────┤
 │              HAL (Hardware Abstraction Layer)                   │  ← Interface Only
@@ -154,7 +156,7 @@ See **[HAL_ARCHITECTURE.md](HAL_ARCHITECTURE.md)** for complete specifications.
 ```
 simplex_client/
 ├── main/
-│   ├── core/                    # SimpleX Protocol (100% shared)
+│   ├── core/                    # SimpleX Protocol
 │   │   ├── smp/                 # SMP client
 │   │   ├── crypto/              # Encryption, Double Ratchet
 │   │   ├── agent/               # Agent protocol
@@ -169,7 +171,7 @@ simplex_client/
 │   │   ├── hal_power.h
 │   │   └── hal_audio.h
 │   │
-│   └── ui/                      # LVGL UI (100% shared)
+│   └── ui/                      # LVGL UI
 │       ├── screens/
 │       ├── widgets/
 │       └── themes/

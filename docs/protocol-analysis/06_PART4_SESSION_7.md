@@ -19,8 +19,8 @@
 Session 7 verified AES-GCM encryption with 16-byte IVs (non-standard
 GCM IV length requiring GHASH transformation), confirmed mbedTLS
 produces identical output to Python/OpenSSL. Deep research established
-that SimpleGo is the first native (non-Haskell) SMP protocol
-implementation worldwide. The Tail encoding pattern was discovered,
+that SimpleGo is a native (non-Haskell) SMP protocol
+implementation. The Tail encoding pattern was discovered,
 explaining that certain fields (encConnInfo, emBody) must have no
 length prefix. The largeP parser's tolerance for both 1-byte and
 2-byte length prefixes was documented. A_MESSAGE was confirmed as a
@@ -28,7 +28,7 @@ parsing error (not crypto), narrowing the remaining bug to format.
 
  0 New bugs fixed (verification and analysis session)
  AES-GCM with 16-byte IV verified (mbedTLS == Python/OpenSSL)
- First native SMP implementation confirmed
+ Native SMP implementation confirmed
  Tail encoding pattern documented
  1-byte vs 2-byte length prefix tolerance discovered
 ```
@@ -92,9 +92,9 @@ The error is A_MESSAGE (parsing failure), not A_CRYPTO (decryption failure). Thi
 
 ---
 
-## SimpleGo: First Native SMP Implementation
+## SimpleGo: Native SMP Implementation
 
-Deep research confirmed that SimpleGo is the first third-party implementation that speaks the native binary SMP protocol. All other non-Haskell "implementations" use WebSocket wrappers or FFI bindings to the Haskell library.
+Deep research confirmed that SimpleGo is a third-party implementation that speaks the native binary SMP protocol. All other non-Haskell "implementations" use WebSocket wrappers or FFI bindings to the Haskell library.
 
 | Implementation | Type | Native Binary SMP |
 |----------------|------|-------------------|
@@ -274,4 +274,4 @@ def test_all_combinations(our_priv, our_pub, peer_pub, wolfssl_dh_output):
 *SimpleGo Protocol Analysis*
 *Original dates: January 24, 2026*
 *Rewritten: March 4, 2026 (v2)*
-*All cryptography verified, Tail encoding discovered, first native SMP confirmed*
+*All cryptography verified, Tail encoding discovered, native SMP confirmed*

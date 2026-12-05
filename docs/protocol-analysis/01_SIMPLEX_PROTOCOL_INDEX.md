@@ -173,7 +173,7 @@ The complete protocol analysis (~33,000+ lines, 670+ sections) is split into 47 
 | 4 | Jan 23, 2026 | Wire Format | Bugs #1-8 fixed |
 | 5 | Jan 24, 2026 | Crypto | X448 byte-order (Bug #9) |
 | 6 | Jan 24, 2026 | Handshake | SMPQueueInfo (Bugs #10-12) |
-| 7 | Jan 24-25, 2026 | Research | First native SMP confirmed! |
+| 7 | Jan 24-25, 2026 | Research | Native SMP confirmed |
 | 8 | Jan 27, 2026 | **BREAKTHROUGH** | AgentConfirmation works! (Bugs #13-14) |
 | 9 | Jan 27, 2026 | Reply Queue | HSalsa20 fix (Bugs #15-16) |
 | 10C | Jan 28, 2026 | E2E Layer | cmNonce fix (Bug #17) |
@@ -594,7 +594,7 @@ SimpleX uses NON-STANDARD XSalsa20:
 
 > SimpleGo *"demonstrates the energy efficiency of resource-based addressing: the device receives packets without continuous polling."* - Evgeny Poberezkin, SimpleX Network Technical Architecture (2026)
 
-SimpleGo is confirmed as the **FIRST native SMP protocol implementation** outside the official Haskell codebase.
+SimpleGo is a native C implementation of the SimpleX Messaging Protocol for microcontrollers.
 
 ---
 

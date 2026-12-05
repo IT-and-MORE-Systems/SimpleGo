@@ -285,5 +285,5 @@ SEC-01 and SEC-04 are Session 44 deliverables. The remaining items are documente
 ---
 
 *SimpleGo - IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

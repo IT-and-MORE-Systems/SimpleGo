@@ -47,7 +47,7 @@ Runtime Integrity Checks
 
 **Key Hierarchy:**
 ```
-IDENTITY KEY (Slot 0) ← Never leaves SE
+IDENTITY KEY (Slot 0) ← Created in the SE, stays there in normal use (planned)
     ├── TLS Key (Slot 1)
     ├── X3DH Key (Slot 2)
     └── Signing Key (Slot 3)

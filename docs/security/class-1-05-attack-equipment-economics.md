@@ -15,7 +15,7 @@ sidebar_position: 6
 
 ## Why This Document Exists
 
-Security claims without cost context are meaningless. Saying "requires physical access and laboratory equipment" could mean anything from a $15 SPI reader to a $400,000 certification lab. This document provides concrete, verifiable price points for every tool referenced in SimpleGo's threat model, enabling users, investors, and security researchers to make their own informed assessment of SimpleGo Class 1's practical security level.
+This document is a research note on the equipment referenced in SimpleGo's threat model. Open mode: Keys are stored unencrypted. Anyone who holds the device can read them. Vault mode: Keys are stored encrypted with a key in the chip. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 All prices are based on publicly available retail listings, published research papers, and manufacturer product pages as of early 2026. Where exact prices are unavailable, ranges are given with sources noted.
 
@@ -57,7 +57,7 @@ The minimum viable setup for electromagnetic fault injection experiments. Not su
 
 **Capabilities:** Basic EMFI experiments. Simple Power Analysis (SPA) to observe gross power patterns. Cannot perform high-resolution CPA needed for AES key extraction (ADC resolution and sample rate too low). Suitable for learning, not for production attacks against ESP32 security features.
 
-**Time to extract ESP32-S3 HMAC key:** Unknown. Likely impossible with this equipment due to insufficient measurement resolution. PicoEMP has demonstrated successful fault injection against simpler targets but published ESP32 attacks used more capable equipment.
+**Time to extract ESP32-S3 HMAC key:** Unknown. Likely not achievable with this equipment due to insufficient measurement resolution. PicoEMP has demonstrated successful fault injection against simpler targets but published ESP32 attacks used more capable equipment.
 
 ### Tier 2: Security Researcher ($1,600-5,000)
 
@@ -127,18 +127,11 @@ Equipment used for Common Criteria, EMVCo, and FIPS certification testing. This 
 
 ---
 
-## The Most Important Number: Cost Ratio
+## What an Attacker Gets
 
-| Attack Target | Equipment Cost | What You Get |
-|--------------|---------------|-------------|
-| SimpleGo Mode 1 (no vault) | $15 | ALL keys from ALL contacts, plaintext |
-| SimpleGo Mode 2 (HMAC vault) | $2,000-5,000 | Keys from ONE device only, days of work |
-| SimpleGo Mode 3 (+ Flash Enc.) | $2,000-5,000 | Keys + firmware from ONE device, days of work |
-| SimpleGo Mode 4 (+ Secure Boot) | $10,000-30,000 | Keys from ONE device, needs novel EMFI to bypass boot |
-| SimpleGo Class 2 (single SE) | $30,000-100,000 | Requires SE-specific research, weeks to months |
-| SimpleGo Class 3 (triple SE) | $200,000+ | Must break 3 independent SEs from 3 vendors |
+Open mode: Keys are stored unencrypted. Anyone who holds the device can read them.
 
-**The vault (Mode 2) raises the cost of attack by a factor of 130-330x and limits the blast radius from "all contacts" to "one device."** This is the core value proposition of Hardware Class 1 security: transforming a trivial $15 attack into a multi-thousand-dollar research project that yields information about exactly one device.
+Vault mode: Keys are stored encrypted with a key in the chip. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 ---
 
@@ -175,11 +168,9 @@ The availability of these tools means that the cost barrier is primarily in the 
 
 ---
 
-## Conclusion: Honest Positioning
+## Conclusion
 
-SimpleGo Hardware Class 1 with the HMAC vault provides strong protection against the most common and accessible attack vector (flash readout) at zero additional hardware cost. It does not provide protection against a determined attacker with $2,000+ in equipment, physical access, and weeks of dedicated effort.
-
-This is the honest truth, and it should be communicated clearly to users. The comparison point is not "is this unbreakable?" (nothing is) but "how much does it cost to break, and what does the attacker get?" For a $50-70 device using a $10 microcontroller, raising the attack cost from $15 to $2,000+ while limiting the result to a single device is a remarkable value proposition. And for users who need more, Hardware Class 2 and 3 exist.
+The HMAC vault protects against simply reading the flash. It does not protect against a determined attacker with the device in hand. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 ---
 
@@ -201,5 +192,5 @@ This is the honest truth, and it should be communicated clearly to users. The co
 ---
 
 *SimpleGo - IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

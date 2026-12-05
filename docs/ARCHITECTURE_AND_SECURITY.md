@@ -16,9 +16,9 @@ sidebar_position: 1
 
 | Property | Details |
 |----------|---------|
-| Protocol | SimpleX Messaging Protocol (SMP) v7, first native C implementation worldwide |
+| Protocol | SimpleX Messaging Protocol (SMP) v15 to v23, a native C implementation of the SimpleX Messaging Protocol for microcontrollers |
 | Hardware | LilyGo T-Deck Plus: ESP32-S3 Dual-Core 240 MHz, 8 MB PSRAM, 320×240 ST7789V, BB Q20 QWERTY |
-| Firmware stack | ESP-IDF 5.5.2 / FreeRTOS / LVGL v9 / mbedTLS / libsodium |
+| Firmware stack | ESP-IDF 5.5.x / FreeRTOS / LVGL v9 / wolfSSL / mbedTLS / libsodium |
 | Encryption | 4 independent layers per message: Double Ratchet (X448) + 2× NaCl cryptobox + TLS 1.3 |
 | Test status | Verified against official SimpleX Chat App, 7 parallel contacts stable |
 | Codebase | 47 source files, 21,863 lines of C |
@@ -60,7 +60,7 @@ The ESP32-S3 has four physically separate memory regions. Understanding this sep
 | Internal SRAM | 512 KB | ~35% | TLS stack, LVGL draw buffers (25.6 KB, DMA required), task stacks. mbedTLS cannot use PSRAM (no DMA). |
 | PSRAM | 8 MB | ~2% | 128-contact ratchet array (~68 KB), frame pool (64 KB), ring buffers, WiFi manager stack. **Security gap: `s_msg_cache` holds up to 30 decrypted messages in plaintext, never zeroed (SEC-01, open).** |
 | NVS Flash | 128 KB | ~50% | Ratchet keys, queue keys, handshake keys. **Security gap: `nvs_flash_init()` without encryption. All private keys readable in plaintext from flash (SEC-02, deferred to Kickstarter phase).** |
-| SD card | up to 128 GB | < 1% | Correct: AES-256-GCM encrypted. HKDF-SHA512 per-contact key. Plaintext never leaves this layer without an explicit decrypt call. |
+| SD card | up to 128 GB | < 1% | Correct: AES-256-GCM encrypted. HKDF-SHA512 per-contact key. Only ciphertext is written to the card. |
 | LVGL pool | 64 KB (internal) | ~31% | Separate memory subsystem, does not appear in heap reports. LVGL labels contain message text. Stable at 31% after Session 41f screen lifecycle fix. Memory wipe on standby missing (SEC-04, open). |
 
 ### PSRAM vs Internal SRAM: Decision Rules
@@ -118,7 +118,7 @@ Two non-obvious protocol details that took significant effort to discover and ar
 
 | Phase | What happens |
 |-------|-------------|
-| 1. TLS Connect | TCP connect, TLS 1.3 handshake, ALPN `smp/1`. mbedTLS verifies server certificate via key hash pinning. |
+| 1. TLS Connect | TCP connect, TLS 1.3 handshake (wolfSSL), ALPN `smp/1`. The CA certificate must match the key hash in the relay address, the relay must prove its key, and the SMP session is bound to the TLS connection. |
 | 2. SMP Handshake | Server sends version range and public key. Client responds with own key and auth. Version negotiation picks the highest version both sides speak, SMP v15 to v23. |
 | 3. Subscribe | For each contact: SUB command. `NEW` already creates the queue subscribed. SUB is a noop but re-delivers the last unACKed message. `subscribe_all_contacts()` iterates all 128 slots. |
 | 4. Message Loop | Decrypt MSG frames (all 3 message layers), parse JSON, write SD history, update UI, send ACK. |
@@ -292,7 +292,7 @@ No finding is downplayed or marked acceptable. This is an honest inventory of wh
 - X448 byte-order in `smp_x448.c`: correctly documented and verified against Haskell.
 - Non-standard XSalsa20 in `simplex_crypto.c`: correctly reverse-engineered and verified.
 - Screen lifecycle after Session 41f: LVGL pool stable at 31%.
-- SD card history: AES-256-GCM correct. Plaintext never leaves SD without explicit decrypt.
+- SD card history: AES-256-GCM; only ciphertext is written to the card.
 - `mbedtls_platform_zeroize` in `smp_storage.c`: CWE-14 closed in Session 42.
 
 ---
@@ -329,4 +329,4 @@ No finding is downplayed or marked acceptable. This is an honest inventory of wh
 ---
 
 *SimpleGo, IT and More Systems, Recklinghausen*  
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*

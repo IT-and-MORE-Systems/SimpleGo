@@ -16,7 +16,7 @@ sidebar_position: 4
 
 ## Why NVS Encryption is SimpleGo's Most Critical Security Feature
 
-SimpleGo stores cryptographic keys for up to 128 contacts in the ESP32-S3's Non-Volatile Storage (NVS) partition. These keys include Double Ratchet state (X448 DH keys, chain keys, message keys), per-queue NaCl keypairs (X25519), server-to-recipient keypairs, handshake state for ongoing key exchanges, and WiFi credentials. Without NVS encryption, all of this is stored in plaintext on the external SPI flash chip. Anyone with a $15 flash reader, a soldering iron (or just a clip-on probe), and 5 minutes of time can dump the entire NVS partition and read every private key.
+SimpleGo stores cryptographic keys for up to 128 contacts in the ESP32-S3's Non-Volatile Storage (NVS) partition. These keys include Double Ratchet state (X448 DH keys, chain keys, message keys), per-queue NaCl keypairs (X25519), server-to-recipient keypairs, handshake state for ongoing key exchanges, and WiFi credentials. Without NVS encryption, all of this is stored in plaintext on the external SPI flash chip. Keys are stored unencrypted. Anyone who holds the device can read them.
 
 The HMAC-based NVS encryption scheme transforms this from a trivial attack to one requiring laboratory equipment and expert knowledge. It is the single largest security improvement possible for SimpleGo Class 1 with zero additional hardware cost.
 
@@ -26,7 +26,7 @@ The HMAC-based NVS encryption scheme transforms this from a trivial attack to on
 
 ### The Core Concept
 
-A 256-bit secret key is stored in a read-protected eFuse block. The ESP32-S3's hardware HMAC peripheral uses this key to derive two 256-bit XTS encryption keys at runtime. These derived keys encrypt and decrypt the NVS partition using the XTS-AES-256 algorithm (IEEE P1619). The critical property is that the eFuse key never leaves the hardware security boundary - software cannot read it, JTAG cannot read it, and physically reading the flash chip does not reveal it.
+A 256-bit secret key is stored in a read-protected eFuse block. The ESP32-S3's hardware HMAC peripheral uses this key to derive two 256-bit XTS encryption keys at runtime. These derived keys encrypt and decrypt the NVS partition using the XTS-AES-256 algorithm (IEEE P1619). The critical property is that software cannot read the eFuse key, JTAG cannot read it, and reading the flash chip does not reveal it.
 
 ### Step-by-Step Key Derivation
 
@@ -238,7 +238,7 @@ This means `idf.py erase-flash` is a safe operation during development. It does 
 
 **Flash chip readout:** An attacker who desolders the flash chip or uses a clip-on SPI probe reads only encrypted NVS data. The XTS-AES-256 encryption is computationally infeasible to break without the eFuse-derived key.
 
-**Firmware-level key theft (with Secure Boot):** If Secure Boot is enabled (Mode 4), only signed firmware can execute. An attacker cannot flash a custom firmware that dumps the derived XTS keys from RAM. The HMAC key itself is hardware-protected regardless.
+**Firmware-level key theft (with Secure Boot):** If Secure Boot is enabled (Mode 4), only signed firmware can execute. An attacker cannot flash a custom firmware that dumps the derived XTS keys from RAM. The HMAC key itself stays in a read-protected eFuse regardless.
 
 **Cross-device attacks:** Each device has a unique HMAC key generated from its own hardware RNG. Compromising one device's key reveals nothing about any other device's key. There is no master key, no shared secret, no fleet-wide vulnerability.
 
@@ -326,5 +326,5 @@ The migration to IDF v6.0 should be transparent for SimpleGo: the same CONFIG op
 ---
 
 *SimpleGo - IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

@@ -59,7 +59,7 @@ Technical details: [Post-Quantum Readiness](./class-1-07-post-quantum-readiness.
 
 ### Flash readout attacks
 
-The most common and accessible physical attack against embedded devices is reading the external flash memory. On an unprotected ESP32, anyone with a $15 SPI flash reader and 5 minutes of time can dump the entire flash contents, including all private cryptographic keys stored in the NVS partition. With the HMAC vault active, the NVS partition is encrypted with a key derived from eFuse hardware that cannot be read externally. The attacker sees encrypted data that is computationally infeasible to decrypt without the hardware key.
+The most common and accessible physical attack against embedded devices is reading the external flash memory. On an unprotected ESP32, keys are stored unencrypted. Anyone who holds the device can read them. With the HMAC vault active, the NVS partition is encrypted with a key derived from eFuse hardware that cannot be read externally. The attacker sees encrypted data that is computationally infeasible to decrypt without the hardware key. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 ### Casual physical access
 
@@ -97,7 +97,7 @@ The HMAC peripheral (used for NVS encryption) has not been specifically targeted
 
 The ESP32-P4 (planned evolution for Class 1) includes anti-DPA pseudo-rounds for AES and a Power Glitch Detector, which raise the bar but have not yet been independently validated against attack.
 
-Equipment cost for side-channel analysis ranges from approximately $2,000 (researcher-grade) to $30,000 (professional lab). Every attack requires sustained physical possession of the specific target device. Compromising one device reveals nothing about any other SimpleGo device.
+Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet. Every attack requires sustained physical possession of the specific target device. Compromising one device reveals nothing about any other SimpleGo device.
 
 Technical details: [Known Vulnerabilities and Attack Research](./class-1-04-known-vulnerabilities.md)
 Equipment analysis: [Attack Equipment Economics](./class-1-05-attack-equipment-economics.md)
@@ -141,10 +141,6 @@ SimpleGo's 16 KB SMP message blocks also carry significantly more payload than t
 ### SimpleGo vs encrypted phone networks (EncroChat, Sky ECC, ANOM)
 
 Every criminal encrypted phone network that has been shut down (EncroChat 2020, Sky ECC 2021, ANOM 2021, Phantom Secure 2018, Ghost 2024) shared the same fatal architecture: modified Android smartphones with centralized server infrastructure. They were compromised through server-side attacks, not by breaking encryption. SimpleX Protocol's serverless identity model and independent per-contact queues eliminate the centralized infrastructure that enabled these takedowns. SimpleGo adds hardware-level key protection that none of these services provided.
-
-### SimpleGo vs military-grade devices (Sectra Tiger, Sectéra vIPer)
-
-Military Type 1 devices use classified encryption algorithms, TEMPEST shielding, and extensive tamper detection. They are also proprietary, closed-source, extremely expensive (typically government-only procurement), and require persistent identity binding to military communication networks. SimpleGo occupies a fundamentally different position: open-source, identity-free, commercially available, and relying on publicly audited cryptographic algorithms (the Trail of Bits cryptographic review of SimpleX SMP, July 2024, found the protocol sound).
 
 ---
 
@@ -224,5 +220,5 @@ This document provides the overview. For technical depth on any specific topic, 
 ---
 
 *SimpleGo - IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

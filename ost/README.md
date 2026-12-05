@@ -1,6 +1,6 @@
 # SimpleGo OST - Original Soundtrack
 
-The official soundtrack to the world's first native ESP32 SMP implementation.
+The official soundtrack of SimpleGo, a native C implementation of the SimpleX Messaging Protocol for microcontrollers.
 
 ---
 

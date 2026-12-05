@@ -3291,11 +3291,10 @@ ESP32-C6 DPA bypass (Courk 2024):
   Anti-DPA pseudo-rounds and clock randomization ineffective
   ESP32-P4 XTS_DPA_PSEUDO_LEVEL: treat as unproven
 
-Attack economics:
-  No vault:    $15, 5 minutes (flash readout)
-  HMAC vault:  $2K-30K, days-weeks, single device
-  EMFI (DIY):  $50-150 (SiliconToaster)
-  Full lab:    $400K+ (professional DPA/SCA)
+Physical access:
+  Open:  keys stored unencrypted; anyone holding the device can read them
+  Vault: keys encrypted with a key in the chip; secure boot and flash
+         encryption are not active yet
 ```
 
 ### 43.5 ESP32-P4 Key Advantage

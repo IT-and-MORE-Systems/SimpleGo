@@ -17,7 +17,7 @@ SimpleGo's security architecture is built on the principle that every layer must
 | 1. Double Ratchet (E2E) | X3DH (X448) + AES-256-GCM | End-to-end interception. PFS + post-compromise security. |
 | 2. Per-Queue NaCl | X25519 + XSalsa20 + Poly1305 | Traffic correlation between queues |
 | 3. Server-to-Recipient NaCl | NaCl cryptobox | Correlation of server I/O frames |
-| 4. TLS 1.3 | mbedTLS, ALPN `smp/1` | Network-level attackers |
+| 4. TLS 1.3 | wolfSSL, ALPN `smp/1` | Network-level attackers |
 
 Content padding to 16 KB fixed blocks at every layer. A network attacker sees only equal-sized packets.
 
@@ -31,20 +31,23 @@ No cellular modem with DMA access running proprietary firmware. This eliminates 
 
 ## Three Hardware Classes
 
-SimpleGo implements security across three hardware tiers, from development boards to high-security devices with triple-vendor secure elements.
+SimpleGo's security design covers three hardware tiers, from development boards to planned devices with secure elements. Only Class 1 (ESP32) exists today.
 
 | Feature | Class 1 (ESP32) | Class 2 (STM32 + SE) | Class 3 (STM32 + Triple SE) |
 |---------|-----------------|---------------------|---------------------------|
 | Key Storage | eFuse HMAC-derived | Secure Element (EAL5+) | Triple SE (EAL5+/6+) |
 | Security Modes | 4 (Open/Vault/Fortress/Bunker) | 2 | 1 (always maximum) |
-| Cost to Read Keys | $2,000+ with vault | $30,000+ | $200,000+ (3 vendors) |
 | Target | Alpha testers, Kickstarter | Journalists, activists | High-risk individuals |
+
+Class 1, Open mode: Keys are stored unencrypted. Anyone who holds the device can read them.
+
+Class 1, Vault mode: Keys are stored encrypted with a key in the chip. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 ## Security Documentation
 
 - [Security Overview](./security/security-overview.md) - complete threat model, three hardware classes, honest limitations, comparison with alternatives
 - [Known Vulnerabilities](./security/class-1-04-known-vulnerabilities.md) - every published CVE and attack against ESP32 family, with ESP32-S3 applicability assessment
-- [Attack Equipment Economics](./security/class-1-05-attack-equipment-economics.md) - what it costs to break a SimpleGo device, from $15 to $400,000
+- [Attack Equipment Economics](./security/class-1-05-attack-equipment-economics.md) - research notes on the equipment used in physical attacks
 - [Four Security Modes](./security/class-1-10-four-security-modes.md) - Open, Vault, Fortress, Bunker explained
 
 ### Hardware Class 1 Deep Dive (12 Documents)

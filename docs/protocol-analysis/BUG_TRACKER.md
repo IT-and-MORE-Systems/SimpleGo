@@ -2908,10 +2908,10 @@ Priority: LOW (cosmetic, no security impact)
     Anti-DPA pseudo-rounds and clock randomization bypassed
     ESP32-P4 similar XTS_DPA_PSEUDO_LEVEL: unproven until validated
 
-  Attack economics:
-    Without vault: $15, 5 minutes (flash readout)
-    With HMAC vault: $2K-30K equipment, days to weeks, single device
-    SiliconToaster (EMFI): $50-150 DIY (open-source fault injection)
+  Physical access:
+    Open:  keys stored unencrypted; anyone holding the device can read them
+    Vault: keys encrypted with a key in the chip; secure boot and flash
+           encryption are not active yet
 
 Post-quantum discovery:
   SimpleX uses sntrup761 (Streamlined NTRU Prime), NOT Kyber/ML-KEM

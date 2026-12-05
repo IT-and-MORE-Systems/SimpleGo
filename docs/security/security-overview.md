@@ -96,13 +96,11 @@ SimpleGo implements a tiered security model, allowing users to select hardware a
 | **Target Users** | Developers, alpha testers, Kickstarter | Journalists, activists | High-risk individuals, organizations |
 | **Estimated Price** | EUR 50-100 | EUR 400-600 | EUR 1,000-1,500 |
 
-### Cost to Extract Keys (Physical Attack)
+### Keys and Physical Access
 
-| Attack Method | Class 1 (no vault) | Class 1 (with vault) | Class 2 | Class 3 |
-|--------------|-------------------|---------------------|---------|---------|
-| Flash chip readout ($15 reader) | All keys exposed | Encrypted (blocked) | Encrypted + SE | Encrypted + triple SE |
-| Side-channel analysis ($2,000+) | N/A (flash is easier) | Days to weeks, 1 device | Weeks to months | Requires breaking 3 independent SEs |
-| EM fault injection ($30,000+) | N/A | Hours once tuned, 1 device | SE-specific research needed | Must defeat 3 vendors independently |
+Class 1, Open mode: Keys are stored unencrypted. Anyone who holds the device can read them.
+
+Class 1, Vault mode: Keys are stored encrypted with a key in the chip. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet.
 
 ---
 
@@ -117,7 +115,7 @@ Class 1 is unique in offering four progressive security modes on the same hardwa
 | 3 | Fortress | HMAC-encrypted | AES-XTS flash encryption | OTA only | Manufacturer |
 | 4 | Bunker | HMAC-encrypted | AES-XTS + RSA-3072 Secure Boot | Signed OTA only | Manufacturer |
 
-Mode 2 (NVS Vault) is the planned default for the Alpha release and Kickstarter devices. Every device generates its own unique 256-bit HMAC key at first boot, burns it into a one-time-programmable eFuse block, and uses the hardware HMAC peripheral to derive NVS encryption keys at runtime. The raw key is hardware-protected and invisible to software. No master key exists. Not even the manufacturer can decrypt a device's stored keys.
+Mode 2 (NVS Vault) is the planned default for the Alpha release and Kickstarter devices. Every device generates its own unique 256-bit HMAC key at first boot, burns it into a one-time-programmable eFuse block, and uses the hardware HMAC peripheral to derive NVS encryption keys at runtime. The raw key sits in a read-protected eFuse that software cannot read. No master key exists. Not even the manufacturer can decrypt a device's stored keys.
 
 ---
 
@@ -171,10 +169,6 @@ Every criminal encrypted phone network shut down to date (EncroChat 2020, Sky EC
 
 LoRa mesh messengers achieve three of SimpleGo's target security features: bare-metal firmware, no baseband, and open source. They lack multi-layer encryption (max 2 layers vs 4), have no key protection (keys in unprotected flash), use persistent node identities, and provide no forward secrecy for group messages.
 
-### SimpleGo vs Military Devices (Sectra Tiger, Sectéra vIPer)
-
-Military Type 1 devices use classified algorithms, TEMPEST shielding, and tamper detection. They are also proprietary, closed-source, extremely expensive, and bound to military identity systems. SimpleGo is open-source, identity-free, and commercially available.
-
 ---
 
 ## Known Limitations (Honest Assessment)
@@ -183,11 +177,11 @@ No security finding is downplayed. This is an honest inventory.
 
 | Limitation | Applies To | Impact | Mitigation |
 |-----------|-----------|--------|-----------|
-| ESP32-S3 AES hardware vulnerable to CPA side-channel | Class 1 | Flash encryption key extractable with $2,000+ equipment, physical access, hours of work | HMAC uses SHA-256 (different attack surface), per-device unique keys, Class 2+ for higher protection |
+| ESP32-S3 AES hardware vulnerable to CPA side-channel | Class 1 | An attacker with physical access and lab equipment can recover the flash encryption key | HMAC uses SHA-256 (different attack surface), per-device unique keys, Class 2+ for higher protection |
 | Derived NVS keys in RAM without Secure Boot | Class 1 Mode 2 | Malicious firmware could read keys from RAM | Mode 4 (Secure Boot) prevents unauthorized firmware |
 | No DPA countermeasures on ESP32-S3 | Class 1 (S3) | No hardware protection against power analysis | ESP32-P4 adds anti-DPA pseudo-rounds (unproven effectiveness) |
 | LVGL pool cannot be securely zeroed | All Classes | Message fragments may persist in UI memory pool | Label clearing + screen destruction, full pool zeroing in Class 3 |
-| Post-quantum not yet active | All Classes | X448/X25519 vulnerable to future quantum computers | Verified feasible on hardware, implementation planned |
+| Post-quantum covers the message ratchet only | All Classes | Queue and transport layers use X448/X25519, which a future quantum computer could break | None yet |
 
 ---
 
@@ -245,5 +239,5 @@ The most secure system is the simplest one that does its job correctly.
 ---
 
 *SimpleGo - IT and More Systems, Recklinghausen*
-*First native C implementation of the SimpleX Messaging Protocol*
+*A native C implementation of the SimpleX Messaging Protocol for microcontrollers*
 *AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)*

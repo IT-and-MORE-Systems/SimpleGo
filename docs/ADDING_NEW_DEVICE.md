@@ -2,6 +2,8 @@
 
 This guide explains how to add support for a new hardware device to SimpleGo.
 
+> **Status:** the hardware abstraction layer described here is a design, not a working layer. The headers in `main/hal/` are not implemented or used. The only supported device is the LilyGo T-Deck Plus, whose drivers the firmware calls directly. There is no `devices/template`. The steps below describe the intended design.
+
 ## Prerequisites
 
 - Familiarity with your target hardware (GPIO pins, peripherals)
@@ -11,8 +13,8 @@ This guide explains how to add support for a new hardware device to SimpleGo.
 ## Step 1: Create Device Directory
 
 ```bash
-# Copy template
-cp -r devices/template devices/your_device_id
+# Create the directories (there is no template yet)
+mkdir -p devices/your_device_id/config devices/your_device_id/hal_impl
 
 # Use lowercase with underscores
 # Examples: my_esp32_board, custom_messenger, diy_deck

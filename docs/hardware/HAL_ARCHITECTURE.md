@@ -3,9 +3,11 @@
 > **Parent Document:** [HARDWARE_OVERVIEW.md](./HARDWARE_OVERVIEW.md)  
 > **Version:** 0.1.0-draft
 
+> **Status:** the hardware abstraction layer described here is a design, not a working layer. The headers in `main/hal/` are not implemented or used. The only supported device is the LilyGo T-Deck Plus, whose drivers the firmware calls directly. There is no `devices/template`.
+
 ## Design Philosophy
 
-One codebase supports many devices. SimpleX Protocol and UI are written once; only hardware-specific code is adapted per device.
+Goal: one codebase for many devices. SimpleX Protocol and UI are written once; only hardware-specific code is adapted per device.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -31,9 +33,9 @@ One codebase supports many devices. SimpleX Protocol and UI are written once; on
 ```
 simplex_client/
 ├── main/
-│   ├── core/                    ← SimpleX Protocol (100% shared)
-│   ├── hal/                     ← Interface Headers (100% shared)
-│   └── ui/                      ← LVGL UI (100% shared)
+│   ├── core/                    ← SimpleX Protocol
+│   ├── hal/                     ← Interface Headers
+│   └── ui/                      ← LVGL UI
 │
 ├── devices/
 │   ├── t_deck_plus/

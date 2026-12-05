@@ -6,7 +6,7 @@ title: Protocol Analysis
 
 # Protocol Analysis
 
-The complete development log of the world's first native C implementation of the SimpleX Messaging Protocol. 43 sessions documenting every breakthrough, every bug, and every byte-level discovery from the reverse-engineering process.
+The complete development log of a native C implementation of the SimpleX Messaging Protocol for microcontrollers. 43 sessions documenting every breakthrough, every bug, and every byte-level discovery from the reverse-engineering process.
 
 This is not sanitized documentation -- it is the raw engineering journal of building an SMP client from scratch on an ESP32-S3 microcontroller, verified byte-for-byte against the official Haskell reference implementation.
 

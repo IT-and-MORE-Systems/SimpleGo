@@ -22,7 +22,7 @@ Hardware Class 3 represents the maximum achievable hardware security for a dedic
 | OPTIGA Trust M | Infineon Technologies | Germany | CC EAL6+ |
 | SE050 | NXP Semiconductors | Netherlands | CC EAL6+ |
 
-The core principle: even if one manufacturer has a hidden backdoor, even if one chip has an undiscovered side-channel vulnerability (as demonstrated by the Eucleak attack on Infineon SLE78 in 2024), the complete key cannot be reconstructed from a single compromised element. This triple-vendor approach has no known precedent in any commercial, military, or academic device.
+The core principle: even if one manufacturer has a hidden backdoor, even if one chip has an undiscovered side-channel vulnerability (as demonstrated by the Eucleak attack on Infineon SLE78 in 2024), the complete key cannot be reconstructed from a single compromised element.
 
 Additional physical security features planned for Model 3 include active tamper mesh on the PCB, light sensors for enclosure breach detection, a supercapacitor for sub-100ns RAM zeroization on power loss, temperature monitoring, and three physical kill switches (WiFi/BLE, LoRa, LTE).
 

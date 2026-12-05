@@ -7,7 +7,7 @@ Whispered: Zero shared memory. Zero compromise.
 [Verse 1]
 Signals through the wire, encrypted at the core
 Rust beneath the surface, no garbage on the floor
-Every key stays local, never leaves the thread
+Every key stays local, held inside the thread
 Ownership guaranteed before a single byte is read
 
 Sidecars spinning silent in their sandboxed space

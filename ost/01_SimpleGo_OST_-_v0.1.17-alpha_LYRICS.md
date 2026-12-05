@@ -44,7 +44,7 @@ Every byte responsible
 Double Ratchet spinning
 AES-GCM in the night
 ESP32 winning
-First native taking flight
+Native taking flight
 
 ### [Verse 3]
 Contact appears on the mobile screen
@@ -61,7 +61,7 @@ This is the story that had to be told
 We are the first - circuits on fire
 No one believed - now we climb higher
 SimpleGo protocol - pure dedication
-First native SMP - new generation
+Native SMP - new generation
 
 ### [Fade]
 Zero to one... native on the wire...

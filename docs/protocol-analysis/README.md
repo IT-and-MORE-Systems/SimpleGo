@@ -4,7 +4,7 @@
 
 ## Complete Development Documentation
 
-This directory contains the complete, unabridged documentation of SimpleGo's development journey - the **world's first native SMP protocol implementation** outside the official SimpleX Haskell codebase.
+This directory contains the complete, unabridged documentation of SimpleGo's development journey - a native C implementation of the SimpleX Messaging Protocol for microcontrollers.
 
 ---
 
@@ -777,7 +777,10 @@ Four progressive modes: Open / NVS Vault / Fortress / Bunker (same hardware)
 HMAC NVS encryption chosen (BLOCK_KEY1, HMAC_UP, runtime derivation)
 Post-quantum: sntrup761 required for SimpleX compatibility (NOT Kyber)
 8 ESP32 vulnerabilities cataloged (AR2022-003: S3 AES side-channel)
-Attack economics: $15 without vault, $2K-30K with HMAC vault
+Physical access:
+  Open:  keys stored unencrypted; anyone holding the device can read them
+  Vault: keys encrypted with a key in the chip; secure boot and flash
+         encryption are not active yet
 ESP32-P4 KMU: derived keys never in RAM (Mode 2 on P4 = Mode 4 on S3)
 Bug #20 demoted: SHOWSTOPPER to KNOWN (Alpha acceptable)
 Bug #21 discovered: SD phantom counter after erase-flash (LOW)
@@ -1729,7 +1732,7 @@ TLS 1.3 → SMP Transport → Server Decrypt → E2E Decrypt → unPad
 - Payload AAD length prefix removed (Bug #13)
 - chainKdf IV assignment order fixed (Bug #14)
 - First successful AgentConfirmation decrypted on ESP32
-- Confirmed: first native SMP implementation outside Haskell
+- Confirmed: native SMP implementation in C, outside Haskell
 
 ---
 

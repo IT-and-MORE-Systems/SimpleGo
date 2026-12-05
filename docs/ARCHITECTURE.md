@@ -1,6 +1,8 @@
 # SimpleGo Architecture
 
-This document describes the software architecture of SimpleGo, a multi-platform implementation of the SimpleX Messaging Protocol for dedicated secure communication devices.
+This document describes the software architecture of SimpleGo, an implementation of the SimpleX Messaging Protocol for dedicated secure communication devices.
+
+> **Status:** the hardware abstraction layer described here is a design, not a working layer. The headers in `main/hal/` are not implemented or used. The only supported device is the LilyGo T-Deck Plus, whose drivers the firmware calls directly. There is no `devices/template`.
 
 ---
 
@@ -26,7 +28,7 @@ SimpleGo is built on three core principles:
 
 ### Single Codebase, Multiple Devices
 
-The protocol implementation and user interface are written once and shared across all supported hardware platforms. Only the hardware-specific code differs between devices. This approach ensures:
+Design goal: the protocol implementation and user interface are written once and shared across hardware platforms, and only the hardware-specific code differs between devices. This approach aims to ensure:
 
 - Protocol bugs are fixed once for all devices
 - Security updates propagate automatically
@@ -39,7 +41,7 @@ Security increases as code size decreases. SimpleGo targets approximately 50,000
 
 ### Hardware-Enforced Security
 
-Software security alone is insufficient against physical attacks. SimpleGo leverages hardware security features including:
+Software security alone is insufficient against physical attacks. Planned for later hardware tiers, not in the current firmware:
 
 - Secure Elements for key storage
 - Hardware cryptographic acceleration
@@ -142,19 +144,6 @@ Each layer communicates only with adjacent layers through defined interfaces:
 | Cryptographic | HAL (secure element) | Protocol |
 | HAL | Device Implementation | All upper layers |
 | Device Implementation | Hardware | HAL |
-
-### Code Sharing
-
-| Layer | Shared Across Devices | Device-Specific |
-|-------|----------------------|-----------------|
-| Application | 100% | 0% |
-| User Interface | 100% | 0% |
-| Protocol | 100% | 0% |
-| Cryptographic | 100% | 0% |
-| HAL Interfaces | 100% (headers) | 0% |
-| HAL Implementation | 0% | 100% |
-
-This separation ensures that adding a new device requires only implementing the HAL layer without modifying any other code.
 
 ---
 
@@ -324,7 +313,7 @@ System-level functions including power management.
 
 ### SimpleX Messaging Protocol (SMP)
 
-SimpleGo implements the complete SMP client protocol:
+SimpleGo implements the SMP client protocol for one-to-one chats:
 
 ```
 +-----------------------------------------------------------------------+

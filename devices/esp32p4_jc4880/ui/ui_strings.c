@@ -81,7 +81,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     /* link */
     [S_LINK_TITLE]      = { "One-time link", "Einmal-Link" },
     [S_LINK_TEXT]       = { "Works for exactly one contact.\nLet them scan the code with their SimpleX app.",
-                            "Gilt für genau einen Kontakt.\nDein Kontakt scannt ihn mit der SimpleX App." },
+                            "Gilt für genau einen Kontakt.\nDein Kontakt scannt den Code mit der SimpleX-App." },
     [S_NEW_LINK]        = { "New link", "Neuer Link" },
     [S_LINK_MAKING]     = { "Creating the link…", "Link wird erstellt…" },
     [S_LINK_OFFLINE]    = { "A link needs the relay.\nIt is created once you are online.",
@@ -212,7 +212,7 @@ static const char *const s_core[][2] = {
     { "Relay of the address not reachable", "Relay der Adresse nicht erreichbar" },
     { "Relay of the link not reachable", "Relay des Links nicht erreichbar" },
     { "Request does not fit", "Anfrage zu groß" },
-    { "Device busy, try again", "Gerät beschäftigt, versuch es nochmal" },
+    { "Device busy, try again", "Gerät beschäftigt. Versuche es erneut." },
     { "Contact not created", "Kontakt nicht erstellt" },
 };
 

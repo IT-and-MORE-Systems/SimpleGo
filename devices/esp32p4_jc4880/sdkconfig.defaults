@@ -33,8 +33,9 @@ CONFIG_PARTITION_TABLE_OFFSET=0x10000
 # -O2 as in the Phone 09 benchmark (the ESP-IDF default is -Og)
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# The self-test runs sntrup761 on the main task
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
+# The core's app logic runs on the main task and expects 64 KB of
+# internal RAM stack, as on the T-Deck (simplego_core_run)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=65536
 CONFIG_FREERTOS_HZ=1000
 
 # libsodium's SHA-2 as on the T-Deck

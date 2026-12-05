@@ -2,9 +2,10 @@
  * SimpleGo - p4_main.c
  * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone bring-up): the
  * board with its boot screen, plain NVS, the core's stored state, the
- * SD card for the chat history and Wi-Fi through the ESP32-C6; in
- * bring-up builds the core's self-tests.
- * No user interface yet: everything else goes to the serial log.
+ * SD card for the chat history, Wi-Fi through the ESP32-C6, and the core
+ * on the main task (internal RAM stack); in bring-up builds the core's
+ * self-tests first. No user interface yet: the core's events go to the
+ * serial log (p4_events.c).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -28,6 +29,7 @@
 #include "p4_platform.h"
 #include "p4_wifi.h"
 #include "p4_c6_update.h"
+#include "p4_events.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
@@ -191,6 +193,7 @@ void app_main(void)
         ESP_LOGE(TAG, "simplego_core_load failed");
         return;
     }
+    p4_events_start();
     simplego_core_mount_storage();
 #if CONFIG_SIMPLEGO_P4_BRINGUP
     sd_roundtrip();
@@ -202,4 +205,9 @@ void app_main(void)
         return;
     }
     mem_report("Wi-Fi started");
+
+    /* waits for the network, connects to the home relay, subscribes and
+     * runs the app loop on this task: does not return while it runs */
+    simplego_core_run();
+    ESP_LOGE(TAG, "simplego_core_run returned");
 }

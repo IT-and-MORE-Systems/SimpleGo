@@ -70,6 +70,7 @@ static int p4_sd_mount(void)
         s_card = NULL;
         return -1;
     }
+    // log-ok: the card's product name from its CID register
     ESP_LOGI(TAG, "SD card '%s', %llu MB, %d-bit, %d kHz, mounted at %s",
              s_card->cid.name,
              (unsigned long long)s_card->csd.capacity * s_card->csd.sector_size / (1024 * 1024),

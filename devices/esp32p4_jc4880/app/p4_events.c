@@ -1,0 +1,205 @@
+/**
+ * SimpleGo - p4_events.c
+ * The core's events on the ESP32-P4 board, which has no user interface
+ * yet: a queue and a task that write them to the serial log, and do what
+ * a screen would have to do (fetch and join a pasted link in test builds,
+ * hand back history batches). This is where the UI step attaches.
+ *
+ * Nothing secret is logged: no message text, no contact name, no link.
+ * A message shows its length and, in test builds, the first 4 bytes of
+ * its SHA-256 so a test can match it with what it sent.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "p4_events.h"
+#include "p4_wifi.h"
+#include "simplego_core.h"
+
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "sodium.h"
+
+static const char *TAG = "P4_EVT";
+
+#define QUEUE_LEN       8
+#define MEM_PERIOD_US   (60LL * 1000 * 1000)
+
+static QueueHandle_t s_queue;
+
+static const char *status_name(msg_delivery_status_t s)
+{
+    switch (s) {
+    case MSG_STATUS_SENDING:   return "sending";
+    case MSG_STATUS_SENT:      return "sent";
+    case MSG_STATUS_DELIVERED: return "delivered";
+    case MSG_STATUS_FAILED:    return "failed";
+    }
+    return "?";
+}
+
+static const char *pq_name(sg_pq_status_t s)
+{
+    switch (s) {
+    case SG_PQ_STANDARD:    return "standard";
+    case SG_PQ_NEGOTIATING: return "negotiating";
+    case SG_PQ_ACTIVE:      return "quantum-resistant";
+    }
+    return "?";
+}
+
+static void mem_log(const char *why)
+{
+    ESP_LOGI(TAG, "MEM [%s]: internal free %u KB (largest block %u KB, minimum ever %u KB), PSRAM free %u KB",
+             why,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+}
+
+static void log_message(const sg_event_t *e)
+{
+    size_t len = strnlen(e->text, sizeof(e->text));
+#if CONFIG_SIMPLEGO_TEST_LINK_PASTE
+    uint8_t h[crypto_hash_sha256_BYTES];
+    crypto_hash_sha256(h, (const uint8_t *)e->text, len);
+    ESP_LOGI(TAG, "message %s contact [%d]: %u bytes, sha256 %02x%02x%02x%02x, seq %lu, %s, encryption %s",
+             e->is_outgoing ? "to" : "from", e->contact_idx, (unsigned)len, h[0], h[1], h[2], h[3],
+             (unsigned long)e->msg_seq, status_name(e->status), pq_name(sg_pq_status()));
+#else
+    ESP_LOGI(TAG, "message %s contact [%d]: %u bytes, seq %lu, %s, encryption %s",
+             e->is_outgoing ? "to" : "from", e->contact_idx, (unsigned)len,
+             (unsigned long)e->msg_seq, status_name(e->status), pq_name(sg_pq_status()));
+#endif
+}
+
+static void handle(const sg_event_t *e)
+{
+    switch (e->type) {
+    case SG_EVT_MESSAGE:
+        log_message(e);
+        break;
+    case SG_EVT_DELIVERY_STATUS:
+        ESP_LOGI(TAG, "message seq %lu: %s", (unsigned long)e->msg_seq, status_name(e->status));
+        break;
+    case SG_EVT_SET_CONTACT:
+        // log-ok: the length only
+        ESP_LOGI(TAG, "chat header: contact name of %u characters", (unsigned)strlen(e->text));
+        break;
+    case SG_EVT_SWITCH_CONTACT:
+        ESP_LOGI(TAG, "active contact [%d]", e->contact_idx);
+        break;
+    case SG_EVT_SHOW_QR:
+        /* the link itself: CONFIG_SIMPLEGO_TEST_LOG_INVITE prints it */
+        // log-ok: the length only
+        ESP_LOGI(TAG, "invitation ready (%u characters)", (unsigned)strlen(e->text));
+        break;
+    case SG_EVT_SHOW_QR_FULL:
+        ESP_LOGI(TAG, "full invitation link ready");
+        break;
+    case SG_EVT_UPDATE_STATUS:
+    {
+        /* a status text can name a contact: the relay state instead */
+        char buf[48];
+        const char *relay = smp_relay_status_text(buf, sizeof(buf));
+        ESP_LOGI(TAG, "status changed, relay %s", relay ? relay : "online");
+        break;
+    }
+    case SG_EVT_HISTORY_BATCH:
+        ESP_LOGI(TAG, "history of contact [%d]: %d message(s)", smp_history_batch_slot, smp_history_batch_count);
+        smp_history_batch_count = 0;
+        break;
+    case SG_EVT_CONNECT_SCANNED:
+        ESP_LOGI(TAG, "contact [%d] used our invitation", e->contact_idx);
+        break;
+    case SG_EVT_CONNECT_NAME:
+        // log-ok: the length only
+        ESP_LOGI(TAG, "contact [%d] sent a name of %u characters", e->contact_idx, (unsigned)strlen(e->text));
+        break;
+    case SG_EVT_CONNECT_DONE:
+        ESP_LOGI(TAG, "contact [%d] connected, %d contact(s)", e->contact_idx, sg_contact_count());
+        mem_log("contact connected");
+        break;
+    case SG_EVT_LINK_PASTE:
+        ESP_LOGI(TAG, "link from the console: fetching");
+        if (smp_request_link_fetch(e->text) != 0) ESP_LOGW(TAG, "a link is already being joined");
+        break;
+    case SG_EVT_LINK_PREVIEW:
+        // log-ok: the length only
+        ESP_LOGI(TAG, "link preview: %s, name of %u characters (\"join\" to connect)",
+                 e->contact_idx == 'a' ? "contact address" : "one-time link", (unsigned)strlen(e->text));
+        break;
+    case SG_EVT_LINK_CONFIRM:
+        ESP_LOGI(TAG, "joining the link");
+        smp_request_link_join();
+        break;
+    case SG_EVT_LINK_DONE:
+        /* the text names the contact: not logged */
+        ESP_LOGI(TAG, "link joined: contact [%d]", e->contact_idx);
+        break;
+    case SG_EVT_LINK_ERROR:
+        // log-ok: the core's fixed error texts
+        ESP_LOGW(TAG, "link: %s", e->text);
+        break;
+    case SG_EVT_TEST_LINE:
+        if (strcmp(e->text, "wifi-drop") == 0) {
+            p4_wifi_force_disconnect();
+        } else if (strcmp(e->text, "mem") == 0) {
+            mem_log("asked");
+        } else {
+            // log-ok: the length only
+            ESP_LOGW(TAG, "unknown console line (%u characters)", (unsigned)strlen(e->text));
+        }
+        break;
+    case SG_EVT_BOOT_STATUS:
+        break;                          /* logged in the handler */
+    }
+}
+
+static void event_task(void *arg)
+{
+    (void)arg;
+    static sg_event_t e;
+    int64_t next_mem = esp_timer_get_time() + MEM_PERIOD_US;
+    for (;;) {
+        if (xQueueReceive(s_queue, &e, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            handle(&e);
+            sodium_memzero(&e, sizeof(e));
+        }
+        if (esp_timer_get_time() >= next_mem) {
+            next_mem += MEM_PERIOD_US;
+            char buf[48];
+            const char *relay = smp_relay_status_text(buf, sizeof(buf));
+            mem_log(relay ? relay : (p4_wifi_is_up() ? "relay online" : "no network"));
+        }
+    }
+}
+
+/* Called on the core's tasks: copy and go. */
+static void on_core_event(const sg_event_t *evt, void *ctx)
+{
+    (void)ctx;
+    if (evt->type == SG_EVT_BOOT_STATUS) {
+        // log-ok: the core's fixed start-up texts
+        if (evt->text[0]) ESP_LOGI(TAG, "start: %s (%d %%)", evt->text, evt->progress);
+        return;
+    }
+    bool link = evt->type == SG_EVT_LINK_PREVIEW || evt->type == SG_EVT_LINK_ERROR ||
+                evt->type == SG_EVT_LINK_DONE || evt->type == SG_EVT_LINK_PASTE ||
+                evt->type == SG_EVT_LINK_CONFIRM;
+    if (xQueueSend(s_queue, evt, link ? pdMS_TO_TICKS(100) : 0) != pdTRUE)
+        ESP_LOGW(TAG, "event %d dropped (queue full)", evt->type);
+}
+
+void p4_events_start(void)
+{
+    s_queue = xQueueCreate(QUEUE_LEN, sizeof(sg_event_t));
+    xTaskCreatePinnedToCore(event_task, "p4_events", 6144, NULL, 3, NULL, 1);
+    simplego_core_set_event_handler(on_core_event, NULL);
+}

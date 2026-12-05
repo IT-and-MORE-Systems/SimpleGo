@@ -26,11 +26,8 @@ LV_IMAGE_DECLARE(ui_img_lr_trash_56);   /* 84x84, Delete-contact sheet (built fr
 LV_IMAGE_DECLARE(ui_img_lr_link_56);   /* 84x84, Join-link sheet (built from the tokens) */
 LV_IMAGE_DECLARE(ui_img_profile_104);   /* 156x156, Setup2Name: initial circle */
 LV_IMAGE_DECLARE(ui_img_profile_92);   /* 152x152, Menu: profile circle */
-LV_IMAGE_DECLARE(ui_img_go);   /* 160x160, Main: GO button */
-LV_IMAGE_DECLARE(ui_img_go_open);   /* 160x160, Menu: GO button while the menu is open */
 LV_IMAGE_DECLARE(ui_img_mark_glow);   /* 248x248, Setup1Welcome: the mark with its glow */
 LV_IMAGE_DECLARE(ui_img_mark_qr);   /* 64x64, Link: the mark in the QR code */
-LV_IMAGE_DECLARE(ui_img_chevron_go);   /* 10x18, Main: GO dock chevron (left) */
 LV_IMAGE_DECLARE(ui_img_back);   /* 22x22, back button */
 LV_IMAGE_DECLARE(ui_img_chevron_row);   /* 18x18, Settings: row chevron */
 LV_IMAGE_DECLARE(ui_img_chevron_gold);   /* 14x14, Menu: "Your profile" */

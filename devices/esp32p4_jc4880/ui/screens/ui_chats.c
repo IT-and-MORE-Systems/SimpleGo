@@ -28,25 +28,25 @@ static const char *TAG = "UI_CHATS";
  * GO gestures (chats and menu)
  * ====================================================================*/
 
-void ui_go_gesture(int gesture, void *user)
+/* GoReference: a tap opens the menu or closes what is open (the menu,
+ * or a GO page back to the chats or the menu below it); the drags open
+ * their page as a circle from where GO was released, over the chats or
+ * over the menu. */
+void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
 {
-    (void)user;
     ui_page_t *top = ui_nav_top();
-    bool in_menu = top && top->def == &ui_pg_menu;
-    switch (gesture) {
-    case UI_GO_TAP:
-        if (in_menu) ui_nav_pop();
-        else ui_nav_push(&ui_pg_menu, 0, UI_TR_SHEET);
-        break;
-    case UI_GO_DOWN:
-        if (in_menu) ui_nav_replace(&ui_pg_search, 0, UI_TR_REVEAL);
-        else ui_nav_push(&ui_pg_search, 0, UI_TR_REVEAL);
-        break;
-    case UI_GO_LEFT:
-        if (in_menu) ui_nav_replace(&ui_pg_link, 0, UI_TR_REVEAL);
-        else ui_nav_push(&ui_pg_link, 0, UI_TR_REVEAL);
-        break;
+    if (!top) return;
+    if (gesture == UI_GO_TAP) {
+        if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
+        else ui_nav_pop();
+        return;
     }
+    if (top->def->go != UI_GO_HOME) return;
+    const ui_page_def_t *def = gesture == UI_GO_DOWN ? &ui_pg_search
+                             : gesture == UI_GO_LEFT ? &ui_pg_link : NULL;
+    if (!def) return;
+    ui_nav_origin(x, y);
+    ui_nav_push(def, 0, UI_TR_REVEAL);
 }
 
 /* ======================================================================
@@ -190,7 +190,7 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *dot, *status, *seg, *list, *dock;
+    lv_obj_t *dot, *status, *seg, *list;
     int mode;                   /* 0 all, 1 contacts */
     ui_net_t net;
     bool refresh_due;
@@ -321,7 +321,6 @@ static void chats_build(ui_page_t *p)
     lv_obj_add_event_cb(c->list, scroll_ev, LV_EVENT_SCROLL_END, NULL);
     list_fill(p);
 
-    c->dock = ui_go_dock(p->root, false, (ui_go_cb_t)ui_go_gesture, NULL);
     c->refresh = lv_timer_create(refresh_cb, 250, p);
     lv_timer_pause(c->refresh);
 }
@@ -335,10 +334,9 @@ static void chats_destroy(ui_page_t *p)
 
 static void chats_shown(ui_page_t *p)
 {
-    chats_ctx_t *c = p->ctx;
     if (!s_sheen_done) {
         s_sheen_done = true;
-        ui_go_sheen(c->dock);
+        ui_go_sheen();
     }
     /* back from a conversation: counts and order may have changed */
     list_fill(p);
@@ -381,6 +379,7 @@ const ui_page_def_t ui_pg_chats = {
     .tick = chats_tick,
     .event = chats_event,
     .ctx_size = sizeof(chats_ctx_t),
+    .go = UI_GO_HOME,
 };
 
 /* ======================================================================
@@ -393,10 +392,18 @@ static void menu_profile(lv_event_t *e)
     ui_nav_push(&ui_pg_name, 1, UI_TR_PUSH);
 }
 
+/* the tiles of GO pages open them as a circle from the tile */
+static void tile_reveal(lv_event_t *e, const ui_page_def_t *def)
+{
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_current_target(e), &a);
+    ui_nav_origin((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+    ui_nav_push(def, 0, UI_TR_REVEAL);
+}
+
 static void menu_link(lv_event_t *e)
 {
-    (void)e;
-    ui_nav_replace(&ui_pg_link, 0, UI_TR_PUSH);
+    tile_reveal(e, &ui_pg_link);
 }
 
 static void menu_settings(lv_event_t *e)
@@ -426,6 +433,9 @@ static lv_obj_t *tile(lv_obj_t *grid, const lv_image_dsc_t *icon, const char *la
     return t;
 }
 
+/* GoReference: the profile rises at 60 ms; the tiles at the delays of
+ * their places in the reference's grid (the outer places of its row of
+ * three: 180 ms each); the hint fades in after 300 ms */
 static void menu_build(ui_page_t *p)
 {
     lv_obj_t *col = ui_box(p->root);
@@ -466,6 +476,7 @@ static void menu_build(ui_page_t *p)
     ui_label(yp, UI_F_LABEL_S, UI_C_GOLD, 0, ui_str(S_YOUR_PROFILE));
     lv_obj_t *ch = lv_image_create(yp);
     lv_image_set_src(ch, &ui_img_chevron_gold);
+    ui_nav_rise(p, prof, 60, UI_RISE_ITEM);
 
     /* the grid keeps the design's tile size; the incomplete row is centred */
     lv_obj_t *grid = ui_box(col);
@@ -475,15 +486,17 @@ static void menu_build(ui_page_t *p)
     lv_obj_set_style_pad_column(grid, 12, 0);
     lv_obj_set_style_pad_row(grid, 12, 0);
     ui_overflow(grid, 24);
-    tile(grid, &ui_img_lr_link_54, ui_str(S_TILE_LINK), menu_link);
-    tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings);
+    static const uint16_t delay[2] = { 180, 180 };
+    ui_nav_rise(p, tile(grid, &ui_img_lr_link_54, ui_str(S_TILE_LINK), menu_link), delay[0], UI_RISE_ITEM);
+    ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[1],
+                UI_RISE_ITEM);
 
-    ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(S_GESTURE_HINT));
-
-    ui_go_dock(p->root, true, (ui_go_cb_t)ui_go_gesture, NULL);
+    lv_obj_t *hint = ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(S_GESTURE_HINT));
+    ui_nav_rise(p, hint, 0, UI_RISE_HINT);
 }
 
 const ui_page_def_t ui_pg_menu = {
     .name = "menu",
     .build = menu_build,
+    .go = UI_GO_HOME,
 };

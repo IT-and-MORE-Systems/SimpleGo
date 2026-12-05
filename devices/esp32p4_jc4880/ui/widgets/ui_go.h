@@ -1,12 +1,23 @@
 /**
  * SimpleGo - ui_go.h
- * The GO dock of Main.dc.html and Menu.dc.html: a solid 104 px dock with
- * a 1 px top line, the 72 px GO button centred 18 px above the bottom
- * edge, and the chevrons of the active push directions.
+ * The GO dock: one dock for every page that shows GO (the chats, the GO
+ * menu, the scan screen), above the pages, so GO stays where it is while
+ * the pages move under it.
  *
- * Gestures with a backend in this step: tap (GO menu), push down
- * (search), push left (one-time link). Only the left chevrons are shown:
- * push right (scan) waits for the camera step.
+ * A solid 104 px dock with a 1 px top line, the 72 px GO button centred
+ * 18 px above the bottom edge and three chevrons on each side. The motion
+ * is that of GoReference-approved-390x844.dc.html:
+ *  - press: scale 0.94 with the press spring
+ *  - drag: 10 px before it counts, then the axis locks. Sideways the button
+ *    stretches into a pill (rubber band), "GO" moves against the drag,
+ *    shrinks, fades and blurs, and the action label wipes in from the far
+ *    end ("Scan code" right, "Create link" left). Down, "GO" sinks and the
+ *    search icon appears.
+ *  - release: down past 32 px opens search, sideways past 70 px scan or
+ *    the one-time link; else the pill snaps back with the go spring.
+ *  - tap: the GO menu (or closes the open GO page). A second tap within
+ *    280 ms (double tap) and a 2 s hold are reserved for later steps and
+ *    do nothing.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -21,19 +32,46 @@ typedef enum {
     UI_GO_TAP = 0,
     UI_GO_DOWN,
     UI_GO_LEFT,
+    UI_GO_RIGHT,
 } ui_go_gesture_t;
 
-typedef void (*ui_go_cb_t)(ui_go_gesture_t g, void *user);
+typedef enum {
+    UI_GO_OFF = 0,      /* no dock (every page without GO) */
+    UI_GO_HOME,         /* chats and menu: every gesture, chevrons */
+    UI_GO_CLOSE,        /* a GO page (scan): a tap closes it */
+} ui_go_mode_t;
 
-/** The dock at the bottom of parent. open: the menu's GO (stronger glow,
- *  no chevrons). */
-lv_obj_t *ui_go_dock(lv_obj_t *parent, bool open, ui_go_cb_t cb, void *user);
+/** A gesture; x, y: where its wave and circle start (screen) */
+typedef void (*ui_go_cb_t)(ui_go_gesture_t g, int x, int y);
+
+/** Create the dock on the screen (once, after the page layer) */
+void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb);
+
+/** Show the dock for a page of this kind (UI_GO_OFF hides it) */
+void ui_go_set_mode(ui_go_mode_t m);
+ui_go_mode_t ui_go_mode(void);
+
+/** The dock object (to draw it into a page snapshot) */
+lv_obj_t *ui_go_dock(void);
+
+/** The dock above everything else on the screen */
+void ui_go_front(void);
+
+/** The pill back at rest at once, nothing pressed */
+void ui_go_rest(void);
+
+/** At rest, with the chevrons of a page of kind m at once (for a page
+ *  snapshot that shows the dock); the dock's own kind is not changed */
+void ui_go_pose(ui_go_mode_t m);
 
 /** The sheen around the rim: once, 0.9 s from now, for 2.4 s */
-void ui_go_sheen(lv_obj_t *dock);
+void ui_go_sheen(void);
 
 /** Centre of the GO button on the screen */
 #define UI_GO_CX    240
 #define UI_GO_CY    (800 - 18 - 36)
+/** Where the scan and link waves start: GoReference's 330 and 60 on the
+ *  390 px artboard, 135 px from the centre */
+#define UI_GO_SIDE  135
 
 #endif /* UI_GO_H */

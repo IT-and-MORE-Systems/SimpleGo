@@ -164,7 +164,7 @@ static void back(lv_event_t *e)
 static void link_build(ui_page_t *p)
 {
     link_ctx_t *c = p->ctx;
-    ui_topbar(p->root, ui_str(S_LINK_TITLE), back, NULL);
+    lv_obj_t *bar = ui_topbar(p->root, ui_str(S_LINK_TITLE), back, NULL);
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
@@ -205,6 +205,11 @@ static void link_build(ui_page_t *p)
     c->text = ui_label_center(info, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 21, UI_W - 48, "");
     c->plate = ui_plate_outline(p->root, ui_str(S_NEW_LINK), new_link, p);
     ui_plate_set_enabled(c->plate, false);
+    /* opening with the circle: the parts rise in one after the other */
+    ui_nav_rise(p, lv_obj_get_child(bar, 1), 80, UI_RISE_ITEM);
+    ui_nav_rise(p, c->card, 130, UI_RISE_ITEM);
+    ui_nav_rise(p, info, 180, UI_RISE_ITEM);
+    ui_nav_rise(p, c->plate, 230, UI_RISE_ITEM);
     request(p);
 }
 

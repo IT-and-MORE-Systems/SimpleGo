@@ -165,6 +165,11 @@ static void search_build(ui_page_t *p)
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
     ui_scroll_ver(c->list);
     c->kb = ui_kb_create(p->root, c->ta, S_KEY_DONE, false, done, p);
+    /* opening with the circle: the parts rise in one after the other */
+    ui_nav_rise(p, head, 80, UI_RISE_ITEM);
+    ui_nav_rise(p, f, 120, UI_RISE_ITEM);
+    ui_nav_rise(p, c->cap, 170, UI_RISE_ITEM);
+    ui_nav_rise(p, c->list, 210, UI_RISE_ITEM);
     results(p);
 }
 

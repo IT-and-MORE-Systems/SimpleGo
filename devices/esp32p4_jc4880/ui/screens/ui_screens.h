@@ -56,8 +56,8 @@ bool ui_wifi_pick_test(const char *ssid);
 /** A chat row (Main.dc.html; compact: Search.dc.html) for contact idx */
 lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time);
 
-/* The GO gestures of the chats and the menu */
-void ui_go_gesture(int gesture, void *user);
+/* The GO gestures (ui_go.h): what each opens or closes */
+void ui_go_gesture(ui_go_gesture_t gesture, int x, int y);
 
 /* ---- sheets (built from the tokens: sheet colour, radius 32) ---- */
 

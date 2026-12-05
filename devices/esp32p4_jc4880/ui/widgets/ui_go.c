@@ -2,166 +2,390 @@
  * SimpleGo - ui_go.c
  * The GO dock and its gestures (see ui_go.h).
  *
- * The button follows the finger a little along the push direction (at
- * most 24 px) and springs back with an ease-out when released (design
- * rule: no bounce). A push counts when it went 36 px in one direction;
- * a tap is a press that moved less than 14 px.
+ * The button is drawn from pre-rendered parts (gen_ui_images.py): the
+ * left and right halves of its body (disc, ring, glow) and one centre
+ * column that is repeated for the stretched middle of the pill. Each half
+ * sits in a box that ends at the pill's centre, so a pill narrower than
+ * the circle (the go spring overshoots while it snaps back) is drawn as a
+ * squeezed circle instead of two overlapping halves. "GO" is one of four
+ * label images, blurred 0 to 3 px (CSS filter: blur(out * 3px)).
+ *
+ * Every value of a drag is computed from the finger's offset in
+ * go_apply(), as renderVals() does in the reference; after the release
+ * two animations take the offset (go spring) and the labels (260 ms,
+ * cubic-bezier(.2,.8,.2,1)) back to rest.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_go.h"
 #include "theme/ui_theme.h"
+#include "ui_strings.h"
+#include "ui_spring.h"
+#include "ui_nav.h"
 
 #include <stdlib.h>
+#include <math.h>
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "UI_GO";
 
 #define GO_D        72
-#define GO_BOTTOM   18
-#define PUSH_MIN    36
-#define TAP_MAX     14
-#define FOLLOW_MAX  24
+#define GO_TOP      (UI_DOCK_H - 18 - GO_D)        /* in the dock */
+#define GO_HOME_X   ((UI_W - GO_D) / 2)
+#define BODY_M      44                              /* glow margin of the body images */
+#define DRAG_MIN    10
+#define DOWN_FIRE   32
+#define SIDE_FIRE   70
+#define DOUBLE_MS   280
+#define CHEV_Y      (UI_DOCK_H - 41 - 18)
+#define CHEV_M      6                               /* glow margin of the chevron images */
 
 typedef struct {
     ui_go_cb_t cb;
-    void *user;
-    lv_obj_t *btn;
-    lv_obj_t *sheen;
+    ui_go_mode_t mode;
+    lv_obj_t *dock, *pill, *lbox, *rbox, *cap_l, *cap_r, *mid, *label, *sheen;
+    lv_obj_t *rclip, *rimg, *lclip, *limg, *search;
+    lv_obj_t *chev[6];
+    /* the gesture */
     lv_point_t start;
-    int32_t home_x, home_y;
-    bool moved;
+    bool pressed, dragging;
+    char axis;                  /* 0, 'x' or 'y' */
+    int32_t dx, dy;             /* finger offset (x rubber-banded) */
+    /* the state drawn */
+    int32_t ext;                /* pill stretch, px (negative while the spring overshoots) */
+    int32_t dir;                /* -1 left, 1 right */
+    int32_t fx;                 /* label factor 0..1024 (1024 = as dragged) */
+    int32_t out_r, inn_r, raw_r;
+    char axis_r;                /* axis of the drag that is snapping back */
+    int32_t chev_opa;           /* 0..255 */
+    int32_t scale;              /* 256 = 1 */
+    int64_t last_tap;
 } go_t;
 
-static void move_back_exec(void *var, int32_t v)
+static go_t s_go;
+
+static inline int32_t clamp1024(int32_t v)
 {
-    lv_obj_t *btn = var;
-    go_t *g = lv_obj_get_user_data(btn);
-    int32_t dx = lv_obj_get_x(btn) - g->home_x;
-    int32_t dy = lv_obj_get_y(btn) - g->home_y;
-    (void)dx;
-    (void)dy;
-    /* v runs from 1024 to 0: scale the offset at the start */
-    lv_obj_set_pos(btn, g->home_x + (int32_t)((int64_t)g->start.x * v / 1024),
-                   g->home_y + (int32_t)((int64_t)g->start.y * v / 1024));
+    return v < 0 ? 0 : v > 1024 ? 1024 : v;
 }
 
-static void spring_back(go_t *g, int32_t ox, int32_t oy)
+/* ---- drawing ---- */
+
+static void pill_geometry(int32_t ext, int32_t dir)
 {
-    lv_anim_delete(g->btn, move_back_exec);
-    if (!ox && !oy) return;
-    /* the offset to undo is kept in start while the animation runs */
-    g->start.x = ox;
-    g->start.y = oy;
+    go_t *g = &s_go;
+    int32_t w = GO_D + ext;
+    if (w < 40) w = 40;
+    /* dragging left, the right edge stays; dragging right, the left edge */
+    int32_t x = dir < 0 ? GO_HOME_X + GO_D - w : GO_HOME_X;
+    lv_obj_set_pos(g->pill, x, GO_TOP);
+    lv_obj_set_size(g->pill, w, GO_D);
+    lv_obj_set_style_transform_pivot_x(g->pill, w / 2, 0);
+    lv_obj_set_style_transform_pivot_y(g->pill, GO_D / 2, 0);
+    int32_t half = w / 2;
+    lv_obj_set_pos(g->lbox, -BODY_M, -BODY_M);
+    lv_obj_set_size(g->lbox, BODY_M + half, GO_D + 2 * BODY_M);
+    lv_obj_set_pos(g->rbox, half, -BODY_M);
+    lv_obj_set_size(g->rbox, w - half + BODY_M, GO_D + 2 * BODY_M);
+    lv_obj_set_pos(g->cap_r, w - GO_D / 2 - half, 0);
+    if (w > GO_D) {
+        lv_obj_set_hidden(g->mid, false);
+        lv_obj_set_pos(g->mid, GO_D / 2, -BODY_M);
+        lv_obj_set_size(g->mid, w - GO_D, GO_D + 2 * BODY_M);
+    } else {
+        lv_obj_set_hidden(g->mid, true);
+    }
+    if (g->sheen) lv_obj_set_pos(g->sheen, half - (int32_t)ui_img_sheen.header.w / 2,
+                                 GO_D / 2 - (int32_t)ui_img_sheen.header.h / 2);
+}
+
+static const lv_image_dsc_t *const s_label_img[4] = {
+    &ui_img_go_label_0, &ui_img_go_label_1, &ui_img_go_label_2, &ui_img_go_label_3,
+};
+
+/* everything of the current state, as renderVals() */
+static void go_apply(void)
+{
+    go_t *g = &s_go;
+    char axis = g->dragging ? g->axis : g->axis_r;
+    int32_t ext = g->ext;
+    int32_t w = GO_D + ext;
+    if (w < 40) w = 40;
+    int32_t out, inn, raw;
+    if (g->dragging) {
+        raw = axis == 'y' ? LV_MAX(0, g->dy) : 0;
+        out = axis == 'x' ? clamp1024(ext * 1024 / 28) : axis == 'y' ? clamp1024(raw * 1024 / 12) : 0;
+        inn = axis == 'x' ? clamp1024((ext - 36) * 1024 / 64) : axis == 'y' ? clamp1024((raw - 14) * 1024 / 18) : 0;
+        g->out_r = out;
+        g->inn_r = inn;
+        g->raw_r = raw;
+    } else {
+        out = (g->out_r * g->fx) >> 10;
+        inn = (g->inn_r * g->fx) >> 10;
+    }
+    pill_geometry(ext, g->dir);
+
+    /* "GO": against the drag (x) or down (y), smaller, fainter, blurred */
+    int32_t gx = 0, gy = 0;
+    if (axis == 'y') gy = out * 18 / 1024;
+    else if (axis == 'x') gx = -g->dir * out * 34 / 1024;
+    int blur = g->dragging ? (int)((out * 3 + 512) / 1024) : 0;     /* blur has no transition */
+    lv_image_set_src(g->label, s_label_img[blur]);
+    lv_obj_set_pos(g->label, w / 2 - 40 + gx, GO_D / 2 - 32 + gy);
+    lv_image_set_scale(g->label, (uint32_t)(256 - (256 * 45 / 100) * out / 1024));
+    lv_obj_set_style_image_opa(g->label, (lv_opa_t)(255 - 255 * out / 1024), 0);
+
+    /* the action labels: wipe in from the far end, slide in by 26 px */
+    int32_t on_r = axis == 'x' && g->dir > 0 ? inn : 0;
+    int32_t on_l = axis == 'x' && g->dir < 0 ? inn : 0;
+    int32_t span = lv_image_get_src_width(g->rimg) - 20;
+    if (on_r > 0) {
+        int32_t t = (1024 - on_r) * 26 / 1024;
+        int32_t vis = span * on_r / 1024;
+        lv_obj_set_hidden(g->rclip, false);
+        lv_obj_set_pos(g->rclip, w - 22 - vis + t, GO_D / 2 - 20);
+        lv_obj_set_size(g->rclip, LV_MAX(1, vis), 40);
+        lv_obj_set_pos(g->rimg, -10 - (span - vis), 0);
+    } else {
+        lv_obj_set_hidden(g->rclip, true);
+    }
+    span = lv_image_get_src_width(g->limg) - 20;
+    if (on_l > 0) {
+        int32_t t = (1024 - on_l) * 26 / 1024;
+        int32_t vis = span * on_l / 1024;
+        lv_obj_set_hidden(g->lclip, false);
+        lv_obj_set_pos(g->lclip, 22 - t, GO_D / 2 - 20);
+        lv_obj_set_size(g->lclip, LV_MAX(1, vis), 40);
+        lv_obj_set_pos(g->limg, -10, 0);
+    } else {
+        lv_obj_set_hidden(g->lclip, true);
+    }
+
+    /* the search icon of the down drag */
+    int32_t d_on = axis == 'y' ? inn : 0;
+    if (d_on > 0) {
+        lv_obj_set_hidden(g->search, false);
+        int32_t sw = (int32_t)ui_img_go_search.header.w;
+        lv_obj_set_pos(g->search, w / 2 - sw / 2, GO_D / 2 - sw / 2 - (1024 - d_on) * 18 / 1024);
+        lv_image_set_scale(g->search, (uint32_t)(256 * 6 / 10 + (256 * 4 / 10) * d_on / 1024));
+        lv_obj_set_style_image_opa(g->search, (lv_opa_t)(255 * d_on / 1024), 0);
+    } else {
+        lv_obj_set_hidden(g->search, true);
+    }
+}
+
+static void chev_paint(void)
+{
+    static const lv_opa_t base[6] = { 51, 115, 204, 204, 115, 51 };
+    for (int i = 0; i < 6; i++) {
+        lv_obj_set_style_image_opa(s_go.chev[i], (lv_opa_t)(base[i] * s_go.chev_opa / 255), 0);
+    }
+}
+
+static void chev_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_go.chev_opa = v;
+    chev_paint();
+}
+
+static void chev_fade(bool on)
+{
+    int32_t to = on ? 255 : 0;
+    lv_anim_delete(&s_go.chev_opa, chev_exec);
+    if (s_go.chev_opa == to) return;
     lv_anim_t a;
     lv_anim_init(&a);
-    lv_anim_set_var(&a, g->btn);
-    lv_anim_set_values(&a, 1024, 0);
-    lv_anim_set_duration(&a, 220);
-    lv_anim_set_exec_cb(&a, move_back_exec);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_var(&a, &s_go.chev_opa);
+    lv_anim_set_values(&a, s_go.chev_opa, to);
+    lv_anim_set_duration(&a, ui_ms(200));
+    lv_anim_set_exec_cb(&a, chev_exec);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
     lv_anim_start(&a);
+}
+
+static bool chev_wanted(void)
+{
+    return s_go.mode == UI_GO_HOME && !s_go.dragging;
+}
+
+/* ---- press scale (press spring) ---- */
+
+static void scale_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_go.scale = v;
+    lv_obj_set_style_transform_scale(s_go.pill, v, 0);
+}
+
+static void scale_to(int32_t to)
+{
+    lv_anim_delete(&s_go.scale, scale_exec);
+    if (s_go.scale == to) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_go.scale);
+    lv_anim_set_values(&a, s_go.scale, to);
+    lv_anim_set_exec_cb(&a, scale_exec);
+    ui_spring_anim(&a, UI_SPRING_PRESS);
+    lv_anim_start(&a);
+}
+
+/* ---- snapping back ---- */
+
+static void ext_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_go.ext = v;
+    go_apply();
+}
+
+static void fx_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_go.fx = v;
+    go_apply();
+}
+
+static int32_t path_260(const lv_anim_t *a)
+{
+    /* cubic-bezier(.2,.8,.2,1) */
+    int32_t t = a->duration ? (int32_t)((int64_t)a->act_time * 1024 / a->duration) : 1024;
+    int32_t p = ui_bezier(t, 0.2f, 0.8f, 0.2f, 1.0f);
+    return a->start_value + (int32_t)(((int64_t)(a->end_value - a->start_value) * p) >> 10);
+}
+
+static void snap_back(void)
+{
+    go_t *g = &s_go;
+    lv_anim_delete(&g->ext, ext_exec);
+    lv_anim_delete(&g->fx, fx_exec);
+    g->axis_r = g->axis;
+    g->fx = 1024;
+    lv_anim_t a;
+    if (g->ext) {
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, &g->ext);
+        lv_anim_set_values(&a, g->ext, 0);
+        lv_anim_set_exec_cb(&a, ext_exec);
+        ui_spring_anim(&a, UI_SPRING_GO);
+        lv_anim_start(&a);
+    }
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &g->fx);
+    lv_anim_set_values(&a, 1024, 0);
+    lv_anim_set_duration(&a, ui_ms(260));
+    lv_anim_set_exec_cb(&a, fx_exec);
+    lv_anim_set_path_cb(&a, path_260);
+    lv_anim_start(&a);
+}
+
+void ui_go_rest(void)
+{
+    go_t *g = &s_go;
+    if (!g->dock) return;
+    lv_anim_delete(&g->ext, ext_exec);
+    lv_anim_delete(&g->fx, fx_exec);
+    lv_anim_delete(&g->scale, scale_exec);
+    g->pressed = g->dragging = false;
+    g->axis = g->axis_r = 0;
+    g->ext = 0;
+    g->fx = 0;
+    g->out_r = g->inn_r = g->raw_r = 0;
+    scale_exec(NULL, 256);
+    go_apply();
+}
+
+void ui_go_pose(ui_go_mode_t m)
+{
+    ui_go_rest();
+    lv_anim_delete(&s_go.chev_opa, chev_exec);
+    s_go.chev_opa = m == UI_GO_HOME ? 255 : 0;
+    chev_paint();
+}
+
+/* ---- the gesture ---- */
+
+static void fire(ui_go_gesture_t gesture, int x, int y)
+{
+    static const char *const name[] = { "tap", "down", "left", "right" };
+    ESP_LOGI(TAG, "GO %s", name[gesture]);
+    if (s_go.cb && !ui_nav_busy()) s_go.cb(gesture, x, y);
 }
 
 static void btn_event(lv_event_t *e)
 {
+    go_t *g = &s_go;
     lv_event_code_t code = lv_event_get_code(e);
-    lv_obj_t *btn = lv_event_get_current_target(e);
-    go_t *g = lv_obj_get_user_data(btn);
     lv_indev_t *indev = lv_indev_active();
     lv_point_t p = {0};
     if (indev) lv_indev_get_point(indev, &p);
 
     if (code == LV_EVENT_PRESSED) {
-        lv_anim_delete(btn, move_back_exec);
-        lv_obj_set_pos(btn, g->home_x, g->home_y);
+        lv_anim_delete(&g->ext, ext_exec);
+        lv_anim_delete(&g->fx, fx_exec);
         g->start = p;
-        g->moved = false;
+        g->pressed = true;
+        g->dragging = false;
+        g->axis = 0;
+        g->ext = 0;
+        g->dx = g->dy = 0;
+        go_apply();
+        scale_to(241);                  /* 0.94 */
     } else if (code == LV_EVENT_PRESSING) {
+        if (!g->pressed || g->mode != UI_GO_HOME) return;
         int32_t dx = p.x - g->start.x, dy = p.y - g->start.y;
-        if (abs(dx) > TAP_MAX || abs(dy) > TAP_MAX) g->moved = true;
-        int32_t ox = 0, oy = 0;
-        if (abs(dx) > abs(dy)) ox = LV_CLAMP(-FOLLOW_MAX, dx, 0);
-        else oy = LV_CLAMP(0, dy, FOLLOW_MAX);
-        lv_obj_set_pos(btn, g->home_x + ox, g->home_y + oy);
+        if (!g->axis) {
+            if (LV_MAX(abs(dx), abs(dy)) < DRAG_MIN) return;
+            g->axis = abs(dx) > abs(dy) ? 'x' : 'y';
+            g->dragging = true;
+            scale_to(256);
+            chev_fade(false);
+        }
+        if (g->axis == 'y') {
+            g->dy = LV_MAX(0, dy);
+            g->dx = 0;
+            g->ext = 0;
+        } else {
+            /* rubber band: 1:1 up to 160 px, then 0.3 */
+            int32_t a = abs(dx), v = a < 160 ? a : 160 + (a - 160) * 3 / 10;
+            g->dx = dx < 0 ? -v : v;
+            g->dy = 0;
+            g->dir = dx < 0 ? -1 : 1;
+            g->ext = LV_MIN(v, 150);
+        }
+        go_apply();
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        int32_t dx = p.x - g->start.x, dy = p.y - g->start.y;
-        int32_t ox = lv_obj_get_x(btn) - g->home_x, oy = lv_obj_get_y(btn) - g->home_y;
-        spring_back(g, ox, oy);
+        bool was_drag = g->dragging;
+        char axis = g->axis;
+        int32_t dx = g->dx, dy = g->dy;
+        g->pressed = false;
+        scale_to(256);
+        if (was_drag) {
+            snap_back();
+            g->dragging = false;
+            if (chev_wanted()) chev_fade(true);
+        }
         if (code == LV_EVENT_PRESS_LOST) return;
-        int gesture = -1;
-        if (dy >= PUSH_MIN && dy > abs(dx)) gesture = UI_GO_DOWN;
-        else if (dx <= -PUSH_MIN && -dx > abs(dy)) gesture = UI_GO_LEFT;
-        else if (!g->moved) gesture = UI_GO_TAP;
-        if (gesture >= 0) {
-            ESP_LOGI(TAG, "GO %s", gesture == UI_GO_TAP ? "tap" : gesture == UI_GO_DOWN ? "down" : "left");
-            if (g->cb) g->cb((ui_go_gesture_t)gesture, g->user);
+        if (was_drag) {
+            if (axis == 'y' && dy > DOWN_FIRE) fire(UI_GO_DOWN, UI_GO_CX, UI_GO_CY);
+            else if (axis == 'x' && dx > SIDE_FIRE) fire(UI_GO_RIGHT, UI_GO_CX + UI_GO_SIDE, UI_GO_CY);
+            else if (axis == 'x' && dx < -SIDE_FIRE) fire(UI_GO_LEFT, UI_GO_CX - UI_GO_SIDE, UI_GO_CY);
+            return;
         }
-    }
-}
-
-static void dock_deleted(lv_event_t *e)
-{
-    go_t *g = lv_event_get_user_data(e);
-    lv_anim_delete(g->btn, move_back_exec);
-    if (g->sheen) lv_anim_delete(g->sheen, NULL);
-    lv_free(g);
-}
-
-lv_obj_t *ui_go_dock(lv_obj_t *parent, bool open, ui_go_cb_t cb, void *user)
-{
-    go_t *g = lv_malloc_zeroed(sizeof(*g));
-    g->cb = cb;
-    g->user = user;
-
-    lv_obj_t *dock = ui_box(parent);
-    lv_obj_set_ignore_layout(dock, true);
-    ui_overflow(dock, 64);           /* the GO glow, also while dragged */
-    lv_obj_set_size(dock, UI_W, UI_DOCK_H);
-    lv_obj_set_pos(dock, 0, UI_H - UI_DOCK_H);
-    lv_obj_set_style_bg_color(dock, UI_COL(UI_C_BACKGROUND), 0);
-    lv_obj_set_style_bg_opa(dock, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_side(dock, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_border_width(dock, 1, 0);
-    lv_obj_set_style_border_color(dock, UI_COL(UI_C_LINE), 0);
-    lv_obj_set_user_data(dock, g);
-    lv_obj_add_event_cb(dock, dock_deleted, LV_EVENT_DELETE, g);
-
-    if (!open) {
-        /* left: 150 px, bottom: 41 px; 10 x 18 each, 2 px apart; .2 .45 .8 */
-        static const lv_opa_t opa[3] = { 51, 115, 204 };
-        for (int i = 0; i < 3; i++) {
-            lv_obj_t *c = lv_image_create(dock);
-            lv_image_set_src(c, &ui_img_chevron_go);
-            lv_obj_set_pos(c, 150 + i * 12, UI_DOCK_H - 41 - 18);
-            lv_obj_set_style_image_opa(c, opa[i], 0);
+        /* a tap: at once; a second one within 280 ms is the (reserved)
+         * double tap and does nothing */
+        int64_t now = esp_timer_get_time();
+        if (g->last_tap && now - g->last_tap < (int64_t)ui_ms(DOUBLE_MS) * 1000) {
+            g->last_tap = 0;
+            ESP_LOGI(TAG, "GO double tap: reserved");
+            return;
         }
+        g->last_tap = now;
+        fire(UI_GO_TAP, UI_GO_CX, UI_GO_CY);
     }
-
-    /* the button: the 72 px hit area, the pre-rendered GO with its glow */
-    lv_obj_t *btn = ui_box(dock);
-    lv_obj_set_clickable(btn, true);
-    ui_overflow(btn, (ui_img_go_open.header.w - GO_D) / 2 + 12);
-    lv_obj_set_press_lock(btn, true);
-    lv_obj_set_gesture_bubble(btn, false);
-    lv_obj_set_scroll_chain(btn, false);
-    lv_obj_set_size(btn, GO_D, GO_D);
-    g->home_x = (UI_W - GO_D) / 2;
-    g->home_y = UI_DOCK_H - GO_BOTTOM - GO_D;
-    lv_obj_set_pos(btn, g->home_x, g->home_y);
-    lv_obj_set_ext_click_area(btn, 10);
-    lv_obj_set_user_data(btn, g);
-    lv_obj_t *img = lv_image_create(btn);
-    lv_image_set_src(img, open ? &ui_img_go_open : &ui_img_go);
-    lv_obj_center(img);
-    lv_obj_set_clickable(img, false);
-    g->btn = btn;
-    lv_obj_add_event_cb(btn, btn_event, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(btn, btn_event, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(btn, btn_event, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(btn, btn_event, LV_EVENT_PRESS_LOST, NULL);
-    return dock;
 }
 
 /* ---- the sheen ---- */
@@ -184,28 +408,150 @@ static void sheen_done(lv_anim_t *a)
     lv_obj_set_hidden(s, true);
 }
 
-void ui_go_sheen(lv_obj_t *dock)
+static int32_t path_sheen(const lv_anim_t *a)
 {
-    go_t *g = lv_obj_get_user_data(dock);
-    if (!g || g->sheen) return;
-    lv_obj_t *s = lv_image_create(g->btn);
+    /* cubic-bezier(.65,0,.35,1) */
+    int32_t t = a->duration ? (int32_t)((int64_t)a->act_time * 1024 / a->duration) : 1024;
+    int32_t p = ui_bezier(t, 0.65f, 0.0f, 0.35f, 1.0f);
+    return a->start_value + (int32_t)(((int64_t)(a->end_value - a->start_value) * p) >> 10);
+}
+
+void ui_go_sheen(void)
+{
+    go_t *g = &s_go;
+    if (!g->pill || g->sheen) return;
+    lv_obj_t *s = lv_image_create(g->pill);
     lv_image_set_src(s, &ui_img_sheen);
-    lv_obj_center(s);
     lv_image_set_pivot(s, ui_img_sheen.header.w / 2, ui_img_sheen.header.h / 2);
     lv_obj_set_style_image_opa(s, LV_OPA_TRANSP, 0);
     lv_obj_set_clickable(s, false);
     g->sheen = s;
+    go_apply();
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, s);
     lv_anim_set_values(&a, 0, 1024);
-    lv_anim_set_delay(&a, 900);
-    lv_anim_set_duration(&a, 2400);
+    lv_anim_set_delay(&a, ui_ms(900));
+    lv_anim_set_duration(&a, ui_ms(2400));
     lv_anim_set_exec_cb(&a, sheen_exec);
-    /* cubic-bezier(.65,0,.35,1) */
-    lv_anim_set_path_cb(&a, lv_anim_path_custom_bezier3);
-    lv_anim_set_bezier3_param(&a, LV_BEZIER_VAL_FLOAT(0.65), LV_BEZIER_VAL_FLOAT(0),
-                              LV_BEZIER_VAL_FLOAT(0.35), LV_BEZIER_VAL_FLOAT(1));
+    lv_anim_set_path_cb(&a, path_sheen);
     lv_anim_set_completed_cb(&a, sheen_done);
     lv_anim_start(&a);
+}
+
+/* ---- setup ---- */
+
+static lv_obj_t *img(lv_obj_t *parent, const lv_image_dsc_t *src)
+{
+    lv_obj_t *i = lv_image_create(parent);
+    lv_image_set_src(i, src);
+    lv_obj_set_clickable(i, false);
+    return i;
+}
+
+static lv_obj_t *clip_box(lv_obj_t *parent)
+{
+    lv_obj_t *b = ui_box(parent);
+    lv_obj_set_clickable(b, false);
+    return b;
+}
+
+void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
+{
+    go_t *g = &s_go;
+    if (g->dock) return;
+    g->cb = cb;
+    g->scale = 256;
+
+    lv_obj_t *dock = ui_box(screen);
+    lv_obj_set_clickable(dock, true);      /* touches on the dock stay there */
+    ui_overflow(dock, 64);           /* the GO glow, also while dragged */
+    lv_obj_set_size(dock, UI_W, UI_DOCK_H);
+    lv_obj_set_pos(dock, 0, UI_H - UI_DOCK_H);
+    lv_obj_set_style_bg_color(dock, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(dock, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(dock, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(dock, 1, 0);
+    lv_obj_set_style_border_color(dock, UI_COL(UI_C_LINE), 0);
+    g->dock = dock;
+
+    /* chevrons: 10 x 18, 2 px apart, 10 px from the button, bottom 41 px;
+     * .2 .45 .8 with the brightest next to the button */
+    for (int i = 0; i < 3; i++) {
+        g->chev[i] = img(dock, &ui_img_go_chev_l);
+        lv_obj_set_pos(g->chev[i], GO_HOME_X - 10 - 34 + i * 12 - CHEV_M, CHEV_Y - CHEV_M);
+        g->chev[3 + i] = img(dock, &ui_img_go_chev_r);
+        lv_obj_set_pos(g->chev[3 + i], GO_HOME_X + GO_D + 10 + i * 12 - CHEV_M, CHEV_Y - CHEV_M);
+    }
+
+    /* the button: the pill with its parts; the glow spills over the dock */
+    lv_obj_t *pill = ui_box(dock);
+    g->pill = pill;
+    lv_obj_set_clickable(pill, true);
+    ui_overflow(pill, BODY_M + 8);
+    lv_obj_set_press_lock(pill, true);
+    lv_obj_set_gesture_bubble(pill, false);
+    lv_obj_set_scroll_chain(pill, false);
+    lv_obj_set_ext_click_area(pill, 10);
+    g->lbox = clip_box(pill);
+    g->cap_l = img(g->lbox, &ui_img_go_cap_l);
+    lv_obj_set_pos(g->cap_l, 0, 0);
+    g->rbox = clip_box(pill);
+    g->cap_r = img(g->rbox, &ui_img_go_cap_r);
+    g->mid = img(pill, &ui_img_go_mid);
+    lv_image_set_inner_align(g->mid, LV_IMAGE_ALIGN_TILE);
+    g->label = img(pill, &ui_img_go_label_0);
+    lv_image_set_pivot(g->label, 40, 32);
+    bool de = ui_lang() == UI_LANG_DE;
+    g->rclip = clip_box(pill);
+    g->rimg = img(g->rclip, de ? &ui_img_go_act_scan_de : &ui_img_go_act_scan_en);
+    g->lclip = clip_box(pill);
+    g->limg = img(g->lclip, de ? &ui_img_go_act_link_de : &ui_img_go_act_link_en);
+    g->search = img(pill, &ui_img_go_search);
+    lv_image_set_pivot(g->search, ui_img_go_search.header.w / 2, ui_img_go_search.header.h / 2);
+    lv_obj_add_event_cb(pill, btn_event, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(pill, btn_event, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(pill, btn_event, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(pill, btn_event, LV_EVENT_PRESS_LOST, NULL);
+
+    g->mode = UI_GO_HOME;
+    ui_go_set_mode(UI_GO_OFF);
+    ui_go_rest();
+}
+
+void ui_go_set_mode(ui_go_mode_t m)
+{
+    go_t *g = &s_go;
+    if (!g->dock) return;
+    /* the language may have changed: the action labels follow it */
+    bool de = ui_lang() == UI_LANG_DE;
+    lv_image_set_src(g->rimg, de ? &ui_img_go_act_scan_de : &ui_img_go_act_scan_en);
+    lv_image_set_src(g->limg, de ? &ui_img_go_act_link_de : &ui_img_go_act_link_en);
+    if (m == g->mode) return;
+    ui_go_mode_t was = g->mode;
+    g->mode = m;
+    lv_obj_set_hidden(g->dock, m == UI_GO_OFF);
+    if (m == UI_GO_OFF || was == UI_GO_OFF) {
+        /* the dock appears or goes: no fade */
+        lv_anim_delete(&g->chev_opa, chev_exec);
+        g->chev_opa = chev_wanted() ? 255 : 0;
+        chev_paint();
+    } else {
+        chev_fade(chev_wanted());
+    }
+}
+
+ui_go_mode_t ui_go_mode(void)
+{
+    return s_go.mode;
+}
+
+lv_obj_t *ui_go_dock(void)
+{
+    return s_go.dock;
+}
+
+void ui_go_front(void)
+{
+    if (s_go.dock) lv_obj_move_foreground(s_go.dock);
 }

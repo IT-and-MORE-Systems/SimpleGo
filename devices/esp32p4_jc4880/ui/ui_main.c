@@ -55,6 +55,7 @@ void ui_start(void)
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(scr, false);
     ui_nav_init(scr);
+    ui_go_init(scr, ui_go_gesture);
     const ui_page_def_t *first = ui_setup_first();
     ESP_LOGI(TAG, "start: %s, language %s, brightness %u %%", first ? first->name : "chats",
              ui_lang() == UI_LANG_DE ? "de" : "en", (unsigned)b);

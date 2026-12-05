@@ -34,6 +34,8 @@ set(DEVICE_REQUIRES
     esp_driver_gpio
     esp_lcd
     esp_hw_support
+    esp_mm
+    esp_driver_ppa
     esp_driver_sdmmc
     sdmmc
     fatfs

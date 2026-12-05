@@ -4,17 +4,27 @@
  *
  * A page is a full-screen object built by its definition. Pages under the
  * top stay alive (hidden), so going back is instant. Transitions run on
- * snapshots of both pages (lv_snapshot, RGB565 in PSRAM): moving two
- * images is what the P4 draws at full frame rate, the pages' own text
- * would not be.
+ * snapshots of the pages (lv_snapshot, RGB565 in PSRAM) and of the
+ * elements that move on their own (ARGB8888); while one runs, LVGL draws
+ * whole frames (full refresh, the two frame buffers swap) instead of
+ * copying the changed areas from one buffer into the other.
  *
- *  UI_TR_PUSH    Apple-style push (design rule): 560 ms,
- *                cubic-bezier(.32,.72,0,1); the new page comes in from
- *                the right, the old one moves left by a third and darkens.
- *                Back is the exact reverse.
- *  UI_TR_SHEET   the GO menu: slides up over the page above the GO dock,
- *                the dock stays.
- *  UI_TR_REVEAL  search and link: the page opens out of the GO button.
+ * The motion is that of the approved prototypes (phone-13-design):
+ *  UI_TR_PUSH    PushReference: the new page comes in from the right in
+ *                560 ms, cubic-bezier(.32,.72,0,1), with a shadow on its
+ *                left edge, out from under a #0A0A0B veil (.92 -> 0); the
+ *                old page moves to -30 % and darkens under the same veil
+ *                in 380 ms, cubic-bezier(.2,.8,.2,1). Back is the exact
+ *                reverse. A continue plate that both pages have stays in
+ *                place; only its label changes.
+ *  UI_TR_STAGE   GoReference, the GO menu: the page moves up out of the
+ *                screen while the menu comes up from below, both with the
+ *                stage spring; the menu's elements rise in after it.
+ *  UI_TR_REVEAL  GoReference, search, link and scan: a circle grows from
+ *                the point GO was released at (620 ms,
+ *                cubic-bezier(.65,0,.15,1)) with the wave of the release
+ *                over it; the page's elements rise in. Back: the circle
+ *                shrinks to the point (420 ms, cubic-bezier(.4,0,.6,1)).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -26,11 +36,12 @@
 #include <stdint.h>
 #include "lvgl.h"
 #include "simplego_core.h"
+#include "widgets/ui_go.h"
 
 typedef enum {
     UI_TR_NONE = 0,
     UI_TR_PUSH,
-    UI_TR_SHEET,
+    UI_TR_STAGE,
     UI_TR_REVEAL,
 } ui_tr_t;
 
@@ -52,7 +63,32 @@ typedef struct {
     /** The hardware-less back gesture: true if the page handled it. */
     bool (*back)(ui_page_t *p);
     uint16_t ctx_size;
+    /** The GO dock with this page (UI_GO_OFF: none) */
+    ui_go_mode_t go;
+    /** A push to this page waits until the page calls ui_nav_ready (its
+     *  content comes from the core), at most UI_NAV_WAIT_MS */
+    bool wait_ready;
 } ui_page_def_t;
+
+#define UI_NAV_WAIT_MS  250
+
+/* elements that rise in with a STAGE or REVEAL transition, or fly in
+ * with a PUSH (the message kinds) */
+#define UI_RISE_MAX     16
+
+typedef enum {
+    UI_RISE_ITEM = 0,           /* translateY(16px) -> 0, item spring; opacity 240 ms */
+    UI_RISE_HINT,               /* opacity only: in 300 ms after 300 ms, out in 120 ms */
+    UI_RISE_MSG,                /* ConversationReference: translateY(28px) -> 0, msg
+                                 * spring; opacity 200 ms ease */
+    UI_RISE_FADE,               /* opacity only: 200 ms ease (the date line) */
+} ui_rise_kind_t;
+
+typedef struct {
+    lv_obj_t *obj;
+    uint16_t delay;             /* ms, at normal speed */
+    uint8_t kind;
+} ui_rise_t;
 
 struct ui_page {
     const ui_page_def_t *def;
@@ -61,12 +97,19 @@ struct ui_page {
     intptr_t arg;
     ui_tr_t came_by;            /* how it was opened: back is the reverse */
     bool dirty;                 /* rebuild before it is shown again */
+    int16_t ox, oy;             /* REVEAL: where its circle started */
+    lv_obj_t *plate;            /* the continue plate, if it has one */
+    ui_rise_t rise[UI_RISE_MAX];
+    uint8_t n_rise;
 };
 
 void ui_nav_init(lv_obj_t *screen);
 
 /** Open a page on top */
 ui_page_t *ui_nav_push(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr);
+
+/** Where the next UI_TR_REVEAL starts (screen); else the GO button */
+void ui_nav_origin(int x, int y);
 
 /** Close the top page (the reverse of how it opened) */
 void ui_nav_pop(void);
@@ -79,6 +122,20 @@ void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr);
 
 /** Replace the top page */
 void ui_nav_replace(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr);
+
+/** From build: obj rises in with the page's STAGE or REVEAL transition,
+ *  delay ms after it starts (the reference's delays) */
+void ui_nav_rise(ui_page_t *p, lv_obj_t *obj, uint16_t delay, ui_rise_kind_t kind);
+
+/** Forget the page's rising elements (before it registers new ones) */
+void ui_nav_rise_clear(ui_page_t *p);
+
+/** A wait_ready page has its content: the push that waits for it starts */
+void ui_nav_ready(ui_page_t *p);
+
+/** From build: the page's continue plate (stays in place in a push
+ *  between two pages that have one) */
+void ui_nav_plate(ui_page_t *p, lv_obj_t *plate);
 
 ui_page_t *ui_nav_top(void);
 ui_page_t *ui_nav_find(const ui_page_def_t *def);

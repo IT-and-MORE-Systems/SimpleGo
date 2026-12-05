@@ -5,7 +5,13 @@
  *
  *   tap X Y                  a finger down and up at X,Y
  *   swipe X1 Y1 X2 Y2 [ms]   a finger moving from X1,Y1 to X2,Y2
- *   go tap|down|left         the GO gestures on the GO button
+ *   go tap|down|left|right [px]   the GO gestures on the GO button
+ *   go drag DX DY            a finger on GO moved by DX,DY and held there
+ *   down X Y / move X Y [ms] / up   a finger held, moved, lifted
+ *   slow K                   every UI motion K times slower (1: normal)
+ *   series N MS [fb]         from now on, N screenshots MS apart (in memory);
+ *                            fb: the frames as rendered, not drawn again
+ *   dump                     send the series' screenshots (as shot)
  *   back                     the back button of the top page
  *   type TEXT                type into the open on-screen keyboard
  *   typepass                 type the test Wi-Fi password (the overlay's)
@@ -26,6 +32,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_main.h"
+#include "ui_spring.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_keyboard.h"
 
@@ -91,6 +98,19 @@ static void tap(int x, int y)
     vTaskDelay(pdMS_TO_TICKS(60));
 }
 
+/* the held finger moved from where it is to x2,y2 */
+static void move(int x2, int y2, int ms)
+{
+    vp_init();
+    int x1 = s_vp.x, y1 = s_vp.y;
+    int steps = ms / 16;
+    if (steps < 1) steps = 1;
+    for (int i = 1; i <= steps; i++) {
+        finger(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, true);
+        vTaskDelay(pdMS_TO_TICKS(16));
+    }
+}
+
 static void swipe(int x1, int y1, int x2, int y2, int ms)
 {
     vp_init();
@@ -126,15 +146,9 @@ static int log_drop(const char *fmt, va_list ap)
     return 0;
 }
 
-static void shot(void)
+/* send a screenshot and free it */
+static void shot_send(lv_draw_buf_t *buf)
 {
-    lvgl_port_lock(0);
-    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
-    lvgl_port_unlock();
-    if (!buf) {
-        ESP_LOGW(TAG, "screenshot: no memory");
-        return;
-    }
     int w = buf->header.w, h = buf->header.h;
     size_t cap = (size_t)buf->header.w * buf->header.h * 4 + 16, n = 0;   /* worst case: every pixel a run */
     uint8_t *rle = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
@@ -187,11 +201,112 @@ static void shot(void)
     vTaskDelay(pdMS_TO_TICKS(20));
     fflush(stdout);
     printf("SHOT-BEGIN %d %d %u\n", w, h, (unsigned)n);
-    for (size_t i = 0; i < n; i += 96) shot_line(rle + i, n - i < 96 ? n - i : 96);
+    for (size_t i = 0; i < n; i += 96) {
+        shot_line(rle + i, n - i < 96 ? n - i : 96);
+        if ((i / 96) % 64 == 63) vTaskDelay(1);     /* the idle task's watchdog */
+    }
     printf("SHOT-END %lu\n", (unsigned long)sum);
     fflush(stdout);
     esp_log_set_vprintf(prev);
     heap_caps_free(rle);
+}
+
+static void shot(void)
+{
+    lvgl_port_lock(0);
+    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    lvgl_port_unlock();
+    if (!buf) {
+        ESP_LOGW(TAG, "screenshot: no memory");
+        return;
+    }
+    shot_send(buf);
+}
+
+/* ---- a series of screenshots, taken by an LVGL timer while a gesture
+ * runs, kept in PSRAM and sent afterwards ---- */
+#define SERIES_MAX  16
+
+static lv_draw_buf_t *s_ser[SERIES_MAX];
+static int s_ser_n, s_ser_want;
+static lv_timer_t *s_ser_timer;
+
+static bool s_ser_fb;               /* the frames as rendered, not re-drawn */
+static bool s_ser_grab;             /* the next rendered frame is taken */
+
+/* series fb: the frame buffer LVGL has just rendered, as the panel gets
+ * it (a snapshot draws the screen again: a transition composes it anew) */
+static void series_render_ready(lv_event_t *e)
+{
+    if (!s_ser_grab || s_ser_n >= s_ser_want) return;
+    s_ser_grab = false;
+    lv_display_t *d = lv_event_get_target(e);
+    lv_draw_buf_t *fb = lv_display_get_buf_active(d);
+    if (!fb) return;
+    lv_draw_buf_t *b = lv_draw_buf_create(fb->header.w, fb->header.h, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    if (!b) {
+        s_ser_want = s_ser_n;
+        return;
+    }
+    for (uint32_t y = 0; y < fb->header.h; y++) {
+        memcpy(b->data + y * b->header.stride, fb->data + y * fb->header.stride, (size_t)fb->header.w * 2);
+    }
+    s_ser[s_ser_n++] = b;
+}
+
+static void series_tick(lv_timer_t *t)
+{
+    if (s_ser_n >= s_ser_want) {
+        lv_timer_delete(t);
+        s_ser_timer = NULL;
+        return;
+    }
+    if (s_ser_fb) {
+        s_ser_grab = true;
+        return;
+    }
+    s_ser[s_ser_n] = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    if (s_ser[s_ser_n]) s_ser_n++;
+    else s_ser_want = s_ser_n;
+}
+
+static void series_free(void)
+{
+    if (s_ser_timer) lv_timer_delete(s_ser_timer);
+    s_ser_timer = NULL;
+    for (int i = 0; i < s_ser_n; i++) lv_draw_buf_destroy(s_ser[i]);
+    s_ser_n = s_ser_want = 0;
+}
+
+static void series(int n, int ms, bool fb)
+{
+    lvgl_port_lock(0);
+    series_free();
+    static bool hooked;
+    if (!hooked) {
+        lv_display_add_event_cb(lv_display_get_default(), series_render_ready, LV_EVENT_RENDER_READY, NULL);
+        hooked = true;
+    }
+    s_ser_fb = fb;
+    s_ser_grab = false;
+    s_ser_want = LV_CLAMP(1, n, SERIES_MAX);
+    s_ser_timer = lv_timer_create(series_tick, (uint32_t)LV_MAX(ms, 10), NULL);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "series: %d screenshots %d ms apart", s_ser_want, ms);
+}
+
+static void dump(void)
+{
+    lvgl_port_lock(0);
+    if (s_ser_timer) lv_timer_delete(s_ser_timer);
+    s_ser_timer = NULL;
+    int n = s_ser_n;
+    lv_draw_buf_t *b[SERIES_MAX];
+    memcpy(b, s_ser, sizeof(b));
+    s_ser_n = s_ser_want = 0;
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "dump: %d screenshots", n);
+    for (int i = 0; i < n; i++) shot_send(b[i]);
 }
 
 static void mem(void)
@@ -278,10 +393,39 @@ bool ui_test_line(const char *line)
         swipe(a, b, c, d, e ? e : 250);
     } else if (strcmp(line, "go tap") == 0) {
         tap(GO_CX, GO_CY);
-    } else if (strcmp(line, "go down") == 0) {
-        swipe(GO_CX, GO_CY - 6, GO_CX, GO_CY + 50, 200);
-    } else if (strcmp(line, "go left") == 0) {
-        swipe(GO_CX + 6, GO_CY, GO_CX - 70, GO_CY, 200);
+    } else if (strncmp(line, "go down", 7) == 0) {
+        if (sscanf(line, "go down %d", &a) != 1) a = 50;
+        swipe(GO_CX, GO_CY - 6, GO_CX, GO_CY - 6 + a, 200);
+    } else if (strncmp(line, "go left", 7) == 0) {
+        if (sscanf(line, "go left %d", &a) != 1) a = 120;
+        swipe(GO_CX, GO_CY, GO_CX - a, GO_CY, 220);
+    } else if (strncmp(line, "go right", 8) == 0) {
+        if (sscanf(line, "go right %d", &a) != 1) a = 120;
+        swipe(GO_CX, GO_CY, GO_CX + a, GO_CY, 220);
+    } else if (sscanf(line, "go drag %d %d", &a, &b) == 2) {
+        vp_init();
+        finger(GO_CX, GO_CY, true);
+        vTaskDelay(pdMS_TO_TICKS(60));
+        move(GO_CX + a, GO_CY + b, 240);
+    } else if (sscanf(line, "down %d %d", &a, &b) == 2) {
+        vp_init();
+        finger(a, b, true);
+        vTaskDelay(pdMS_TO_TICKS(40));
+    } else if (sscanf(line, "move %d %d", &a, &b) == 2) {
+        if (sscanf(line, "move %d %d %d", &a, &b, &e) != 3) e = 200;
+        move(a, b, e);
+    } else if (strcmp(line, "up") == 0) {
+        finger(s_vp.x, s_vp.y, false);
+        vTaskDelay(pdMS_TO_TICKS(60));
+    } else if (sscanf(line, "slow %d", &a) == 1) {
+        lvgl_port_lock(0);
+        ui_slow_set(a);
+        lvgl_port_unlock();
+        ESP_LOGI(TAG, "slow motion x%d", ui_slow());
+    } else if (sscanf(line, "series %d %d", &a, &b) == 2) {
+        series(a, b, strstr(line, " fb") != NULL);
+    } else if (strcmp(line, "dump") == 0) {
+        dump();
     } else if (strncmp(line, "type ", 5) == 0) {
         ok = locked(do_type, line + 5);
         ESP_LOGI(TAG, "type: %u bytes%s", (unsigned)strlen(line + 5), ok ? "" : ", no keyboard");

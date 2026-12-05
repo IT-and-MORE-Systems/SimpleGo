@@ -1064,12 +1064,23 @@ int smp_get_active_contact(void)
     return s_active_contact_idx;
 }
 
+/* The App Task waits up to a second for a frame before it looks at its
+ * deferred work. A one-byte item wakes it at once (it is no frame: real
+ * frames have at least 6 bytes, the loop drops it). */
+#define APP_WAKE_MARK 0xA5
+static void app_wake(void)
+{
+    static const uint8_t mark = APP_WAKE_MARK;
+    if (net_to_app_buf) xRingbufferSend(net_to_app_buf, &mark, 1, 0);
+}
+
 // Request history load from App Task (called from UI context)
 void smp_request_load_history(int slot)
 {
     if (slot >= 0 && slot < 128) {
         s_history_load_pending = slot;
         ESP_LOGD("HISTORY", "Load requested for slot %d", slot);
+        app_wake();
     }
 }
 
@@ -2465,6 +2476,7 @@ void smp_app_run(void)
         if (item_size > SMP_BLOCK_SIZE + 2) item_size = SMP_BLOCK_SIZE + 2;
         memcpy(local_block, item, item_size);
         vRingbufferReturnItem(net_to_app_buf, item);
+        if (item_size == 1 && local_block[0] == APP_WAKE_MARK) continue;   /* app_wake() */
 
         // Transport-Parsing
         int content_len = (int)item_size - 2;

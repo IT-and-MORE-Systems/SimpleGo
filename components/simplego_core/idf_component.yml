@@ -6,3 +6,9 @@
 # CVE-2025-69277. The resolved version is pinned in dependencies.lock.
 dependencies:
   espressif/libsodium: ">=1.0.22,<1.1.0"
+
+  # cJSON for chat messages: in ESP-IDF 5 it is the built-in json component
+  espressif/cjson:
+    version: "^1.7.19"
+    rules:
+      - if: "idf_version >= 6.0"

@@ -7,6 +7,13 @@
 #
 # SPDX-License-Identifier: AGPL-3.0
 
+# cJSON: built into ESP-IDF 5 (json); ESP-IDF 6 moved it to the component
+# registry (espressif/cjson, see idf_component.yml).
+set(core_json "")
+if(IDF_VERSION_MAJOR LESS 6)
+    set(core_json json)
+endif()
+
 idf_component_register(
     SRC_DIRS
         "core"
@@ -30,6 +37,6 @@ idf_component_register(
         lwip
         vfs
         zstd
-        json
+        ${core_json}
         sntrup761
 )

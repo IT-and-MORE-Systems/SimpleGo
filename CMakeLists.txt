@@ -15,5 +15,11 @@ endif()
 # Include ESP-IDF CMake functions
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
+# Component versions are locked per target: dependencies.lock for the
+# T-Deck Plus (ESP32-S3, ESP-IDF 5.5), the board's own lock otherwise.
+if(IDF_TARGET STREQUAL "esp32p4")
+    idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/dependencies.lock")
+endif()
+
 # Project name
 project(simplex_client)

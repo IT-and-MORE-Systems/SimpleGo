@@ -22,4 +22,8 @@ dependencies:
 
   # LVGL - UI framework for T-Deck Plus display
   # lv_conf.h is in main/ with LV_CONF_PATH set in CMakeLists.txt
-  lvgl/lvgl: ^9.2
+  # Only the T-Deck Plus (ESP32-S3) has a UI so far.
+  lvgl/lvgl:
+    version: ^9.2
+    rules:
+      - if: "target == esp32s3"

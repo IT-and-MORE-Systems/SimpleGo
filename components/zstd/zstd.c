@@ -47876,7 +47876,9 @@ size_t ZSTD_decompressBlock(ZSTD_DCtx* dctx,
 # endif
 #endif
 
+#ifndef __STDC_WANT_LIB_EXT1__   /* SimpleGo: may come from components/zstd/CMakeLists.txt */
 #define __STDC_WANT_LIB_EXT1__ 1 /* request C11 Annex K, which includes qsort_s() */
+#endif
 
 #include <stdio.h>  /* fprintf */
 #include <stdlib.h> /* malloc, free, qsort_r */

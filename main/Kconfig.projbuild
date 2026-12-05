@@ -12,6 +12,7 @@ mainmenu "SimpleGo Configuration"
 choice SIMPLEGO_DEVICE
     prompt "Device"
     default SIMPLEGO_DEVICE_T_DECK_PLUS if IDF_TARGET_ESP32S3
+    default SIMPLEGO_DEVICE_ESP32P4_JC4880 if IDF_TARGET_ESP32P4
     help
         The board this firmware is for. Set by the device's defaults file
         (devices/<board>/sdkconfig.defaults); main/CMakeLists.txt builds
@@ -21,11 +22,16 @@ choice SIMPLEGO_DEVICE
         bool "LilyGo T-Deck Plus (ESP32-S3)"
         depends on IDF_TARGET_ESP32S3
 
+    config SIMPLEGO_DEVICE_ESP32P4_JC4880
+        bool "ESP32-P4 JC4880 board: core self-test, no UI, no network"
+        depends on IDF_TARGET_ESP32P4
+
 endchoice
 
 config SIMPLEGO_DEVICE_DIR
     string
     default "t_deck_plus" if SIMPLEGO_DEVICE_T_DECK_PLUS
+    default "esp32p4_jc4880" if SIMPLEGO_DEVICE_ESP32P4_JC4880
 
 menu "Network Configuration"
     depends on SIMPLEGO_DEVICE_T_DECK_PLUS

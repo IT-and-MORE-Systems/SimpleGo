@@ -399,6 +399,9 @@ devices/
 |   +-- config/device_config.h  # hardware constants and pins
 |   +-- hal_impl/               # display, LVGL port, touch, keyboard, backlight
 |   +-- platform/               # sg_platform_t (SD, bus lock, network), wifi_manager
++-- esp32p4_jc4880/             # ESP32-P4 (SimpleGo Phone board), ESP-IDF 6.1: core self-test
+|   +-- sdkconfig.defaults, partitions.csv, device.cmake, dependencies.lock
+|   +-- app/                    # app_main: L1 cache setting, simplego_core_init, self-test
 +-- template/                   # starting point for a new device
 ```
 
@@ -518,6 +521,8 @@ The device is the Kconfig choice `SIMPLEGO_DEVICE` (`main/Kconfig.projbuild`). T
 idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults" build
 # T-Deck Plus, Vault edition
 idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
+# ESP32-P4 core self-test (ESP-IDF 6.1)
+idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
 ```
 
 Use one build directory per device: the target and the device are fixed in a build directory's `sdkconfig`.

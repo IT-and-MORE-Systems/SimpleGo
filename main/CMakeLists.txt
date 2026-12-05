@@ -11,7 +11,11 @@ set(SIMPLEGO_DEVICE "${CONFIG_SIMPLEGO_DEVICE_DIR}")
 if(NOT SIMPLEGO_DEVICE)
     # First pass of the build (requirements): no sdkconfig yet. Sources
     # are not read in this pass; requirements follow the target.
-    set(SIMPLEGO_DEVICE "t_deck_plus")
+    if(IDF_TARGET STREQUAL "esp32p4")
+        set(SIMPLEGO_DEVICE "esp32p4_jc4880")
+    else()
+        set(SIMPLEGO_DEVICE "t_deck_plus")
+    endif()
 endif()
 set(DEVICE_DIR "${CMAKE_CURRENT_LIST_DIR}/../devices/${SIMPLEGO_DEVICE}")
 

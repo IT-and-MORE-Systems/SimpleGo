@@ -1,6 +1,6 @@
 # SimpleGo Build System
 
-SimpleGo builds with an unchanged ESP-IDF 5.5.x (tested with 5.5.6).
+SimpleGo builds with an unchanged ESP-IDF 5.5.x (tested with 5.5.6) for the T-Deck Plus. The protocol core also builds with ESP-IDF 6.1 (tested with 6.1.1) for the ESP32-P4; see [ESP32-P4 and ESP-IDF 6](#esp32-p4-and-esp-idf-6).
 
 ## Project Layout
 
@@ -21,6 +21,7 @@ components/
     zstd/
 devices/
     t_deck_plus/                # sdkconfig.defaults, partitions.csv, device.cmake, drivers, platform
+    esp32p4_jc4880/             # ESP32-P4 bring-up: core self-test, own dependencies.lock
     template/                   # starting point for a new device
 ```
 
@@ -35,6 +36,29 @@ Without `SDKCONFIG_DEFAULTS`, the build is for the LilyGo T-Deck Plus. Use one b
 > **Updating an existing build directory:** until Phone 10 the defaults and the partition table were in the project root. An `sdkconfig` made then still names `partitions.csv` in the root, which is gone. Delete the build directory's `sdkconfig` (or run `idf.py fullclean`) once and build with the new defaults path.
 
 How to add a device: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
+
+## ESP32-P4 and ESP-IDF 6
+
+`devices/esp32p4_jc4880` builds the protocol core for the ESP32-P4 (SimpleGo Phone board, chip revision 3.x) with ESP-IDF 6.1.1 and runs `simplego_core_selftest()` at boot: version, crypto known answers, X448, Ed25519, sntrup761, link detection. It has no UI, no network and no storage yet; chip, flash, PSRAM, cache and console settings are those tested in Phone 09.
+
+```bash
+# with ESP-IDF 6.1.1 exported
+idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
+idf.py -B build-p4 -p <port> flash monitor
+```
+
+The partition table sits at 0x10000 (`CONFIG_PARTITION_TABLE_OFFSET`): the 6.1.1 bootloader leaves only 2 % free below the default 0x8000, and the table cannot move later by OTA. Component versions are locked in `devices/esp32p4_jc4880/dependencies.lock` (the root `CMakeLists.txt` selects it for the ESP32-P4), so a P4 build does not rewrite the T-Deck's `dependencies.lock`.
+
+What ESP-IDF 6 changes for SimpleGo:
+
+| Change in ESP-IDF 6 | What SimpleGo does |
+|---|---|
+| The `json` component was removed | The core takes `espressif/cjson` from the registry on ESP-IDF 6 (`components/simplego_core/idf_component.yml`), `json` on ESP-IDF 5 |
+| picolibc is the C library | `components/zstd`: the C11 Annex K request is set for the whole file on ESP-IDF 6 |
+| Mbed TLS 4 (PSA) | The core uses no Mbed TLS API (crypto interface on libsodium and wolfCrypt); libsodium's SHA-2 backend builds against it |
+| The legacy `driver` component was removed | Not used by the core; the T-Deck's code (ESP-IDF 5) still uses it and moves to the `esp_driver_*` components when it changes IDF |
+
+The core needs from ESP-IDF: FreeRTOS (tasks, semaphores, queues), `esp_ringbuf`, `nvs_flash`, `esp_timer`, `esp_random` and `bootloader_random` (SAR ADC entropy), `esp_mac` (device-bound history key), lwIP sockets, the VFS (`/sdcard` through stdio) and, in test builds only, `esp_driver_usb_serial_jtag`.
 
 ## TLS (wolfSSL) and Crypto
 

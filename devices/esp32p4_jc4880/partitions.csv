@@ -1,0 +1,17 @@
+# SimpleGo - ESP32-P4 JC4880 partition table
+#
+# Phone 09 (section 12) proposed this layout with the table at 0x10000: the
+# ESP-IDF 6.1.1 bootloader leaves only 2 % free below the default 0x8000,
+# and the table offset cannot move by OTA later. Changed here: nvs is
+# 1 MB as on the T-Deck (the core keeps about 5.7 KB per contact with
+# post-quantum keys, 128 contacts); the rest moves up, storage shrinks.
+# Not tested on the board yet.
+#
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x11000,  0x100000,
+otadata,  data, ota,      0x111000, 0x2000,
+phy_init, data, phy,      0x113000, 0x1000,
+nvs_keys, data, nvs_keys, 0x114000, 0x1000,
+ota_0,    app,  ota_0,    0x120000, 0x500000,
+ota_1,    app,  ota_1,    0x620000, 0x500000,
+storage,  data, spiffs,   0xb20000, 0x4e0000,

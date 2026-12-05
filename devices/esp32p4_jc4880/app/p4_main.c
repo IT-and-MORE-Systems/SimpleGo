@@ -1,11 +1,11 @@
 /**
  * SimpleGo - p4_main.c
- * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone bring-up): the
- * board with its boot screen, plain NVS, the core's stored state, the
- * SD card for the chat history, Wi-Fi through the ESP32-C6, and the core
- * on the main task (internal RAM stack); in bring-up builds the core's
- * self-tests first. No user interface yet: the core's events go to the
- * serial log (p4_events.c).
+ * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone): the board with
+ * its boot screen, plain NVS, the core's stored state, the SD card for
+ * the chat history, the user interface (ui/), Wi-Fi through the ESP32-C6,
+ * and the core on the main task (internal RAM stack); in bring-up builds
+ * the core's self-tests first. The core's events go to the serial log and
+ * the UI (p4_events.c).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -30,6 +30,7 @@
 #include "p4_wifi.h"
 #include "p4_c6_update.h"
 #include "p4_events.h"
+#include "ui_main.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
@@ -171,6 +172,7 @@ void app_main(void)
         ESP_LOGE(TAG, "cannot continue without NVS");
         return;
     }
+    ui_test_start();            /* test builds: the console drives the UI */
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
     list_partitions();
@@ -200,6 +202,12 @@ void app_main(void)
 #endif
     mem_report("storage");
 
+    /* the chat list's last messages (SD), then the UI: setup or chats */
+    sg_chat_summaries_load();
+    ui_start();
+    mem_report("UI");
+
+    /* joins the stored network; without one the setup chooses it */
     if (p4_wifi_start() != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi did not start");
         return;

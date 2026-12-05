@@ -41,16 +41,25 @@ CONFIG_FREERTOS_HZ=1000
 # libsodium's SHA-2 as on the T-Deck
 CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y
 
-# LVGL 9 (boot screen only): RGB565, FreeRTOS, two software draw units,
-# no built-in fonts beyond LVGL's default (the UI step brings the design
-# system's bitmap fonts)
+# LVGL 9: RGB565, FreeRTOS, two software draw units. Its heap is in PSRAM
+# (ui/ui_lv_mem.c). The design system's fonts are bitmap fonts in ui/fonts;
+# LVGL's default font stays for its own fallback. Snapshots carry the page
+# transitions and screenshots; the QR code generator draws the invitation.
 CONFIG_LV_COLOR_DEPTH_16=y
-CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_USE_CUSTOM_MALLOC=y
+CONFIG_LV_USE_SNAPSHOT=y
+CONFIG_LV_USE_QRCODE=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# The P4's pixel processing accelerator draws opaque fills and unscaled
+# RGB565 images (the page snapshots of every transition)
+CONFIG_LV_USE_PPA=y
+CONFIG_LV_USE_PPA_IMG=y
+# the PPA works on whole L2 cache lines of the draw buffers
+CONFIG_LV_DRAW_BUF_ALIGN=128
 
 # Wi-Fi through the ESP32-C6 (esp_hosted 3.1, SDIO on SDMMC slot 1). The
 # host defaults match the board: 4-bit, 40 MHz, CLK 18, CMD 19, D0-D3

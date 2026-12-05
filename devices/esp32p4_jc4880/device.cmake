@@ -1,5 +1,5 @@
-# ESP32-P4 JC4880 board (SimpleGo Phone bring-up): the app and the board
-# code here, the protocol core in components/simplego_core. No UI yet.
+# ESP32-P4 JC4880 board (SimpleGo Phone): the app, the board code and the
+# LVGL user interface here, the protocol core in components/simplego_core.
 # Included by main/CMakeLists.txt.
 # SPDX-License-Identifier: AGPL-3.0
 
@@ -7,10 +7,20 @@ set(DEVICE_SRC_DIRS
     "${DEVICE_DIR}/app"
     "${DEVICE_DIR}/board"
     "${DEVICE_DIR}/platform"
+    "${DEVICE_DIR}/ui"
+    "${DEVICE_DIR}/ui/theme"
+    "${DEVICE_DIR}/ui/fonts"
+    "${DEVICE_DIR}/ui/images"
+    "${DEVICE_DIR}/ui/widgets"
+    "${DEVICE_DIR}/ui/screens"
 )
 set(DEVICE_INCLUDE_DIRS
     "${DEVICE_DIR}/board"
     "${DEVICE_DIR}/platform"
+    "${DEVICE_DIR}/ui"
+    "${DEVICE_DIR}/ui/theme"
+    "${DEVICE_DIR}/ui/fonts"
+    "${DEVICE_DIR}/ui/images"
 )
 set(DEVICE_REQUIRES
     hal
@@ -34,4 +44,6 @@ set(DEVICE_REQUIRES
     espressif__esp_hosted
     bootloader_support
     esp_app_format
+    lwip
+    esp_driver_usb_serial_jtag
 )

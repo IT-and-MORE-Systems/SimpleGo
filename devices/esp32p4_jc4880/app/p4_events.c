@@ -1,9 +1,9 @@
 /**
  * SimpleGo - p4_events.c
- * The core's events on the ESP32-P4 board, which has no user interface
- * yet: a queue and a task that write them to the serial log, and do what
- * a screen would have to do (fetch and join a pasted link in test builds,
- * hand back history batches). This is where the UI step attaches.
+ * The core's events on the ESP32-P4 board: a queue and a task that write
+ * them to the serial log and hand them to the UI (ui_core_event, under
+ * the LVGL lock). In test builds a link pasted on the console is fetched
+ * and joined here as well.
  *
  * Nothing secret is logged: no message text, no contact name, no link.
  * A message shows its length and, in test builds, the first 4 bytes of
@@ -15,8 +15,10 @@
 #include "p4_events.h"
 #include "p4_wifi.h"
 #include "simplego_core.h"
+#include "ui_main.h"
 
 #include <string.h>
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -112,8 +114,8 @@ static void handle(const sg_event_t *e)
         break;
     }
     case SG_EVT_HISTORY_BATCH:
-        ESP_LOGI(TAG, "history of contact [%d]: %d message(s)", smp_history_batch_slot, smp_history_batch_count);
-        smp_history_batch_count = 0;
+        /* the UI reads the batch and hands it back (count 0) */
+        ESP_LOGI(TAG, "history of contact [%d]: %d message(s)", e->contact_idx, smp_history_batch_count);
         break;
     case SG_EVT_CONNECT_SCANNED:
         ESP_LOGI(TAG, "contact [%d] used our invitation", e->contact_idx);
@@ -173,6 +175,7 @@ static void event_task(void *arg)
     for (;;) {
         if (xQueueReceive(s_queue, &e, pdMS_TO_TICKS(1000)) == pdTRUE) {
             handle(&e);
+            ui_core_event(&e);
             sodium_memzero(&e, sizeof(e));
         }
         if (esp_timer_get_time() >= next_mem) {
@@ -189,8 +192,13 @@ static void on_core_event(const sg_event_t *evt, void *ctx)
 {
     (void)ctx;
     if (evt->type == SG_EVT_BOOT_STATUS) {
-        // log-ok: the core's fixed start-up texts
-        if (evt->text[0]) ESP_LOGI(TAG, "start: %s (%d %%)", evt->text, evt->progress);
+        /* the core repeats a waiting text twice a second: log changes */
+        static char last[64];
+        if (evt->text[0] && strncmp(last, evt->text, sizeof(last) - 1) != 0) {
+            snprintf(last, sizeof(last), "%.*s", (int)sizeof(last) - 1, evt->text);
+            // log-ok: the core's fixed start-up texts
+            ESP_LOGI(TAG, "start: %s (%d %%)", evt->text, evt->progress);
+        }
         return;
     }
     bool link = evt->type == SG_EVT_LINK_PREVIEW || evt->type == SG_EVT_LINK_ERROR ||
@@ -203,6 +211,8 @@ static void on_core_event(const sg_event_t *evt, void *ctx)
 void p4_events_start(void)
 {
     s_queue = xQueueCreate(QUEUE_LEN, sizeof(sg_event_t));
-    xTaskCreatePinnedToCore(event_task, "p4_events", 6144, NULL, 3, NULL, 1);
+    /* the UI builds pages in this task (a conversation's history): a
+     * larger stack, in internal RAM */
+    xTaskCreatePinnedToCore(event_task, "p4_events", 12288, NULL, 3, NULL, 1);
     simplego_core_set_event_handler(on_core_event, NULL);
 }

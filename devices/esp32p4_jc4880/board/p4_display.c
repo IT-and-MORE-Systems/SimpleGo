@@ -164,7 +164,7 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
         .dpi_clock_freq_mhz = P4_DPI_CLK_MHZ,
         .in_color_format = LCD_COLOR_FMT_RGB888,
         .out_color_format = LCD_COLOR_FMT_RGB888,
-        .num_fbs = 2,
+        .num_fbs = 3,                   /* LVGL draws into one while one is shown and one waits */
         .video_timing = {
             .h_size = P4_LCD_H_RES,
             .v_size = P4_LCD_V_RES,
@@ -196,7 +196,7 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
     int refresh_x10 = (int)((int64_t)P4_DPI_CLK_MHZ * 10000000 /
         ((P4_LCD_H_RES + HSYNC_PULSE + HSYNC_BACK + HSYNC_FRONT) *
          (P4_LCD_V_RES + VSYNC_PULSE + VSYNC_BACK + VSYNC_FRONT)));
-    ESP_LOGI(TAG, "ST7701 %dx%d, DSI %d lanes at %d Mbps, DPI %d MHz, %d.%d Hz, 2 frame buffers RGB888",
+    ESP_LOGI(TAG, "ST7701 %dx%d, DSI %d lanes at %d Mbps, DPI %d MHz, %d.%d Hz, 3 frame buffers RGB888",
              P4_LCD_H_RES, P4_LCD_V_RES, P4_DSI_LANES, P4_DSI_LANE_MBPS, P4_DPI_CLK_MHZ,
              refresh_x10 / 10, refresh_x10 % 10);
     return ESP_OK;

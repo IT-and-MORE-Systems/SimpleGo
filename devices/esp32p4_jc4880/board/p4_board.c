@@ -16,7 +16,12 @@
 #include "esp_log.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_lvgl_port.h"
+#include "esp_lcd_mipi_dsi.h"
+#include "esp_attr.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "lvgl.h"
+#include "display/lv_display_private.h"         /* buf_1, buf_2, buf_3, buf_act */
 
 static const char *TAG = "P4_BOARD";
 
@@ -41,6 +46,96 @@ static esp_err_t i2c_init(void)
         .flags.enable_internal_pullup = true,
     };
     return i2c_new_master_bus(&cfg, &s_i2c);
+}
+
+/* ---- three frame buffers ----
+ * The panel's three DPI frame buffers are LVGL's draw buffers, used in
+ * turn: one is on the panel, one may wait for the next vsync, LVGL draws
+ * into the third. A frame that takes longer than one refresh then costs
+ * no repeated frame as long as the frames around it are quicker: with two
+ * buffers LVGL had to wait for the vsync after every frame.
+ *
+ * The flush hands the frame to the DPI driver, which shows it from the
+ * next frame start on (the driver's on_frame_buf_complete). It returns as
+ * soon as the buffer LVGL draws into next is neither shown nor waiting:
+ * the frame before must be on the panel before this one is handed over,
+ * so no frame is ever skipped. */
+static esp_lcd_panel_handle_t s_panel;
+static uint8_t *s_fb[3];
+static lv_draw_buf_t s_buf3;
+static volatile int s_scan;             /* the buffer on the panel */
+static volatile int s_pend = -1;        /* the buffer that waits for the next frame start */
+static SemaphoreHandle_t s_latch;       /* given when the waiting buffer went on the panel */
+
+static IRAM_ATTR bool fb_latched(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *e, void *ctx)
+{
+    (void)panel;
+    (void)e;
+    (void)ctx;
+    BaseType_t woken = pdFALSE;
+    if (s_pend >= 0) {
+        s_scan = s_pend;
+        s_pend = -1;
+        xSemaphoreGiveFromISR(s_latch, &woken);
+    }
+    return woken == pdTRUE;
+}
+
+static int fb_index(const uint8_t *p)
+{
+    for (int i = 0; i < 3; i++) {
+        if (p == s_fb[i]) return i;
+    }
+    return -1;
+}
+
+static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px)
+{
+    (void)area;
+    /* direct mode flushes each area drawn: the frame goes with the last */
+    if (!lv_display_flush_is_last(d)) {
+        lv_display_flush_ready(d);
+        return;
+    }
+    /* the frame before on the panel first (a stale give only loops once) */
+    while (s_pend >= 0) xSemaphoreTake(s_latch, portMAX_DELAY);
+    esp_lcd_panel_draw_bitmap(s_panel, 0, 0, P4_LCD_H_RES, P4_LCD_V_RES, px);
+    /* if the frame start came between the two lines, the panel shows px
+     * already and the next one sets s_scan: only waits a frame longer */
+    s_pend = fb_index(px);
+    /* the buffer LVGL takes next (lv_refr.c: 1, 2, 3, 1, ...) */
+    lv_draw_buf_t *nx = d->buf_act == d->buf_1 ? d->buf_2
+                        : d->buf_act == d->buf_2 ? (d->buf_3 ? d->buf_3 : d->buf_1) : d->buf_1;
+    int n = fb_index(nx->data);
+    while (n == s_scan || n == s_pend) xSemaphoreTake(s_latch, portMAX_DELAY);
+    lv_display_flush_ready(d);
+}
+
+/* after lvgl_port_add_disp_dsi (LVGL locked): the third buffer and the
+ * flush above instead of the port's */
+static esp_err_t triple_init(lv_display_t *d, esp_lcd_panel_handle_t panel)
+{
+    s_panel = panel;
+    s_latch = xSemaphoreCreateBinary();
+    ESP_RETURN_ON_FALSE(s_latch, ESP_ERR_NO_MEM, TAG, "latch semaphore");
+    ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_get_frame_buffer(panel, 3, (void **)&s_fb[0], (void **)&s_fb[1],
+                                                           (void **)&s_fb[2]), TAG, "frame buffers");
+    ESP_RETURN_ON_FALSE(d->buf_1 && d->buf_2 && d->buf_1->data == s_fb[0] && d->buf_2->data == s_fb[1],
+                        ESP_ERR_INVALID_STATE, TAG, "LVGL's buffers are not the panel's");
+    uint32_t stride = d->buf_1->header.stride;
+    ESP_RETURN_ON_ERROR(lv_draw_buf_init(&s_buf3, P4_LCD_H_RES, P4_LCD_V_RES, LV_COLOR_FORMAT_RGB888, stride,
+                                         s_fb[2], stride * P4_LCD_V_RES) == LV_RESULT_OK ? ESP_OK : ESP_FAIL,
+                        TAG, "third buffer");
+    s_buf3.handlers = d->buf_1->handlers;
+    /* LVGL has not drawn yet (it is locked since before the display was
+     * added): the panel shows buffer 0 */
+    s_scan = 0;
+    const esp_lcd_dpi_panel_event_callbacks_t cbs = { .on_frame_buf_complete = fb_latched };
+    ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL), TAG, "DPI callbacks");
+    lv_display_set_3rd_draw_buffer(d, &s_buf3);
+    lv_display_set_flush_cb(d, flush_cb);
+    ESP_LOGI(TAG, "three frame buffers");
+    return ESP_OK;
 }
 
 static esp_err_t lvgl_init(void)
@@ -71,9 +166,12 @@ static esp_err_t lvgl_init(void)
         .flags = { .direct_mode = true },
     };
     const lvgl_port_display_dsi_cfg_t dsi_cfg = { .flags = { .avoid_tearing = true } };
+    lvgl_port_lock(0);
     s_disp = lvgl_port_add_disp_dsi(&disp_cfg, &dsi_cfg);
+    esp_err_t err = s_disp ? triple_init(s_disp, panel) : ESP_FAIL;
+    lvgl_port_unlock();
     ESP_RETURN_ON_FALSE(s_disp, ESP_FAIL, TAG, "LVGL display");
-    return ESP_OK;
+    return err;
 }
 
 /* Touch events, no UI yet: count presses; positions only in bring-up

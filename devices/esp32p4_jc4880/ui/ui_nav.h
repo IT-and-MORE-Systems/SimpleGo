@@ -79,9 +79,11 @@ typedef struct {
 typedef enum {
     UI_RISE_ITEM = 0,           /* translateY(16px) -> 0, item spring; opacity 240 ms */
     UI_RISE_HINT,               /* opacity only: in 300 ms after 300 ms, out in 120 ms */
-    UI_RISE_MSG,                /* ConversationReference: translateY(28px) -> 0, msg
-                                 * spring; opacity 200 ms ease */
+    UI_RISE_MSG,                /* ConversationReference: translateY(28px) scale(.94)
+                                 * -> none, msg spring, about the bottom left;
+                                 * opacity 200 ms ease */
     UI_RISE_FADE,               /* opacity only: 200 ms ease (the date line) */
+    UI_RISE_MSG_OUT,            /* UI_RISE_MSG about the bottom right (own message) */
 } ui_rise_kind_t;
 
 typedef struct {

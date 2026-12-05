@@ -53,6 +53,12 @@ typedef struct {
     int32_t x, y, w, h;         /* on the screen, at rest */
     uint16_t delay;
     uint8_t kind;
+    /* PUSH: a message's scale pivot (its row's bottom corner) on the
+     * screen; its scaled copy (sbuf) at (qx, qy) of qw x qh at scale qs */
+    int32_t px, py;
+    lv_draw_buf_t *sbuf;
+    int32_t qx, qy, qw, qh;
+    float qs;
     /* REVEAL: where it is drawn in s_canvas (l) and where it goes now (n) */
     int32_t ly, ny;
     uint8_t lopa, nopa;
@@ -112,6 +118,10 @@ static struct {
     } slow[4], part;
     /* REVEAL: cost of its parts */
     uint32_t ppa_n, rv_n, rv_px, wave_n;
+    /* PUSH: the messages' scaling (CPU) */
+    bool push_q;
+    uint32_t msg_n, msg_px;
+    int64_t msg_us, msg_wait_us;
     int64_t rv_el_us, rv_cpu_us, rv_q_us, wave_us, wave_map_us, wave_srm_us, wave_ring_us;
 } s_tr;
 
@@ -296,6 +306,18 @@ static int32_t prog(int32_t v, int32_t delay, int32_t dur)
     return (int32_t)((int64_t)(v - d0) * 1024 / dd);
 }
 
+static inline int32_t ifloor(float x)
+{
+    int32_t i = (int32_t)x;
+    return i - (x < (float)i);
+}
+
+static inline int32_t iceil(float x)
+{
+    int32_t i = (int32_t)x;
+    return i + (x > (float)i);
+}
+
 #define EASE(t)     ui_bezier((t), 0.25f, 0.1f, 0.25f, 1.0f)       /* CSS ease */
 #define PUSH_E(t)   ui_bezier((t), 0.32f, 0.72f, 0.0f, 1.0f)
 #define VEIL_E(t)   ui_bezier((t), 0.2f, 0.8f, 0.2f, 1.0f)
@@ -385,6 +407,8 @@ static bool snap_el(lv_obj_t *obj, el_t *el)
     el->y = a.y1 - ext + y0;
     el->w = x1 - x0 + 1;
     el->h = y1 - y0 + 1;
+    el->px = a.x1;
+    el->py = a.y2 + 1;
     cache_out(b, 0, b->header.h - 1);
     return true;
 }
@@ -403,6 +427,12 @@ static void snap_elements(ui_page_t *p)
         if (!snap_el(p->rise[i].obj, el)) continue;
         el->delay = p->rise[i].delay;
         el->kind = p->rise[i].kind;
+        /* transform-origin: 100% 100% for an own message, 0% 100% else */
+        if (el->kind == UI_RISE_MSG_OUT) {
+            lv_area_t a;
+            lv_obj_get_coords(p->rise[i].obj, &a);
+            el->px = a.x2 + 1;
+        }
         s_tr.n_el++;
     }
     lv_obj_set_hidden(p->root, true);
@@ -415,7 +445,7 @@ static void el_state(const el_t *el, int32_t v, bool reverse, int32_t *dy, int32
         if (el->kind == UI_RISE_HINT) {
             *dy = 0;
             *opa = EASE(prog(v, 300, 300));
-        } else if (el->kind == UI_RISE_MSG) {
+        } else if (el->kind == UI_RISE_MSG || el->kind == UI_RISE_MSG_OUT) {
             int32_t r = ui_spring_at(UI_SPRING_MSG, v - (int32_t)ui_ms(el->delay));
             *dy = 28 * (1024 - r) / 1024;
             *opa = EASE(prog(v, el->delay, 200));
@@ -694,9 +724,8 @@ static void ppa_shadow(int32_t x, uint32_t opa)
         .fg_alpha_update_mode = PPA_ALPHA_SCALE,
         .fg_alpha_scale_ratio = (float)LV_MIN(opa, 255u) / 256.0f,
         .out = ppa_out(x0, y0),
-        .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    ppa_do_blend(s_ppa_blend, &c);
+    blend_go(&c);
 }
 
 static void tr_compose(int32_t v);
@@ -768,6 +797,151 @@ static void canvas_shown(void)
  * PUSH
  * ====================================================================*/
 
+/* A message flies in scaled from .94 to 1 (with the msg spring) about its
+ * row's bottom corner. The PPA scales in steps of 1/16 only (a visible
+ * jump), so the CPU scales the message, bilinear, into its sbuf while the
+ * PPA composes the pages (queued blends); the PPA then blends the copy. */
+#define MSG_S0      0.94f
+
+static float el_scale(const el_t *el, int32_t v)
+{
+    if (el->kind != UI_RISE_MSG && el->kind != UI_RISE_MSG_OUT) return 1.0f;
+    int32_t r = ui_spring_at(UI_SPRING_MSG, v - (int32_t)ui_ms(el->delay));
+    return MSG_S0 + (1.0f - MSG_S0) * (float)r / 1024.0f;
+}
+
+/* the scaling's column table and two rows scaled across (PSRAM) */
+static uint16_t *s_sc_x, *s_sc_f;
+static uint32_t *s_sc_row[2];
+#define SC_W        (UI_W + 64)
+
+static bool scale_ready(void)
+{
+    if (s_sc_x) return true;
+    uint8_t *m = heap_caps_malloc(SC_W * (2 + 2 + 8), MALLOC_CAP_SPIRAM);
+    if (!m) return false;
+    s_sc_row[0] = (uint32_t *)m;
+    s_sc_row[1] = s_sc_row[0] + SC_W;
+    s_sc_x = (uint16_t *)(s_sc_row[1] + SC_W);
+    s_sc_f = s_sc_x + SC_W;
+    return true;
+}
+
+/* a + (b - a) * f / 256 per channel (ARGB8888, f 0..256) */
+static inline uint32_t lerp4(uint32_t a, uint32_t b, uint32_t f)
+{
+    if (a == b) return a;
+    uint32_t g = 256 - f;
+    uint32_t rb = (((a & 0xFF00FFu) * g + (b & 0xFF00FFu) * f) >> 8) & 0xFF00FFu;
+    uint32_t ag = (((a >> 8) & 0xFF00FFu) * g + ((b >> 8) & 0xFF00FFu) * f) & 0xFF00FF00u;
+    return rb | ag;
+}
+
+/* A clear pixel next to a drawn one takes that one's colour (its alpha
+ * stays 0): the bilinear mix of an edge then keeps the edge's colour
+ * instead of mixing in the clear pixels' black. */
+static void el_bleed(el_t *el)
+{
+    lv_draw_buf_t *b = el->buf;
+    int32_t W = b->header.w, H = b->header.h, st = b->header.stride / 4;
+    uint32_t *p = (uint32_t *)b->data;
+    int32_t x0 = LV_MAX(el->sx - 1, 0), x1 = LV_MIN(el->sx + el->w + 1, W);
+    int32_t y0 = LV_MAX(el->sy - 1, 0), y1 = LV_MIN(el->sy + el->h + 1, H);
+    for (int32_t y = y0; y < y1; y++) {
+        uint32_t *r = p + (size_t)y * st;
+        for (int32_t x = x0; x < x1; x++) {
+            if (r[x] >> 24) continue;
+            uint32_t best = 0;
+            const uint32_t n[4] = { x > 0 ? r[x - 1] : 0, x + 1 < W ? r[x + 1] : 0, y > 0 ? r[x - st] : 0,
+                                    y + 1 < H ? r[x + st] : 0 };
+            for (int k = 0; k < 4; k++) {
+                if ((n[k] >> 24) > (best >> 24)) best = n[k];
+            }
+            if (best) r[x] = best & 0xFFFFFFu;
+        }
+    }
+    cache_out(b, y0, y1 - 1);
+}
+
+/* the message el at scale sc into its sbuf (the place at rest) */
+static void el_scale_draw(el_t *el, float sc)
+{
+    const lv_draw_buf_t *b = el->buf;
+    lv_draw_buf_t *o = el->sbuf;
+    int32_t bw = b->header.w, bh = b->header.h, st = b->header.stride / 4, ost = o->header.stride / 4;
+    float P = (float)el->px, Q = (float)el->py;
+    /* the scaled block, a pixel around it for the mix's spread */
+    int32_t X0 = ifloor(P + ((float)el->x - P) * sc) - 1;
+    int32_t X1 = iceil(P + ((float)(el->x + el->w) - P) * sc) + 1;
+    int32_t Y0 = ifloor(Q + ((float)el->y - Q) * sc) - 1;
+    int32_t Y1 = iceil(Q + ((float)(el->y + el->h) - Q) * sc) + 1;
+    X1 = LV_MIN(X1, X0 + (int32_t)o->header.w);
+    Y1 = LV_MIN(Y1, Y0 + (int32_t)o->header.h);
+    int32_t n = X1 - X0;
+    if (n > SC_W) n = SC_W;
+    /* the snapshot's (0, 0) on the screen */
+    float ox = (float)(el->x - el->sx), oy = (float)(el->y - el->sy);
+    float inv = 1.0f / sc;
+    for (int32_t i = 0; i < n; i++) {
+        float u = P + ((float)(X0 + i) + 0.5f - P) * inv - 0.5f - ox;
+        int32_t x0 = ifloor(u);
+        int32_t f = (int32_t)((u - (float)x0) * 256.0f + 0.5f);
+        if (x0 < 0) {
+            x0 = 0;
+            f = 0;
+        } else if (x0 > bw - 2) {
+            x0 = bw - 2;
+            f = 256;
+        }
+        s_sc_x[i] = (uint16_t)x0;
+        s_sc_f[i] = (uint16_t)f;
+    }
+    int32_t tag[2] = { -1, -1 };
+    const uint32_t *src = (const uint32_t *)b->data;
+    for (int32_t Y = Y0; Y < Y1; Y++) {
+        float v = Q + ((float)Y + 0.5f - Q) * inv - 0.5f - oy;
+        int32_t y0 = ifloor(v);
+        uint32_t fy = (uint32_t)((v - (float)y0) * 256.0f + 0.5f);
+        if (y0 < 0) {
+            y0 = 0;
+            fy = 0;
+        } else if (y0 > bh - 2) {
+            y0 = bh - 2;
+            fy = 256;
+        }
+        /* rows y0 and y0 + 1 scaled across, each once */
+        const uint32_t *h[2];
+        for (int k = 0; k < 2; k++) {
+            /* rows y0 and y0 + 1 differ in parity: a slot each */
+            int32_t r = y0 + k;
+            int slot = r & 1;
+            if (tag[slot] != r) {
+                const uint32_t *sr = src + (size_t)r * st;
+                uint32_t *d = s_sc_row[slot];
+                for (int32_t i = 0; i < n; i++) {
+                    int32_t x = s_sc_x[i];
+                    d[i] = lerp4(sr[x], sr[x + 1], s_sc_f[i]);
+                }
+                tag[slot] = r;
+            }
+            h[k] = s_sc_row[slot];
+        }
+        uint32_t *d = (uint32_t *)o->data + (size_t)(Y - Y0) * ost;
+        if (fy == 0) {
+            memcpy(d, h[0], (size_t)n * 4);
+        } else {
+            for (int32_t i = 0; i < n; i++) d[i] = lerp4(h[0][i], h[1][i], fy);
+        }
+    }
+    el->qx = X0;
+    el->qy = Y0;
+    el->qw = n;
+    el->qh = Y1 - Y0;
+    el->qs = sc;
+    s_tr.msg_n++;
+    s_tr.msg_px += (uint32_t)(n * (Y1 - Y0));
+}
+
 static void push_apply(int32_t v)
 {
     int32_t e = PUSH_E(prog(v, 0, 560));
@@ -786,18 +960,39 @@ static void push_apply(int32_t v)
         veil_u = VEIL_MAX * (1024 - e) / 1024;
         sh = 1024 - e;
     }
+    s_q_on = s_tr.push_q;
     /* the old page shows only left of the new one */
     ppa_page(s_tr.buf_under, 0, 0, -x_under, 0, x_over, UI_H, (uint32_t)veil_u);
     if (x_over > 0 && x_over < UI_W && sh > 0) ppa_shadow(x_over, (uint32_t)(SHADOW_OPA * sh / 1024));
     ppa_page(s_tr.buf_over, x_over, 0, 0, 0, UI_W - x_over, UI_H, (uint32_t)veil_o);
-    /* the messages fly in while the page comes (under its veil) */
+    /* the messages fly in while the page comes (under its veil); the CPU
+     * scales them meanwhile */
+    int64_t t = esp_timer_get_time();
+    int32_t dy[UI_RISE_MAX], opa[UI_RISE_MAX];
+    bool scaled[UI_RISE_MAX];
     for (int i = 0; i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
-        int32_t dy, opa;
-        el_state(el, v, false, &dy, &opa);
-        opa = LV_CLAMP(0, opa, 1024) * (255 - veil_o) / 255;
-        ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, x_over + el->x, el->y + dy,
-                     (uint32_t)(255 * opa / 1024));
+        el_state(el, v, false, &dy[i], &opa[i]);
+        opa[i] = LV_CLAMP(0, opa[i], 1024) * (255 - veil_o) / 255;
+        scaled[i] = false;
+        if (!el->sbuf || opa[i] <= 0) continue;
+        float sc = el_scale(el, v);
+        /* within a quarter pixel of its size: as it is */
+        float span = (float)LV_MAX(el->w, el->h);
+        if (fabsf(sc - 1.0f) * span < 0.25f) continue;
+        scaled[i] = true;
+        if (fabsf(sc - el->qs) * span < 0.1f) continue;
+        el_scale_draw(el, sc);
+    }
+    s_tr.msg_us += esp_timer_get_time() - t;
+    for (int i = 0; i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        uint32_t o = (uint32_t)(255 * opa[i] / 1024);
+        if (scaled[i]) {
+            ppa_argb_blk(el->sbuf, 0, 0, el->qw, el->qh, x_over + el->qx, el->qy + dy[i], o);
+        } else {
+            ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, x_over + el->x, el->y + dy[i], o);
+        }
     }
     if (s_tr.buf_plate) {
         ppa_argb(s_tr.buf_plate, s_tr.plate_x, s_tr.plate_y, 255);
@@ -807,6 +1002,10 @@ static void push_apply(int32_t v)
         ppa_argb(s_tr.buf_plabel, s_tr.plabel_x + 18 * (1024 - p) / 1024, s_tr.plabel_y,
                  (uint32_t)(255 * p / 1024));
     }
+    t = esp_timer_get_time();
+    q_wait();
+    s_tr.msg_wait_us += esp_timer_get_time() - t;
+    s_q_on = false;
 }
 
 static void push_plate(ui_page_t *dest, ui_page_t *other)
@@ -843,6 +1042,18 @@ static bool push_setup(ui_page_t *under, ui_page_t *over)
 {
     if (!canvas_setup()) return false;
     push_plate(s_tr.reverse ? under : over, s_tr.reverse ? over : under);
+    /* queued blends, so the CPU scales the messages while they run */
+    s_tr.push_q = q_ready();
+    bool sc = s_tr.push_q && scale_ready();
+    for (int i = 0; sc && i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        if (el->kind != UI_RISE_MSG && el->kind != UI_RISE_MSG_OUT) continue;
+        /* a little larger: the spring overshoots */
+        el->sbuf = lv_draw_buf_create((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888, 0);
+        if (!el->sbuf) continue;
+        el->qs = 0.0f;
+        el_bleed(el);
+    }
     uint32_t total = ui_ms(s_tr.buf_plabel ? 580 : 560);
     for (int i = 0; i < s_tr.n_el; i++) {
         uint32_t end = ui_ms(s_tr.el[i].delay) + LV_MAX(ui_spring_ms(UI_SPRING_MSG), ui_ms(200));
@@ -970,17 +1181,6 @@ static inline float fsqrt(float x)
     return r;
 }
 
-static inline int32_t ifloor(float x)
-{
-    int32_t i = (int32_t)x;
-    return i - (x < (float)i);
-}
-
-static inline int32_t iceil(float x)
-{
-    int32_t i = (int32_t)x;
-    return i + (x > (float)i);
-}
 
 /* the target as the PPA's output: a whole RGB565 buffer */
 static void dst_buf(lv_draw_buf_t *b)
@@ -1913,7 +2113,10 @@ static void tr_free(void)
     drop_buf(&s_tr.buf_over);
     drop_buf(&s_tr.buf_plate);
     drop_buf(&s_tr.buf_plabel);
-    for (int i = 0; i < s_tr.n_el; i++) drop_buf(&s_tr.el[i].buf);
+    for (int i = 0; i < s_tr.n_el; i++) {
+        drop_buf(&s_tr.el[i].buf);
+        drop_buf(&s_tr.el[i].sbuf);
+    }
     s_tr.n_el = 0;
     reveal_free();
 
@@ -1962,6 +2165,12 @@ static void tr_done(lv_anim_t *a)
                  (unsigned long)(s_tr.wave_map_us / s_tr.rv_n), (unsigned long)(s_tr.wave_srm_us / s_tr.rv_n),
                  (unsigned long)(s_tr.wave_ring_us / s_tr.rv_n),
                  (unsigned long)(s_tr.wave_n ? s_tr.wave_us / s_tr.wave_n : 0), (unsigned long)s_tr.wave_n);
+    }
+    if (s_tr.msg_n || s_tr.tr == UI_TR_PUSH) {
+        ESP_LOGI(TAG, "  messages: %lu scaled (%lu px each), scaling %lu us per frame, waiting for the PPA %lu us",
+                 (unsigned long)s_tr.msg_n, (unsigned long)(s_tr.msg_n ? s_tr.msg_px / s_tr.msg_n : 0),
+                 (unsigned long)(s_tr.comp_n ? s_tr.msg_us / s_tr.comp_n : 0),
+                 (unsigned long)(s_tr.comp_n ? s_tr.msg_wait_us / s_tr.comp_n : 0));
     }
     for (int i = 0; i < 4; i++) {
         if (!s_tr.slow[i].us) continue;

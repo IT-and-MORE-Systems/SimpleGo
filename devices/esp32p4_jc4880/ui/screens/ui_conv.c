@@ -62,6 +62,7 @@ typedef struct {
 /* top-level rows of the list, for the fly-in (lv_obj user data) */
 #define ROW_MSG     ((void *)1)
 #define ROW_FADE    ((void *)2)
+#define ROW_MSG_OUT ((void *)3)         /* an own message */
 
 /* above the serial test hook's own numbers ("msg N text") */
 static uint32_t s_seq = 0x10000;
@@ -531,7 +532,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         if (!n_img) lv_image_set_src(lv_image_create(pill), &ui_img_r_up);
         ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY_STRONG, 16, c->name);
     }
-    lv_obj_set_user_data(row, ROW_MSG);
+    lv_obj_set_user_data(row, out ? ROW_MSG_OUT : ROW_MSG);
     return m;
 }
 
@@ -653,8 +654,8 @@ static void fly_in(ui_page_t *p)
         lv_area_t a;
         lv_obj_get_coords(o, &a);
         if (a.y2 <= la.y1) break;
-        if (kind == ROW_MSG) {
-            ui_nav_rise(p, o, delay, UI_RISE_MSG);
+        if (kind == ROW_MSG || kind == ROW_MSG_OUT) {
+            ui_nav_rise(p, o, delay, kind == ROW_MSG_OUT ? UI_RISE_MSG_OUT : UI_RISE_MSG);
             below = delay;
             delay += 40;
         } else {

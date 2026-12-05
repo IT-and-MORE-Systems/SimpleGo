@@ -27,14 +27,9 @@
 # CSS blur radius b is drawn as a Gaussian with sigma b / 2 (the CSS
 # definition of box-shadow and drop-shadow blur).
 #
-# Formats: RGB565A8 (colour plane, then alpha plane) for everything drawn
-# unscaled; ARGB8888 for what LVGL rotates or scales (the sheen ring, the
-# GO label, the search icon of the GO drag).
-#
-# The two wide glows (welcome mark, setup background) are only 3 to 9 %
-# gold: on the RGB565 panel that is two or three colour steps, which show
-# as hard-edged rings. Their alpha carries an 8 x 8 ordered dither of about
-# one colour step, so the steps blend into a smooth gradient.
+# Formats (the panel runs at 24 bit, RGB888): ARGB8888 for images with
+# alpha, A8 (drawn in gold) for glows that are gold only, RGB888 for opaque
+# images. No dithering: at 24 bit the gradients have no visible steps.
 
 import math
 import os
@@ -455,21 +450,9 @@ def mark(size_px, bg=None, box=None):
     return img
 
 
-BAYER8 = [
-    [0, 32, 8, 40, 2, 34, 10, 42], [48, 16, 56, 24, 50, 18, 58, 26],
-    [12, 44, 4, 36, 14, 46, 6, 38], [60, 28, 52, 20, 62, 30, 54, 22],
-    [3, 35, 11, 43, 1, 33, 9, 41], [51, 19, 59, 27, 49, 17, 57, 25],
-    [15, 47, 7, 39, 13, 45, 5, 37], [63, 31, 55, 23, 61, 29, 53, 21],
-]
-DITHER_AMP = 12              # alpha units: about one RGB565 step of gold on black
-
-
-def dithered_alpha(v, x, y):
-    """v (0..1) as 8-bit alpha with the ordered dither (0 stays 0)."""
-    if v <= 0:
-        return 0
-    d = (BAYER8[y % 8][x % 8] + 0.5) / 64 - 0.5
-    return max(0, min(255, int(round(v * 255 + d * DITHER_AMP))))
+def alpha8(v):
+    """v (0..1) as 8-bit alpha."""
+    return max(0, min(255, int(round(v * 255))))
 
 
 def mark_glow():
@@ -489,7 +472,7 @@ def mark_glow():
                 v = 0.08 * (1 - (t - 0.45) / 0.25)
             else:
                 v = 0
-            px[x, y] = dithered_alpha(v, x, y)
+            px[x, y] = alpha8(v)
     # the span is a circle (border-radius 50 %)
     a = ImageChops.multiply(a, down(disc_mask(box, box / 2, box / 2, box / 2), box))
     img = over(img, layer(GOLD, a))
@@ -539,7 +522,7 @@ def go_body():
 
 def go_glow(glow_blur, glow_opa, glow_y):
     """The GO button's glow (box-shadow 0 glow_y glow_blur gold glow_opa) on
-    its own, below the body (gold, RGB565A8), the 72 px disc in a 160 px
+    its own, below the body: A8 (drawn gold), the 72 px disc in a 160 px
     image, in the body's three parts. GoReference: 0 0 22px .3; the menu
     open (Menu.dc.html): 0 10px 32px .35."""
     size = 72 + 2 * GO_MARGIN
@@ -683,35 +666,7 @@ def setup_glow(box_h):
                 t = math.hypot((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry) / 0.70
                 a = 0.09 * (1 - t) if t < 1 else 0.0
                 a_tot = a_tot + a * (1 - a_tot)
-            px[x, y] = GOLD + (dithered_alpha(a_tot, x, y),)
-    return im
-
-
-BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-
-
-def scan_ground():
-    """Scan.dc.html's ground: radial-gradient(90% 60% at 50% 45%, #16140D
-    0%, #050506 70%) over the 480 x 800 artboard, down to the dock (696 px).
-    The two colours are only two to four RGB565 steps apart: drawn plainly,
-    the panel shows rings with a green cast (green has the finer steps).
-    So the image is opaque RGB565 at full size, each channel dithered with
-    a 4 x 4 Bayer matrix (the PPA blits it as it is)."""
-    w, h = 480, 696
-    c0, c1 = (0x16, 0x14, 0x0D), (0x05, 0x05, 0x06)
-    im = Image.new('RGB', (w, h))
-    px = im.load()
-    for y in range(h):
-        for x in range(w):
-            t = math.hypot((x + 0.5 - 240) / 432, (y + 0.5 - 360) / 480)
-            a = max(0.0, 1.0 - t / 0.70)
-            d = (BAYER4[y & 3][x & 3] + 0.5) / 16
-            out = []
-            for ch, lv in zip(range(3), (31, 63, 31)):
-                v = (c1[ch] + (c0[ch] - c1[ch]) * a) / 255 * lv
-                q = min(lv, int(math.floor(v + d)))
-                out.append(int(round(q * 255 / lv)))
-            px[x, y] = tuple(out)
+            px[x, y] = GOLD + (alpha8(a_tot),)
     return im
 
 
@@ -722,10 +677,8 @@ PLATE_ARROW = '<path d="M5 12h13M13 6l6 6-6 6"/>'
 def gold_plate(h=PLATE_H):
     """The setup plate (PushReference: linear-gradient(180deg, #E2C25A 0%,
     #D4AF37 55%, #BE9A2C 100%), inset 0 1px 0 rgba(255,243,196,.6), pill
-    radius). Its outer shadow is LVGL's. The gradient spans four RGB565
-    steps of red over 58 px: drawn plainly, it shows bands. So each channel
-    carries the 4 x 4 Bayer dither, and the pill is cut into the left cap,
-    a 4 px centre tile (one dither period, repeated) and the right cap.
+    radius). Its outer shadow is LVGL's. The pill is cut into the left cap,
+    a 4 px centre tile (repeated) and the right cap.
     Pressed, the plate is scale(.97): 56 px high, drawn from its own set
     (the width only changes where the centre tile repeats)."""
     w, r = PLATE_W, h / 2
@@ -749,45 +702,23 @@ def gold_plate(h=PLATE_H):
         for x in range(w):
             a = hp[x, y] / 255 * 0.6
             col = [base[k] + ((0xFF, 0xF3, 0xC4)[k] - base[k]) * a for k in range(3)]
-            d = (BAYER4[y & 3][x & 3] + 0.5) / 16
-            out = []
-            for ch, lv in zip(range(3), (31, 63, 31)):
-                q = min(lv, int(math.floor(col[ch] / 255 * lv + d)))
-                out.append(int(round(q * 255 / lv)))
-            px[x, y] = tuple(out) + (pp[x, y],)
+            px[x, y] = tuple(int(round(v)) for v in col) + (pp[x, y],)
     c = int(r)
     m = w // 2 - (w // 2) % 4
     return im.crop((0, 0, c, h)), im.crop((m, 0, m + 4, h)), im.crop((w - c, 0, w, h))
-
-
-def rgb565(r, g, b):
-    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
 
 def write_c(name, img, fmt):
     w, h = img.size
     px = img.load()
     data = bytearray()
-    if fmt == 'RGB565A8':
-        alpha = bytearray()
+    if fmt == 'RGB888':
         for y in range(h):
             for x in range(w):
-                r, g, b, a = px[x, y]
-                if a == 0:
-                    r = g = b = 0
-                v = rgb565(r, g, b)
-                data += bytes((v & 0xFF, v >> 8))
-                alpha.append(a)
-        data += alpha
-        stride = w * 2
-        cf = 'LV_COLOR_FORMAT_RGB565A8'
-    elif fmt == 'RGB565':
-        for y in range(h):
-            for x in range(w):
-                v = rgb565(*px[x, y][:3])
-                data += bytes((v & 0xFF, v >> 8))
-        stride = w * 2
-        cf = 'LV_COLOR_FORMAT_RGB565'
+                r, g, b = px[x, y][:3]
+                data += bytes((b, g, r))
+        stride = w * 3
+        cf = 'LV_COLOR_FORMAT_RGB888'
     elif fmt == 'A8':
         for y in range(h):
             for x in range(w):
@@ -875,12 +806,12 @@ def main() -> int:
         ('ui_img_go_mid', body[1], 'GO: centre column of the body (pill middle, tiled)'),
         ('ui_img_go_cap_r', body[2], 'GO: right half of the body (pill cap)'),
     ] + [
-        (f'ui_img_go_glow_{k}_{part}', glows[k][i], f'GO: {what} of the glow, step {k} of {GO_GLOW_STEPS - 1}')
+        (f'ui_img_go_glow_{k}_{part}', glows[k][i], f'GO: {what} of the glow, step {k} of {GO_GLOW_STEPS - 1}', 'A8')
         for k in range(GO_GLOW_STEPS) for i, (part, what) in enumerate((('l', 'left half'), ('mid', 'centre column'),
                                                                          ('r', 'right half')))
     ] + [
         ('ui_img_go_label_0', go_label(font_dir, 0), 'GO: label', 'ARGB8888'),
-        # the setup plate (PushReference): gold gradient, dithered, in three parts
+        # the setup plate (PushReference): gold gradient, in three parts
         ('ui_img_plate_l', plate[0], 'Setup: left cap of the gold plate'),
         ('ui_img_plate_mid', plate[1], 'Setup: centre tile of the gold plate (repeated)'),
         ('ui_img_plate_r', plate[2], 'Setup: right cap of the gold plate'),
@@ -921,7 +852,7 @@ def main() -> int:
     total = 0
     for entry in imgs:
         name, img, what = entry[:3]
-        fmt = entry[3] if len(entry) > 3 else 'RGB565A8'
+        fmt = entry[3] if len(entry) > 3 else 'ARGB8888'
         n = write_c(name, img, fmt)
         total += n
         hdr.append(f'LV_IMAGE_DECLARE({name});   /* {img.size[0]}x{img.size[1]}, {what} */')
@@ -933,12 +864,6 @@ def main() -> int:
         total += n
         hdr.append(f'LV_IMAGE_DECLARE({name});   /* {img.size[0]}x{img.size[1]} A8 (gold), {what} */')
         print(f'{name}: {img.size[0]}x{img.size[1]}, {n} bytes')
-    img = scan_ground()
-    n = write_c('ui_img_scan_ground', img, 'RGB565')
-    total += n
-    hdr.append(f'LV_IMAGE_DECLARE(ui_img_scan_ground);   /* {img.size[0]}x{img.size[1]} RGB565, '
-               'Scan: the radial ground, dithered */')
-    print(f'ui_img_scan_ground: {img.size[0]}x{img.size[1]}, {n} bytes')
     n = write_c('ui_img_sheen', sheen_ring(), 'ARGB8888')
     total += n
     hdr.append('LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */')

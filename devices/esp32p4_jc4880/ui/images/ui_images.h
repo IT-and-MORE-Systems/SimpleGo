@@ -100,7 +100,6 @@ LV_IMAGE_DECLARE(ui_img_r_launch);   /* 14x14, reaction: launch */
 LV_IMAGE_DECLARE(ui_img_r_check);   /* 14x14, reaction: check */
 LV_IMAGE_DECLARE(ui_img_setup_glow);   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 LV_IMAGE_DECLARE(ui_img_setup_glow_420);   /* 480x166 A8 (gold), Setup3bPassword: background glow */
-LV_IMAGE_DECLARE(ui_img_scan_ground);   /* 480x696 RGB565, Scan: the radial ground, dithered */
 LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */
 
 #endif /* UI_IMAGES_H */

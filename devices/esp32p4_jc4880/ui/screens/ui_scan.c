@@ -10,6 +10,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include <math.h>
+#include "esp_cache.h"
 
 #define FRAME       300
 #define CORNER      52
@@ -29,13 +31,38 @@ static void corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t sides)
     lv_obj_set_style_radius(c, CORNER_R, 0);
 }
 
+/* Scan.dc.html's ground: radial-gradient(90% 60% at 50% 45%, #16140D 0%,
+ * #050506 70%) over the 480 x 800 artboard, down to the dock. Drawn once
+ * into PSRAM (RGB888; as an image it took 1 MB of flash) and kept. */
+#define GROUND_H    (UI_H - DOCK_H)
+
+static const lv_draw_buf_t *ground(void)
+{
+    static lv_draw_buf_t *g;
+    if (g) return g;
+    g = lv_draw_buf_create(UI_W, GROUND_H, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
+    if (!g) return NULL;
+    static const float c0[3] = { 0x0D, 0x14, 0x16 }, c1[3] = { 0x06, 0x05, 0x05 };    /* blue, green, red */
+    for (int32_t y = 0; y < GROUND_H; y++) {
+        uint8_t *row = g->data + (size_t)y * g->header.stride;
+        float dy = ((float)y + 0.5f - 360.0f) / 480.0f;
+        for (int32_t x = 0; x < UI_W; x++) {
+            float dx = ((float)x + 0.5f - 240.0f) / 432.0f;
+            float a = 1.0f - sqrtf(dx * dx + dy * dy) / 0.70f;
+            if (a < 0.0f) a = 0.0f;
+            for (int k = 0; k < 3; k++) row[x * 3 + k] = (uint8_t)(c1[k] + (c0[k] - c1[k]) * a + 0.5f);
+        }
+    }
+    /* the PPA may draw it */
+    esp_cache_msync(g->data, g->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    return g;
+}
+
 static void scan_build(ui_page_t *p)
 {
     lv_obj_set_style_bg_color(p->root, UI_COL(UI_C_DIM), 0);
-    /* radial-gradient(90% 60% at 50% 45%, #16140D 0%, #050506 70%),
-     * pre-rendered and dithered (gen_ui_images.py) */
     lv_obj_t *g = lv_image_create(p->root);
-    lv_image_set_src(g, &ui_img_scan_ground);
+    lv_image_set_src(g, ground());
     lv_obj_set_pos(g, 0, 0);
     lv_obj_set_clickable(g, false);
 

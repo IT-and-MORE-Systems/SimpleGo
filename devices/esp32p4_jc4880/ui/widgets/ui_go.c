@@ -81,8 +81,8 @@ static inline int32_t clamp1024(int32_t v)
 /* The glow from at rest (GoReference: 0 0 22px .3) to the menu open
  * (Menu.dc.html: 0 10px 32px .35) in pre-rendered steps, its offset, blur
  * and alpha interpolated (a CSS box-shadow transition). One layer: two
- * cross-faded glows would be rounded down twice in RGB565 and darken the
- * ground around GO. */
+ * cross-faded glows would be rounded down twice and darken the ground
+ * around GO. */
 #define GLOW_STEPS  9
 #define GLOW_STEP(k) { &ui_img_go_glow_##k##_l, &ui_img_go_glow_##k##_mid, &ui_img_go_glow_##k##_r }
 static const lv_image_dsc_t *const s_glow[GLOW_STEPS][3] = {
@@ -515,6 +515,15 @@ static lv_obj_t *img(lv_obj_t *parent, const lv_image_dsc_t *src)
     return i;
 }
 
+/* an A8 glow, drawn gold */
+static lv_obj_t *glow_img(lv_obj_t *parent, const lv_image_dsc_t *src)
+{
+    lv_obj_t *i = img(parent, src);
+    lv_obj_set_style_image_recolor(i, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_image_recolor_opa(i, LV_OPA_COVER, 0);
+    return i;
+}
+
 static lv_obj_t *clip_box(lv_obj_t *parent)
 {
     lv_obj_t *b = ui_box(parent);
@@ -562,9 +571,9 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     /* the glow below the body */
     g->lbox = clip_box(pill);
     g->rbox = clip_box(pill);
-    g->glow_l = img(g->lbox, s_glow[0][0]);
-    g->glow_r = img(g->rbox, s_glow[0][2]);
-    g->glow_mid = img(pill, s_glow[0][1]);
+    g->glow_l = glow_img(g->lbox, s_glow[0][0]);
+    g->glow_r = glow_img(g->rbox, s_glow[0][2]);
+    g->glow_mid = glow_img(pill, s_glow[0][1]);
     lv_image_set_inner_align(g->glow_mid, LV_IMAGE_ALIGN_TILE);
     g->cap_l = img(g->lbox, &ui_img_go_cap_l);
     g->cap_r = img(g->rbox, &ui_img_go_cap_r);

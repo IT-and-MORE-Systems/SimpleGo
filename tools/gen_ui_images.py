@@ -17,8 +17,10 @@
 #    the top to #0F0F11 (radial-gradient(120% 140% at 50% 0%, ... 70%)),
 #    outer glow box-shadow 0 0 14px gold at 25 %, inner icon stroke #FFF3C4
 #    with drop-shadow(0 0 4px gold at 80 %)
-#  - the GO button (disc, ring, glow, label with its text-shadow) in its
-#    two states, and the sheen ring that runs around its rim
+#  - the GO button: its body in three parts (left cap, centre column,
+#    right cap) for the stretched pill, its label in four blur steps, the
+#    action labels and the search icon of its drags, the dock chevrons,
+#    and the sheen ring that runs around its rim
 #  - the SimpleGo mark with its radial glow (welcome), and on the light
 #    disc in the centre of the QR code
 #  - plain stroke icons (back, chevrons, eye, search, keyboard keys)
@@ -26,7 +28,8 @@
 # definition of box-shadow and drop-shadow blur).
 #
 # Formats: RGB565A8 (colour plane, then alpha plane) for everything drawn
-# unscaled; ARGB8888 for the sheen ring, which LVGL rotates.
+# unscaled; ARGB8888 for what LVGL rotates or scales (the sheen ring, the
+# GO label, the search icon of the GO drag).
 #
 # The two wide glows (welcome mark, setup background) are only 3 to 9 %
 # gold: on the RGB565 panel that is two or three colour steps, which show
@@ -76,7 +79,19 @@ ICONS = {
     'shift_on': '<path d="M12 4l8 8h-4.5v7h-7v-7H4z" fill="#F2F2F2"/>',
     'backspace': '<path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/>',
     'trash': '<path d="M4.5 7h15M10 4h4M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
+    # GoReference: push GO right, the scan tile; Scan.dc.html: the camera
+    'scan': '<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M8 12h8"/>',
+    'camera': '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
+    # ConversationReference: the reaction set (r_down is r_up turned by 180 degrees)
+    'r_up': '<path d="M7 11v9H4v-9z"/><path d="M7 11l4-7c1.5 0 2.5 1 2.2 2.6L12.5 10H19a2 2 0 012 2.3l-1.2 6A2 2 0 0117.8 20H7"/>',
+    'r_smile': '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01"/><path d="M8.5 14a4 4 0 007 0"/>',
+    'r_laugh': '<circle cx="12" cy="12" r="9"/><path d="M8 10.5c.7-1 1.8-1 2.5 0M13.5 10.5c.7-1 1.8-1 2.5 0"/><path d="M7.5 13.5h9a4.5 4.5 0 01-9 0z" fill="#D4AF37"/>',
+    'r_sad': '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01"/><path d="M8.5 16.5a4 4 0 017 0"/><path d="M17.5 12.5c0 .9-.5 1.5-1 1.5s-1-.6-1-1.5.5-1.6 1-2.2c.5.6 1 1.3 1 2.2z" fill="#D4AF37"/>',
+    'r_heart': '<path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z" fill="#D4AF37"/>',
+    'r_launch': '<path d="M12 3c3 2 5 5.5 4.5 10.5L12 17l-4.5-3.5C7 8.5 9 5 12 3z"/><circle cx="12" cy="9.5" r="1.6"/><path d="M7.5 13.5L5 16.5l3 .5M16.5 13.5l2.5 3-3 .5M10.5 19l1.5 2.5 1.5-2.5"/>',
+    'r_check': '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
 }
+GO_TEXT = (0xF7, 0xE7, 0xA6)     # GoReference: the action labels and the search icon
 DOTS = [(12, 5.5), (12, 12), (12, 18.5)]   # three-dot menu, r 1.8, filled
 
 
@@ -263,7 +278,13 @@ def rect_poly(x, y, w, h, rx):
 
 
 def parse_icon(svg):
-    """(stroked polys, filled polys) of an icon snippet."""
+    """(stroked polys, filled polys) of an icon snippet ('r_down': r_up
+    turned by 180 degrees about the centre, as the reference's
+    transform="rotate(180 12 12)")."""
+    if svg == 'r_down':
+        s, f = parse_icon(ICONS['r_up'])
+        turn = lambda polys: [([(24 - x, 24 - y) for x, y in pts], c) for pts, c in polys]
+        return turn(s), turn(f)
     strokes, fills = [], []
     for m in re.finditer(r'<(path|circle|rect)([^>]*)/?>', svg):
         tag, attrs = m.group(1), m.group(2)
@@ -411,21 +432,11 @@ def plain_icon(icon, px, rgb, stroke, box=None, dots=False):
         polys = [(circle_poly(x, y, 1.8), True) for x, y in DOTS]
         m = fill_mask(box, polys, sc, o, o)
     else:
-        strokes, fills = parse_icon(ICONS[icon])
+        strokes, fills = parse_icon(ICONS.get(icon, icon))
         m = stroke_mask(box, strokes, sc, o, o, stroke)
         if fills:
             m = ImageChops.lighter(m, fill_mask(box, fills, sc, o, o))
     return layer(rgb, down(m, box))
-
-
-def chevron_left():
-    """The GO dock's chevron: 10 x 18 viewBox, stroke 2.2, #FFF3C4."""
-    w, h = 10, 18
-    W = max(w, h)
-    pts = [((8, 2), (2, 9), (8, 16))]
-    m = stroke_mask(W, [(list(pts[0]), False)], 1, 0, 0, 2.2)
-    m = down(m, W).crop((0, 0, w, h))
-    return layer(GOLD_LIGHT, m)
 
 
 def mark(size_px, bg=None, box=None):
@@ -487,35 +498,6 @@ def mark_glow():
     return img
 
 
-def go_button(font_dir, open_state):
-    """GO: 72 px disc, 2.5 px ring, glow 0 0 22px .3 (closed) or
-    0 10px 32px .35 (menu open, shadow-gold-glow); label "GO" Space
-    Grotesk 700 22 px, letter-spacing 3 px, padding-left 3 px,
-    #FFF3C4 with text-shadow 0 0 14px gold .75."""
-    if open_state:
-        img = leuchtring(72, 2.5, glow_blur=32, glow_opa=0.35, glow_y=10, margin=44)
-    else:
-        img = leuchtring(72, 2.5, glow_blur=22, glow_opa=0.30, margin=44)
-    size = img.size[0]
-    font = ImageFont.truetype(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 22 * SS)
-    tm = Image.new('L', (size * SS, size * SS), 0)
-    dr = ImageDraw.Draw(tm)
-    # text box: "G" + 3 px + "O" + 3 px trailing, plus 3 px padding left
-    wG = dr.textlength('G', font=font)
-    wO = dr.textlength('O', font=font)
-    total = 3 * SS + wG + 3 * SS + wO + 3 * SS
-    asc, desc = font.getmetrics()
-    x0 = size * SS / 2 - total / 2 + 3 * SS
-    # vertical: CSS centres the line box (normal line height) in the circle
-    y0 = size * SS / 2 - (asc + desc) / 2
-    dr.text((x0, y0), 'G', font=font, fill=255)
-    dr.text((x0 + wG + 3 * SS, y0), 'O', font=font, fill=255)
-    tmask = down(tm, size)
-    img = over(img, layer(GOLD, scale_alpha(blur(tmask, 7), 0.75)))
-    img = over(img, layer(GOLD_LIGHT, tmask))
-    return img
-
-
 def sheen_ring():
     """The GO sheen at angle 0: a ring from r 36 to 38.5 (the 2.5 px band
     around the button, inset -2.5 px) with
@@ -539,6 +521,125 @@ def sheen_ring():
                 v = 0
             px[x, y] = int(round(v * rp[x, y]))
     return layer(GOLD_LIGHT, a)
+
+
+GO_MARGIN = 44                   # glow margin of the GO body images
+
+
+def go_body():
+    """The GO button without its label (GoReference: 2.5 px gold border,
+    radial disc, box-shadow 0 0 22px gold .3), 72 px disc in a 160 px
+    image. The pill is drawn from three parts of it: the left half, the
+    centre column (repeated for the stretched middle) and the right half."""
+    img = leuchtring(72, 2.5, glow_blur=22, glow_opa=0.30, margin=GO_MARGIN)
+    size = img.size[0]
+    c = size // 2
+    return (img.crop((0, 0, c, size)), img.crop((c, 0, c + 1, size)), img.crop((c, 0, size, size)))
+
+
+def go_label(font_dir, blur_px):
+    """The "GO" label (Space Grotesk 700 22 px, letter-spacing 3 px,
+    padding-left 3 px, #F7E7A6, text-shadow 0 0 14px gold .75) with
+    filter: blur(blur_px), centred in an 80 x 64 image whose centre is the
+    button's centre."""
+    w, h = 80, 64
+    font = ImageFont.truetype(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 22 * SS)
+    tm = Image.new('L', (w * SS, h * SS), 0)
+    dr = ImageDraw.Draw(tm)
+    wG = dr.textlength('G', font=font)
+    wO = dr.textlength('O', font=font)
+    total = 3 * SS + wG + 3 * SS + wO + 3 * SS
+    asc, desc = font.getmetrics()
+    x0 = w * SS / 2 - total / 2 + 3 * SS
+    y0 = h * SS / 2 - (asc + desc) / 2
+    dr.text((x0, y0), 'G', font=font, fill=255)
+    dr.text((x0 + wG + 3 * SS, y0), 'O', font=font, fill=255)
+    tmask = tm.resize((w, h), Image.BOX)
+    img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    img = over(img, layer(GOLD, scale_alpha(blur(tmask, 7), 0.75)))
+    img = over(img, layer(GO_TEXT, tmask))
+    if blur_px > 0:
+        # CSS filter blur: a Gaussian of sigma blur_px on the whole layer
+        # (premultiplied, so the colour does not run into the clear pixels)
+        r, g, b, a = img.split()
+        pm = [ImageChops.multiply(ch, a) for ch in (r, g, b)]
+        pm = [ch.filter(ImageFilter.GaussianBlur(blur_px)) for ch in pm]
+        a2 = a.filter(ImageFilter.GaussianBlur(blur_px))
+        ap = a2.load()
+        out = Image.new('RGBA', (w, h))
+        op = out.load()
+        pr, pg, pb = (ch.load() for ch in pm)
+        for y in range(h):
+            for x in range(w):
+                al = ap[x, y]
+                if al == 0:
+                    op[x, y] = (0, 0, 0, 0)
+                else:
+                    op[x, y] = (min(255, pr[x, y] * 255 // al), min(255, pg[x, y] * 255 // al),
+                                min(255, pb[x, y] * 255 // al), al)
+        img = out
+    return img
+
+
+def glow_icon(icon, px, stroke, margin=6):
+    """A #F7E7A6 stroke icon with drop-shadow(0 0 4px gold .8)."""
+    box = px + 2 * margin
+    sc = px / 24
+    strokes, fills = parse_icon(ICONS.get(icon, icon))
+    m = stroke_mask(box, strokes, sc, margin, margin, stroke)
+    if fills:
+        m = ImageChops.lighter(m, fill_mask(box, fills, sc, margin, margin))
+    m = down(m, box)
+    img = Image.new('RGBA', (box, box), (0, 0, 0, 0))
+    img = over(img, layer(GOLD, scale_alpha(blur(m, 2), 0.8)))
+    return over(img, layer(GO_TEXT, m))
+
+
+def action_label(font_dir, text, icon, icon_first):
+    """The label that wipes into the stretched GO pill (GoReference: Inter
+    600 16 px, letter-spacing .2px, #F7E7A6, text-shadow 0 0 10px gold .6;
+    icon 20 px, stroke 2, drop-shadow 0 0 4px gold .8; gap 8 px). The
+    image is 40 px high, the label centred in it; 10 px of glow on each
+    side."""
+    font = ImageFont.truetype(os.path.join(font_dir, 'Inter-SemiBold.ttf'), 16 * SS)
+    probe = ImageDraw.Draw(Image.new('L', (1, 1)))
+    ls = 0.2 * SS
+    tw = sum(probe.textlength(ch, font=font) for ch in text) + ls * len(text)
+    tw_px = int(math.ceil(tw / SS))
+    mg = 10
+    w = mg + tw_px + 8 + 20 + mg
+    h = 40
+    tm = Image.new('L', (w * SS, h * SS), 0)
+    dr = ImageDraw.Draw(tm)
+    asc, desc = font.getmetrics()
+    tx = (mg + (28 if icon_first else 0)) * SS
+    ty = h * SS / 2 - (asc + desc) / 2
+    x = tx
+    for ch in text:
+        dr.text((x, ty), ch, font=font, fill=255)
+        x += dr.textlength(ch, font=font) + ls
+    tmask = tm.resize((w, h), Image.BOX)
+    img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    img = over(img, layer(GOLD, scale_alpha(blur(tmask, 5), 0.6)))
+    img = over(img, layer(GO_TEXT, tmask))
+    ic = glow_icon(icon, 20, 2.0, margin=6)
+    ix = mg - 6 if icon_first else mg + tw_px + 8 - 6
+    img.alpha_composite(ic, (ix, h // 2 - ic.size[1] // 2))
+    return img
+
+
+def chevron_glow(right):
+    """The GO dock's chevrons (10 x 18, stroke 2.2, #F7E7A6) with
+    .go-chase's drop-shadow(0 0 4px gold .7), 6 px margin."""
+    mg = 6
+    w, h = 10 + 2 * mg, 18 + 2 * mg
+    pts = [(2, 2), (8, 9), (2, 16)] if right else [(8, 2), (2, 9), (8, 16)]
+    W = max(w, h)
+    m = stroke_mask(W, [(pts, False)], 1, mg, mg, 2.2)
+    m = down(m, W).crop((0, 0, w, h))
+    img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    img = over(img, layer(GOLD, scale_alpha(blur(m, 2), 0.7)))
+    return over(img, layer(GO_TEXT, m))
 
 
 def profile_disc(d, border, glow_blur, glow_opa):
@@ -572,6 +673,79 @@ def setup_glow(box_h):
     return im
 
 
+BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+
+
+def scan_ground():
+    """Scan.dc.html's ground: radial-gradient(90% 60% at 50% 45%, #16140D
+    0%, #050506 70%) over the 480 x 800 artboard, down to the dock (696 px).
+    The two colours are only two to four RGB565 steps apart: drawn plainly,
+    the panel shows rings with a green cast (green has the finer steps).
+    So the image is opaque RGB565 at full size, each channel dithered with
+    a 4 x 4 Bayer matrix (the PPA blits it as it is)."""
+    w, h = 480, 696
+    c0, c1 = (0x16, 0x14, 0x0D), (0x05, 0x05, 0x06)
+    im = Image.new('RGB', (w, h))
+    px = im.load()
+    for y in range(h):
+        for x in range(w):
+            t = math.hypot((x + 0.5 - 240) / 432, (y + 0.5 - 360) / 480)
+            a = max(0.0, 1.0 - t / 0.70)
+            d = (BAYER4[y & 3][x & 3] + 0.5) / 16
+            out = []
+            for ch, lv in zip(range(3), (31, 63, 31)):
+                v = (c1[ch] + (c0[ch] - c1[ch]) * a) / 255 * lv
+                q = min(lv, int(math.floor(v + d)))
+                out.append(int(round(q * 255 / lv)))
+            px[x, y] = tuple(out)
+    return im
+
+
+PLATE_W, PLATE_H = 432, 58   # UI_W - 2 * UI_SPACE_6, the plate's height
+PLATE_ARROW = '<path d="M5 12h13M13 6l6 6-6 6"/>'
+
+
+def gold_plate(h=PLATE_H):
+    """The setup plate (PushReference: linear-gradient(180deg, #E2C25A 0%,
+    #D4AF37 55%, #BE9A2C 100%), inset 0 1px 0 rgba(255,243,196,.6), pill
+    radius). Its outer shadow is LVGL's. The gradient spans four RGB565
+    steps of red over 58 px: drawn plainly, it shows bands. So each channel
+    carries the 4 x 4 Bayer dither, and the pill is cut into the left cap,
+    a 4 px centre tile (one dither period, repeated) and the right cap.
+    Pressed, the plate is scale(.97): 56 px high, drawn from its own set
+    (the width only changes where the centre tile repeats)."""
+    w, r = PLATE_W, h / 2
+    W, H = w * SS, h * SS
+    pill = Image.new('L', (W, H), 0)
+    ImageDraw.Draw(pill).rounded_rectangle([0, 0, W - 1, H - 1], radius=r * SS, fill=255)
+    lower = Image.new('L', (W, H), 0)
+    ImageDraw.Draw(lower).rounded_rectangle([0, SS, W - 1, H - 1 + SS], radius=r * SS, fill=255)
+    hl = ImageChops.subtract(pill, lower)
+    pill = pill.resize((w, h), Image.BOX)
+    hl = hl.resize((w, h), Image.BOX)
+    stops = ((0.0, (0xE2, 0xC2, 0x5A)), (0.55, (0xD4, 0xAF, 0x37)), (1.0, (0xBE, 0x9A, 0x2C)))
+    im = Image.new('RGBA', (w, h))
+    px, pp, hp = im.load(), pill.load(), hl.load()
+    for y in range(h):
+        t = (y + 0.5) / h
+        i = 0 if t <= stops[1][0] else 1
+        (t0, c0), (t1, c1) = stops[i], stops[i + 1]
+        f = (t - t0) / (t1 - t0)
+        base = [c0[k] + (c1[k] - c0[k]) * f for k in range(3)]
+        for x in range(w):
+            a = hp[x, y] / 255 * 0.6
+            col = [base[k] + ((0xFF, 0xF3, 0xC4)[k] - base[k]) * a for k in range(3)]
+            d = (BAYER4[y & 3][x & 3] + 0.5) / 16
+            out = []
+            for ch, lv in zip(range(3), (31, 63, 31)):
+                q = min(lv, int(math.floor(col[ch] / 255 * lv + d)))
+                out.append(int(round(q * 255 / lv)))
+            px[x, y] = tuple(out) + (pp[x, y],)
+    c = int(r)
+    m = w // 2 - (w // 2) % 4
+    return im.crop((0, 0, c, h)), im.crop((m, 0, m + 4, h)), im.crop((w - c, 0, w, h))
+
+
 def rgb565(r, g, b):
     return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
@@ -593,6 +767,13 @@ def write_c(name, img, fmt):
         data += alpha
         stride = w * 2
         cf = 'LV_COLOR_FORMAT_RGB565A8'
+    elif fmt == 'RGB565':
+        for y in range(h):
+            for x in range(w):
+                v = rgb565(*px[x, y][:3])
+                data += bytes((v & 0xFF, v >> 8))
+        stride = w * 2
+        cf = 'LV_COLOR_FORMAT_RGB565'
     elif fmt == 'A8':
         for y in range(h):
             for x in range(w):
@@ -637,6 +818,9 @@ def main() -> int:
     for f in os.listdir(OUT):
         if f.startswith('ui_img_') and f.endswith('.c'):
             os.remove(os.path.join(OUT, f))
+    body = go_body()
+    plate = gold_plate()
+    plate_p = gold_plate(56)
     imgs = [
         # Leuchtring icons: (name, image, comment)
         ('ui_img_lr_wifi_72', leuchtring(72, 2.5, 'wifi', 32), 'Setup3Wifi: header icon'),
@@ -654,11 +838,8 @@ def main() -> int:
         ('ui_img_lr_link_56', leuchtring(56, 2.5, 'link', 24), 'Join-link sheet (built from the tokens)'),
         ('ui_img_profile_104', profile_disc(104, 2.5, 26, 0.30), 'Setup2Name: initial circle'),
         ('ui_img_profile_92', profile_disc(92, 3, 30, 0.30), 'Menu: profile circle'),
-        ('ui_img_go', go_button(font_dir, False), 'Main: GO button'),
-        ('ui_img_go_open', go_button(font_dir, True), 'Menu: GO button while the menu is open'),
         ('ui_img_mark_glow', mark_glow(), 'Setup1Welcome: the mark with its glow'),
         ('ui_img_mark_qr', mark(52, bg=(0xF2, 0xF2, 0xF2), box=64), 'Link: the mark in the QR code'),
-        ('ui_img_chevron_go', chevron_left(), 'Main: GO dock chevron (left)'),
         ('ui_img_back', plain_icon('back', 22, GOLD, 2.2), 'back button'),
         ('ui_img_chevron_row', plain_icon('chevron_right', 18, CHEVRON, 2.2), 'Settings: row chevron'),
         ('ui_img_chevron_gold', plain_icon('chevron_right', 14, GOLD, 2.4), 'Menu: "Your profile"'),
@@ -670,14 +851,53 @@ def main() -> int:
         ('ui_img_key_shift', plain_icon('shift', 22, TEXT, 1.9), 'keyboard: shift'),
         ('ui_img_key_shift_on', plain_icon('shift_on', 22, TEXT, 1.9), 'keyboard: shift on'),
         ('ui_img_key_backspace', plain_icon('backspace', 24, TEXT, 1.9), 'keyboard: delete'),
+        # the GO button (GoReference): body in three parts, label in four blur steps
+        ('ui_img_go_cap_l', body[0], 'GO: left half of the body (pill cap)'),
+        ('ui_img_go_mid', body[1], 'GO: centre column of the body (pill middle, tiled)'),
+        ('ui_img_go_cap_r', body[2], 'GO: right half of the body (pill cap)'),
+        ('ui_img_go_label_0', go_label(font_dir, 0), 'GO: label', 'ARGB8888'),
+        # the setup plate (PushReference): gold gradient, dithered, in three parts
+        ('ui_img_plate_l', plate[0], 'Setup: left cap of the gold plate'),
+        ('ui_img_plate_mid', plate[1], 'Setup: centre tile of the gold plate (repeated)'),
+        ('ui_img_plate_r', plate[2], 'Setup: right cap of the gold plate'),
+        ('ui_img_plate_p_l', plate_p[0], 'Setup: left cap of the pressed gold plate'),
+        ('ui_img_plate_p_mid', plate_p[1], 'Setup: centre tile of the pressed gold plate'),
+        ('ui_img_plate_p_r', plate_p[2], 'Setup: right cap of the pressed gold plate'),
+        ('ui_img_plate_arrow', plain_icon(PLATE_ARROW, 18, (0x0A, 0x0A, 0x0B), 2.4), 'Setup: the plate arrow'),
+        ('ui_img_plate_arrow_off', plain_icon(PLATE_ARROW, 18, (0x5C, 0x5C, 0x62), 2.4),
+         'Setup: the plate arrow, disabled'),
+        ('ui_img_go_label_1', go_label(font_dir, 1), 'GO: label, blur 1 px', 'ARGB8888'),
+        ('ui_img_go_label_2', go_label(font_dir, 2), 'GO: label, blur 2 px', 'ARGB8888'),
+        ('ui_img_go_label_3', go_label(font_dir, 3), 'GO: label, blur 3 px', 'ARGB8888'),
+        ('ui_img_go_search', glow_icon('search', 22, 2.0), 'GO dragged down: search icon', 'ARGB8888'),
+        ('ui_img_go_chev_l', chevron_glow(False), 'GO dock: chevron left'),
+        ('ui_img_go_chev_r', chevron_glow(True), 'GO dock: chevron right'),
+        # the action labels in the stretched pill, per language: the words of
+        # S_TILE_SCAN and S_GESTURE_HINT in ui_strings.c
+        ('ui_img_go_act_scan_en', action_label(font_dir, 'Scan code', 'scan', False), 'GO right: "Scan code"'),
+        ('ui_img_go_act_scan_de', action_label(font_dir, 'Code scannen', 'scan', False), 'GO right: "Code scannen"'),
+        ('ui_img_go_act_link_en', action_label(font_dir, 'Create link', 'link', True), 'GO left: "Create link"'),
+        ('ui_img_go_act_link_de', action_label(font_dir, 'Link erstellen', 'link', True), 'GO left: "Link erstellen"'),
+        ('ui_img_lr_scan_54', leuchtring(54, 2.5, 'scan', 24), 'Menu: scan tile'),
+        ('ui_img_lr_camera_64', leuchtring(64, 2.5, 'camera', 28), 'Scan: camera not connected'),
+        # ConversationReference: reactions, 14 px gold, stroke 1.8
+        ('ui_img_r_up', plain_icon('r_up', 14, GOLD, 1.8), 'reaction: thumbs up'),
+        ('ui_img_r_down', plain_icon('r_down', 14, GOLD, 1.8), 'reaction: thumbs down'),
+        ('ui_img_r_smile', plain_icon('r_smile', 14, GOLD, 1.8), 'reaction: smile'),
+        ('ui_img_r_laugh', plain_icon('r_laugh', 14, GOLD, 1.8), 'reaction: laugh'),
+        ('ui_img_r_sad', plain_icon('r_sad', 14, GOLD, 1.8), 'reaction: sad'),
+        ('ui_img_r_heart', plain_icon('r_heart', 14, GOLD, 1.8), 'reaction: heart'),
+        ('ui_img_r_launch', plain_icon('r_launch', 14, GOLD, 1.8), 'reaction: launch'),
+        ('ui_img_r_check', plain_icon('r_check', 14, GOLD, 1.8), 'reaction: check'),
     ]
     hdr = ['/**', ' * SimpleGo - ui_images.h', ' * Pre-rendered icons and effects of the P4 UI.', ' *',
            ' * GENERATED by tools/gen_ui_images.py: do not edit.', ' *',
            ' * SPDX-License-Identifier: AGPL-3.0', ' */',
            '#ifndef UI_IMAGES_H', '#define UI_IMAGES_H', '', '#include "lvgl.h"', '']
     total = 0
-    for name, img, what in imgs:
-        fmt = 'RGB565A8'
+    for entry in imgs:
+        name, img, what = entry[:3]
+        fmt = entry[3] if len(entry) > 3 else 'RGB565A8'
         n = write_c(name, img, fmt)
         total += n
         hdr.append(f'LV_IMAGE_DECLARE({name});   /* {img.size[0]}x{img.size[1]}, {what} */')
@@ -689,6 +909,12 @@ def main() -> int:
         total += n
         hdr.append(f'LV_IMAGE_DECLARE({name});   /* {img.size[0]}x{img.size[1]} A8 (gold), {what} */')
         print(f'{name}: {img.size[0]}x{img.size[1]}, {n} bytes')
+    img = scan_ground()
+    n = write_c('ui_img_scan_ground', img, 'RGB565')
+    total += n
+    hdr.append(f'LV_IMAGE_DECLARE(ui_img_scan_ground);   /* {img.size[0]}x{img.size[1]} RGB565, '
+               'Scan: the radial ground, dithered */')
+    print(f'ui_img_scan_ground: {img.size[0]}x{img.size[1]}, {n} bytes')
     n = write_c('ui_img_sheen', sheen_ring(), 'ARGB8888')
     total += n
     hdr.append('LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */')
@@ -701,7 +927,7 @@ def main() -> int:
         # contact sheet on black for a visual check
         d = os.environ['UI_IMG_PREVIEW']
         os.makedirs(d, exist_ok=True)
-        for name, img, _ in imgs:
+        for name, img, *_ in imgs:
             bg = Image.new('RGBA', img.size, (0x0A, 0x0A, 0x0B, 255))
             Image.alpha_composite(bg, img).save(os.path.join(d, name + '.png'))
         bg = Image.new('RGBA', (79, 79), (0x0A, 0x0A, 0x0B, 255))

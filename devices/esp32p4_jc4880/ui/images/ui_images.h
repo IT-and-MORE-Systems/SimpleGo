@@ -42,8 +42,41 @@ LV_IMAGE_DECLARE(ui_img_search);   /* 22x22, Search: field */
 LV_IMAGE_DECLARE(ui_img_key_shift);   /* 22x22, keyboard: shift */
 LV_IMAGE_DECLARE(ui_img_key_shift_on);   /* 22x22, keyboard: shift on */
 LV_IMAGE_DECLARE(ui_img_key_backspace);   /* 24x24, keyboard: delete */
+LV_IMAGE_DECLARE(ui_img_go_cap_l);   /* 80x160, GO: left half of the body (pill cap) */
+LV_IMAGE_DECLARE(ui_img_go_mid);   /* 1x160, GO: centre column of the body (pill middle, tiled) */
+LV_IMAGE_DECLARE(ui_img_go_cap_r);   /* 80x160, GO: right half of the body (pill cap) */
+LV_IMAGE_DECLARE(ui_img_go_label_0);   /* 80x64, GO: label */
+LV_IMAGE_DECLARE(ui_img_plate_l);   /* 29x58, Setup: left cap of the gold plate */
+LV_IMAGE_DECLARE(ui_img_plate_mid);   /* 4x58, Setup: centre tile of the gold plate (repeated) */
+LV_IMAGE_DECLARE(ui_img_plate_r);   /* 29x58, Setup: right cap of the gold plate */
+LV_IMAGE_DECLARE(ui_img_plate_p_l);   /* 28x56, Setup: left cap of the pressed gold plate */
+LV_IMAGE_DECLARE(ui_img_plate_p_mid);   /* 4x56, Setup: centre tile of the pressed gold plate */
+LV_IMAGE_DECLARE(ui_img_plate_p_r);   /* 28x56, Setup: right cap of the pressed gold plate */
+LV_IMAGE_DECLARE(ui_img_plate_arrow);   /* 18x18, Setup: the plate arrow */
+LV_IMAGE_DECLARE(ui_img_plate_arrow_off);   /* 18x18, Setup: the plate arrow, disabled */
+LV_IMAGE_DECLARE(ui_img_go_label_1);   /* 80x64, GO: label, blur 1 px */
+LV_IMAGE_DECLARE(ui_img_go_label_2);   /* 80x64, GO: label, blur 2 px */
+LV_IMAGE_DECLARE(ui_img_go_label_3);   /* 80x64, GO: label, blur 3 px */
+LV_IMAGE_DECLARE(ui_img_go_search);   /* 34x34, GO dragged down: search icon */
+LV_IMAGE_DECLARE(ui_img_go_chev_l);   /* 22x30, GO dock: chevron left */
+LV_IMAGE_DECLARE(ui_img_go_chev_r);   /* 22x30, GO dock: chevron right */
+LV_IMAGE_DECLARE(ui_img_go_act_scan_en);   /* 132x40, GO right: "Scan code" */
+LV_IMAGE_DECLARE(ui_img_go_act_scan_de);   /* 162x40, GO right: "Code scannen" */
+LV_IMAGE_DECLARE(ui_img_go_act_link_en);   /* 134x40, GO left: "Create link" */
+LV_IMAGE_DECLARE(ui_img_go_act_link_de);   /* 155x40, GO left: "Link erstellen" */
+LV_IMAGE_DECLARE(ui_img_lr_scan_54);   /* 82x82, Menu: scan tile */
+LV_IMAGE_DECLARE(ui_img_lr_camera_64);   /* 92x92, Scan: camera not connected */
+LV_IMAGE_DECLARE(ui_img_r_up);   /* 14x14, reaction: thumbs up */
+LV_IMAGE_DECLARE(ui_img_r_down);   /* 14x14, reaction: thumbs down */
+LV_IMAGE_DECLARE(ui_img_r_smile);   /* 14x14, reaction: smile */
+LV_IMAGE_DECLARE(ui_img_r_laugh);   /* 14x14, reaction: laugh */
+LV_IMAGE_DECLARE(ui_img_r_sad);   /* 14x14, reaction: sad */
+LV_IMAGE_DECLARE(ui_img_r_heart);   /* 14x14, reaction: heart */
+LV_IMAGE_DECLARE(ui_img_r_launch);   /* 14x14, reaction: launch */
+LV_IMAGE_DECLARE(ui_img_r_check);   /* 14x14, reaction: check */
 LV_IMAGE_DECLARE(ui_img_setup_glow);   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 LV_IMAGE_DECLARE(ui_img_setup_glow_420);   /* 480x166 A8 (gold), Setup3bPassword: background glow */
+LV_IMAGE_DECLARE(ui_img_scan_ground);   /* 480x696 RGB565, Scan: the radial ground, dithered */
 LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */
 
 #endif /* UI_IMAGES_H */

@@ -2,10 +2,10 @@
  * SimpleGo - wolfSSL configuration (user_settings.h)
  *
  * wolfSSL provides three things in SimpleGo:
- *  - X448 (Curve448) for the E2E double ratchet (main/crypto/smp_x448.c),
- *  - AES-256-GCM for the core's crypto interface (main/crypto/sg_crypto.c),
+ *  - X448 (Curve448) for the E2E double ratchet (components/simplego_core/crypto/smp_x448.c),
+ *  - AES-256-GCM for the core's crypto interface (components/simplego_core/crypto/sg_crypto.c),
  *  - the TLS 1.3 client for every SMP relay connection
- *    (main/net/smp_tls.c), with Ed25519 and Ed448 certificate chains.
+ *    (components/simplego_core/net/smp_tls.c), with Ed25519 and Ed448 certificate chains.
  *
  * SMP relays (simplexmq, Transport.hs defaultSupportedParams) offer exactly
  * TLS 1.3 with TLS13-CHACHA20-POLY1305-SHA256, key exchange X448 or X25519
@@ -54,7 +54,7 @@ extern void smp_wolfssl_free(void *p);
 
 /* ---- Random ------------------------------------------------------------ */
 #define HAVE_HASHDRBG
-/* Seed only from an active entropy source (main/crypto/smp_entropy.c), not
+/* Seed only from an active entropy source (components/simplego_core/crypto/smp_entropy.c), not
  * from esp_random() before Wi-Fi starts. */
 extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 #define CUSTOM_RAND_GENERATE_SEED smp_wolfssl_seed
@@ -77,7 +77,7 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 #define HAVE_CHACHA
 #define HAVE_POLY1305
 #define HAVE_ONE_TIME_AUTH
-/* AES-256-GCM for the protocol core (main/crypto/sg_crypto.c: the double
+/* AES-256-GCM for the protocol core (components/simplego_core/crypto/sg_crypto.c: the double
  * ratchet, the chat history). Not offered in TLS: the cipher list in
  * smp_tls.c names only ChaCha20-Poly1305. GCM needs only the encryption
  * direction of AES (no inverse tables), and the small S-box tables keep the

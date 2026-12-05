@@ -19,6 +19,19 @@ lv_obj_t *ui_box(lv_obj_t *parent)
     return o;
 }
 
+void ui_scroll_ver(lv_obj_t *o)
+{
+    /* LVGL starts a scroll from the object under the finger and goes up
+     * through its parents: a container that is not clickable never gets
+     * it where the finger lands on plain text or a gap (the Relays page) */
+    lv_obj_set_clickable(o, true);
+    lv_obj_set_scrollable(o, true);
+    lv_obj_set_scroll_dir(o, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_elastic(o, true);
+    lv_obj_set_scroll_momentum(o, true);
+}
+
 static void set_lh(lv_obj_t *l, const lv_font_t *font, int lh)
 {
     if (lh <= 0) return;

@@ -465,8 +465,7 @@ static void wifi_build(ui_page_t *p)
     c->card = ui_card(col);
     /* at most about five rows: the list scrolls inside the card */
     lv_obj_set_style_max_height(c->card, settings ? 290 : 360, 0);
-    lv_obj_set_scrollable(c->card, true);
-    lv_obj_set_scrollbar_mode(c->card, LV_SCROLLBAR_MODE_OFF);
+    ui_scroll_ver(c->card);
     lv_obj_set_style_clip_corner(c->card, false, 0);
     if (settings) {
         ui_topbar(p->root, ui_str(S_WIFI), wifi_back, NULL);

@@ -59,9 +59,7 @@ static lv_obj_t *page_column(ui_page_t *p, const char *title)
     lv_obj_set_style_pad_bottom(col, 20, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 10, 0);
-    lv_obj_set_scrollable(col, true);
-    lv_obj_set_scroll_dir(col, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_OFF);
+    ui_scroll_ver(col);
     lv_obj_move_background(col);
     return col;
 }

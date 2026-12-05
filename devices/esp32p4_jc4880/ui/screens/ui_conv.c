@@ -628,10 +628,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_pad_bottom(c->list, 12, 0);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(c->list, 8, 0);
-    lv_obj_set_scrollable(c->list, true);
-    lv_obj_set_clickable(c->list, true);
-    lv_obj_set_scroll_dir(c->list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(c->list, LV_SCROLLBAR_MODE_OFF);
+    ui_scroll_ver(c->list);
     lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
     clear_list(c);
 

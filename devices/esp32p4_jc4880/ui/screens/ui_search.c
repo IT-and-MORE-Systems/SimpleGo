@@ -163,9 +163,7 @@ static void search_build(ui_page_t *p)
     lv_obj_set_width(c->list, lv_pct(100));
     lv_obj_set_flex_grow(c->list, 1);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(c->list, true);
-    lv_obj_set_scroll_dir(c->list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(c->list, LV_SCROLLBAR_MODE_OFF);
+    ui_scroll_ver(c->list);
     c->kb = ui_kb_create(p->root, c->ta, S_KEY_DONE, false, done, p);
     results(p);
 }

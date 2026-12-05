@@ -62,6 +62,9 @@ lv_obj_t *ui_label_center(lv_obj_t *parent, const lv_font_t *font, uint32_t colo
 
 /** Children of obj may draw up to px outside it (glows, shadows) */
 void ui_overflow(lv_obj_t *obj, int px);
+/** A vertical scroll container: clickable (or no scroll starts on its
+ *  plain content), elastic ends, momentum, no scrollbar */
+void ui_scroll_ver(lv_obj_t *o);
 
 /** A pre-rendered image centred in a box x box area; the image (glow
  *  included) may be larger than the box and spills over it. */

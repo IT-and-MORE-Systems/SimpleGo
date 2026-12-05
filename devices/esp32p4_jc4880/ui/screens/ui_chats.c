@@ -316,9 +316,7 @@ static void chats_build(ui_page_t *p)
     lv_obj_set_width(c->list, lv_pct(100));
     lv_obj_set_flex_grow(c->list, 1);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(c->list, true);
-    lv_obj_set_scroll_dir(c->list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(c->list, LV_SCROLLBAR_MODE_OFF);
+    ui_scroll_ver(c->list);
     lv_obj_add_event_cb(c->list, scroll_ev, LV_EVENT_SCROLL_BEGIN, NULL);
     lv_obj_add_event_cb(c->list, scroll_ev, LV_EVENT_SCROLL_END, NULL);
     list_fill(p);

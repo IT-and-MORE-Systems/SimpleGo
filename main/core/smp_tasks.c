@@ -78,6 +78,7 @@ static volatile int64_t s_relay_retry_at_us = 0;
 
 /* SUBSCRIBE_ALL after a completed handshake, queued after the ACK */
 static bool s_resubscribe_pending = false;
+static int  s_resubscribe_contact = -1;   /* one contact's queues */
 static volatile bool s_reconnect_done   = false;
 
 /* Session 49: Queue Rotation - second connection to the target server */
@@ -278,8 +279,10 @@ static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
     // Session 47 2d: Reset scanned notification for this slot
     s_scanned_notified[slot / 8] &= ~(1 << (slot % 8));
     ESP_LOGI(TAG, "NET: Contact created in slot [%d]", slot);
-    // Session 49 Bug #32: Restored subscribe_all after contact creation
-    subscribe_all_contacts(s_ssl, block, s_session_id);
+    /* No SUB here: NEW with subscribe mode 'S' subscribed the new queue on
+     * this connection, and the other queues are untouched. (Bug #32 added
+     * a SUB of every queue here and after the reply queue: one round trip
+     * per queue, about 10 s each with 23 contacts.) */
 
     /* Our one-time invitation: X448 keys and link data */
     e2e_params_t *keys = NULL;
@@ -324,8 +327,6 @@ static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
             contact_hs_add_flags(slot, CONTACT_HS_INVITER);
         }
         s_rq_save_pending = slot;  // deferred NVS save from app task
-        // Session 49 Bug #32: Restored subscribe_all after RQ creation
-        subscribe_all_contacts(s_ssl, block, s_session_id);
     } else {
         ESP_LOGE(TAG, "NET: Reply queue creation FAILED for [%d]! ret=%d", slot, rq_ret);
     }
@@ -554,6 +555,10 @@ static void network_task(void *arg)
                         net_add_contact(block, cmd);
                         break;
 
+                    case NET_CMD_SUBSCRIBE_CONTACT:
+                        subscribe_contact(s_ssl, block, s_session_id, cmd->contact_idx);
+                        break;
+
                 }
             } else {
                 ESP_LOGW(TAG, "NET: Invalid command size %d (expected %d)",
@@ -654,6 +659,17 @@ static void app_request_subscribe_all(void)
         ESP_LOGE(TAG_APP, "APP: Failed to send SUBSCRIBE command!");
     } else {
         ESP_LOGI(TAG_APP, "APP: SUBSCRIBE_ALL command queued");
+    }
+}
+
+/* SUB of one contact's queue and reply queue, after its handshake */
+static void app_request_subscribe_contact(int idx)
+{
+    net_cmd_t cmd = {0};
+    cmd.cmd = NET_CMD_SUBSCRIBE_CONTACT;
+    cmd.contact_idx = idx;
+    if (xRingbufferSend(app_to_net_buf, &cmd, sizeof(cmd), pdMS_TO_TICKS(1000)) != pdTRUE) {
+        ESP_LOGE(TAG_APP, "APP: Failed to send SUBSCRIBE_CONTACT command!");
     }
 }
 
@@ -1925,7 +1941,11 @@ static void app_process_deferred_work(void)
     }
     if (s_resubscribe_pending) {
         s_resubscribe_pending = false;
+        s_resubscribe_contact = -1;
         app_request_subscribe_all();
+    } else if (s_resubscribe_contact >= 0) {
+        app_request_subscribe_contact(s_resubscribe_contact);
+        s_resubscribe_contact = -1;
     }
 
     /* Phone 02a: history salt for contacts created by the Network Task */
@@ -2087,7 +2107,9 @@ static void app_hs_connected(int hs_contact, const char *how)
     // Session 49 Bug #32: Re-subscribe after handshake completion, queued
     // by the deferred work, i.e. after the ACK of the message being handled
     // (a SUB before that ACK makes the relay deliver the message again).
-    s_resubscribe_pending = true;
+    // Only this contact's two queues: the others are not touched by its
+    // handshake.
+    s_resubscribe_contact = hs_contact;
 }
 
 /* Invitation that could not be answered (peer relay unreachable): it was

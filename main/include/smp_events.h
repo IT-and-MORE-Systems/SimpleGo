@@ -51,6 +51,7 @@ typedef enum {
     NET_CMD_SEND_ACK,          // Send ACK for received message
     NET_CMD_SUBSCRIBE_ALL,     // Re-subscribe all contacts after handshake
     NET_CMD_ADD_CONTACT,       // Create new contact queue on server
+    NET_CMD_SUBSCRIBE_CONTACT, // Re-subscribe one contact's queues (contact_idx)
 } net_cmd_type_t;
 
 typedef struct {
@@ -65,6 +66,8 @@ typedef struct {
     char contact_name[32];
     uint8_t add_mode;                // NET_ADD_INVITE or NET_ADD_JOIN
     char profile_name[32];           // NET_ADD_INVITE: our name for the link data
+    // For NET_CMD_SUBSCRIBE_CONTACT:
+    int contact_idx;
     // NET_CMD_SUBSCRIBE_ALL needs no extra data
 } net_cmd_t;
 

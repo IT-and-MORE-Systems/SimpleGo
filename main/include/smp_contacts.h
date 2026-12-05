@@ -68,6 +68,10 @@ bool smp_contacts_take_lost_msgs(void);
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                             const uint8_t *session_id);
 
+// Subscribe the queue and the reply queue of one contact (same skip rule).
+void subscribe_contact(smp_tls_t *ssl, uint8_t *block,
+                       const uint8_t *session_id, int idx);
+
 // Network Task: a received frame (a MSG marks its queue as pending), an
 // ACK sent (clears it), a new connection (clears all).
 void sub_note_frame(const uint8_t *resp, int content_len);

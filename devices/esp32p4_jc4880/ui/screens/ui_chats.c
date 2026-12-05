@@ -251,11 +251,17 @@ static void seg_changed(lv_event_t *e)
     list_fill(p);
 }
 
+/* A flick sends BEGIN and END twice, nested (the drag, then the throw):
+ * the frame count runs from the first BEGIN to the last END */
 static void scroll_ev(lv_event_t *e)
 {
+    static int depth;
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_SCROLL_BEGIN) ui_fps_start();
-    else if (code == LV_EVENT_SCROLL_END) ui_fps_stop();
+    if (code == LV_EVENT_SCROLL_BEGIN) {
+        if (depth++ == 0) ui_fps_start();
+    } else if (code == LV_EVENT_SCROLL_END && depth > 0) {
+        if (--depth == 0) ui_fps_stop();
+    }
 }
 
 static void refresh_cb(lv_timer_t *t)

@@ -8,3 +8,4 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 010 | [Foundation verification assignment](incoming/010-sg-tor-002-assignment.md) |
 | 011 | [Foundation verification report](outgoing/011-sg-tor-002-verification.md) |
 | 012 | [Correspondence and backend evaluation assignment](incoming/012-sg-tor-003-assignment.md) |
+| 013 | [SG-TOR-003 evaluation submitted for review](outgoing/013-sg-tor-003-review.md) |

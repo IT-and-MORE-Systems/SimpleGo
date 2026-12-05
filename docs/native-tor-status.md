@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #013 · SG-TOR-003
+
+SG-TOR-002 wurde mit #012 angenommen. Die [Bewertung von Minitor, Arti und C-Tor](engineering/sg-tor-003-evaluation.md) liegt zur Prüfung vor. Für keinen der drei Kandidaten liegen vergleichbare P4-Messwerte zu internem SRAM, PSRAM und Flash vor. Die Backend-Auswahl ist offen. Aufträge und Statusmeldungen sind im [nummerierten Kommunikationsarchiv](engineering/README.md) abgelegt.
+
 ## SimpleGo Engineering Communication #011 · SG-TOR-002
 
 05.12.2026 · Umsetzung des Auftrags #010 auf `feat/native-tor`.

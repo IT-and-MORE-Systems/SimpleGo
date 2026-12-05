@@ -52,6 +52,11 @@
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
 #include "esp_lvgl_port.h"
+#include "esp_timer.h"
+#include "esp_async_memcpy.h"
+#include "driver/ppa.h"
+#include "freertos/semphr.h"
+#include "widgets/ui_go.h"
 #include "sodium.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -405,6 +410,234 @@ static void panel_toggle(void)
     ESP_LOGI(TAG, "panel test screen on");
 }
 
+/* ---- bench: what a full-screen frame costs at 24 bit (a measurement for
+ * the transitions; the panel keeps scanning out meanwhile) ---- */
+#define BENCH_N 10
+
+static uint32_t bench_us(int64_t t0)
+{
+    return (uint32_t)((esp_timer_get_time() - t0) / BENCH_N);
+}
+
+static bool bench_cpy_cb(async_memcpy_handle_t h, async_memcpy_event_t *e, void *arg)
+{
+    (void)h;
+    (void)e;
+    BaseType_t w = pdFALSE;
+    xSemaphoreGiveFromISR((SemaphoreHandle_t)arg, &w);
+    return w == pdTRUE;
+}
+
+static bool bench_ppa_cb(ppa_client_handle_t c, ppa_event_data_t *e, void *u)
+{
+    (void)c;
+    (void)e;
+    BaseType_t w = pdFALSE;
+    xSemaphoreGiveFromISR((SemaphoreHandle_t)u, &w);
+    return w == pdTRUE;
+}
+
+static void bench_ppa(void)
+{
+    const uint32_t W = UI_W, H = UI_H;
+    size_t n24 = (size_t)W * H * 3, n16 = (size_t)W * H * 2, n8 = (size_t)W * H;
+    uint8_t *a = heap_caps_aligned_calloc(128, 1, n24 + 128, MALLOC_CAP_SPIRAM);
+    uint8_t *b = heap_caps_aligned_calloc(128, 1, n24 + 128, MALLOC_CAP_SPIRAM);
+    uint8_t *m = heap_caps_aligned_calloc(128, 1, n8 + 128, MALLOC_CAP_SPIRAM);
+    ppa_client_handle_t cb = NULL, cs = NULL, cf = NULL;
+    ppa_client_config_t c1 = { .oper_type = PPA_OPERATION_BLEND, .max_pending_trans_num = 1 };
+    ppa_client_config_t c2 = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
+    ppa_client_config_t c3 = { .oper_type = PPA_OPERATION_FILL, .max_pending_trans_num = 1 };
+    if (!a || !b || !m || ppa_register_client(&c1, &cb) != ESP_OK || ppa_register_client(&c2, &cs) != ESP_OK ||
+        ppa_register_client(&c3, &cf) != ESP_OK) {
+        ESP_LOGW(TAG, "bench: no memory or PPA");
+        goto out;
+    }
+    esp_cache_msync(a, n24 + 128, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    esp_cache_msync(b, n24 + 128, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    esp_cache_msync(m, n8 + 128, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    static const ppa_blend_color_mode_t cm[2] = { PPA_BLEND_COLOR_MODE_RGB888, PPA_BLEND_COLOR_MODE_RGB565 };
+    static const int px[2] = { 3, 2 };
+    for (int k = 0; k < 2; k++) {
+        size_t n = k ? n16 : n24;
+        /* a page copy as ppa_page does it: background the page, foreground
+         * a fixed colour at alpha 0 over an A8 dummy */
+        ppa_blend_oper_config_t c = {
+            .in_bg = { .buffer = a, .pic_w = W, .pic_h = H, .block_w = W, .block_h = H, .blend_cm = cm[k] },
+            .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+            .bg_alpha_fix_val = 255,
+            .in_fg = { .buffer = m, .pic_w = W, .pic_h = H, .block_w = W, .block_h = H,
+                       .blend_cm = PPA_BLEND_COLOR_MODE_A8 },
+            .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+            .fg_alpha_fix_val = 0,
+            .out = { .buffer = b, .buffer_size = n + 128, .pic_w = W, .pic_h = H, .blend_cm = cm[k] },
+            .mode = PPA_TRANS_MODE_BLOCKING,
+        };
+        int64_t t = esp_timer_get_time();
+        for (int i = 0; i < BENCH_N; i++) ppa_do_blend(cb, &c);
+        uint32_t us_blend = bench_us(t);
+        /* the CPU's part of it: the driver's cache syncs before the start */
+        {
+            ppa_client_handle_t q = NULL;
+            ppa_client_config_t cq = { .oper_type = PPA_OPERATION_BLEND, .max_pending_trans_num = 1 };
+            SemaphoreHandle_t dn = xSemaphoreCreateBinary();
+            ppa_event_callbacks_t cbs = { .on_trans_done = bench_ppa_cb };
+            if (dn && ppa_register_client(&cq, &q) == ESP_OK && ppa_client_register_event_callbacks(q, &cbs) == ESP_OK) {
+                c.mode = PPA_TRANS_MODE_NON_BLOCKING;
+                c.user_data = dn;
+                int64_t call = 0;
+                t = esp_timer_get_time();
+                for (int i = 0; i < BENCH_N; i++) {
+                    int64_t t0 = esp_timer_get_time();
+                    ppa_do_blend(q, &c);
+                    call += esp_timer_get_time() - t0;
+                    xSemaphoreTake(dn, pdMS_TO_TICKS(100));
+                }
+                ESP_LOGI(TAG, "bench %d bit: a queued full-screen blend: the call %lu us, done after %lu us",
+                         k ? 16 : 24, (unsigned long)(call / BENCH_N), (unsigned long)bench_us(t));
+                c.mode = PPA_TRANS_MODE_BLOCKING;
+                c.user_data = NULL;
+            }
+            if (q) ppa_unregister_client(q);
+            if (dn) vSemaphoreDelete(dn);
+        }
+        /* the same, the A8 dummy only 1 px wide (pic_w 1: its rows repeat?) */
+        ppa_srm_oper_config_t s = {
+            .in = { .buffer = a, .pic_w = W, .pic_h = H, .block_w = W, .block_h = H,
+                    .srm_cm = k ? PPA_SRM_COLOR_MODE_RGB565 : PPA_SRM_COLOR_MODE_RGB888 },
+            .out = { .buffer = b, .buffer_size = n + 128, .pic_w = W, .pic_h = H,
+                     .srm_cm = k ? PPA_SRM_COLOR_MODE_RGB565 : PPA_SRM_COLOR_MODE_RGB888 },
+            .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+            .scale_x = 1.0f,
+            .scale_y = 1.0f,
+            .mode = PPA_TRANS_MODE_BLOCKING,
+        };
+        t = esp_timer_get_time();
+        for (int i = 0; i < BENCH_N; i++) ppa_do_scale_rotate_mirror(cs, &s);
+        uint32_t us_srm = bench_us(t);
+        ppa_fill_oper_config_t f = {
+            .out = { .buffer = b, .buffer_size = n + 128, .pic_w = W, .pic_h = H,
+                     .fill_cm = k ? PPA_FILL_COLOR_MODE_RGB565 : PPA_FILL_COLOR_MODE_RGB888 },
+            .fill_block_w = W,
+            .fill_block_h = H,
+            .mode = PPA_TRANS_MODE_BLOCKING,
+        };
+        t = esp_timer_get_time();
+        for (int i = 0; i < BENCH_N; i++) ppa_do_fill(cf, &f);
+        uint32_t us_fill = bench_us(t);
+        ESP_LOGI(TAG, "bench %d bit, full screen: PPA blend %lu us, SRM copy %lu us, fill %lu us", k ? 16 : 24,
+                 (unsigned long)us_blend, (unsigned long)us_srm, (unsigned long)us_fill);
+        (void)px;
+    }
+    /* an ARGB8888 element over the RGB888 screen, full screen */
+    {
+        uint8_t *e = heap_caps_aligned_calloc(128, 1, (size_t)W * H * 4 + 128, MALLOC_CAP_SPIRAM);
+        if (e) {
+            esp_cache_msync(e, (size_t)W * H * 4 + 128, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+            ppa_blend_oper_config_t c = {
+                .in_bg = { .buffer = b, .pic_w = W, .pic_h = H, .block_w = W, .block_h = H,
+                           .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+                .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+                .bg_alpha_fix_val = 255,
+                .in_fg = { .buffer = e, .pic_w = W, .pic_h = H, .block_w = W, .block_h = H,
+                           .blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888 },
+                .fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE,
+                .out = { .buffer = b, .buffer_size = n24 + 128, .pic_w = W, .pic_h = H,
+                         .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+                .mode = PPA_TRANS_MODE_BLOCKING,
+            };
+            int64_t t = esp_timer_get_time();
+            for (int i = 0; i < BENCH_N; i++) ppa_do_blend(cb, &c);
+            ESP_LOGI(TAG, "bench 24 bit: ARGB8888 over the screen, full screen: %lu us", (unsigned long)bench_us(t));
+            heap_caps_free(e);
+        }
+    }
+    /* copies by the CPU and by the AXI GDMA */
+    int64_t t = esp_timer_get_time();
+    for (int i = 0; i < BENCH_N; i++) memcpy(b, a, n24);
+    uint32_t us_cpu = bench_us(t);
+    uint32_t us_dma = 0;
+    async_memcpy_config_t mc = ASYNC_MEMCPY_DEFAULT_CONFIG();
+    mc.backlog = 32;
+    async_memcpy_handle_t h = NULL;
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    if (done && esp_async_memcpy_install_gdma_axi(&mc, &h) == ESP_OK) {
+        t = esp_timer_get_time();
+        for (int i = 0; i < BENCH_N; i++) {
+            /* one call moves at most a few descriptors' worth: in 64 KB pieces */
+            for (size_t o = 0; o < n24; o += 65536) {
+                size_t len = n24 - o < 65536 ? n24 - o : 65536;
+                if (esp_async_memcpy(h, b + o, a + o, len, o + len >= n24 ? bench_cpy_cb : NULL, done) != ESP_OK) {
+                    ESP_LOGW(TAG, "bench: async memcpy refused");
+                    break;
+                }
+            }
+            xSemaphoreTake(done, pdMS_TO_TICKS(200));
+        }
+        us_dma = bench_us(t);
+        esp_async_memcpy_uninstall(h);
+    }
+    if (done) vSemaphoreDelete(done);
+    ESP_LOGI(TAG, "bench 24 bit, full screen (%u bytes): CPU memcpy %lu us, AXI GDMA copy %lu us", (unsigned)n24,
+             (unsigned long)us_cpu, (unsigned long)us_dma);
+out:
+    if (cb) ppa_unregister_client(cb);
+    if (cs) ppa_unregister_client(cs);
+    if (cf) ppa_unregister_client(cf);
+    heap_caps_free(a);
+    heap_caps_free(b);
+    heap_caps_free(m);
+}
+
+/* the GO dock drawn on its own (a snapshot), as LVGL draws it per frame
+ * while it stays over a transition */
+static void bench_dock(void)
+{
+    lv_obj_t *dock = ui_go_dock();
+    if (!dock) return;
+    lvgl_port_lock(0);
+    bool was = lv_obj_is_hidden(dock);
+    lv_obj_set_hidden(dock, false);
+    int64_t t = esp_timer_get_time();
+    for (int i = 0; i < BENCH_N; i++) {
+        lv_draw_buf_t *s = lv_snapshot_take(dock, LV_COLOR_FORMAT_RGB888);
+        if (s) lv_draw_buf_destroy(s);
+    }
+    uint32_t all = bench_us(t);
+    lv_obj_t *pill = NULL;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(dock); i++) {
+        lv_obj_t *ch = lv_obj_get_child(dock, (int32_t)i);
+        if (lv_obj_get_child_count(ch) > 0) pill = ch;
+    }
+    uint32_t no_pill = 0;
+    if (pill) {
+        lv_obj_set_hidden(pill, true);
+        t = esp_timer_get_time();
+        for (int i = 0; i < BENCH_N; i++) {
+            lv_draw_buf_t *s = lv_snapshot_take(dock, LV_COLOR_FORMAT_RGB888);
+            if (s) lv_draw_buf_destroy(s);
+        }
+        no_pill = bench_us(t);
+        lv_obj_set_hidden(pill, false);
+    }
+    uint32_t scaled = 0;
+    if (pill) {
+        int32_t sc = lv_obj_get_style_transform_scale_x(pill, 0);
+        lv_obj_set_style_transform_scale(pill, 240, 0);
+        t = esp_timer_get_time();
+        for (int i = 0; i < BENCH_N; i++) {
+            lv_draw_buf_t *s = lv_snapshot_take(dock, LV_COLOR_FORMAT_RGB888);
+            if (s) lv_draw_buf_destroy(s);
+        }
+        scaled = bench_us(t);
+        lv_obj_set_style_transform_scale(pill, sc, 0);
+    }
+    lv_obj_set_hidden(dock, was);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "bench: the dock drawn %lu us, without the button %lu us, the button pressed (scaled) %lu us",
+             (unsigned long)all, (unsigned long)no_pill, (unsigned long)scaled);
+}
+
 static void mem(void)
 {
     lv_mem_monitor_t m;
@@ -559,6 +792,9 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "panel") == 0) {
         p4_display_log_formats();
         panel_toggle();
+    } else if (strcmp(line, "bench") == 0) {
+        bench_ppa();
+        bench_dock();
     } else if (strcmp(line, "mem") == 0) {
         mem();
     } else if (strcmp(line, "wifi-drop") == 0) {

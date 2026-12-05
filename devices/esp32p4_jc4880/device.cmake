@@ -36,6 +36,7 @@ set(DEVICE_REQUIRES
     esp_hw_support
     esp_mm
     esp_driver_ppa
+    esp_driver_dma
     esp_driver_sdmmc
     sdmmc
     fatfs

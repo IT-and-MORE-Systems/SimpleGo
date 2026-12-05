@@ -6,9 +6,11 @@
 set(DEVICE_SRC_DIRS
     "${DEVICE_DIR}/app"
     "${DEVICE_DIR}/board"
+    "${DEVICE_DIR}/platform"
 )
 set(DEVICE_INCLUDE_DIRS
     "${DEVICE_DIR}/board"
+    "${DEVICE_DIR}/platform"
 )
 set(DEVICE_REQUIRES
     hal
@@ -22,4 +24,8 @@ set(DEVICE_REQUIRES
     esp_driver_gpio
     esp_lcd
     esp_hw_support
+    esp_driver_sdmmc
+    sdmmc
+    fatfs
+    vfs
 )

@@ -1,8 +1,8 @@
 /**
  * SimpleGo - p4_main.c
  * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone bring-up): the
- * board with its boot screen, plain NVS and, in bring-up builds, the
- * core's self-tests.
+ * board with its boot screen, plain NVS, the core's stored state and the
+ * SD card for the chat history; in bring-up builds the core's self-tests.
  * No user interface yet: everything else goes to the serial log.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
@@ -11,6 +11,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -23,6 +24,7 @@
 
 #include "simplego_core.h"
 #include "p4_board.h"
+#include "p4_platform.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
@@ -88,6 +90,34 @@ static void time_sntrup761(void)
              RUNS, (ms[RUNS / 2 - 1] + ms[RUNS / 2]) / 2, ms[0], ms[RUNS - 1]);
 }
 
+/* Write, read back and delete 64 KB on the SD card (next to the chat
+ * history, which lives in /sdcard/simplego/msgs). */
+static void sd_roundtrip(void)
+{
+    enum { LEN = 64 * 1024 };
+    const char *path = "/sdcard/simplego/p4test.bin";
+    uint8_t *a = heap_caps_malloc(LEN, MALLOC_CAP_SPIRAM);
+    uint8_t *b = heap_caps_malloc(LEN, MALLOC_CAP_SPIRAM);
+    if (!a || !b) goto out;
+    randombytes_buf(a, LEN);
+    int64_t t0 = esp_timer_get_time();
+    FILE *f = fopen(path, "wb");
+    size_t w = f ? fwrite(a, 1, LEN, f) : 0;
+    if (f) fclose(f);
+    int64_t t1 = esp_timer_get_time();
+    f = fopen(path, "rb");
+    size_t r = f ? fread(b, 1, LEN, f) : 0;
+    if (f) fclose(f);
+    int64_t t2 = esp_timer_get_time();
+    remove(path);
+    ESP_LOGI(TAG, "SD %u KB: write %s in %lld ms, read back %s in %lld ms",
+             LEN / 1024, w == LEN ? "OK" : "FAILED", (t1 - t0) / 1000,
+             (r == LEN && memcmp(a, b, LEN) == 0) ? "equal" : "DIFFERENT", (t2 - t1) / 1000);
+out:
+    heap_caps_free(a);
+    heap_caps_free(b);
+}
+
 static void list_partitions(void)
 {
     esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);
@@ -127,6 +157,7 @@ void app_main(void)
     p4_board_init();
     mem_report("board up");
 
+    p4_platform_register();
     if (simplego_core_init() != 0) {
         ESP_LOGE(TAG, "simplego_core_init failed");
         return;
@@ -142,5 +173,15 @@ void app_main(void)
     time_sntrup761();
     ESP_LOGI(TAG, "RESULT: %s (%d failed)", fails ? "FAIL" : "PASS", fails);
 #endif
-    mem_report("idle");
+
+    /* contacts, ratchets and settings from NVS; arrays in PSRAM */
+    if (simplego_core_load() != 0) {
+        ESP_LOGE(TAG, "simplego_core_load failed");
+        return;
+    }
+    simplego_core_mount_storage();
+#if CONFIG_SIMPLEGO_P4_BRINGUP
+    sd_roundtrip();
+#endif
+    mem_report("storage");
 }

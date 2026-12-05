@@ -98,7 +98,7 @@ static struct {
     int32_t v;                  /* where it is: ms since the start */
     int64_t exec_us, draw_us, draw_t0, wait_us, flush_t0, comp_us;
     uint32_t exec_n, draw_n, exec_max, draw_max, comp_n, comp_max;
-    int64_t pre_us, sync_us, post_us, comp_end;
+    int64_t pre_us, sync_us, post_us, comp_end, flush_q_us;
     bool composed;              /* this frame's composition is done */
     bool flushed;               /* this frame's wave is drawn */
     /* REVEAL: the wave this frame (ring, glow), the glow's scale-up running,
@@ -110,6 +110,9 @@ static struct {
      * from row wave_y1 */
     int32_t dock_y, wave_y1;
     int32_t spill[4];
+    /* STAGE: blends still queued when LVGL has drawn the dock: the flush
+     * waits for them */
+    bool q_flush;
     wave_t wv;                  /* this frame's wave (ring and glow s_glow[gi]) */
     int gi;
     wave_t nx_wv;               /* the next frame's, made ahead */
@@ -244,6 +247,7 @@ static void frame_cb(lv_event_t *e)
 }
 
 static void wave_draw(lv_draw_buf_t *fb);
+static void q_wait(void);
 
 /* how long LVGL draws a frame while a transition runs */
 static void render_cb(lv_event_t *e)
@@ -259,6 +263,13 @@ static void render_cb(lv_event_t *e)
     } else if (code == LV_EVENT_FLUSH_START) {
         if (s_tr.draw_t0 && !s_tr.flush_t0) {
             /* the frame is drawn, the dock included: the wave above it */
+            if (s_tr.q_flush) {
+                s_tr.q_flush = false;
+                int64_t t = esp_timer_get_time();
+                q_wait();
+                now = esp_timer_get_time();
+                s_tr.flush_q_us += now - t;
+            }
             if (s_tr.tr == UI_TR_REVEAL && !s_tr.flushed) {
                 s_tr.flushed = true;
                 wave_draw(lv_display_get_buf_active(lv_display_get_default()));
@@ -629,10 +640,15 @@ static ppa_in_pic_blk_config_t ppa_dst_in(int32_t x, int32_t y, int32_t w, int32
     };
 }
 
+/* the screen rows [s_row0, s_row1) the blends are held to (STAGE composes
+ * the rows a live dock draws over first) */
+static int32_t s_row0, s_row1 = INT32_MAX;
+
 /* clip a block at screen (x, y) to the target; sx, sy move with it */
 static bool ppa_clip(int32_t *x, int32_t *y, int32_t *sx, int32_t *sy, int32_t *w, int32_t *h)
 {
-    int32_t x0 = s_dst.ox, y0 = s_dst.oy, x1 = s_dst.ox + (int32_t)s_dst.w, y1 = s_dst.oy + (int32_t)s_dst.h;
+    int32_t x0 = s_dst.ox, y0 = LV_MAX(s_dst.oy, s_row0), x1 = s_dst.ox + (int32_t)s_dst.w;
+    int32_t y1 = LV_MIN(s_dst.oy + (int32_t)s_dst.h, s_row1);
     if (*x < x0) { *sx += x0 - *x; *w -= x0 - *x; *x = x0; }
     if (*y < y0) { *sy += y0 - *y; *h -= y0 - *y; *y = y0; }
     *w = LV_MIN(*w, x1 - *x);
@@ -1072,11 +1088,55 @@ static bool push_setup(ui_page_t *under, ui_page_t *over)
     return true;
 }
 
+/* A live dock (s_tr.dock_live): dock_y, the first row under its opaque
+ * ground (UI_H if none), and spill, what its parts draw above that (x0,
+ * y0, x1, y1, ends excluded; all 0 if nothing) */
+static void dock_rows(void)
+{
+    s_tr.dock_y = s_tr.wave_y1 = UI_H;
+    int32_t *sp = s_tr.spill;
+    sp[0] = sp[1] = sp[2] = sp[3] = 0;
+    lv_obj_t *dock = ui_go_dock();
+    if (s_tr.dock_live && dock) {
+        lv_area_t a;
+        lv_obj_get_coords(dock, &a);
+        if (lv_obj_get_style_bg_opa(dock, LV_PART_MAIN) >= LV_OPA_COVER) {
+            s_tr.dock_y = LV_CLAMP(0, a.y1, UI_H);
+            /* what its parts draw above its top */
+            sp[0] = sp[1] = INT32_MAX;
+            sp[2] = sp[3] = INT32_MIN;
+            for (uint32_t i = 0; i < lv_obj_get_child_count(dock); i++) {
+                lv_obj_t *ch = lv_obj_get_child(dock, (int32_t)i);
+                if (lv_obj_is_hidden(ch)) continue;
+                lv_area_t c;
+                lv_obj_get_coords(ch, &c);
+                int32_t ext = lv_obj_get_ext_draw_size(ch);
+                if (c.y1 - ext >= s_tr.dock_y) continue;
+                sp[0] = LV_MIN(sp[0], c.x1 - ext);
+                sp[1] = LV_MIN(sp[1], c.y1 - ext);
+                sp[2] = LV_MAX(sp[2], c.x2 + ext + 1);
+                sp[3] = s_tr.dock_y;
+            }
+            if (sp[0] >= sp[2]) sp[0] = sp[1] = sp[2] = sp[3] = 0;
+        } else {
+            /* not opaque: all of it is spill, from its glow's top */
+            sp[0] = 0;
+            sp[1] = LV_CLAMP(0, a.y1 - lv_obj_get_ext_draw_size(dock), UI_H);
+            sp[2] = UI_W;
+            sp[3] = UI_H;
+        }
+        sp[0] = LV_CLAMP(0, sp[0], UI_W);
+        sp[2] = LV_CLAMP(sp[0], sp[2], UI_W);
+        sp[1] = LV_CLAMP(0, sp[1], UI_H);
+        sp[3] = LV_CLAMP(sp[1], sp[3], UI_H);
+    }
+}
+
 /* ======================================================================
  * STAGE (the GO menu)
  * ====================================================================*/
 
-static void stage_apply(int32_t v)
+static void stage_layers(int32_t v)
 {
     int32_t s = ui_spring_at(UI_SPRING_STAGE, v);
     int32_t y_under = !s_tr.reverse ? -UI_H * s / 1024 : -UI_H * (1024 - s) / 1024;
@@ -1095,9 +1155,38 @@ static void stage_apply(int32_t v)
     }
 }
 
+/* With a live dock LVGL draws the dock (CPU, about 3.5 ms) after the
+ * frame is composed. The rows it draws over are composed first; the PPA
+ * composes the rows above them (queued) while the CPU draws the dock, and
+ * the flush waits for them (render_cb). The rows under the dock's opaque
+ * ground are not composed. The split row is a multiple of 4 (a row is
+ * 1440 bytes): no cache line holds rows of both parts. */
+static void stage_apply(int32_t v)
+{
+    if (!s_tr.dock_live || s_tr.dock_y >= UI_H || !s_ppa_q) {
+        stage_layers(v);
+        return;
+    }
+    int32_t top = s_tr.spill[1] < s_tr.spill[3] ? s_tr.spill[1] : s_tr.dock_y;
+    top &= ~3;
+    s_q_on = true;
+    s_row0 = top;
+    s_row1 = s_tr.dock_y;
+    stage_layers(v);
+    q_wait();
+    s_row0 = 0;
+    s_row1 = top;
+    stage_layers(v);
+    s_row1 = INT32_MAX;
+    s_q_on = false;
+    s_tr.q_flush = true;
+}
+
 static bool stage_setup(void)
 {
     if (!canvas_setup()) return false;
+    dock_rows();
+    if (s_tr.dock_live && s_tr.dock_y < UI_H && !q_ready()) return false;
     uint32_t total = ui_spring_ms(UI_SPRING_STAGE);
     for (int i = 0; i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
@@ -2029,44 +2118,8 @@ static bool reveal_setup(void)
     s_tr.v_last = -1;
     /* a live dock: under its opaque ground nothing is composed; the wave
      * above it and its spill comes at the flush */
-    s_tr.dock_y = s_tr.wave_y1 = UI_H;
-    int32_t *sp = s_tr.spill;
-    sp[0] = sp[1] = sp[2] = sp[3] = 0;
-    lv_obj_t *dock = ui_go_dock();
-    if (s_tr.dock_live && dock) {
-        lv_area_t a;
-        lv_obj_get_coords(dock, &a);
-        if (lv_obj_get_style_bg_opa(dock, LV_PART_MAIN) >= LV_OPA_COVER) {
-            s_tr.dock_y = LV_CLAMP(0, a.y1, UI_H);
-            /* what its parts draw above its top */
-            sp[0] = sp[1] = INT32_MAX;
-            sp[2] = sp[3] = INT32_MIN;
-            for (uint32_t i = 0; i < lv_obj_get_child_count(dock); i++) {
-                lv_obj_t *ch = lv_obj_get_child(dock, (int32_t)i);
-                if (lv_obj_is_hidden(ch)) continue;
-                lv_area_t c;
-                lv_obj_get_coords(ch, &c);
-                int32_t ext = lv_obj_get_ext_draw_size(ch);
-                if (c.y1 - ext >= s_tr.dock_y) continue;
-                sp[0] = LV_MIN(sp[0], c.x1 - ext);
-                sp[1] = LV_MIN(sp[1], c.y1 - ext);
-                sp[2] = LV_MAX(sp[2], c.x2 + ext + 1);
-                sp[3] = s_tr.dock_y;
-            }
-            if (sp[0] >= sp[2]) sp[0] = sp[1] = sp[2] = sp[3] = 0;
-        } else {
-            /* not opaque: all of it is spill, from its glow's top */
-            sp[0] = 0;
-            sp[1] = LV_CLAMP(0, a.y1 - lv_obj_get_ext_draw_size(dock), UI_H);
-            sp[2] = UI_W;
-            sp[3] = UI_H;
-        }
-        sp[0] = LV_CLAMP(0, sp[0], UI_W);
-        sp[2] = LV_CLAMP(sp[0], sp[2], UI_W);
-        sp[1] = LV_CLAMP(0, sp[1], UI_H);
-        sp[3] = LV_CLAMP(sp[1], sp[3], UI_H);
-        if (s_tr.wave) s_tr.wave_y1 = sp[1] < sp[3] ? sp[1] : s_tr.dock_y;
-    }
+    dock_rows();
+    if (s_tr.wave) s_tr.wave_y1 = s_tr.spill[1] < s_tr.spill[3] ? s_tr.spill[1] : s_tr.dock_y;
     uint32_t total = ui_ms(s_tr.reverse ? 420 : 620);
     if (s_tr.wave && ui_ms(760) > total) total = ui_ms(760);
     for (int i = 0; i < s_tr.n_el; i++) {
@@ -2167,10 +2220,11 @@ static void tr_done(lv_anim_t *a)
              (unsigned long)(s_tr.draw_n ? s_tr.draw_us / s_tr.draw_n : 0), (unsigned long)s_tr.draw_max,
              (unsigned long)(s_tr.draw_n ? s_tr.wait_us / s_tr.draw_n : 0));
     if (s_tr.comp_n) {
-        ESP_LOGI(TAG, "  before composing %lu us, cache sync %lu us, after composing until the flush %lu us, "
-                 "%lu PPA operations",
+        ESP_LOGI(TAG, "  before composing %lu us, cache sync %lu us, after composing until the flush %lu us "
+                 "(of which %lu us waiting for the PPA), %lu PPA operations",
                  (unsigned long)(s_tr.pre_us / s_tr.comp_n), (unsigned long)(s_tr.sync_us / s_tr.comp_n),
-                 (unsigned long)(s_tr.post_us / s_tr.comp_n), (unsigned long)(s_tr.ppa_n / s_tr.comp_n));
+                 (unsigned long)(s_tr.post_us / s_tr.comp_n), (unsigned long)(s_tr.flush_q_us / s_tr.comp_n),
+                 (unsigned long)(s_tr.ppa_n / s_tr.comp_n));
     }
     if (s_tr.rv_n) {
         ESP_LOGI(TAG, "  circle: elements %lu us, edge band %lu us (%lu px), band and blends %lu us",

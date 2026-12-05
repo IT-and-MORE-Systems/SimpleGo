@@ -238,13 +238,13 @@ bool rotation_start(uint8_t target_server_idx)
     memset(&s_ctx, 0, sizeof(s_ctx));
     s_ctx.state = ROT_GLOBAL_ACTIVE;
     s_ctx.target_server_idx = target_server_idx;
-    strncpy(s_ctx.target_host, srv->host, sizeof(s_ctx.target_host) - 1);
+    snprintf(s_ctx.target_host, sizeof(s_ctx.target_host), "%s", srv->host);
     s_ctx.target_port = srv->port;
     memcpy(s_ctx.target_key_hash, srv->key_hash, 32);
     s_ctx.contacts_total = (uint8_t)active_count;
 
     /* Fix 5: Save old server for nachzuegler after reboot */
-    strncpy(s_ctx.old_host, home_relay.host, sizeof(s_ctx.old_host) - 1);
+    snprintf(s_ctx.old_host, sizeof(s_ctx.old_host), "%s", home_relay.host);
     s_ctx.old_port = home_relay.port;
 
     // Initialize per-contact state (re-allocate if freed after previous rotation)

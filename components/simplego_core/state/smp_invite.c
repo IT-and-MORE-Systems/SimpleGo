@@ -169,7 +169,7 @@ bool invite_on_conn_info_reply(contact_t *contact, int idx, uint16_t agent_versi
     if (o < body_len) chat_rx_conn_info(idx, body + o, body_len - o);
 
     memset(&pending_peer, 0, sizeof(pending_peer));
-    strncpy(pending_peer.host, first.host, sizeof(pending_peer.host) - 1);
+    snprintf(pending_peer.host, sizeof(pending_peer.host), "%s", first.host);
     pending_peer.port = first.port;
     memcpy(pending_peer.key_hash, first.key_hash, 32);
     memcpy(pending_peer.queue_id, first.snd_id, first.snd_id_len);

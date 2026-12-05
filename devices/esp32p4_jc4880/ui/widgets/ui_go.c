@@ -29,6 +29,8 @@
 #include <math.h>
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "core/lv_obj_draw_private.h"           /* lv_obj_get_ext_draw_size */
+#include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
 
 static const char *TAG = "UI_GO";
 
@@ -50,6 +52,7 @@ typedef struct {
     lv_obj_t *glow_l, *glow_r, *glow_mid;   /* the glow below the body */
     lv_obj_t *rclip, *rimg, *lclip, *limg, *search;
     lv_obj_t *chev[6];
+    lv_obj_t *press;            /* the pill's picture while it is scaled */
     /* the gesture */
     lv_point_t start;
     bool pressed, dragging;
@@ -63,6 +66,9 @@ typedef struct {
     char axis_r;                /* axis of the drag that is snapping back */
     int32_t chev_opa;           /* 0..255 */
     int32_t scale;              /* 256 = 1 */
+    bool press_on;              /* the picture stands for the pill */
+    bool press_dirty;           /* the pill changed since its picture */
+    bool press_queued;
     bool open;                  /* the menu is open */
     int32_t open_t;             /* its look: 0 at rest .. 255 open */
     int glow_k;                 /* the glow step drawn */
@@ -77,6 +83,8 @@ static inline int32_t clamp1024(int32_t v)
 }
 
 /* ---- drawing ---- */
+
+static void press_mark(void);
 
 /* The glow from at rest (GoReference: 0 0 22px .3) to the menu open
  * (Menu.dc.html: 0 10px 32px .35) in pre-rendered steps, its offset, blur
@@ -97,6 +105,7 @@ static void glow_paint(void)
     k = LV_CLAMP(0, k, GLOW_STEPS - 1);
     if (k == g->glow_k) return;
     g->glow_k = k;
+    press_mark();
     lv_image_set_src(g->glow_l, s_glow[k][0]);
     lv_image_set_src(g->glow_mid, s_glow[k][1]);
     lv_image_set_src(g->glow_r, s_glow[k][2]);
@@ -210,6 +219,7 @@ static void go_apply(void)
     } else {
         lv_obj_set_hidden(g->search, true);
     }
+    press_mark();
 }
 
 static void chev_paint(void)
@@ -277,13 +287,87 @@ void ui_go_set_open(bool open)
     lv_anim_start(&a);
 }
 
-/* ---- press scale (press spring) ---- */
+/* ---- press scale (press spring) ----
+ * LVGL scales a transformed object through a layer: the pill with its
+ * glow (176 x 176 px) drawn into an ARGB8888 layer, then transformed,
+ * about 7 ms per frame at 24 bit; a menu opened by a tap missed frames
+ * while the spring settled. So while the pill is scaled, a picture of it
+ * (lv_snapshot, taken again only when something in the pill changed) is
+ * drawn scaled in its place, the pill itself transparent (it still takes
+ * the touches). */
+
+static void press_paint(void)
+{
+    go_t *g = &s_go;
+    g->press_queued = false;
+    if (g->scale == 256) {
+        if (!g->press_on) return;
+        g->press_on = false;
+        lv_obj_set_hidden(g->press, true);
+        lv_obj_set_style_opa(g->pill, LV_OPA_COVER, 0);
+        const void *src = lv_image_get_src(g->press);
+        lv_image_set_src(g->press, NULL);
+        if (src) {
+            lv_image_cache_drop(src);
+            lv_draw_buf_destroy((lv_draw_buf_t *)src);
+        }
+        return;
+    }
+    if (!g->press_on || g->press_dirty) {
+        g->press_dirty = false;
+        lv_obj_set_style_opa(g->pill, LV_OPA_COVER, 0);
+        lv_obj_update_layout(g->pill);
+        lv_draw_buf_t *b = lv_snapshot_take(g->pill, LV_COLOR_FORMAT_ARGB8888);
+        if (!b) {
+            /* no memory for the picture: LVGL scales the pill */
+            if (g->press_on) {
+                g->press_on = false;
+                lv_obj_set_hidden(g->press, true);
+            }
+            lv_obj_set_style_transform_scale(g->pill, g->scale, 0);
+            return;
+        }
+        lv_obj_set_style_transform_scale(g->pill, 256, 0);
+        const void *old = lv_image_get_src(g->press);
+        lv_image_set_src(g->press, b);
+        if (old) {
+            lv_image_cache_drop(old);
+            lv_draw_buf_destroy((lv_draw_buf_t *)old);
+        }
+        int32_t ext = lv_obj_get_ext_draw_size(g->pill), w = lv_obj_get_width(g->pill);
+        lv_obj_set_pos(g->press, lv_obj_get_x(g->pill) - ext, lv_obj_get_y(g->pill) - ext);
+        lv_obj_set_size(g->press, (int32_t)b->header.w, (int32_t)b->header.h);
+        lv_image_set_pivot(g->press, ext + w / 2, ext + GO_D / 2);
+        lv_obj_set_style_opa(g->pill, LV_OPA_TRANSP, 0);
+        lv_obj_set_hidden(g->press, false);
+        g->press_on = true;
+    }
+    lv_image_set_scale(g->press, (uint32_t)g->scale);
+}
+
+static void press_async(void *arg)
+{
+    (void)arg;
+    if (s_go.press_queued) press_paint();
+}
+
+/* something in the pill changed: its picture follows before the next
+ * frame (once, however often it changed) */
+static void press_mark(void)
+{
+    go_t *g = &s_go;
+    g->press_dirty = true;
+    if (g->press_on && !g->press_queued) {
+        g->press_queued = true;
+        lv_async_call(press_async, NULL);
+    }
+}
 
 static void scale_exec(void *var, int32_t v)
 {
     (void)var;
     s_go.scale = v;
-    lv_obj_set_style_transform_scale(s_go.pill, v, 0);
+    press_paint();
 }
 
 static void scale_to(int32_t to)
@@ -466,12 +550,14 @@ static void sheen_exec(void *var, int32_t v)
     else if (v < 870) o = 255;
     else o = (lv_opa_t)(255 * (1024 - v) / 154);
     lv_obj_set_style_image_opa(s, o, 0);
+    press_mark();
 }
 
 static void sheen_done(lv_anim_t *a)
 {
     lv_obj_t *s = a->var;
     lv_obj_set_hidden(s, true);
+    press_mark();
 }
 
 static int32_t path_sheen(const lv_anim_t *a)
@@ -588,6 +674,10 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     g->limg = img(g->lclip, de ? &ui_img_go_act_link_de : &ui_img_go_act_link_en);
     g->search = img(pill, &ui_img_go_search);
     lv_image_set_pivot(g->search, ui_img_go_search.header.w / 2, ui_img_go_search.header.h / 2);
+    /* the pill's picture while it is scaled, above it */
+    g->press = lv_image_create(dock);
+    lv_obj_set_clickable(g->press, false);
+    lv_obj_set_hidden(g->press, true);
     lv_obj_add_event_cb(pill, btn_event, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(pill, btn_event, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(pill, btn_event, LV_EVENT_RELEASED, NULL);
@@ -606,6 +696,7 @@ void ui_go_set_mode(ui_go_mode_t m)
     bool de = ui_lang() == UI_LANG_DE;
     lv_image_set_src(g->rimg, de ? &ui_img_go_act_scan_de : &ui_img_go_act_scan_en);
     lv_image_set_src(g->limg, de ? &ui_img_go_act_link_de : &ui_img_go_act_link_en);
+    press_mark();
     if (m == g->mode) return;
     ui_go_mode_t was = g->mode;
     g->mode = m;

@@ -17,6 +17,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "ui_spring.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -36,6 +37,13 @@ typedef struct {
     int64_t ts;
 } track_t;
 
+#define SEEN_MAX        48      /* messages whose reactions are known */
+
+typedef struct {
+    int64_t ts;
+    uint32_t react;             /* hash of the reactions, 0: none */
+} seen_t;
+
 typedef struct {
     int idx;
     lv_obj_t *list, *spacer, *compose, *ta, *kb, *enc, *sheet, *join_sheet;
@@ -43,7 +51,17 @@ typedef struct {
     int32_t last_day;
     lv_timer_t *reload;
     bool can_send;
+    /* what the last batch showed: a later batch animates what is new */
+    bool rendered;
+    int64_t newest_in;          /* newest received message shown */
+    seen_t seen[SEEN_MAX];
+    int n_seen;
+    char name[40];
 } conv_ctx_t;
+
+/* top-level rows of the list, for the fly-in (lv_obj user data) */
+#define ROW_MSG     ((void *)1)
+#define ROW_FADE    ((void *)2)
 
 /* above the serial test hook's own numbers ("msg N text") */
 static uint32_t s_seq = 0x10000;
@@ -231,24 +249,67 @@ static const char *status_text(int s, bool live)
     }
 }
 
-/* The peer's reactions are emoji; the fonts have none: SimpleX's set in
- * words the fonts can show */
-static void reactions_text(const char *in, char *out, size_t cap)
+/* The peer's reactions are emoji; the fonts have none. The reference
+ * draws SimpleX's reaction set as gold line icons (gen_ui_images.py). */
+static const struct {
+    const char *e;
+    const lv_image_dsc_t *img;
+} s_react[] = {
+    { "ð", &ui_img_r_up },     { "ð", &ui_img_r_down },
+    { "ð", &ui_img_r_smile },  { "ð", &ui_img_r_laugh },
+    { "ð¢", &ui_img_r_sad },    { "â¤", &ui_img_r_heart },
+    { "ð", &ui_img_r_launch }, { "â", &ui_img_r_check },
+};
+
+static uint32_t react_hash(const char *r)
 {
-    static const struct { const char *e; const char *t; } map[] = {
-        { "\xF0\x9F\x91\x8D", "+1" }, { "\xF0\x9F\x91\x8E", "-1" },
-        { "\xF0\x9F\x98\x80", ":)" }, { "\xF0\x9F\x98\x82", ":D" },
-        { "\xF0\x9F\x98\xA2", ":(" }, { "\xE2\x9D\xA4", "<3" },
-        { "\xF0\x9F\x9A\x80", "^" },  { "\xE2\x9C\x85", "ok" },
-    };
-    size_t n = 0;
-    out[0] = '\0';
-    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
-        if (strstr(in, map[i].e)) {
-            n += snprintf(out + n, n < cap ? cap - n : 0, "%s%s", n ? "  " : "", map[i].t);
-        }
+    if (!r || !r[0]) return 0;
+    uint32_t h = 2166136261u;
+    for (; *r; r++) h = (h ^ (uint8_t)*r) * 16777619u;
+    return h ? h : 1;
+}
+
+/* a new reaction pops in: 520 ms cubic-bezier(.2,.9,.3,1.2), scale .2 ->
+ * 1.18 (60 %) -> 1, opacity 0 -> 1 (60 %); CSS eases each keyframe step */
+static void pop_exec(void *var, int32_t v)
+{
+    lv_obj_t *o = var;
+    int32_t sc, op;
+    if (v < 614) {
+        int32_t e = ui_bezier(v * 1024 / 614, 0.2f, 0.9f, 0.3f, 1.2f);
+        sc = 51 + (302 - 51) * e / 1024;
+        op = 255 * LV_CLAMP(0, e, 1024) / 1024;
+    } else {
+        int32_t e = ui_bezier((v - 614) * 1024 / 410, 0.2f, 0.9f, 0.3f, 1.2f);
+        sc = 302 + (256 - 302) * e / 1024;
+        op = 255;
     }
-    if (!out[0] && in[0]) snprintf(out, cap, "+1");
+    lv_obj_set_style_transform_scale(o, sc, 0);
+    lv_obj_set_style_opa(o, (lv_opa_t)op, 0);
+}
+
+static void pop_done(lv_anim_t *a)
+{
+    lv_obj_t *o = a->var;
+    lv_obj_remove_local_style_prop(o, LV_STYLE_TRANSFORM_SCALE_X, 0);
+    lv_obj_remove_local_style_prop(o, LV_STYLE_TRANSFORM_SCALE_Y, 0);
+    lv_obj_remove_local_style_prop(o, LV_STYLE_OPA, 0);
+}
+
+static void pop_in(lv_obj_t *pill)
+{
+    lv_obj_update_layout(pill);
+    lv_obj_set_style_transform_pivot_x(pill, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(pill, lv_pct(50), 0);
+    pop_exec(pill, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, pill);
+    lv_anim_set_values(&a, 0, 1024);
+    lv_anim_set_duration(&a, ui_ms(520));
+    lv_anim_set_exec_cb(&a, pop_exec);
+    lv_anim_set_completed_cb(&a, pop_done);
+    lv_anim_start(&a);
 }
 
 typedef struct {
@@ -317,6 +378,7 @@ static void day_separator(conv_ctx_t *c, int64_t ts)
     char t[40];
     ui_time_day(ts, t, sizeof(t));
     lv_obj_t *row = ui_box(c->list);
+    lv_obj_set_user_data(row, ROW_FADE);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_bottom(row, 6, 0);
     lv_obj_t *pill = ui_box(row);
@@ -333,13 +395,15 @@ static void day_separator(conv_ctx_t *c, int64_t ts)
 static void info_line(conv_ctx_t *c, const char *text)
 {
     lv_obj_t *l = ui_label_center(c->list, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, lv_pct(100), text);
+    lv_obj_set_user_data(l, ROW_FADE);
     lv_obj_set_style_pad_ver(l, 4, 0);
 }
 
 /* One message. Returns the meta label (for delivery updates). */
 static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, const char *status,
-                        uint8_t flags, const char *reactions)
+                        uint8_t flags, const char *reactions, lv_obj_t **row_out)
 {
+    if (row_out) *row_out = NULL;
     static const int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
     static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
     if (ts > 0) day_separator(c, ts);
@@ -351,6 +415,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     uint32_t fg = out ? UI_C_ON_GOLD : UI_C_TEXT;
 
     lv_obj_t *row = ui_box(c->list);
+    if (row_out) *row_out = row;
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START,
@@ -430,19 +495,39 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     lv_obj_set_grid_cell(m, LV_GRID_ALIGN_END, 0, 1, LV_GRID_ALIGN_START, r++, 1);
 
     if (reactions && reactions[0]) {
-        char rt[48];
-        reactions_text(reactions, rt, sizeof(rt));
+        /* margin: -6px 10px 2px; padding: 3px 8px; gap 4; #161618 with a
+         * 2 px #3A321C border; the icons, then who reacted */
         lv_obj_t *pill = ui_box(row);
         lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_hor(pill, 10, 0);
-        lv_obj_set_style_pad_ver(pill, 2, 0);
+        lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(pill, 4, 0);
+        lv_obj_set_style_pad_hor(pill, 8, 0);
+        lv_obj_set_style_pad_ver(pill, 3, 0);
         lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
         lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
         lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(pill, 2, 0);
         lv_obj_set_style_border_color(pill, UI_COL(UI_C_ROUTE_LINE), 0);
-        ui_label(pill, UI_F_CAP, UI_C_GOLD, 18, rt);
+        /* the pill overlaps the bubble by 6 px (LVGL has no negative
+         * margin: the row's gap goes, the pill moves up), 10 px in from
+         * the bubble's side */
+        lv_obj_set_style_pad_row(row, 0, 0);
+        lv_obj_set_style_translate_y(pill, -6, 0);
+        lv_obj_set_style_translate_x(pill, out ? -10 : 10, 0);
+        lv_obj_set_style_pad_bottom(row, 2 - 6, 0);
+        int n_img = 0;
+        for (size_t i = 0; i < sizeof(s_react) / sizeof(s_react[0]); i++) {
+            if (!strstr(reactions, s_react[i].e)) continue;
+            lv_obj_t *im = lv_image_create(pill);
+            lv_image_set_src(im, s_react[i].img);
+            n_img++;
+        }
+        /* a reaction outside SimpleX's set: the thumbs up stands for it */
+        if (!n_img) lv_image_set_src(lv_image_create(pill), &ui_img_r_up);
+        ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY_STRONG, 16, c->name);
     }
+    lv_obj_set_user_data(row, ROW_MSG);
     return m;
 }
 
@@ -454,6 +539,78 @@ static void scroll_bottom(conv_ctx_t *c)
 {
     lv_obj_update_layout(c->list);
     lv_obj_scroll_to_y(c->list, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
+/* ConversationReference: a new message enters from translateY(28px)
+ * scale(.94) and opacity 0 with the msg spring (opacity 200 ms ease),
+ * scaled from its tail corner; the list makes room for it with the same
+ * spring (the row grows from 0 to its height, the list stays at its end) */
+typedef struct {
+    lv_obj_t *row, *list;
+    int32_t h;
+    bool out;
+} enter_t;
+
+static void enter_row_deleted(lv_event_t *ev);
+
+static void enter_exec(lv_anim_t *a, int32_t v)
+{
+    enter_t *e = a->var;
+    int32_t t = LV_MAX(0, (int32_t)a->act_time);
+    int32_t r = ui_spring_at(UI_SPRING_MSG, t);
+    (void)v;
+    lv_obj_set_height(e->row, LV_MAX(0, e->h * r / 1024));
+    lv_obj_set_style_translate_y(e->row, 28 * (1024 - r) / 1024, 0);
+    lv_obj_set_style_transform_scale(e->row, 240 + 16 * r / 1024, 0);
+    int32_t o = ui_bezier(LV_CLAMP(0, t * 1024 / (int32_t)ui_ms(200), 1024), 0.25f, 0.1f, 0.25f, 1.0f);
+    lv_obj_set_style_opa(e->row, (lv_opa_t)(255 * o / 1024), 0);
+    lv_obj_update_layout(e->list);
+    lv_obj_scroll_to_y(e->list, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
+static void enter_done(lv_anim_t *a)
+{
+    enter_t *e = a->var;
+    lv_obj_set_height(e->row, LV_SIZE_CONTENT);
+    lv_obj_remove_local_style_prop(e->row, LV_STYLE_TRANSLATE_Y, 0);
+    lv_obj_remove_local_style_prop(e->row, LV_STYLE_TRANSFORM_SCALE_X, 0);
+    lv_obj_remove_local_style_prop(e->row, LV_STYLE_TRANSFORM_SCALE_Y, 0);
+    lv_obj_remove_local_style_prop(e->row, LV_STYLE_OPA, 0);
+    lv_obj_remove_event_cb_with_user_data(e->row, enter_row_deleted, e);
+    lv_free(e);
+}
+
+/* the list reloaded while the row was entering */
+static void enter_row_deleted(lv_event_t *ev)
+{
+    enter_t *e = lv_event_get_user_data(ev);
+    if (lv_anim_delete(e, NULL)) lv_free(e);
+}
+
+static void enter_anim(conv_ctx_t *c, lv_obj_t *row, bool out)
+{
+    if (!row) return;
+    enter_t *e = lv_malloc_zeroed(sizeof(*e));
+    if (!e) return;
+    e->row = row;
+    e->list = c->list;
+    e->out = out;
+    lv_obj_update_layout(c->list);
+    e->h = lv_obj_get_height(row);
+    ui_overflow(row, 32);
+    /* the tail corner: bottom right (own) or bottom left */
+    lv_obj_set_style_transform_pivot_x(row, out ? lv_pct(100) : 0, 0);
+    lv_obj_set_style_transform_pivot_y(row, e->h, 0);
+    lv_obj_add_event_cb(row, enter_row_deleted, LV_EVENT_DELETE, e);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, e);
+    lv_anim_set_values(&a, 0, 1024);
+    lv_anim_set_duration(&a, ui_spring_ms(UI_SPRING_MSG));
+    lv_anim_set_custom_exec_cb(&a, enter_exec);
+    lv_anim_set_completed_cb(&a, enter_done);
+    lv_anim_t *run = lv_anim_start(&a);
+    if (run) enter_exec(run, 0);
 }
 
 static void clear_list(conv_ctx_t *c)
@@ -475,12 +632,57 @@ static void state_note(conv_ctx_t *c)
     else if (st == SG_CONTACT_UNUSABLE) info_line(c, ui_str(S_CONTACT_UNUSABLE));
 }
 
+/* Opening: the rows on the first screen fly in while the page pushes in,
+ * newest first from the bottom, 40 ms apart, the first 120 ms after the
+ * push starts; a date line or note fades in with the message below it */
+static void fly_in(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    ui_nav_rise_clear(p);
+    lv_area_t la;
+    lv_obj_get_coords(c->list, &la);
+    uint16_t delay = 120, below = 120;
+    for (int i = (int)lv_obj_get_child_count(c->list) - 1; i >= 0 && p->n_rise < UI_RISE_MAX; i--) {
+        lv_obj_t *o = lv_obj_get_child(c->list, i);
+        void *kind = lv_obj_get_user_data(o);
+        if (!kind) continue;
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        if (a.y2 <= la.y1) break;
+        if (kind == ROW_MSG) {
+            ui_nav_rise(p, o, delay, UI_RISE_MSG);
+            below = delay;
+            delay += 40;
+        } else {
+            ui_nav_rise(p, o, below, UI_RISE_FADE);
+        }
+    }
+}
+
+static int seen_find(const conv_ctx_t *c, int64_t ts)
+{
+    for (int i = 0; i < c->n_seen; i++) {
+        if (c->seen[i].ts == ts) return i;
+    }
+    return -1;
+}
+
 static void render_batch(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     int n = smp_history_batch_count;
     const history_message_t *m = smp_history_batch;
+    /* the rising rows go with the list */
+    ui_nav_rise_clear(p);
     clear_list(c);
+    lv_obj_t *enter[4];
+    bool enter_out[4];
+    int n_enter = 0;
+    lv_obj_t *pop[4];
+    int n_pop = 0;
+    seen_t seen[SEEN_MAX];
+    int n_seen = 0;
+    int64_t newest_in = c->newest_in;
     if (!m || n <= 0) {
         if (sg_contact_state(c->idx) == SG_CONTACT_READY) info_line(c, ui_str(S_CHAT_EMPTY));
     } else {
@@ -488,12 +690,41 @@ static void render_batch(ui_page_t *p)
         for (int k = 0; k < n; k++) {
             const history_message_t *h = &m[reversed ? n - 1 - k : k];
             bool out = h->direction == HISTORY_DIR_SENT;
+            lv_obj_t *row;
             bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
-                   h->reactions);
+                   h->reactions, &row);
+            if (!row) continue;
+            /* what is new since the last batch: a received message enters
+             * (own ones entered when they were sent), a reaction pops in */
+            uint32_t rh = react_hash(h->reactions);
+            if (c->rendered) {
+                if (!out && h->timestamp > c->newest_in && n_enter < 4) {
+                    enter_out[n_enter] = out;
+                    enter[n_enter++] = row;
+                }
+                int si = seen_find(c, h->timestamp);
+                if (rh && (si < 0 ? h->timestamp <= c->newest_in : c->seen[si].react != rh) && n_pop < 4) {
+                    lv_obj_t *pill = lv_obj_get_child(row, 1);
+                    if (pill) pop[n_pop++] = pill;
+                }
+            }
+            if (!out && h->timestamp > newest_in) newest_in = h->timestamp;
+            if (n - k <= SEEN_MAX) seen[n_seen++] = (seen_t){ h->timestamp, rh };
         }
     }
     state_note(c);
     scroll_bottom(c);
+    memcpy(c->seen, seen, sizeof(seen_t) * (size_t)n_seen);
+    c->n_seen = n_seen;
+    c->newest_in = newest_in;
+    if (!c->rendered) {
+        c->rendered = true;
+        fly_in(p);
+        ui_nav_ready(p);
+    } else {
+        for (int i = 0; i < n_enter; i++) enter_anim(c, enter[i], enter_out[i]);
+        for (int i = 0; i < n_pop; i++) pop_in(pop[i]);
+    }
     ESP_LOGI(TAG, "history of [%d]: %d message(s)", c->idx, n);
 }
 
@@ -535,7 +766,8 @@ static void send_now(void *user)
         ui_toast(ui_str(S_ST_FAILED));
         return;
     }
-    lv_obj_t *meta = bubble(c, t, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL);
+    lv_obj_t *row;
+    lv_obj_t *meta = bubble(c, t, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, &row);
     for (int i = 0; i < TRACK_MAX; i++) {
         if (!c->track[i].seq) {
             c->track[i].seq = seq;
@@ -545,7 +777,7 @@ static void send_now(void *user)
         }
     }
     lv_textarea_set_text(c->ta, "");
-    scroll_bottom(c);
+    enter_anim(c, row, true);
 }
 
 static void ta_changed(lv_event_t *e)
@@ -619,6 +851,7 @@ static void conv_build(ui_page_t *p)
     c->can_send = st == SG_CONTACT_READY;
     char name[40];
     ui_contact_name(c->idx, name, sizeof(name));
+    snprintf(c->name, sizeof(c->name), "%s", name);
 
     /* messages: top 88, bottom 96, padding 16 16 12, gap 8 */
     c->list = ui_box(p->root);
@@ -813,4 +1046,5 @@ const ui_page_def_t ui_pg_conv = {
     .event = conv_event,
     .tick = conv_tick,
     .ctx_size = sizeof(conv_ctx_t),
+    .wait_ready = true,
 };

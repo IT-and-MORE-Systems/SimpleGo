@@ -19,7 +19,9 @@
 
 ## What SimpleGo Hardware is and can do now
 
-SimpleGo Hardware is a native C client for the SimpleX Messaging Protocol on the LilyGo T-Deck Plus. It is beta software.
+SimpleGo Hardware is a native C client for the SimpleX Messaging Protocol. It is beta software.
+
+This firmware runs on the LilyGo T-Deck Plus, which is its development and reference device, not a supported product. The coming main device is SimpleGo Phone (ESP32-P4, repository [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone)), with its own user interface based on the SimpleGo design system.
 
 Messages are encrypted end to end with the same protocol including the post-quantum key exchange; no Tor yet, the relay sees the device's IP address; secure boot, flash encryption and signed updates are designed but not active yet.
 
@@ -112,7 +114,7 @@ Replace `COM6` with your port (Linux: for example `/dev/ttyACM0`).
 
 | Item | Details |
 |:-----|:--------|
-| **LilyGo T-Deck Plus** | Available for $50-70 from [lilygo.cc](https://www.lilygo.cc/products/t-deck-plus) or AliExpress |
+| **LilyGo T-Deck Plus** | The development and reference device. Available for $50-70 from [lilygo.cc](https://www.lilygo.cc/products/t-deck-plus) or AliExpress |
 | **MicroSD card** | Any size, formatted as **FAT32**. Required for encrypted chat history storage. |
 | **USB-C cable** | For flashing and serial monitoring |
 | **ESP-IDF 5.5.x** | Espressif IoT Development Framework, unmodified (tested with 5.5.6, [download](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/get-started/)) |
@@ -295,7 +297,7 @@ Single active server model with radio-button selection. Switching the server sta
 
 ## Hardware
 
-**Supported platform:** the LilyGo T-Deck Plus. There is no hardware abstraction layer in use yet; the headers in `main/hal/` are a design.
+**Development and reference device:** the LilyGo T-Deck Plus, not a supported product. The coming main device is SimpleGo Phone (ESP32-P4, [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone)). There is no hardware abstraction layer in use yet; the headers in `main/hal/` are a design.
 
 | | |
 |:--|:--|

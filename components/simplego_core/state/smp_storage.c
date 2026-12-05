@@ -28,7 +28,7 @@
 #include "esp_random.h"
 #include "nvs_flash.h"
 #include "nvs.h"
-#include "sg_platform.h"         // SD card of the device
+#include "core_platform.h"         // SD card of the device
 
 static const char *TAG = "SMP_STOR";
 

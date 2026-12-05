@@ -1,5 +1,5 @@
 /*
- * Host test: the core's crypto interface (main/crypto/sg_crypto.c).
+ * Host test: the core's crypto interface (components/simplego_core/crypto/sg_crypto.c).
  *
  * 1. Known answers: SHA-256 and SHA-512 (FIPS 180-2 "abc" and the
  *    two-block message), HKDF-SHA256 (RFC 5869 test cases 1 to 3),

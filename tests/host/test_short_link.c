@@ -1,6 +1,6 @@
 /*
- * Host test for main/protocol/smp_short_link.c and the link user data of
- * main/protocol/smp_chat.c.
+ * Host test for components/simplego_core/protocol/smp_short_link.c and the link user data of
+ * components/simplego_core/protocol/smp_chat.c.
  *
  * Link string vectors: simplexmq tests/AgentTests/ConnectionRequestTests.hs
  * ("should serialize / parse short links" and "should shorten / restore

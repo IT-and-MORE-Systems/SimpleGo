@@ -3,14 +3,17 @@
  * What the protocol core needs from the device, and what the device tells
  * the core.
  *
- * Each device implements the sg_platform_* functions in its own code
- * (devices/<board>/platform/), see docs/ADDING_NEW_DEVICE.md.
+ * Each device fills an sg_platform_t in its own code
+ * (devices/<board>/platform/) and hands it to simplego_core_set_platform()
+ * before simplego_core_init(), see docs/ADDING_NEW_DEVICE.md. The core is
+ * its own component and does not link against device code: it only calls
+ * what was registered. A NULL member keeps the default noted below.
  *
  * Contract beyond these functions:
  *  - NVS: the device initialises the default NVS partition (nvs_flash_init,
  *    plain or encrypted) before smp_storage_init(). The core keeps its
  *    state in the namespace "simplego".
- *  - SD card: if the device has one, sg_platform_sd_mount() mounts its FAT
+ *  - SD card: if the device has one, sd_mount() mounts its FAT
  *    file system at SG_PLATFORM_SD_MOUNT_POINT. The chat history lives
  *    below it ("/sdcard/simplego/msgs"); without a card there is no
  *    history.
@@ -18,7 +21,7 @@
  *    clock (SNTP or a real-time clock); until then times are uptime.
  *  - Network: the core opens TCP sockets through lwIP. The device brings
  *    the network up (Wi-Fi, Wi-Fi on a companion chip, Ethernet, cellular)
- *    and reports it with sg_platform_network_up().
+ *    and reports it with network_up().
  *  - Tasks: the network task's core and stack memory are set in Kconfig
  *    (SIMPLEGO_CORE_NET_TASK_*); the app logic runs on the task that calls
  *    smp_app_run(), which needs an internal RAM stack (NVS writes).
@@ -43,25 +46,32 @@ extern "C" {
  * Implemented by the device
  *==========================================================================*/
 
-/** Mount the SD card at SG_PLATFORM_SD_MOUNT_POINT. Returns 0 if mounted,
- *  -1 if there is no card or no slot. Called once by the core
- *  (smp_storage_init_sd), with the storage bus lock held. */
-int sg_platform_sd_mount(void);
+typedef struct {
+    /** Mount the SD card at SG_PLATFORM_SD_MOUNT_POINT. Returns 0 if
+     *  mounted, -1 if there is no card or no slot. Called once by the core
+     *  (smp_storage_init_sd), with the storage bus lock held.
+     *  Default: -1 (no card, no history). */
+    int (*sd_mount)(void);
 
-/** Unmount the SD card (after a successful sg_platform_sd_mount). */
-void sg_platform_sd_unmount(void);
+    /** Unmount the SD card (after a successful sd_mount). */
+    void (*sd_unmount)(void);
 
-/** Take the lock of the bus the SD card shares with other devices (the
- *  T-Deck's display). Recursive: the same task may take it again. Returns
- *  false on timeout. A device without a shared bus returns true. */
-bool sg_platform_storage_lock(uint32_t timeout_ms);
+    /** Take the lock of the bus the SD card shares with other devices (the
+     *  T-Deck's display). Recursive: the same task may take it again.
+     *  Returns false on timeout. Default: no lock (always true). */
+    bool (*storage_lock)(uint32_t timeout_ms);
 
-/** Release sg_platform_storage_lock. */
-void sg_platform_storage_unlock(void);
+    /** Release storage_lock. */
+    void (*storage_unlock)(void);
 
-/** True while the network is up (an IP address). Read from the core's
- *  tasks before connecting to a relay. */
-bool sg_platform_network_up(void);
+    /** True while the network is up (an IP address). Read from the core's
+     *  tasks before connecting to a relay. Default: always up. */
+    bool (*network_up)(void);
+} sg_platform_t;
+
+/** Register the device's platform functions. The table is used, not
+ *  copied: keep it static. Call before simplego_core_init(). */
+void simplego_core_set_platform(const sg_platform_t *platform);
 
 /*============================================================================
  * Called by the device (implemented by the core)

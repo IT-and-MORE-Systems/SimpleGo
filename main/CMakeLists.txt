@@ -16,12 +16,6 @@ message(STATUS "========================================")
 idf_component_register(
     SRC_DIRS
         "."
-        "protocol"
-        "crypto"
-        "net"
-        "state"
-        "core"
-        "util"
         "ui"
         "ui/screens"
         "ui/widgets"
@@ -29,7 +23,6 @@ idf_component_register(
         "${DEVICE_DIR}/hal_impl"
         "${DEVICE_DIR}/platform"
     INCLUDE_DIRS
-        "include"
         "hal"
         "ui"
         "ui/screens"
@@ -38,22 +31,20 @@ idf_component_register(
         "ui/themes"
         "${DEVICE_DIR}/config"
         "${DEVICE_DIR}/hal_impl"
+        "${DEVICE_DIR}/platform"
     REQUIRES
+        simplego_core
         nvs_flash
         esp_wifi
         esp_netif
         libsodium
-        wolfssl
         driver
         esp_lcd
         esp_timer
         lvgl
-        zstd
-        json
         sdmmc
         fatfs
         vfs
-        sntrup761
         efuse
         bootloader_support
 )

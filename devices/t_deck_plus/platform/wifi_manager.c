@@ -15,7 +15,7 @@
  */
 
 #include "wifi_manager.h"
-#include "smp_entropy.h"
+#include "sg_platform.h"         // smp_entropy_rf_starting/started
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_wifi.h"

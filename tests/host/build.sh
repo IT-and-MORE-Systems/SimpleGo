@@ -6,7 +6,7 @@
 # test_pq_commit  ratchet PQ state is committed only after the body AEAD
 #                 check (Mbed TLS from ESP-IDF, built here for the host, is
 #                 only the independent reference inside the crypto tests)
-# tls_client      main/net/smp_tls.c against a relay or the MITM proxy:
+# tls_client      components/simplego_core/net/smp_tls.c against a relay or the MITM proxy:
 #                 tls_client HOST PORT KEYHASH_B64URL [flip]
 # test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, LKEY, LGET, LNK, authorised
 #                 SEND, private header, queue info, queue URI mode, retry)
@@ -61,16 +61,16 @@ for f in aes asn hash sha sha256 sha512 sha3 chacha poly1305 chacha20_poly1305 \
 done
 # shellcheck disable=SC2086
 gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
-    -I "$R/components/wolfssl/include" -I "$W" -I "$R/main/include" \
-    $SRCS "$R/main/net/smp_tls.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
+    -I "$R/components/wolfssl/include" -I "$W" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
+    $SRCS "$R/components/simplego_core/net/smp_tls.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
     -o "$OUT/tls_client" -lws2_32 -lcrypt32 -ladvapi32
 
-gcc -O1 -Wall -Wextra -I "$R/main/include" "$R/main/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
+gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
 
 J="$IDF_PATH/components/json/cJSON"
 gcc -c -O2 -w -I "$R/components/zstd/include" "$R/components/zstd/zstd.c" -o "$OUT/zstd.o"
 gcc -c -O1 -w "$J/cJSON.c" -o "$OUT/cJSON.o"
-gcc -O1 -Wall -Wextra -I "$R/main/include" -I "$R/components/zstd/include" -I "$J"     "$R/main/protocol/smp_chat.c" "$HERE/test_smp_chat.c" "$OUT/zstd.o" "$OUT/cJSON.o"     -o "$OUT/test_smp_chat"
+gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -I "$R/components/zstd/include" -I "$J"     "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_smp_chat.c" "$OUT/zstd.o" "$OUT/cJSON.o"     -o "$OUT/test_smp_chat"
 
 # libsodium for the host: the parts the short link code uses
 SODIUM="${SODIUM:-$R/managed_components/espressif__libsodium}"
@@ -113,9 +113,9 @@ WF="-DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS -I $R/components/wo
 gcc -c -O1 -w $WF "$W/wolfcrypt/src/sha3.c" -o "$OUT/sha3.o"
 gcc -c -O1 -w "$HERE/host_port.c" -o "$OUT/host_port.o"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" -idirafter "$HERE/stub" \
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -idirafter "$HERE/stub" \
     -I "$R/components/zstd/include" -I "$J" \
-    "$R/main/protocol/smp_short_link.c" "$R/main/protocol/smp_chat.c" "$HERE/test_short_link.c" \
+    "$R/components/simplego_core/protocol/smp_short_link.c" "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_short_link.c" \
     "$OUT/sha3.o" "$OUT/host_port.o" "$OUT/zstd.o" "$OUT/cJSON.o" "$HERE/sodium_host_stub.c" \
     "$OUT/libsodium_host.a" -o "$OUT/test_short_link" -ladvapi32
 
@@ -124,26 +124,26 @@ gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" -idirafter "$
 # shellcheck disable=SC2086
 gcc -c -O1 -w $WF "$W/wolfcrypt/src/aes.c" -o "$OUT/aes.o"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" -I "$MB/include" \
-    "$R/main/crypto/sg_crypto.c" "$HERE/test_sg_crypto.c" "$OUT/aes.o" "$OUT/host_port.o" \
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -I "$MB/include" \
+    "$R/components/simplego_core/crypto/sg_crypto.c" "$HERE/test_sg_crypto.c" "$OUT/aes.o" "$OUT/host_port.o" \
     "$HERE/sodium_host_stub.c" "$HERE/wolf_rng_stub.c" "$OUT/libsodium_host.a" "$OUT/libmb.a" \
     -o "$OUT/test_sg_crypto" -ladvapi32
 
 # The ratchet with the crypto interface (sg_crypto.c: libsodium, wolfCrypt
 # AES); Mbed TLS only as the independent reference inside the tests
 # shellcheck disable=SC2086
-gcc -c -O1 -w -DSODIUM_STATIC $WF $SI -I "$R/main/include" "$R/main/crypto/sg_crypto.c" \
+gcc -c -O1 -w -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/crypto/sg_crypto.c" \
     -o "$OUT/sg_crypto.o"
 CORE_CRYPTO="$OUT/sg_crypto.o $OUT/aes.o $OUT/host_port.o $HERE/sodium_host_stub.c $HERE/wolf_rng_stub.c
     $OUT/libsodium_host.a"
 # shellcheck disable=SC2086
-gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include" \
-    -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\"" \
+gcc -O1 -w -I "$HERE/stub" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -I "$R/components/sntrup761/include" \
+    -I "$MB/include" "-DRATCHET_SRC=\"$R/components/simplego_core/protocol/smp_ratchet.c\"" \
     "$HERE/test_pq_commit.c" $CORE_CRYPTO "$OUT/libmb.a" -o "$OUT/test_pq_commit" -ladvapi32
 # shellcheck disable=SC2086
-gcc -O1 -w -I "$HERE/stub" -I "$R/main/include" -I "$R/components/sntrup761/include" \
-    -I "$MB/include" "-DRATCHET_SRC=\"$R/main/protocol/smp_ratchet.c\"" \
-    "$HERE/test_ratchet_sync.c" "$R/main/protocol/smp_ratchet_sync.c" $CORE_CRYPTO \
+gcc -O1 -w -I "$HERE/stub" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -I "$R/components/sntrup761/include" \
+    -I "$MB/include" "-DRATCHET_SRC=\"$R/components/simplego_core/protocol/smp_ratchet.c\"" \
+    "$HERE/test_ratchet_sync.c" "$R/components/simplego_core/protocol/smp_ratchet_sync.c" $CORE_CRYPTO \
     "$OUT/libmb.a" -o "$OUT/test_ratchet_sync" -ladvapi32
 
 echo "built: $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

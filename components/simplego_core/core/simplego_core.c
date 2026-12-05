@@ -9,7 +9,7 @@
  */
 
 #include "simplego_core.h"
-#include "sg_platform.h"
+#include "core_platform.h"
 
 #include <string.h>
 #include <stdio.h>

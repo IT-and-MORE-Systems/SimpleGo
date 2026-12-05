@@ -1,5 +1,5 @@
 /*
- * Host test for main/protocol/smp_chat.c: chat message bodies as the
+ * Host test for components/simplego_core/protocol/smp_chat.c: chat message bodies as the
  * newest apps send them (JSON, JSON batch, compressed batch) and the
  * events the device handles.
  *

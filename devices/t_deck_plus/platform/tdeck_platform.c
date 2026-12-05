@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
+#include "tdeck_platform.h"
+#include "simplego_core.h"
 #include "sg_platform.h"
 
 #include <stdio.h>
@@ -31,7 +33,7 @@ static const char *TAG = "SMP_STOR";
 
 static sdmmc_card_t *s_card = NULL;
 
-int sg_platform_sd_mount(void)
+static int tdeck_sd_mount(void)
 {
     // Deactivate LoRa CS to free SPI bus for SD card
     gpio_set_direction(LORA_PIN_CS, GPIO_MODE_OUTPUT);
@@ -63,7 +65,7 @@ int sg_platform_sd_mount(void)
     return 0;
 }
 
-void sg_platform_sd_unmount(void)
+static void tdeck_sd_unmount(void)
 {
     if (s_card) {
         esp_vfs_fat_sdcard_unmount(SG_PLATFORM_SD_MOUNT_POINT, s_card);
@@ -73,17 +75,30 @@ void sg_platform_sd_unmount(void)
 
 /* The SD card and the display share SPI2: the LVGL mutex (recursive) is
  * the bus lock (Session 37b). */
-bool sg_platform_storage_lock(uint32_t timeout_ms)
+static bool tdeck_storage_lock(uint32_t timeout_ms)
 {
     return tdeck_lvgl_lock(timeout_ms);
 }
 
-void sg_platform_storage_unlock(void)
+static void tdeck_storage_unlock(void)
 {
     tdeck_lvgl_unlock();
 }
 
-bool sg_platform_network_up(void)
+static bool tdeck_network_up(void)
 {
     return wifi_connected;
+}
+
+static const sg_platform_t s_tdeck_platform = {
+    .sd_mount       = tdeck_sd_mount,
+    .sd_unmount     = tdeck_sd_unmount,
+    .storage_lock   = tdeck_storage_lock,
+    .storage_unlock = tdeck_storage_unlock,
+    .network_up     = tdeck_network_up,
+};
+
+void tdeck_platform_register(void)
+{
+    simplego_core_set_platform(&s_tdeck_platform);
 }

@@ -43,7 +43,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"      // Session 47: Timing analysis (us precision)
 #include <inttypes.h>       // PRId64
-#include "sg_platform.h"       // network state of the device
+#include "core_platform.h"       // network state of the device
 
 
 static const char *TAG = "SMP_TASKS";

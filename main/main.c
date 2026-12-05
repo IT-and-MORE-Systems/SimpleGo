@@ -32,7 +32,8 @@
 // SimpleGo core: the public API only
 #include "simplego_core.h"
 
-// T-Deck Wi-Fi
+// T-Deck platform: SD card, bus lock, Wi-Fi
+#include "tdeck_platform.h"
 #include "wifi_manager.h"
 
 // T-Deck Display Driver
@@ -357,6 +358,7 @@ void app_main(void) {
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "SimpleGo v%s starting...", simplego_core_version());
 
+    tdeck_platform_register();
     if (simplego_core_init() != 0) return;
 
     /* ========== SEC-02: NVS Initialization (Open or Vault Mode) ==========

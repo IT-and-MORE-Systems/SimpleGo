@@ -1,4 +1,4 @@
-/* Host test client for main/net/smp_tls.c (Windows, MinGW; see build.sh): connect to an SMP relay (or the
+/* Host test client for components/simplego_core/net/smp_tls.c (Windows, MinGW; see build.sh): connect to an SMP relay (or the
  * MITM proxy), authenticate it against keyHash, read the server hello and
  * compare its sessionId with tls-unique. Exit 0 = accepted and bound,
  * 1 = refused or unbound, 2 = usage. */

@@ -57,7 +57,7 @@ SIZES = {
     'inter_600': [(13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES), (16, TEXT_RANGES),
                   (17, TEXT_RANGES)],
     'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, INITIAL_RANGES),
-               (20, INITIAL_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),
+               (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),
                (30, TEXT_RANGES), (38, INITIAL_RANGES), (44, INITIAL_RANGES)],
     'sg_700': [(22, '0x20,0x47,0x4F')],          # "GO"
 }

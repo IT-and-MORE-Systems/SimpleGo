@@ -71,7 +71,12 @@ typedef enum {
     S_YOUR_PROFILE,
     S_TILE_LINK,
     S_TILE_SETTINGS,
+    S_TILE_SCAN,
     S_GESTURE_HINT,
+    /* scan */
+    S_SCAN_TITLE,
+    S_SCAN_CAMERA,
+    S_SCAN_TEXT,
     /* link */
     S_LINK_TITLE,
     S_LINK_TEXT,

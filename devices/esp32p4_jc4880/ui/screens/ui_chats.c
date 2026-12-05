@@ -43,8 +43,7 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
     }
     if (top->def->go != UI_GO_HOME) return;
     const ui_page_def_t *def = gesture == UI_GO_DOWN ? &ui_pg_search
-                             : gesture == UI_GO_LEFT ? &ui_pg_link : NULL;
-    if (!def) return;
+                             : gesture == UI_GO_LEFT ? &ui_pg_link : &ui_pg_scan;
     ui_nav_origin(x, y);
     ui_nav_push(def, 0, UI_TR_REVEAL);
 }
@@ -406,6 +405,11 @@ static void menu_link(lv_event_t *e)
     tile_reveal(e, &ui_pg_link);
 }
 
+static void menu_scan(lv_event_t *e)
+{
+    tile_reveal(e, &ui_pg_scan);
+}
+
 static void menu_settings(lv_event_t *e)
 {
     (void)e;
@@ -434,8 +438,8 @@ static lv_obj_t *tile(lv_obj_t *grid, const lv_image_dsc_t *icon, const char *la
 }
 
 /* GoReference: the profile rises at 60 ms; the tiles at the delays of
- * their places in the reference's grid (the outer places of its row of
- * three: 180 ms each); the hint fades in after 300 ms */
+ * their places in the reference's grid (one row of three: 180, 100,
+ * 180 ms); the hint fades in after 300 ms */
 static void menu_build(ui_page_t *p)
 {
     lv_obj_t *col = ui_box(p->root);
@@ -486,9 +490,10 @@ static void menu_build(ui_page_t *p)
     lv_obj_set_style_pad_column(grid, 12, 0);
     lv_obj_set_style_pad_row(grid, 12, 0);
     ui_overflow(grid, 24);
-    static const uint16_t delay[2] = { 180, 180 };
+    static const uint16_t delay[3] = { 180, 100, 180 };
     ui_nav_rise(p, tile(grid, &ui_img_lr_link_54, ui_str(S_TILE_LINK), menu_link), delay[0], UI_RISE_ITEM);
-    ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[1],
+    ui_nav_rise(p, tile(grid, &ui_img_lr_scan_54, ui_str(S_TILE_SCAN), menu_scan), delay[1], UI_RISE_ITEM);
+    ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[2],
                 UI_RISE_ITEM);
 
     lv_obj_t *hint = ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(S_GESTURE_HINT));

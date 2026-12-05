@@ -22,11 +22,12 @@ extern const ui_page_def_t ui_pg_name;
 extern const ui_page_def_t ui_pg_wifi;
 extern const ui_page_def_t ui_pg_password;
 
-/* Main, Menu, Link, Search, Conversation (arg: contact index) */
+/* Main, Menu, Link, Search, Scan, Conversation (arg: contact index) */
 extern const ui_page_def_t ui_pg_chats;
 extern const ui_page_def_t ui_pg_menu;
 extern const ui_page_def_t ui_pg_link;
 extern const ui_page_def_t ui_pg_search;
+extern const ui_page_def_t ui_pg_scan;
 extern const ui_page_def_t ui_pg_conv;
 
 /* Settings and its pages */

@@ -408,7 +408,11 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
     if (ts > 0) day_separator(c, ts);
     if (flags & HISTORY_FLAG_INFO) {
-        info_line(c, text);
+        /* an info record in the UI's language; an older line as it is */
+        char *words = lv_malloc(HISTORY_DISPLAY_TEXT + 8);
+        bool rec = words && ui_info_text(flags, text, strlen(text), words, HISTORY_DISPLAY_TEXT + 8);
+        info_line(c, rec ? words : text);
+        if (words) lv_free(words);
         return NULL;
     }
     uint32_t bg = out ? UI_C_GOLD : UI_C_RECEIVED_BUBBLE;

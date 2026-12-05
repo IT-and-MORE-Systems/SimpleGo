@@ -103,6 +103,12 @@ static void row_preview(int idx, const sg_chat_summary_t *s, bool have, char *ou
         snprintf(out, cap, "%s%s", s->outgoing ? ui_str(S_YOU_PREFIX) : "", ui_str(S_MSG_DELETED));
         return;
     }
+    if ((s->flags & HISTORY_FLAG_INFO_REC) && ui_info_text(s->flags, s->preview, sizeof(s->preview), out, cap)) {
+        /* one line: the caption of a file stays out */
+        char *nl = strchr(out, '\n');
+        if (nl) *nl = '\0';
+        return;
+    }
     size_t off = 0, len = 0;
     /* the preview is cut: a long link may end in the middle */
     const char *web = strstr(s->preview, "https://");

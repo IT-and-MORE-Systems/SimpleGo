@@ -8,7 +8,11 @@
 #include "ui_strings.h"
 
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "nvs.h"
+#include "esp_heap_caps.h"
+#include "simplego_core.h"
 #include "esp_log.h"
 
 static const char *TAG = "UI_STR";
@@ -168,6 +172,18 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_CAP_LICENCES]    = { "LICENCES", "LIZENZEN" },
     [S_VERSION]         = { "Version", "Version" },
     [S_BUILD]           = { "Build", "Build" },
+    /* the core's info records */
+    [S_INFO_FILE]       = { "File received: %s, %s. Files are not supported on this device yet.",
+                            "Datei empfangen: %s, %s. Dateien gehen auf diesem Gerät noch nicht." },
+    [S_INFO_CALL]       = { "Call not supported on this device",
+                            "Anrufe gehen auf diesem Gerät nicht" },
+    [S_INFO_GROUP]      = { "Group invitation from %s. Groups are not supported on this device yet.",
+                            "Gruppeneinladung von %s. Gruppen gehen auf diesem Gerät noch nicht." },
+    [S_INFO_RENEG]      = { "Encryption renegotiated", "Verschlüsselung neu ausgehandelt" },
+    [S_INFO_RENEG_FAILED] = { "Encryption not renegotiated: no connection. Ask your contact to try again.",
+                              "Verschlüsselung nicht neu ausgehandelt: keine Verbindung. Bitte deinen Kontakt, "
+                              "es erneut zu versuchen." },
+    [S_INFO_UNKNOWN]    = { "Notice of a newer firmware", "Hinweis einer neueren Firmware" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {
@@ -229,6 +245,63 @@ const char *ui_core_text(const char *text)
         if (strcmp(text, s_core[i][0]) == 0) return s_core[i][1];
     }
     return text;
+}
+
+void ui_size_text(uint64_t bytes, char *out, size_t cap)
+{
+    static const char *const unit[] = { "B", "KB", "MB", "GB", "TB" };
+    double v = (double)bytes;
+    int u = 0;
+    while (v >= 1024.0 && u < 4) {
+        v /= 1024.0;
+        u++;
+    }
+    if (u == 0) snprintf(out, cap, "%u B", (unsigned)bytes);
+    else if (v < 10.0) snprintf(out, cap, "%.1f %s", v, unit[u]);
+    else snprintf(out, cap, "%.0f %s", v, unit[u]);
+    if (s_lang == UI_LANG_DE) {
+        for (char *s = out; *s; s++) if (*s == '.') *s = ',';
+    }
+}
+
+bool ui_info_text(uint8_t flags, const char *text, size_t len, char *out, size_t cap)
+{
+    if (!(flags & HISTORY_FLAG_INFO_REC) || !text || !out || cap == 0) return false;
+    /* about 800 bytes: not on the LVGL task's stack */
+    sg_info_t *info = heap_caps_malloc(sizeof(*info), MALLOC_CAP_SPIRAM);
+    if (!info) return false;
+    bool ok = sg_info_parse(text, len, info);
+    if (ok) {
+        switch (info->type) {
+        case SG_INFO_FILE: {
+            char size[24];
+            ui_size_text(info->size, size, sizeof(size));
+            int n = snprintf(out, cap, ui_str(S_INFO_FILE), info->name[0] ? info->name : "?", size);
+            if (info->caption[0] && n > 0 && (size_t)n < cap - 2) {
+                snprintf(&out[n], cap - (size_t)n, "\n%s", info->caption);
+            }
+            break;
+        }
+        case SG_INFO_CALL:
+            snprintf(out, cap, "%s", ui_str(S_INFO_CALL));
+            break;
+        case SG_INFO_GROUP_INV:
+            snprintf(out, cap, ui_str(S_INFO_GROUP), info->name);
+            break;
+        case SG_INFO_RENEGOTIATED:
+            snprintf(out, cap, "%s", ui_str(S_INFO_RENEG));
+            break;
+        case SG_INFO_RENEG_FAILED:
+            snprintf(out, cap, "%s", ui_str(S_INFO_RENEG_FAILED));
+            break;
+        default:
+            snprintf(out, cap, "%s", ui_str(S_INFO_UNKNOWN));
+            break;
+        }
+    }
+    memset(info, 0, sizeof(*info));
+    heap_caps_free(info);
+    return ok;
 }
 
 ui_lang_t ui_lang(void)

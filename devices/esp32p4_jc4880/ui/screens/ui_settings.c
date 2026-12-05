@@ -77,23 +77,6 @@ static lv_obj_t *row_value(lv_obj_t *row, const char *text)
     return ui_label(row, UI_F_LABEL, UI_C_GOLD, 0, text);
 }
 
-static void size_text(uint64_t bytes, char *out, size_t cap)
-{
-    static const char *const unit[] = { "B", "KB", "MB", "GB", "TB" };
-    double v = (double)bytes;
-    int u = 0;
-    while (v >= 1024.0 && u < 4) {
-        v /= 1024.0;
-        u++;
-    }
-    if (u == 0) snprintf(out, cap, "%u B", (unsigned)bytes);
-    else if (v < 10.0) snprintf(out, cap, "%.1f %s", v, unit[u]);
-    else snprintf(out, cap, "%.0f %s", v, unit[u]);
-    if (ui_lang() == UI_LANG_DE) {
-        for (char *s = out; *s; s++) if (*s == '.') *s = ',';
-    }
-}
-
 /* ======================================================================
  * relays: reachability (shared by Settings and the Relays page)
  * ====================================================================*/
@@ -336,7 +319,7 @@ static void settings_paint(ui_page_t *p)
         lv_label_set_text(c->storage_sub, ui_str(S_NO_SD));
     } else {
         char sz[24];
-        size_text(s_store.free, sz, sizeof(sz));
+        ui_size_text(s_store.free, sz, sizeof(sz));
         snprintf(t, sizeof(t), ui_str(S_STORAGE_SUB), sz);
         lv_label_set_text(c->storage_sub, t);
     }
@@ -564,11 +547,11 @@ static void storage_paint(ui_page_t *p)
         lv_label_set_text(c->hist_sub, ui_str(S_NO_SD));
         return;
     }
-    size_text(s_store.free, a, sizeof(a));
-    size_text(s_store.total, b, sizeof(b));
+    ui_size_text(s_store.free, a, sizeof(a));
+    ui_size_text(s_store.total, b, sizeof(b));
     snprintf(t, sizeof(t), ui_str(S_SD_SIZE), a, b);
     lv_label_set_text(c->sd_sub, t);
-    size_text(s_store.history, a, sizeof(a));
+    ui_size_text(s_store.history, a, sizeof(a));
     snprintf(t, sizeof(t), ui_str(S_HISTORY_SUB), a);
     lv_label_set_text(c->hist_sub, t);
 }

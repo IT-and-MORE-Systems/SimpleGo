@@ -13,6 +13,10 @@
 #ifndef UI_STRINGS_H
 #define UI_STRINGS_H
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 typedef enum {
     UI_LANG_EN = 0,
     UI_LANG_DE,
@@ -151,6 +155,13 @@ typedef enum {
     S_CAP_LICENCES,
     S_VERSION,
     S_BUILD,
+    /* the core's info records (sg_info_t) */
+    S_INFO_FILE,                /* %s %s: file name, size */
+    S_INFO_CALL,
+    S_INFO_GROUP,               /* %s: who */
+    S_INFO_RENEG,
+    S_INFO_RENEG_FAILED,
+    S_INFO_UNKNOWN,
     S_COUNT
 } ui_str_t;
 
@@ -160,6 +171,15 @@ const char *ui_str(ui_str_t id);
 /** One of the core's fixed English texts (a link error) in the current
  *  language; any other text as it is. */
 const char *ui_core_text(const char *text);
+
+/** A size in bytes as the UI shows it ("1.2 MB", German "1,2 MB") */
+void ui_size_text(uint64_t bytes, char *out, size_t cap);
+
+/** The words of a message with HISTORY_FLAG_INFO_REC (or a chat
+ *  summary's preview of one) in the current language. False if flags do
+ *  not mark an info record or text is not one: show text as it is (an
+ *  older record holds English words). */
+bool ui_info_text(uint8_t flags, const char *text, size_t len, char *out, size_t cap);
 
 ui_lang_t ui_lang(void);
 

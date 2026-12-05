@@ -62,7 +62,12 @@ static void results(ui_page_t *p)
         ui_contact_name(i, name, sizeof(name));
         sg_chat_summary_t s;
         bool hit = contains(name, q);
-        if (!hit && sg_chat_summary(i, &s) && !(s.flags & HISTORY_FLAG_DELETED)) hit = contains(s.preview, q);
+        if (!hit && sg_chat_summary(i, &s) && !(s.flags & HISTORY_FLAG_DELETED)) {
+            /* an info record by its words, as the row shows it */
+            char words[160];
+            if (ui_info_text(s.flags, s.preview, sizeof(s.preview), words, sizeof(words))) hit = contains(words, q);
+            else hit = contains(s.preview, q);
+        }
         if (!hit) continue;
         ui_chat_row(c->list, i, true, false);
         n++;

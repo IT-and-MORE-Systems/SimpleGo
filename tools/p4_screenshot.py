@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+# SimpleGo - p4_screenshot.py
+# SPDX-License-Identifier: AGPL-3.0
+#
+# Screenshots and UI test commands for the ESP32-P4 board over its USB
+# port, for test builds with CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE (see
+# devices/esp32p4_jc4880/ui/ui_test.c for the commands).
+#
+#   python tools/p4_screenshot.py shot COM14 out.png [--redact X,Y,W,H ...]
+#       one screenshot
+#
+#   python tools/p4_screenshot.py serve COM14 LOG CMDS SHOTDIR
+#       keeps the port open: writes the serial log to LOG, sends every new
+#       line appended to the file CMDS, and saves screenshots to SHOTDIR.
+#       In CMDS:
+#         shot NAME [X,Y,W,H ...]   screenshot NAME.png, the rectangles
+#                                   painted over (a network name, say)
+#         wait MS                   pause before the next line
+#         anything else             sent to the board as it is
+#
+# Opening the port does not reset the board (DTR and RTS stay low).
+
+import argparse
+import base64
+import os
+import sys
+import time
+
+import serial
+from PIL import Image, ImageDraw
+
+
+def open_port(port: str) -> serial.Serial:
+    s = serial.Serial()
+    s.port = port
+    s.baudrate = 115200
+    s.timeout = 0.05
+    s.dtr = False
+    s.rts = False
+    s.open()
+    return s
+
+
+def decode(w: int, h: int, data: bytes) -> Image.Image:
+    px = bytearray()
+    for i in range(0, len(data) - 3, 4):
+        run = data[i] | data[i + 1] << 8
+        v = data[i + 2] | data[i + 3] << 8
+        r = (v >> 11) & 0x1F
+        g = (v >> 5) & 0x3F
+        b = v & 0x1F
+        px += bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))) * run
+    if len(px) != w * h * 3:
+        raise ValueError(f'screenshot has {len(px) // 3} pixels, expected {w * h}')
+    return Image.frombytes('RGB', (w, h), bytes(px))
+
+
+def redact(img: Image.Image, rects) -> Image.Image:
+    d = ImageDraw.Draw(img)
+    for x, y, w, h in rects:
+        d.rectangle((x, y, x + w - 1, y + h - 1), fill=(60, 60, 66))
+    return img
+
+
+def parse_rects(items):
+    out = []
+    for it in items:
+        x, y, w, h = (int(v) for v in it.split(','))
+        out.append((x, y, w, h))
+    return out
+
+
+class Shot:
+    """Collects SHOT lines from the serial stream."""
+
+    def __init__(self):
+        self.active = False
+        self.parts = []
+        self.w = self.h = self.n = 0
+
+    def feed(self, line: str):
+        """Returns an image when a screenshot is complete."""
+        if line.startswith('SHOT-BEGIN '):
+            _, w, h, n = line.split()
+            self.w, self.h, self.n = int(w), int(h), int(n)
+            self.parts = []
+            self.active = True
+            return None
+        if self.active and line.startswith('SHOT '):
+            self.parts.append(base64.b64decode(line[5:]))
+            return None
+        if self.active and line.startswith('SHOT-END '):
+            self.active = False
+            data = b''.join(self.parts)
+            if len(data) != self.n or sum(data) & 0xFFFFFFFF != int(line.split()[1]):
+                raise ValueError('screenshot damaged in transfer')
+            return decode(self.w, self.h, data)
+        return None
+
+
+def cmd_shot(args) -> int:
+    s = open_port(args.port)
+    s.reset_input_buffer()
+    s.write(b'shot\n')
+    shot = Shot()
+    buf = b''
+    end = time.time() + 30
+    while time.time() < end:
+        buf += s.read(65536)
+        while b'\n' in buf:
+            line, buf = buf.split(b'\n', 1)
+            img = shot.feed(line.decode('utf-8', 'replace').strip())
+            if img is not None:
+                redact(img, parse_rects(args.redact)).save(args.out)
+                print(f'{args.out}: {img.width} x {img.height}')
+                return 0
+    print('no screenshot within 30 s', file=sys.stderr)
+    return 1
+
+
+def cmd_serve(args) -> int:
+    s = open_port(args.port)
+    os.makedirs(args.shotdir, exist_ok=True)
+    log = open(args.log, 'a', encoding='utf-8', buffering=1)
+    if not os.path.exists(args.cmds):
+        open(args.cmds, 'w').close()
+    sent = os.path.getsize(args.cmds)
+    shot = Shot()
+    pending = []                # (name, rects) waiting for their SHOT-END
+    buf = b''
+    wait_until = 0.0
+    shot_deadline = 0.0
+    queue = []
+    while True:
+        buf += s.read(65536)
+        while b'\n' in buf:
+            raw, buf = buf.split(b'\n', 1)
+            line = raw.decode('utf-8', 'replace').rstrip('\r')
+            try:
+                img = shot.feed(line.strip())
+            except ValueError as e:
+                log.write(f'[p4_screenshot] {e}\n')
+                img = None
+                if pending:
+                    pending.pop(0)
+            if img is not None and pending:
+                name, rects = pending.pop(0)
+                path = os.path.join(args.shotdir, name + '.png')
+                redact(img, rects).save(path)
+                log.write(f'[p4_screenshot] saved {path}\n')
+            elif not line.startswith('SHOT'):
+                log.write(line + '\n')
+        size = os.path.getsize(args.cmds)
+        if size > sent:
+            with open(args.cmds, 'r', encoding='utf-8') as f:
+                f.seek(sent)
+                chunk = f.read()
+            done = chunk.rfind('\n') + 1
+            sent += len(chunk[:done].encode('utf-8'))
+            queue += [c for c in chunk[:done].split('\n') if c.strip()]
+        if pending and time.time() > shot_deadline:
+            log.write(f'[p4_screenshot] {pending.pop(0)[0]}: no screenshot within 30 s\n')
+        # the next line only once the screenshot is in: the board would
+        # otherwise answer it in the middle of the picture
+        if queue and time.time() >= wait_until and not shot.active and not pending:
+            c = queue.pop(0).strip()
+            if c.startswith('wait '):
+                wait_until = time.time() + int(c.split()[1]) / 1000
+            elif c.startswith('shot '):
+                parts = c.split()
+                pending.append((parts[1], parse_rects(parts[2:])))
+                shot_deadline = time.time() + 30
+                s.write(b'shot\n')
+                log.write(f'[p4_screenshot] > shot {parts[1]}\n')
+            else:
+                s.write((c + '\n').encode('utf-8'))
+                shown = c if not c.startswith('type ') else f'type ({len(c) - 5} bytes)'
+                log.write(f'[p4_screenshot] > {shown}\n')
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description='SimpleGo P4 screenshots and UI test commands')
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    a = sub.add_parser('shot')
+    a.add_argument('port')
+    a.add_argument('out')
+    a.add_argument('--redact', nargs='*', default=[], help='X,Y,W,H rectangles to paint over')
+    b = sub.add_parser('serve')
+    b.add_argument('port')
+    b.add_argument('log')
+    b.add_argument('cmds')
+    b.add_argument('shotdir')
+    args = ap.parse_args()
+    return cmd_shot(args) if args.cmd == 'shot' else cmd_serve(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

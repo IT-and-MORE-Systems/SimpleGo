@@ -12,7 +12,7 @@
 #include "ui_name_setup.h"
 #include "ui_theme.h"
 #include "ui_manager.h"
-#include "smp_storage.h"
+#include "simplego_core.h"     // the core's public API
 #include "tdeck_keyboard.h"
 #include "esp_log.h"
 #include <string.h>

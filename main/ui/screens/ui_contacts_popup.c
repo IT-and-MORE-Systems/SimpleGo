@@ -13,18 +13,12 @@
 #include "ui_theme.h"
 #include "ui_chat.h"
 #include "ui_connect.h"
-#include "smp_types.h"
-#include "smp_contacts.h"
-#include "smp_storage.h"
-#include "smp_ratchet.h"   // Bug #26: ratchet_wipe_slot
-#include "smp_history.h"   // Bug #26: smp_history_delete
-#include "reply_queue.h"   // Bug #26: reply queue PSRAM wipe
+#include "simplego_core.h"     // the core's public API
 #include "sodium.h"        // Bug #26: sodium_memzero
 #include "esp_log.h"
 #include <string.h>
 #include <stdio.h>
 
-extern void smp_clear_42d(int idx);
 
 static const char *TAG = "UI_POPUP";
 
@@ -102,7 +96,6 @@ void ui_contacts_popup_show(lv_obj_t *screen, int contact_idx)
 {
     if (popup_overlay) ui_contacts_popup_close();
     popup_contact_idx = contact_idx;
-    contact_t *c = &contacts_db.contacts[contact_idx];
 
     /* Fullscreen dark background */
     popup_overlay = lv_obj_create(screen);
@@ -117,7 +110,7 @@ void ui_contacts_popup_show(lv_obj_t *screen, int contact_idx)
 
     /* Header area - contact name large */
     lv_obj_t *name_lbl = lv_label_create(popup_overlay);
-    lv_label_set_text(name_lbl, c->name);
+    lv_label_set_text(name_lbl, sg_contact_name(contact_idx));
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(name_lbl, 280);
     lv_obj_set_style_text_color(name_lbl, UI_COLOR_TEXT_WHITE, 0);
@@ -127,9 +120,9 @@ void ui_contacts_popup_show(lv_obj_t *screen, int contact_idx)
     /* Status line */
     lv_obj_t *status_lbl = lv_label_create(popup_overlay);
     lv_label_set_text_fmt(status_lbl, "%s  |  Slot %d",
-        c->have_srv_dh ? "connected" : "waiting...", contact_idx);
+        sg_contact_is_connected(contact_idx) ? "connected" : "waiting...", contact_idx);
     lv_obj_set_style_text_color(status_lbl,
-        c->have_srv_dh ? UI_COLOR_PRIMARY : UI_COLOR_TEXT_DIM, 0);
+        sg_contact_is_connected(contact_idx) ? UI_COLOR_PRIMARY : UI_COLOR_TEXT_DIM, 0);
     lv_obj_set_style_text_font(status_lbl, UI_FONT_SM, 0);
     lv_obj_set_pos(status_lbl, 20, 44);
 
@@ -180,7 +173,7 @@ void ui_contacts_popup_show(lv_obj_t *screen, int contact_idx)
 
 void ui_contacts_popup_show_info(lv_obj_t *screen, int idx)
 {
-    contact_t *c = &contacts_db.contacts[idx];
+    bool conn = sg_contact_is_connected(idx);
     ui_contacts_popup_close();
     popup_contact_idx = idx;
 
@@ -204,7 +197,7 @@ void ui_contacts_popup_show_info(lv_obj_t *screen, int idx)
 
     /* Name */
     lv_obj_t *name = lv_label_create(popup_overlay);
-    lv_label_set_text(name, c->name);
+    lv_label_set_text(name, sg_contact_name(idx));
     lv_obj_set_style_text_color(name, UI_COLOR_TEXT_WHITE, 0);
     lv_obj_set_style_text_font(name, UI_FONT, 0);
     lv_obj_set_pos(name, 20, 38);
@@ -223,13 +216,13 @@ void ui_contacts_popup_show_info(lv_obj_t *screen, int idx)
     const int line_h = 18;
 
     lv_obj_t *s1 = lv_label_create(popup_overlay);
-    lv_label_set_text_fmt(s1, "Status      %s", c->have_srv_dh ? "connected" : "waiting...");
-    lv_obj_set_style_text_color(s1, c->have_srv_dh ? UI_COLOR_PRIMARY : UI_COLOR_TEXT_DIM, 0);
+    lv_label_set_text_fmt(s1, "Status      %s", conn ? "connected" : "waiting...");
+    lv_obj_set_style_text_color(s1, conn ? UI_COLOR_PRIMARY : UI_COLOR_TEXT_DIM, 0);
     lv_obj_set_style_text_font(s1, UI_FONT_SM, 0);
     lv_obj_set_pos(s1, 20, y); y += line_h;
 
     lv_obj_t *s2 = lv_label_create(popup_overlay);
-    lv_label_set_text_fmt(s2, "Slot        %d / %d", idx, MAX_CONTACTS);
+    lv_label_set_text_fmt(s2, "Slot        %d / %d", idx, SG_MAX_CONTACTS);
     lv_obj_set_style_text_color(s2, UI_COLOR_TEXT_DIM, 0);
     lv_obj_set_style_text_font(s2, UI_FONT_SM, 0);
     lv_obj_set_pos(s2, 20, y); y += line_h;
@@ -267,29 +260,18 @@ void ui_contacts_popup_show_info(lv_obj_t *screen, int idx)
 static void on_popup_delete(lv_event_t *e)
 {
     (void)e;
-    if (popup_contact_idx < 0 || popup_contact_idx >= MAX_CONTACTS) {
+    if (popup_contact_idx < 0 || popup_contact_idx >= SG_MAX_CONTACTS) {
         ui_contacts_popup_close();
         return;
     }
 
     int idx = popup_contact_idx;
-    contact_t *c = &contacts_db.contacts[idx];
-    ESP_LOGW(TAG, "DELETE [%d]", idx);
 
-    sodium_memzero(c, sizeof(contact_t));
-
-    // NVS keys, ratchet, reply queue, SD history, history salt, 42d state
-    contact_delete_local_state(idx);
+    // contact, keys, ratchet, reply queue, SD history, NVS entries
+    sg_contact_delete(idx);
 
     ui_chat_clear_contact(idx);
     ui_connect_reset();
-
-    int n = 0;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (contacts_db.contacts[i].active) n++;
-    }
-    contacts_db.num_contacts = n;
-    save_contacts_to_nvs();
 
     ui_contacts_popup_close();
     if (s_refresh_cb) s_refresh_cb();
@@ -299,7 +281,7 @@ static void on_popup_info(lv_event_t *e)
 {
     (void)e;
     int idx = popup_contact_idx;
-    if (idx < 0 || idx >= MAX_CONTACTS) { ui_contacts_popup_close(); return; }
+    if (idx < 0 || idx >= SG_MAX_CONTACTS) { ui_contacts_popup_close(); return; }
     /* Get screen from popup_overlay's parent */
     lv_obj_t *scr = lv_obj_get_parent(popup_overlay);
     ui_contacts_popup_show_info(scr, idx);

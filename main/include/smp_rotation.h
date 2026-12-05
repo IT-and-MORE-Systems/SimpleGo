@@ -25,22 +25,11 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "simplego_core.h"   // rotation_contact_state_t, rotation_start/_is_active
 
 // ============== Per-Contact Migration State ==============
 
-typedef enum {
-    ROT_IDLE            = 0,   // Not migrating
-    ROT_QUEUE_CREATED   = 1,   // NEW on new server done, have rcvId/sndId
-    ROT_QADD_SENT       = 2,   // QADD sent to contact via Double Ratchet
-    ROT_QKEY_RECEIVED   = 3,   // Contact replied with QKEY (sender key)
-    ROT_KEY_SENT        = 4,   // KEY command sent on new queue
-    ROT_QUSE_SENT       = 5,   // QUSE sent to contact
-    ROT_QTEST_SENT      = 6,   // QTEST sent on new queue
-    ROT_DONE            = 7,   // Migration complete for this contact
-    ROT_ERROR           = 8,   // Migration failed for this contact
-    ROT_WAITING         = 9,   // Contact offline, waiting for QKEY reply
-    ROT_QEND_RECEIVED   = 10,  // Contact switched to the new queue (QEND), ready
-} rotation_contact_state_t;
+// rotation_contact_state_t (ROT_IDLE ... ROT_QEND_RECEIVED): simplego_core.h
 
 // ============== Global Rotation State ==============
 
@@ -129,30 +118,15 @@ typedef struct {
  */
 void rotation_init(void);
 
-/**
- * Start rotation to a new server.
- * Sets global state to ACTIVE, saves target server info to NVS.
- * Does NOT reboot - caller handles that.
- *
- * @param target_server_idx  Index in smp_servers list
- * @return true if rotation started successfully
- */
-bool rotation_start(uint8_t target_server_idx);
-
-/**
- * Check if a rotation is currently active.
- */
-bool rotation_is_active(void);
+/* rotation_start (sets global state to ACTIVE, saves target server info
+ * to NVS, does NOT reboot) and rotation_is_active: simplego_core.h */
 
 /**
  * Get current rotation context (read-only).
  */
 const rotation_context_t *rotation_get_context(void);
 
-/**
- * Get migration state for a specific contact.
- */
-rotation_contact_state_t rotation_get_contact_state(int contact_idx);
+// rotation_get_contact_state: simplego_core.h
 
 /**
  * Get migration data for a specific contact (read-only).
@@ -276,10 +250,7 @@ void rotation_complete(void);
  */
 const char *rotation_get_target_host(void);
 
-/**
- * Check if there are pending (not-DONE) contacts from a rotation.
- */
-bool rotation_has_pending(void);
+// rotation_has_pending (not-DONE contacts from a rotation): simplego_core.h
 
 /**
  * Check if Reply Queue subscriptions need to be restored after rotation.

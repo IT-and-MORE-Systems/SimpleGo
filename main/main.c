@@ -29,34 +29,11 @@
 
 #include "sodium.h"
 
-// SimpleGo modules
-#include "smp_types.h"
-#include "smp_utils.h"
-#include "smp_crypto.h"
-#include "smp_network.h"
-#include "smp_cmd.h"         // smp_retry_next_ms()
-#include "smp_ratchet.h"
-#include "smp_contacts.h"
-#include "smp_parser.h"
-#include "smp_peer.h"
-#include "smp_ack.h"
-#include "smp_e2e.h"
-#include "reply_queue.h"   // Session 34 Phase 6: per-contact reply queues
-#include "smp_agent.h"
-#include "wifi_manager.h"
-#include "smp_storage.h"
-#include "smp_tasks.h"
-#include "smp_history.h"   // Session 37: history_message_t, HISTORY_DIR_SENT
-#include "sntrup761_test.h" // Session 46: Post-quantum KEM verification
-#include "pq_crypto_task.h" // Session 46 Teil E: PQ crypto task init
-#include "smp_ratchet.h"    // Session 46: smp_settings_get_pq_enabled()
+// SimpleGo core: the public API only
+#include "simplego_core.h"
 
-#include "smp_x448.h"
-#include "smp_home_relay.h"
-#include "smp_handshake.h"  // Auftrag 50d: handshake_load_state
-#include "simplex_crypto.h"
-#include "smp_servers.h"    // Session 49: Multi-server management
-#include "smp_entropy.h"    // libsodium RNG backend
+// T-Deck Wi-Fi
+#include "wifi_manager.h"
 
 // T-Deck Display Driver
 #include "tdeck_display.h"

@@ -11,12 +11,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_settings_internal.h"
-#include "smp_types.h"
-#include "smp_storage.h"
-#include "smp_ratchet.h"     // Session 47: PQ toggle (get/set pq_enabled)
-#include "smp_servers.h"     // Session 49: Server management overlay
-#include "smp_rotation.h"   // Session 49: Queue Rotation for server switch
-#include "smp_contacts.h"   // Session 49: count_active for rotation decision
+#include "simplego_core.h"     // the core's public API
 #include "ui_manager.h"    // Session 49: Navigate to contacts after rotation start
 #include "esp_efuse.h"        // Session 47: Runtime eFuse status
 #include "esp_system.h"       // Session 49: esp_restart() for server switch
@@ -422,10 +417,7 @@ static void on_srv_confirm(lv_event_t *e)
     (void)e;
     if (s_pending_srv_idx >= 0) {
         /* Count active contacts to decide: rotation or direct switch */
-        int active = 0;
-        for (int i = 0; i < MAX_CONTACTS; i++) {
-            if (contacts_db.contacts[i].active) active++;
-        }
+        int active = sg_contact_count();
 
         if (active > 0) {
             /* Contacts exist - start queue rotation (no reboot) */

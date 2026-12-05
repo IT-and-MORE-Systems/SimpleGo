@@ -28,9 +28,7 @@ extern void chat_bubble_cleanup(void);
 #include "ui_theme.h"
 #include "ui_manager.h"
 #include "tdeck_keyboard.h"
-#include "smp_history.h"       /* history_message_t for PSRAM cache */
-#include "smp_ratchet.h"      /* Session 47: PQ status display (read-only) */
-#include "smp_rotation.h"    /* Session 49: Block send during migration */
+#include "simplego_core.h"     // the core's public API
 #include "esp_heap_caps.h"     /* PSRAM allocation */
 #include "esp_log.h"
 #include <sodium.h>            /* SEC-01: sodium_memzero for secure cache wipe */
@@ -231,17 +229,11 @@ void ui_chat_update_pq_status(void)
 {
     if (!s_pq_label) return;
 
-    ratchet_state_t *rs = ratchet_get_state();
-    if (!rs || !rs->initialized) {
-        lv_label_set_text(s_pq_label, "E2EE Standard");
-        lv_obj_set_style_text_color(s_pq_label, PQ_COLOR_STANDARD, 0);
-        return;
-    }
-
-    if (rs->pq.pq_active && rs->pq.pq_kem_state >= 2) {
+    sg_pq_status_t pq = sg_pq_status();
+    if (pq == SG_PQ_ACTIVE) {
         lv_label_set_text(s_pq_label, "E2EE Quantum-Resistant");
         lv_obj_set_style_text_color(s_pq_label, PQ_COLOR_QUANTUM, 0);
-    } else if (rs->pq.pq_active && rs->pq.pq_kem_state == 1) {
+    } else if (pq == SG_PQ_NEGOTIATING) {
         lv_label_set_text(s_pq_label, "PQ Negotiation...");
         lv_obj_set_style_text_color(s_pq_label, PQ_COLOR_NEGO, 0);
     } else {

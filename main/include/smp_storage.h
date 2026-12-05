@@ -40,6 +40,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "simplego_core.h"   // display name, tz offset, blobs (UI part)
 
 // ============== Constants ==============
 
@@ -96,7 +97,7 @@ bool smp_storage_sd_available(void);
  * @param len   Data length in bytes
  * @return ESP_OK on success
  */
-esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len);
+// esp_err_t smp_storage_save_blob(key, data, len): simplego_core.h
 
 /**
  * Load a binary blob from NVS.
@@ -107,7 +108,7 @@ esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len);
  * @param out_len  Actual bytes read (can be NULL if not needed)
  * @return ESP_OK on success, ESP_ERR_NVS_NOT_FOUND if key doesn't exist
  */
-esp_err_t smp_storage_load_blob(const char *key, void *buf, size_t buf_len, size_t *out_len);
+// esp_err_t smp_storage_load_blob(key, buf, buf_len, out_len): simplego_core.h
 
 /**
  * Delete a key from NVS.
@@ -214,7 +215,7 @@ esp_err_t smp_storage_self_test(void);
  * @param buf       Output buffer
  * @param buf_size  Buffer capacity (recommend 32)
  */
-void storage_get_display_name(char *buf, size_t buf_size);
+// void storage_get_display_name(char *buf, size_t buf_size): simplego_core.h
 
 /**
  * Save the user's display name to NVS.
@@ -223,19 +224,19 @@ void storage_get_display_name(char *buf, size_t buf_size);
  * @param name  Display name string (null-terminated)
  * @return ESP_OK on success, ESP_ERR_INVALID_ARG if validation fails
  */
-esp_err_t storage_set_display_name(const char *name);
+// esp_err_t storage_set_display_name(const char *name): simplego_core.h
 
 /**
  * Check if a display name has been configured (for first-boot detection).
  *
  * @return true if NVS key "user_name" exists
  */
-bool storage_has_display_name(void);
+// bool storage_has_display_name(void): simplego_core.h
 
 // ============== Timezone Offset (Session 48) ==============
 
-/** Global UTC offset in hours (-12 to +14). Display only, internal stays UTC. */
-extern int8_t g_tz_offset_hours;
+/* Global UTC offset g_tz_offset_hours (-12 to +14), display only, internal
+ * stays UTC: simplego_core.h */
 
 /**
  * Load timezone offset from NVS into g_tz_offset_hours.
@@ -247,7 +248,7 @@ void storage_load_tz_offset(void);
  * Save timezone offset to NVS and update g_tz_offset_hours.
  * @param offset  Hours from UTC (-12 to +14)
  */
-void storage_set_tz_offset(int8_t offset);
+// void storage_set_tz_offset(int8_t offset): simplego_core.h
 
 // ============== Future: Typed Convenience Functions (Auftrag 50b) ==============
 

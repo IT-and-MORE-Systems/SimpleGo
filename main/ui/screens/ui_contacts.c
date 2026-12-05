@@ -28,12 +28,7 @@
 #include "ui_manager.h"
 #include "ui_chat.h"
 #include "ui_connect.h"
-#include "smp_types.h"
-#include "smp_tasks.h"
-#include "smp_contacts.h"
-#include "smp_storage.h"
-#include "smp_history.h"
-#include "smp_rotation.h"      // Session 49: Queue Rotation status per contact
+#include "simplego_core.h"     // the core's public API
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
@@ -144,10 +139,10 @@ static void style_black(lv_obj_t *obj)
 static void generate_contact_name(char *buf, size_t buf_len)
 {
     int highest = 0;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (contacts_db.contacts[i].active) {
+    for (int i = 0; i < SG_MAX_CONTACTS; i++) {
+        if (sg_contact_is_active(i)) {
             int n = 0;
-            if (sscanf(contacts_db.contacts[i].name, "Contact %d", &n) == 1) {
+            if (sscanf(sg_contact_name(i), "Contact %d", &n) == 1) {
                 if (n > highest) highest = n;
             }
         }
@@ -157,11 +152,7 @@ static void generate_contact_name(char *buf, size_t buf_len)
 
 static int count_active(void)
 {
-    int c = 0;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (contacts_db.contacts[i].active) c++;
-    }
-    return c;
+    return sg_contact_count();
 }
 
 static void update_count_label(void)
@@ -170,7 +161,7 @@ static void update_count_label(void)
     int n = count_active();
     if (n > 0) {
         char buf[16];
-        snprintf(buf, sizeof(buf), "%d/%d", n, MAX_CONTACTS);
+        snprintf(buf, sizeof(buf), "%d/%d", n, SG_MAX_CONTACTS);
         lv_label_set_text(s_count_lbl, buf);
     } else {
         lv_label_set_text(s_count_lbl, "");
@@ -403,7 +394,7 @@ static void on_contact_click(lv_event_t *e)
 {
     if (ui_contacts_popup_active()) return;
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx >= 0 && idx < MAX_CONTACTS && contacts_db.contacts[idx].active) {
+    if (idx >= 0 && idx < SG_MAX_CONTACTS && sg_contact_is_active(idx)) {
         /* Session 49: Block chat for contacts being migrated */
         if (rotation_is_active() || rotation_has_pending()) {
             rotation_contact_state_t rs = rotation_get_contact_state(idx);
@@ -415,7 +406,7 @@ static void on_contact_click(lv_event_t *e)
         }
         if (search_active) rebuild_bottom_bar();
         smp_set_active_contact(idx);
-        ui_chat_set_contact(contacts_db.contacts[idx].name);
+        ui_chat_set_contact(sg_contact_name(idx));
         smp_request_load_history(idx);
         ui_manager_show_screen(UI_SCREEN_CHAT, LV_SCR_LOAD_ANIM_NONE);
         ui_chat_show_loading();
@@ -426,7 +417,7 @@ static void on_contact_long_press(lv_event_t *e)
 {
     if (ui_contacts_popup_active()) return;
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx >= 0 && idx < MAX_CONTACTS && contacts_db.contacts[idx].active) {
+    if (idx >= 0 && idx < SG_MAX_CONTACTS && sg_contact_is_active(idx)) {
         ui_contacts_popup_show(screen, idx);
     }
 }
@@ -534,7 +525,7 @@ static const char *row_status(int i, const char **name_override)
         status_text = s_connect[i].text;
         /* Show "Neuer Kontakt" if name is still auto-generated */
         int dummy;
-        if (sscanf(contacts_db.contacts[i].name, "Contact %d", &dummy) == 1) {
+        if (sscanf(sg_contact_name(i), "Contact %d", &dummy) == 1) {
             *name_override = "Knock, knock, NEO";
         }
     } else if (s_connect[i].state == CONN_ST_FAILED) {
@@ -583,11 +574,11 @@ static void build_rows(void)
     }
     lv_obj_set_hidden(empty_label, true);
 
-    uint8_t list[MAX_CONTACTS];
+    uint8_t list[SG_MAX_CONTACTS];
     int n = 0;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (!contacts_db.contacts[i].active) continue;
-        if (!name_matches(contacts_db.contacts[i].name, search_query)) continue;
+    for (int i = 0; i < SG_MAX_CONTACTS; i++) {
+        if (!sg_contact_is_active(i)) continue;
+        if (!name_matches(sg_contact_name(i), search_query)) continue;
         if (i == s_show_idx) s_page_start = (n / PAGE_ROWS) * PAGE_ROWS;
         list[n++] = (uint8_t)i;
     }
@@ -615,7 +606,7 @@ static void build_rows(void)
         smp_history_get_counts(i, &total, &unread);
         const char *name_override;
         const char *status_text = row_status(i, &name_override);
-        ui_contacts_row_create(list_container, i, &contacts_db.contacts[i],
+        ui_contacts_row_create(list_container, i,
                                total, unread,
                                name_override, status_text,
                                on_contact_click, on_contact_long_press);

@@ -385,3 +385,64 @@ void simplego_core_run(void)
 
     ESP_LOGI(TAG, "Done!");
 }
+
+/*============================================================================
+ * Contacts and status for the UI (simplego_core.h)
+ *==========================================================================*/
+
+static const contact_t *contact_at(int idx)
+{
+    if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts) return NULL;
+    return &contacts_db.contacts[idx];
+}
+
+int sg_contact_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_CONTACTS; i++) {
+        const contact_t *c = contact_at(i);
+        if (c && c->active) n++;
+    }
+    return n;
+}
+
+bool sg_contact_is_active(int idx)
+{
+    const contact_t *c = contact_at(idx);
+    return c && c->active;
+}
+
+const char *sg_contact_name(int idx)
+{
+    const contact_t *c = contact_at(idx);
+    return (c && c->active) ? c->name : "";
+}
+
+bool sg_contact_is_connected(int idx)
+{
+    const contact_t *c = contact_at(idx);
+    return c && c->active && c->have_srv_dh;
+}
+
+void sg_contact_delete(int idx)
+{
+    if (!contact_at(idx)) return;
+    ESP_LOGW(TAG, "DELETE [%d]", idx);
+
+    sodium_memzero(&contacts_db.contacts[idx], sizeof(contact_t));
+
+    // NVS keys, ratchet, reply queue, SD history, history salt, 42d state
+    contact_delete_local_state(idx);
+
+    contacts_db.num_contacts = sg_contact_count();
+    save_contacts_to_nvs();
+}
+
+sg_pq_status_t sg_pq_status(void)
+{
+    const ratchet_state_t *rs = ratchet_get_state();
+    if (!rs || !rs->initialized || !rs->pq.pq_active) return SG_PQ_STANDARD;
+    if (rs->pq.pq_kem_state >= 2) return SG_PQ_ACTIVE;
+    if (rs->pq.pq_kem_state == 1) return SG_PQ_NEGOTIATING;
+    return SG_PQ_STANDARD;
+}

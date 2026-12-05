@@ -16,7 +16,7 @@
 #include "ui_statusbar.h"
 #include "ui_theme.h"
 #include "ui_manager.h"
-#include "smp_storage.h"
+#include "simplego_core.h"     // the core's public API
 #include "esp_log.h"
 #include "esp_wifi.h"
 #include <time.h>

@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -121,6 +122,228 @@ void simplego_core_run(void);
  *  track it). Copies the text; any task. Returns 0 if queued, -1 if the
  *  queue is full or the text is empty. */
 int simplego_core_send_text(const char *text, uint32_t ui_seq);
+
+/*============================================================================
+ * CONTACTS
+ *
+ * Contacts live in slots 0..SG_MAX_CONTACTS-1. The core owns them; the UI
+ * reads them through these functions (any task) and never keeps pointers.
+ *==========================================================================*/
+
+#define SG_MAX_CONTACTS 128
+
+/** Number of active contacts. */
+int sg_contact_count(void);
+
+/** True if slot idx holds a contact. */
+bool sg_contact_is_active(int idx);
+
+/** The contact's name, "" if slot idx is empty. Valid until the contact
+ *  changes; copy it to keep it. */
+const char *sg_contact_name(int idx);
+
+/** True once the contact's relay keys are agreed (shown as "connected"). */
+bool sg_contact_is_connected(int idx);
+
+/** Delete contact idx with all its local state: keys, ratchet, reply
+ *  queue, history on SD, NVS entries. Call from the UI task. */
+void sg_contact_delete(int idx);
+
+/** The contact the UI shows and sends to (the chat). */
+void smp_set_active_contact(int idx);
+int smp_get_active_contact(void);
+
+/** Create an invitation for a new contact (network task). The UI gets
+ *  SG_EVT_SHOW_QR, later SG_EVT_CONNECT_*. Returns 0 if queued, -1. */
+int smp_request_add_contact(const char *name);
+
+/** Slot of an invitation nobody has used yet, or -1. */
+int smp_get_pending_contact_slot(void);
+
+/** Drop the invitation nobody has used (the user left the QR screen). */
+void smp_abort_pending_contact(void);
+
+/** Copy the full invitation link (SG_EVT_SHOW_QR_FULL). Returns its
+ *  length, 0 if there is none. */
+size_t smp_get_qr_full(char *out, size_t cap);
+
+/*============================================================================
+ * JOINING A LINK (one-time link or contact address)
+ *==========================================================================*/
+
+/** Fetch and verify the link's data; the UI gets SG_EVT_LINK_PREVIEW or
+ *  SG_EVT_LINK_ERROR. Returns -1 if a join is already running. */
+int smp_request_link_fetch(const char *text);
+
+/** The user confirmed the preview: join (SG_EVT_LINK_DONE or _ERROR). */
+void smp_request_link_join(void);
+
+/** The user left the preview: forget the link. */
+void smp_request_link_cancel(void);
+
+/** The first one-time link or address in a text (a chat message): its
+ *  offset and length. False if there is none. */
+bool sl_find(const char *text, size_t *off, size_t *len);
+
+/*============================================================================
+ * CHAT HISTORY
+ *
+ * Stored encrypted on the SD card. The UI asks for the recent messages of a
+ * contact; the core loads them on its app task, fills smp_history_batch and
+ * sends SG_EVT_HISTORY_BATCH. The UI reads the batch on its own task and
+ * sets smp_history_batch_count to 0 when done.
+ *==========================================================================*/
+
+#define HISTORY_MAX_TEXT       4096
+#define HISTORY_DISPLAY_TEXT   512   /* Max displayed chars in LVGL bubble (UI truncation) */
+
+// Directions
+#define HISTORY_DIR_SENT      0x00
+#define HISTORY_DIR_RECEIVED  0x01
+
+// Delivery status (v2 format: stored in record; v1: reconstructed from header)
+#define HISTORY_STATUS_SENT       0   // single check (sent, no receipt)
+#define HISTORY_STATUS_DELIVERED  1   // double check (receipt received)
+#define HISTORY_STATUS_FAILED     2   // red X (send failed)
+#define HISTORY_STATUS_PENDING    3   // clock icon (retry pending)
+
+/* Message flags (record extension) */
+#define HISTORY_FLAG_EDITED   0x01   /* text replaced by the sender (x.msg.update) */
+#define HISTORY_FLAG_DELETED  0x02   /* deleted by the sender (x.msg.del), text removed */
+#define HISTORY_FLAG_INFO     0x04   /* a line of the device (file, call, group), not a message */
+
+#define HISTORY_MSG_ID_MAX    32     /* the chat message id (base64url text) + NUL */
+#define HISTORY_REACT_MAX     32     /* the peer's reactions: emoji, space separated + NUL */
+
+/**
+ * One message, as loaded. text[] holds the full message (up to
+ * HISTORY_MAX_TEXT); the UI truncates for display (HISTORY_DISPLAY_TEXT).
+ */
+typedef struct {
+    uint8_t   direction;       // HISTORY_DIR_SENT or HISTORY_DIR_RECEIVED
+    uint8_t   delivery_status; // HISTORY_STATUS_SENT/DELIVERED/FAILED/PENDING
+    int64_t   timestamp;       // Unix timestamp (seconds)
+    uint16_t  text_len;        // length of text in bytes
+    uint8_t   flags;           // HISTORY_FLAG_*
+    char      msg_id[HISTORY_MSG_ID_MAX];     // chat message id, "" if none
+    char      reactions[HISTORY_REACT_MAX];   // the peer's reactions, "" if none
+    char      text[HISTORY_MAX_TEXT];  // UTF-8 message text
+} history_message_t;
+
+/** Load the recent messages of a contact slot (SG_EVT_HISTORY_BATCH). */
+void smp_request_load_history(int slot);
+
+/** The batch: written by the core's app task, read by the UI task. */
+extern history_message_t *smp_history_batch;       // PSRAM-allocated array
+extern int                smp_history_batch_count;  // Number of messages in batch
+extern int                smp_history_batch_slot;   // Contact slot this batch belongs to
+
+/** Message counts of a slot without loading messages. */
+esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread);
+
+/*============================================================================
+ * ENCRYPTION STATUS
+ *==========================================================================*/
+
+typedef enum {
+    SG_PQ_STANDARD = 0,     /* double ratchet without post-quantum KEM */
+    SG_PQ_NEGOTIATING,      /* PQ KEM offered, not yet in use both ways */
+    SG_PQ_ACTIVE,           /* quantum-resistant: PQ KEM in use */
+} sg_pq_status_t;
+
+/** Encryption of the active contact's chat. */
+sg_pq_status_t sg_pq_status(void);
+
+/** Offer post-quantum encryption to new contacts: 1 (default) or 0. */
+uint8_t smp_settings_get_pq_enabled(void);
+void smp_settings_set_pq_enabled(uint8_t val);
+
+/*============================================================================
+ * RELAYS (SMP servers)
+ *==========================================================================*/
+
+// Operator IDs (visual grouping for UI)
+#define SMP_OP_SIMPLEX   0   // SimpleX Chat Ltd
+#define SMP_OP_FLUX      1   // InFlux Technologies Limited
+#define SMP_OP_SIMPLEGO  2   // IT & MORE Systems
+#define SMP_OP_CUSTOM    3   // User-added
+
+typedef struct {
+    char host[64];              // e.g. "smp8.simplex.im"
+    uint16_t port;              // Default 5223
+    uint8_t key_hash[32];       // SHA256 of TLS certificate (for SEC-07)
+    uint8_t op;                 // SMP_OP_SIMPLEX / FLUX / SIMPLEGO / CUSTOM
+    uint8_t roles;              // Capability bitmask: STORAGE, PROXY
+    uint8_t enabled;            // 1 = visible in server list
+    uint8_t preset;             // 1 = not deletable (factory preset)
+} smp_server_t;
+
+int smp_servers_count(void);
+smp_server_t *smp_servers_get(int index);
+
+/** The home relay (radio-button model: exactly one at a time). */
+smp_server_t *smp_servers_get_active(void);
+int smp_servers_get_active_index(void);
+void smp_servers_set_active(int index);
+
+const char *smp_operators_get_name(uint8_t op_id);
+
+/** Short text for a status line while the home relay is not online, or
+ *  NULL when online. */
+const char *smp_relay_status_text(char *buf, size_t cap);
+
+/*============================================================================
+ * SERVER SWITCH (queue rotation: contacts move to a new home relay)
+ *==========================================================================*/
+
+typedef enum {
+    ROT_IDLE            = 0,   // Not migrating
+    ROT_QUEUE_CREATED   = 1,   // NEW on new server done, have rcvId/sndId
+    ROT_QADD_SENT       = 2,   // QADD sent to contact via Double Ratchet
+    ROT_QKEY_RECEIVED   = 3,   // Contact replied with QKEY (sender key)
+    ROT_KEY_SENT        = 4,   // KEY command sent on new queue
+    ROT_QUSE_SENT       = 5,   // QUSE sent to contact
+    ROT_QTEST_SENT      = 6,   // QTEST sent on new queue
+    ROT_DONE            = 7,   // Migration complete for this contact
+    ROT_ERROR           = 8,   // Migration failed for this contact
+    ROT_WAITING         = 9,   // Contact offline, waiting for QKEY reply
+    ROT_QEND_RECEIVED   = 10,  // Contact switched to the new queue (QEND), ready
+} rotation_contact_state_t;
+
+/** Start moving all contacts to relay target_server_idx (smp_servers_get).
+ *  The caller restarts the device. True if started. */
+bool rotation_start(uint8_t target_server_idx);
+
+/** True while a rotation runs. */
+bool rotation_is_active(void);
+
+/** True if contacts of a finished rotation have not moved yet. */
+bool rotation_has_pending(void);
+
+rotation_contact_state_t rotation_get_contact_state(int contact_idx);
+
+/*============================================================================
+ * SETTINGS AND STORAGE
+ *==========================================================================*/
+
+/** The user's display name; "SimpleGo" if none is set. */
+void storage_get_display_name(char *buf, size_t buf_size);
+
+/** Max 31 chars, no quotes or backslashes. ESP_ERR_INVALID_ARG if not. */
+esp_err_t storage_set_display_name(const char *name);
+
+/** True once a display name was set (first-boot detection). */
+bool storage_has_display_name(void);
+
+/** UTC offset in hours (-12 to +14) for display; read only, set it with
+ *  storage_set_tz_offset. Times inside the core stay UTC. */
+extern int8_t g_tz_offset_hours;
+void storage_set_tz_offset(int8_t offset);
+
+/** The device's own settings in the core's NVS namespace ("simplego").
+ *  key: max 15 chars. load: ESP_ERR_NVS_NOT_FOUND if the key is absent. */
+esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len);
+esp_err_t smp_storage_load_blob(const char *key, void *buf, size_t buf_len, size_t *out_len);
 
 #ifdef __cplusplus
 }

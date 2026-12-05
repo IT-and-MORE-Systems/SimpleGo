@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "simplego_core.h"   // history_message_t, HISTORY_DIR_*, _STATUS_*, _FLAG_*
 
 #define HISTORY_MAGIC_0       'S'
 #define HISTORY_MAGIC_1       'G'
@@ -24,9 +25,7 @@
 #define HISTORY_VERSION       0x02
 #define HISTORY_HEADER_SIZE   32
 #define HISTORY_MAX_LOAD      20
-#define HISTORY_MAX_TEXT       4096
 #define HISTORY_MAX_PAYLOAD  16000   /* Max SMP message stored on SD */
-#define HISTORY_DISPLAY_TEXT   512   /* Max displayed chars in LVGL bubble (UI truncation) */
 #define HISTORY_GCM_IV_LEN    12
 #define HISTORY_GCM_TAG_LEN   16
 #define HISTORY_MASTER_KEY_LEN 32
@@ -38,15 +37,7 @@
 #define HISTORY_REC_FMT_LEGACY 0x00   /* read only: slot key, derived nonce */
 #define HISTORY_REC_FMT_V3     0x03   /* contact key, random nonce */
 
-// Directions
-#define HISTORY_DIR_SENT      0x00
-#define HISTORY_DIR_RECEIVED  0x01
-
-// Delivery status (v2 format: stored in record; v1: reconstructed from header)
-#define HISTORY_STATUS_SENT       0   // single check (sent, no receipt)
-#define HISTORY_STATUS_DELIVERED  1   // double check (receipt received)
-#define HISTORY_STATUS_FAILED     2   // red X (send failed)
-#define HISTORY_STATUS_PENDING    3   // clock icon (retry pending)
+// Directions, delivery status, flags, history_message_t: simplego_core.h
 
 /**
  * File header -- written once when chat file is created.
@@ -78,33 +69,14 @@ typedef struct __attribute__((packed)) {
     uint8_t   reserved[3];           // future use, zero-filled
 } history_header_t;                  // exactly 32 bytes
 
-/**
- * Plaintext message structure -- this gets encrypted before writing.
- * Also used as output when loading messages.
- *
+/*
+ * Plaintext message structure (history_message_t, simplego_core.h): this
+ * gets encrypted before writing, and is the output when loading messages.
  * Session 40a: text[] holds full message (up to HISTORY_MAX_TEXT = 4096).
  * On SD, records may contain longer text (up to HISTORY_MAX_PAYLOAD).
  * UI truncation to HISTORY_DISPLAY_TEXT (512) happens in the bubble layer,
  * NOT here. Full text is preserved in the PSRAM cache for future use.
  */
-/* Message flags (record extension, see below) */
-#define HISTORY_FLAG_EDITED   0x01   /* text replaced by the sender (x.msg.update) */
-#define HISTORY_FLAG_DELETED  0x02   /* deleted by the sender (x.msg.del), text removed */
-#define HISTORY_FLAG_INFO     0x04   /* a line of the device (file, call, group), not a message */
-
-#define HISTORY_MSG_ID_MAX    32     /* the chat message id (base64url text) + NUL */
-#define HISTORY_REACT_MAX     32     /* the peer's reactions: emoji, space separated + NUL */
-
-typedef struct {
-    uint8_t   direction;       // HISTORY_DIR_SENT or HISTORY_DIR_RECEIVED
-    uint8_t   delivery_status; // HISTORY_STATUS_SENT/DELIVERED/FAILED/PENDING
-    int64_t   timestamp;       // Unix timestamp (seconds)
-    uint16_t  text_len;        // length of text in bytes
-    uint8_t   flags;           // HISTORY_FLAG_*
-    char      msg_id[HISTORY_MSG_ID_MAX];     // chat message id, "" if none
-    char      reactions[HISTORY_REACT_MAX];   // the peer's reactions, "" if none
-    char      text[HISTORY_MAX_TEXT];  // UTF-8 message text
-} history_message_t;
 
 /**
  * On-disk record layout, v3 (all records written since Phone 02a):
@@ -160,8 +132,7 @@ esp_err_t smp_history_append(uint8_t slot, const history_message_t *msg);
  */
 esp_err_t smp_history_load_recent(uint8_t slot, history_message_t *out, int count, int *loaded);
 
-/** Get message counts without loading messages. */
-esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread);
+// smp_history_get_counts: simplego_core.h
 
 /** Mark all messages in a slot as read (sets unread_count = 0 in header). */
 esp_err_t smp_history_mark_read(uint8_t slot);

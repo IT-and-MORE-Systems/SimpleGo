@@ -16,9 +16,7 @@
 
 #include "ui_chat_bubble.h"
 #include "ui_theme.h"
-#include "smp_history.h"       /* HISTORY_DISPLAY_TEXT for bubble truncation */
-#include "smp_storage.h"       /* Session 48: g_tz_offset_hours for display timestamps */
-#include "smp_short_link.h"
+#include "simplego_core.h"     // the core's public API
 #include "ui_manager.h"
 #include "ui_join.h"
 #include "esp_heap_caps.h"

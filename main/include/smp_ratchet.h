@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include "smp_x448.h"
 #include "sntrup761.h"  // Session 46: PQ KEM key sizes
+#include "simplego_core.h"  // smp_settings_get/set_pq_enabled
 
 // ============== Constants ==============
 
@@ -420,13 +421,13 @@ void ratchet_set_recv_pq(const parsed_msg_header_t *hdr);
  * Default: 1 (enabled). Created on first read if missing.
  * @return 1 = PQ enabled, 0 = PQ disabled
  */
-uint8_t smp_settings_get_pq_enabled(void);
+// uint8_t smp_settings_get_pq_enabled(void): simplego_core.h
 
 /**
  * Set PQ encryption enabled setting in NVS.
  * @param val  1 = enable PQ, 0 = disable PQ
  */
-void smp_settings_set_pq_enabled(uint8_t val);
+// void smp_settings_set_pq_enabled(uint8_t val): simplego_core.h
 
 // ============== State Access / Debug ==============
 

@@ -71,14 +71,14 @@ static void anim_opa_cb(void *obj, int32_t opa)
 
 /* ============== Row Creation ============== */
 
-lv_obj_t *ui_contacts_row_create(lv_obj_t *parent, int idx, contact_t *c,
+lv_obj_t *ui_contacts_row_create(lv_obj_t *parent, int idx,
                                   uint16_t total, uint16_t unread,
                                   const char *name_override,
                                   const char *status_text,
                                   lv_event_cb_t on_click,
                                   lv_event_cb_t on_long_press)
 {
-    bool conn = c->have_srv_dh;
+    bool conn = sg_contact_is_connected(idx);
     bool has_unread = (unread > 0);
 
     /* Status color for accent bar */
@@ -137,7 +137,7 @@ lv_obj_t *ui_contacts_row_create(lv_obj_t *parent, int idx, contact_t *c,
     lv_obj_clear_flag(name_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     /* Session 47 2d: Use name_override when provided */
-    const char *display_src = name_override ? name_override : c->name;
+    const char *display_src = name_override ? name_override : sg_contact_name(idx);
     char display_name[32];
     truncate_name(display_src, display_name, sizeof(display_name));
     lv_obj_t *name_lbl = lv_label_create(name_box);

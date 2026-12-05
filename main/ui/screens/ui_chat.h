@@ -11,7 +11,7 @@
 #define UI_CHAT_H
 
 #include "lvgl.h"
-#include "smp_history.h"  /* Session 40c: history_message_t for cache API */
+#include "simplego_core.h"     // the core's public API
 
 #ifdef __cplusplus
 extern "C" {

@@ -33,6 +33,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "simplego_core.h"   // sl_find
 
 #define SL_LINK_ID_LEN      24
 #define SL_KEY_LEN          32
@@ -84,11 +85,8 @@ typedef struct {
  */
 sl_err_t sl_parse(const char *s, size_t len, sl_link_t *out);
 
-/**
- * The first one-time link or address in a text (a chat message) that
- * sl_parse accepts: its offset and length. False if there is none.
- */
-bool sl_find(const char *text, size_t *off, size_t *len);
+/* sl_find (the first one-time link or address in a text that sl_parse
+ * accepts): simplego_core.h */
 
 /** Key hash of a preset server by host name; false if not a preset. */
 bool sl_preset_key_hash(const char *host, uint8_t key_hash[32]);

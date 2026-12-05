@@ -18,9 +18,7 @@
 #include "ui_lock.h"
 #include "ui_screensaver.h"
 #include "wifi_manager.h"
-#include "smp_storage.h"
-#include "smp_tasks.h"         // Bug #24: smp_get/set_active_contact, smp_request_load_history
-#include "smp_contacts.h"      // Bug #24: contacts_db for contact name
+#include "simplego_core.h"     // the core's public API
 #include "esp_log.h"
 
 /* Cleanup functions called before screen deletion.
@@ -390,15 +388,13 @@ void ui_manager_unlock(void)
      * it with the same contact. History reloads from SD automatically. */
     if (s_locked_screen == UI_SCREEN_CHAT
         && s_locked_contact_idx >= 0
-        && s_locked_contact_idx < MAX_CONTACTS
-        && contacts_db.contacts
-        && contacts_db.contacts[s_locked_contact_idx].active) {
+        && sg_contact_is_active(s_locked_contact_idx)) {
 
         ESP_LOGI(TAG, "SEC-04: Unlocking -> restoring chat [%d]",
                  s_locked_contact_idx);
 
         smp_set_active_contact(s_locked_contact_idx);
-        ui_chat_set_contact(contacts_db.contacts[s_locked_contact_idx].name);
+        ui_chat_set_contact(sg_contact_name(s_locked_contact_idx));
         smp_request_load_history(s_locked_contact_idx);
         ui_manager_show_screen(UI_SCREEN_CHAT, LV_SCR_LOAD_ANIM_NONE);
         ui_chat_show_loading();

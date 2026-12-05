@@ -78,8 +78,7 @@ void smp_relay_set_state(smp_relay_state_t st, uint32_t retry_in_ms);
 /** Read from any task; *retry_in_s (may be NULL) gets the seconds left. */
 smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s);
 
-/** Short text for a status line while not online, or NULL when online. */
-const char *smp_relay_status_text(char *buf, size_t cap);
+// smp_relay_status_text: simplego_core.h
 
 /**
  * Run app logic (ring buffer read, parse, decrypt, ACK, text queued by
@@ -105,19 +104,7 @@ void smp_notify_ui_show_qr(const char *invite_link);
  *  its short link (kept in PSRAM: longer than a UI event's text). */
 void smp_notify_ui_show_qr_full(const char *link);
 
-/** UI task: copy the full contact link (SG_EVT_SHOW_QR_FULL). Returns its
- *  length, 0 if there is none. */
-size_t smp_get_qr_full(char *out, size_t cap);
-
-/** Joining a short link (App Task): fetch and verify its link data; the
- *  UI gets SG_EVT_LINK_PREVIEW or SG_EVT_LINK_ERROR. Returns -1 if busy. */
-int smp_request_link_fetch(const char *text);
-
-/** The user confirmed the preview: join (SG_EVT_LINK_DONE or _ERROR). */
-void smp_request_link_join(void);
-
-/** The user left the preview: forget the link. */
-void smp_request_link_cancel(void);
+// smp_get_qr_full, smp_request_link_fetch/_join/_cancel: simplego_core.h
 
 /** Update status text on connect screen */
 void smp_notify_ui_status(const char *status_text);
@@ -156,26 +143,9 @@ void smp_register_msg_mapping(uint32_t ui_seq, uint64_t protocol_msg_id);
  */
 void smp_notify_receipt_received(uint64_t protocol_msg_id);
 
-/**
- * @brief Set which contact is currently active for sending
- * Called by UI when user selects a contact from the list.
- * @param idx  Index into contacts_db.contacts[]
- */
-void smp_set_active_contact(int idx);
-
-/**
- * @brief Get currently active contact index
- * @return Index into contacts_db.contacts[], or 0 if none set
- */
-int smp_get_active_contact(void);
-
-/**
- * @brief Request creation of a new contact via Network Task
- * Thread-safe: sends command via ring buffer, can be called from any task.
- * @param name  Display name for the new contact
- * @return 0 on success (command queued), -1 on error
- */
-int smp_request_add_contact(const char *name);
+/* smp_set_active_contact, smp_get_active_contact (index into
+ * contacts_db.contacts[], 0 if none set), smp_request_add_contact (thread
+ * safe, via ring buffer): simplego_core.h */
 
 /**
  * @brief Reset the rotation completion guard (s_complete_logged).
@@ -184,18 +154,8 @@ int smp_request_add_contact(const char *name);
  */
 void smp_tasks_reset_rotation_guard(void);
 
-/**
- * @brief Get slot index of a pending (not yet scanned) contact.
- * @return Slot index (0-127), or -1 if no pending contact
- */
-int smp_get_pending_contact_slot(void);
-
-/**
- * @brief Abort a pending contact that was never scanned.
- * Sets deferred delete flag for App Task (NVS-safe).
- * Called from UI when user goes back from Connect screen without scan.
- */
-void smp_abort_pending_contact(void);
+/* smp_get_pending_contact_slot, smp_abort_pending_contact (sets a deferred
+ * delete flag for the App Task, NVS-safe): simplego_core.h */
 
 /*============================================================================
  * Session 37: History Load (App Task -> UI via shared buffer)
@@ -207,18 +167,9 @@ void smp_abort_pending_contact(void);
  *   4. UI timer reads shared buffer, creates bubbles, clears buffer
  *==========================================================================*/
 
-/** Shared buffer for history batch (written by App Task, read by UI timer) */
+/* The shared batch smp_history_batch/_count/_slot and
+ * smp_request_load_history (sets a volatile flag polled by the App Task):
+ * simplego_core.h */
 #include "smp_history.h"
-extern history_message_t *smp_history_batch;       // PSRAM-allocated array
-extern int                smp_history_batch_count;  // Number of messages in batch
-extern int                smp_history_batch_slot;   // Contact slot this batch belongs to
-
-/**
- * @brief Request history load for a contact slot.
- * Thread-safe: sets a volatile flag polled by App Task.
- * Called from UI context (on_contact_click).
- * @param slot  Contact slot index (0-127)
- */
-void smp_request_load_history(int slot);
 
 #endif // SMP_TASKS_H

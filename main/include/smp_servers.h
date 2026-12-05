@@ -21,6 +21,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "simplego_core.h"   // smp_server_t, SMP_OP_*, the UI part of the API
 
 // ============== Constants ==============
 
@@ -32,11 +33,7 @@
 #define SMP_SERVER_ROLE_PROXY    0x02
 #define SMP_SERVER_ROLE_ALL      0x03
 
-// Operator IDs (visual grouping for UI)
-#define SMP_OP_SIMPLEX   0   // SimpleX Chat Ltd
-#define SMP_OP_FLUX      1   // InFlux Technologies Limited
-#define SMP_OP_SIMPLEGO  2   // IT & MORE Systems
-#define SMP_OP_CUSTOM    3   // User-added
+// Operator IDs SMP_OP_*: simplego_core.h
 
 // ============== Operator Structure ==============
 
@@ -46,33 +43,19 @@ typedef struct {
     uint8_t enabled;        // Visual grouping: 1 = show in UI
 } smp_operator_t;
 
-// ============== Server Structure ==============
-
-typedef struct {
-    char host[64];              // e.g. "smp8.simplex.im"
-    uint16_t port;              // Default 5223
-    uint8_t key_hash[32];       // SHA256 of TLS certificate (for SEC-07)
-    uint8_t op;                 // SMP_OP_SIMPLEX / FLUX / SIMPLEGO / CUSTOM
-    uint8_t roles;              // Capability bitmask: STORAGE, PROXY
-    uint8_t enabled;            // 1 = visible in server list
-    uint8_t preset;             // 1 = not deletable (factory preset)
-} smp_server_t;
+// Server structure smp_server_t: simplego_core.h
 
 // ============== Server API ==============
 
 void smp_servers_init(void);
-int smp_servers_count(void);
-smp_server_t *smp_servers_get(int index);
 smp_server_t *smp_servers_find_by_host(const char *host);
 int smp_servers_add_custom(const char *host, uint16_t port, const uint8_t *key_hash);
 void smp_servers_save(void);
 
-// Active server (radio-button model: exactly one at a time)
-smp_server_t *smp_servers_get_active(void);
+// Active server: smp_servers_get_active, _get_active_index, _set_active
+// (simplego_core.h)
 // Test builds: true if CONFIG_SIMPLEGO_TEST_RELAY replaces the active relay
 bool smp_servers_test_relay_set(void);
-int smp_servers_get_active_index(void);
-void smp_servers_set_active(int index);
 
 // Per-operator server counts (for UI)
 int smp_servers_count_for_operator(uint8_t op_id);
@@ -81,6 +64,5 @@ int smp_servers_count_for_operator(uint8_t op_id);
 
 int smp_operators_count(void);
 smp_operator_t *smp_operators_get(uint8_t op_id);
-const char *smp_operators_get_name(uint8_t op_id);
 
 #endif // SMP_SERVERS_H

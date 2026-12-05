@@ -23,11 +23,7 @@
 #include "ui_statusbar.h"
 #include "ui_manager.h"
 #include "ui_chat.h"
-#include "smp_types.h"
-#include "smp_tasks.h"
-#include "smp_contacts.h"
-#include "smp_history.h"
-#include "smp_storage.h"
+#include "simplego_core.h"     // the core's public API
 #include "wifi_manager.h"
 #include "esp_wifi.h"
 #include "esp_log.h"
@@ -152,9 +148,9 @@ static void truncate_name(const char *src, char *dst, size_t dst_len)
 static void on_row_click(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx >= 0 && idx < MAX_CONTACTS && contacts_db.contacts[idx].active) {
+    if (idx >= 0 && idx < SG_MAX_CONTACTS && sg_contact_is_active(idx)) {
         smp_set_active_contact(idx);
-        ui_chat_set_contact(contacts_db.contacts[idx].name);
+        ui_chat_set_contact(sg_contact_name(idx));
         smp_request_load_history(idx);
         ui_manager_show_screen(UI_SCREEN_CHAT, LV_SCR_LOAD_ANIM_NONE);
         ui_chat_show_loading();
@@ -165,7 +161,7 @@ static void on_row_click(lv_event_t *e)
  * Unread Contact Row (Session 39e: 3 objects per row)
  * ================================================================ */
 
-static lv_obj_t *create_unread_row(lv_obj_t *parent, int idx, contact_t *c,
+static lv_obj_t *create_unread_row(lv_obj_t *parent, int idx,
                                      uint16_t total, uint16_t unread)
 {
     lv_obj_t *row = lv_obj_create(parent);
@@ -181,7 +177,7 @@ static lv_obj_t *create_unread_row(lv_obj_t *parent, int idx, contact_t *c,
 
     /* Child 0: Name + checkmark (green - these all have unread) */
     char display_name[40];
-    truncate_name(c->name, display_name, sizeof(display_name));
+    truncate_name(sg_contact_name(idx), display_name, sizeof(display_name));
     strncat(display_name, " " LV_SYMBOL_OK,
             sizeof(display_name) - strlen(display_name) - 1);
 
@@ -301,8 +297,8 @@ static void hdr_refresh_cb(lv_timer_t *t)
 
     /* Count unreads (lightweight -- just count, no SD reads) */
     int unread_count = 0;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (!contacts_db.contacts[i].active) continue;
+    for (int i = 0; i < SG_MAX_CONTACTS; i++) {
+        if (!sg_contact_is_active(i)) continue;
         uint16_t total, unread;
         smp_history_get_counts(i, &total, &unread);
         if (unread > 0) unread_count++;
@@ -442,10 +438,10 @@ void ui_main_refresh(void)
 
     /* Pre-fetch SD card counts BEFORE LVGL rendering
      * to avoid SPI mutex deadlock with display task */
-    uint16_t totals[MAX_CONTACTS] = {0};
-    uint16_t unreads[MAX_CONTACTS] = {0};
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (!contacts_db.contacts[i].active) continue;
+    uint16_t totals[SG_MAX_CONTACTS] = {0};
+    uint16_t unreads[SG_MAX_CONTACTS] = {0};
+    for (int i = 0; i < SG_MAX_CONTACTS; i++) {
+        if (!sg_contact_is_active(i)) continue;
         smp_history_get_counts(i, &totals[i], &unreads[i]);
     }
 
@@ -455,8 +451,8 @@ void ui_main_refresh(void)
      * rest is named in one line (the contacts screen lists them all). */
     int unread_count = 0, rows = 0;
     bool full = false;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (!contacts_db.contacts[i].active) continue;
+    for (int i = 0; i < SG_MAX_CONTACTS; i++) {
+        if (!sg_contact_is_active(i)) continue;
 
         if (unreads[i] > 0) {
             unread_count++;
@@ -467,7 +463,7 @@ void ui_main_refresh(void)
                 full = true;
                 continue;
             }
-            create_unread_row(list_container, i, &contacts_db.contacts[i],
+            create_unread_row(list_container, i,
                               totals[i], unreads[i]);
             rows++;
         }

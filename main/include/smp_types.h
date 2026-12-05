@@ -12,11 +12,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "sodium.h"
+#include "simplego_core.h"   // SG_MAX_CONTACTS
 
 // ============== Constants ==============
 
 #define SMP_BLOCK_SIZE      16384
-#define MAX_CONTACTS        128   // Session 33: Multi-contact (35KB in PSRAM)
+#define MAX_CONTACTS        SG_MAX_CONTACTS  // 128, Session 33: Multi-contact (35KB in PSRAM)
 #define NVS_NAMESPACE       "simplego"
 #define SPKI_KEY_SIZE       44  // 12 header + 32 key
 

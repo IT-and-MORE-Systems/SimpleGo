@@ -113,7 +113,7 @@ WF="-DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS -I $R/components/wo
 gcc -c -O1 -w $WF "$W/wolfcrypt/src/sha3.c" -o "$OUT/sha3.o"
 gcc -c -O1 -w "$HERE/host_port.c" -o "$OUT/host_port.o"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" \
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/main/include" -idirafter "$HERE/stub" \
     -I "$R/components/zstd/include" -I "$J" \
     "$R/main/protocol/smp_short_link.c" "$R/main/protocol/smp_chat.c" "$HERE/test_short_link.c" \
     "$OUT/sha3.o" "$OUT/host_port.o" "$OUT/zstd.o" "$OUT/cJSON.o" "$HERE/sodium_host_stub.c" \

@@ -99,23 +99,36 @@ lv_font_t simplego_font_10;
 // Auftrag 50b: Session restoration flag (set in app_main, read in smp_connect)
 static bool session_restored = false;
 
-// Keyboard -> SMP thread communication via FreeRTOS Queue
-static QueueHandle_t kbd_msg_queue = NULL;   // char[256] messages from kbd task
+// Text typed on the keyboard goes to the core (simplego_core_send_text)
+static bool s_keyboard_ok = false;
 
-// Chat send callback (LVGL thread -> kbd_msg_queue -> smp_app_run)
-
+// Chat send callback (LVGL thread -> core send queue -> smp_app_run).
+// The chat screen has just added the bubble: its number is the last one.
 static void chat_send_cb(const char *text)
 {
-    if (kbd_msg_queue && text && text[0] != '\0') {
-        char buf[256];
-        strncpy(buf, text, 255);
-        buf[255] = '\0';
-        xQueueSend(kbd_msg_queue, buf, 0);
-        ESP_LOGI("CHAT_CB", "Send queued");
+    if (s_keyboard_ok && text && text[0] != '\0') {
+        if (simplego_core_send_text(text, ui_chat_get_last_seq()) == 0)
+            ESP_LOGI("CHAT_CB", "Send queued");
     }
 }
 
-// Session 32: LVGL timer polls app_to_ui_queue (runs in LVGL thread context)
+// Core events -> LVGL thread. The core calls the handler from its tasks;
+// the LVGL timer below takes the events from this queue.
+static QueueHandle_t s_ui_evt_queue = NULL;
+
+static void core_event_handler(const sg_event_t *evt, void *ctx)
+{
+    (void)ctx;
+    if (!s_ui_evt_queue) return;
+    /* Link events wait a little for room, the others are dropped when the
+     * queue is full (the screen catches up from the stored state). */
+    bool link = evt->type == SG_EVT_LINK_PREVIEW || evt->type == SG_EVT_LINK_ERROR ||
+                evt->type == SG_EVT_LINK_DONE || evt->type == SG_EVT_LINK_PASTE ||
+                evt->type == SG_EVT_LINK_CONFIRM;
+    xQueueSend(s_ui_evt_queue, evt, link ? pdMS_TO_TICKS(100) : 0);
+}
+
+// Session 32: LVGL timer polls the core's events (runs in LVGL thread context)
 // Session 33 Phase 4A: Pending QR code (thread-safe handoff from smp_connect)
 static char s_pending_qr_link[1500] = {0};
 static volatile bool s_show_qr_pending = false;
@@ -198,13 +211,12 @@ static void ui_poll_timer_cb(lv_timer_t *t)
         ESP_LOGI("UI", "Auto-launched WiFi setup (no credentials)");
     }
 
-    extern QueueHandle_t app_to_ui_queue;
-    if (!app_to_ui_queue) return;
+    if (!s_ui_evt_queue) return;
 
-    ui_event_t evt;
-    while (xQueueReceive(app_to_ui_queue, &evt, 0) == pdTRUE) {
+    sg_event_t evt;
+    while (xQueueReceive(s_ui_evt_queue, &evt, 0) == pdTRUE) {
         switch (evt.type) {
-            case UI_EVT_MESSAGE:
+            case SG_EVT_MESSAGE:
                 // Auftrag 2a: No auto-navigate. SD history is written in
                 // smp_agent.c before this event. PSRAM cache updates if
                 // chat screen is open (guard in ui_chat_add_message).
@@ -216,13 +228,10 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                     ui_main_refresh();
                 }
                 break;
-            case UI_EVT_NAVIGATE:
-                ui_manager_show_screen((ui_screen_t)evt.screen, LV_SCR_LOAD_ANIM_NONE);
-                break;
-            case UI_EVT_SET_CONTACT:
+            case SG_EVT_SET_CONTACT:
                 ui_chat_set_contact(evt.text);
                 break;
-            case UI_EVT_DELIVERY_STATUS:
+            case SG_EVT_DELIVERY_STATUS:
                 /* Only update bubble status if chat screen is active.
                  * Receipt events can arrive after navigating away from chat.
                  * Stale events are harmless - next chat open loads from history. */
@@ -230,7 +239,7 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                     ui_chat_update_status(evt.msg_seq, (int)evt.status);
                 }
                 break;
-            case UI_EVT_SHOW_QR:
+            case SG_EVT_SHOW_QR:
                 // Session 33 Phase 4A: Show QR code on connect screen.
                 // While locked only keep the link: the connect screen
                 // shows it when it is rebuilt after the unlock.
@@ -238,18 +247,18 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                     ui_manager_show_screen(UI_SCREEN_CONNECT, LV_SCR_LOAD_ANIM_NONE);
                 ui_connect_set_invite_link(evt.text);
                 break;
-            case UI_EVT_UPDATE_STATUS:
+            case SG_EVT_UPDATE_STATUS:
                 // Session 33 Phase 4A: Update status text
                 ui_connect_set_status(evt.text);
                 // Session 47 2d: Also update contact row status during handshake
                 ui_contacts_update_connecting_status(evt.text);
                 break;
-            case UI_EVT_SWITCH_CONTACT:
+            case SG_EVT_SWITCH_CONTACT:
                 // 35e: Switch chat view to different contact
                 ui_chat_switch_contact(evt.contact_idx, evt.text);
                 break;
 
-            case UI_EVT_HISTORY_BATCH:
+            case SG_EVT_HISTORY_BATCH:
                 // Session 40c: Cache batch in PSRAM and render sliding window.
                 // cache_history() clears all bubbles internally before setting
                 // window state, and sets a guard to block scroll-cb during setup.
@@ -279,7 +288,7 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;
 
             // Session 47 2d: Connection progress events
-            case UI_EVT_CONNECT_SCANNED: {
+            case SG_EVT_CONNECT_SCANNED: {
                 int64_t t2 = esp_timer_get_time();
                 ESP_LOGI("TIMING", "[2] CONNECT_SCANNED received in UI timer at %" PRId64 " us", t2);
 
@@ -299,14 +308,14 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                          t3b, (t3b - t2) / 1000);
                 break;
             }
-            case UI_EVT_CONNECT_NAME:
+            case SG_EVT_CONNECT_NAME:
                 ESP_LOGI("UI", "CONNECT_NAME: contact [%d]", evt.contact_idx);
                 ui_contacts_set_connect_status(evt.contact_idx, CONN_ST_NAME, "EXCHANGING KEYS");
                 if (ui_manager_get_current() == UI_SCREEN_CONTACTS) {
                     ui_contacts_refresh();
                 }
                 break;
-            case UI_EVT_SHOW_QR_FULL: {
+            case SG_EVT_SHOW_QR_FULL: {
                 /* the full contact link: alternative to the short link,
                  * or the only link if the short one was not made */
                 char *full = heap_caps_malloc(1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -322,17 +331,17 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 }
                 break;
             }
-            case UI_EVT_LINK_PREVIEW:
+            case SG_EVT_LINK_PREVIEW:
                 ui_join_show_preview(evt.text, (char)evt.contact_idx);
                 break;
-            case UI_EVT_LINK_ERROR:
+            case SG_EVT_LINK_ERROR:
                 ui_join_show_error(evt.text);
                 break;
-            case UI_EVT_LINK_DONE:
+            case SG_EVT_LINK_DONE:
                 ui_join_show_done(evt.text);
                 if (ui_manager_get_current() == UI_SCREEN_CONTACTS) ui_contacts_refresh();
                 break;
-            case UI_EVT_LINK_PASTE:
+            case SG_EVT_LINK_PASTE:
                 /* test builds: as if typed on the Join screen. A typed key
                  * also leaves the lock screen (any key unlocks). */
                 ESP_LOGI("UI", "LINK_PASTE on screen %d", (int)ui_manager_get_current());
@@ -345,11 +354,11 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 }
                 sodium_memzero(evt.text, sizeof(evt.text));
                 break;
-            case UI_EVT_LINK_CONFIRM:
+            case SG_EVT_LINK_CONFIRM:
                 lv_display_trigger_activity(NULL);
                 ui_join_confirm();
                 break;
-            case UI_EVT_CONNECT_DONE:
+            case SG_EVT_CONNECT_DONE:
                 ESP_LOGI("UI", "CONNECT_DONE: contact [%d] - handshake complete", evt.contact_idx);
                 ui_contacts_clear_connect_status(evt.contact_idx);
                 if (ui_manager_get_current() == UI_SCREEN_CONTACTS) {
@@ -511,7 +520,7 @@ static void smp_connect(void) {
     }
 
     // This blocks forever (ring buffer read loop)
-    smp_app_run(kbd_msg_queue);
+    smp_app_run();
 
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "+--------------------------------------+");
@@ -645,7 +654,7 @@ void app_main(void) {
             ESP_LOGI(TAG, "Initializing Keyboard...");
             ret = tdeck_keyboard_init();
             if (ret == ESP_OK) {
-                kbd_msg_queue = xQueueCreate(4, 256);
+                s_keyboard_ok = true;
 
                 lv_indev_t *kb_indev = tdeck_keyboard_register_lvgl();
                 if (kb_indev) {
@@ -672,6 +681,8 @@ void app_main(void) {
 
             // Session 32: Wire up chat bridge
             ui_chat_set_send_callback(chat_send_cb);
+            s_ui_evt_queue = xQueueCreate(8, sizeof(sg_event_t));
+            simplego_core_set_event_handler(core_event_handler, NULL);
             lv_timer_create(ui_poll_timer_cb, 50, NULL);  // 50ms UI poll
             ESP_LOGI(TAG, "Chat UI bridge active (50ms poll)");
 

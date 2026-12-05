@@ -117,7 +117,7 @@ void ui_chat_secure_wipe(void);
 
 /**
  * @brief Copy history batch to PSRAM cache and calculate initial window.
- * Called from main.c when UI_EVT_HISTORY_BATCH arrives, BEFORE progressive render starts.
+ * Called from main.c when SG_EVT_HISTORY_BATCH arrives, BEFORE progressive render starts.
  * @param batch   Array of history_message_t from smp_history_load_recent()
  * @param count   Number of messages in batch
  * @param slot    Contact slot index

@@ -14,16 +14,15 @@
 #include "freertos/ringbuf.h"
 #include "smp_tls.h"
 #include "smp_network.h"   // smp_session_t
+#include "simplego_core.h" // events, msg_delivery_status_t
 
 // Task stack sizes (all allocated in PSRAM)
 #define NETWORK_TASK_STACK  (32 * 1024)  // Session 34: reply_queue_create + add_contact + subscribe
 // App logic runs on main task (64KB Internal SRAM stack, needed for NVS writes)
-#define UI_TASK_STACK       (8 * 1024)
 
 // Task priorities (higher = more important)
 #define NETWORK_TASK_PRIO   7
 // App logic: main task priority (not configurable here)
-#define UI_TASK_PRIO        5
 
 // Ring buffer sizes
 // Phase 3: net->app carries full SMP blocks (SMP_BLOCK_SIZE = 16384)
@@ -34,7 +33,6 @@
 
 // Task handles (extern for status queries)
 extern TaskHandle_t network_task_handle;
-extern TaskHandle_t ui_task_handle;
 
 // Ring buffer handles
 extern RingbufHandle_t net_to_app_buf;
@@ -50,7 +48,7 @@ int smp_tasks_init(void);
 
 /**
  * Start all tasks after successful smp_connect().
- * Network task on Core 0, App + UI on Core 1.
+ * Network task on Core 0; the app logic runs on the caller (smp_app_run).
  *
  * @param session  Authenticated relay connection from smp_server_connect().
  *                 The tasks take it over; *session is cleared.
@@ -84,62 +82,19 @@ smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s);
 const char *smp_relay_status_text(char *buf, size_t cap);
 
 /**
- * Run app logic (ring buffer read, parse, decrypt, ACK).
+ * Run app logic (ring buffer read, parse, decrypt, ACK, text queued by
+ * simplego_core_send_text).
  * MUST be called from main task (needs Internal SRAM stack for NVS writes).
  * This function blocks (infinite loop) until connection error.
  */
-void smp_app_run(QueueHandle_t kbd_queue);
+void smp_app_run(void);
 
 /*============================================================================
  * UI EVENT BRIDGE (Session 32: Demonstration Mode)
  *==========================================================================*/
 
-/** UI event types for cross-task communication */
-typedef enum {
-    UI_EVT_MESSAGE = 0,     // Chat message (incoming or outgoing status)
-    UI_EVT_NAVIGATE,        // Navigate to screen
-    UI_EVT_SET_CONTACT,     // Set contact name in chat header
-    UI_EVT_DELIVERY_STATUS, // Update delivery status on outgoing message
-    UI_EVT_SHOW_QR,         // Show QR code on connect screen
-    UI_EVT_UPDATE_STATUS,   // Update status text on connect screen
-    UI_EVT_SWITCH_CONTACT,  // 35e: Switch chat view to different contact
-    UI_EVT_HISTORY_BATCH,   // Session 37: History messages loaded, batch ready in shared buffer
-    UI_EVT_CONNECT_SCANNED, // Session 47 2d: First reply queue MSG received (someone scanned QR)
-    UI_EVT_CONNECT_NAME,    // Session 47 2d: Peer display name received during handshake
-    UI_EVT_CONNECT_DONE,    // Session 47 2d: Contact fully connected (42d complete)
-    UI_EVT_SHOW_QR_FULL,    // The full contact link of the invitation (smp_get_qr_full)
-    UI_EVT_LINK_PREVIEW,    // Link data fetched: text = profile name, contact_idx = 'i' or 'a'
-    UI_EVT_LINK_ERROR,      // Joining a link failed: text = message
-    UI_EVT_LINK_DONE,       // Joining a link: confirmation or request sent, text = message
-    UI_EVT_LINK_PASTE,      // Test builds: a link from the serial console, text = link
-    UI_EVT_LINK_CONFIRM,    // Test builds: confirm the preview from the serial console
-} ui_event_type_t;
-
-/** Delivery status for outgoing messages */
-typedef enum {
-    MSG_STATUS_SENDING = 0, // Queued, not yet sent
-    MSG_STATUS_SENT,        // Server accepted
-    MSG_STATUS_DELIVERED,   // Peer received (delivery receipt)
-    MSG_STATUS_FAILED,      // Send failed
-} msg_delivery_status_t;
-
-/** UI event structure (fits in FreeRTOS queue) */
-typedef struct {
-    ui_event_type_t type;
-    bool is_outgoing;                // UI_EVT_MESSAGE: true=ours, false=theirs
-    uint8_t screen;                  // UI_EVT_NAVIGATE: ui_screen_t value
-    msg_delivery_status_t status;    // UI_EVT_DELIVERY_STATUS
-    int contact_idx;                 // 35e: which contact this message belongs to
-    uint32_t msg_seq;                // Sequence number for status updates
-    char text[256];                  // Message text or contact name
-} ui_event_t;
-
-/** Global queue: protocol tasks -> LVGL timer */
-extern QueueHandle_t app_to_ui_queue;
-
 /** Push functions (safe to call from any task on any core) */
 void smp_notify_ui_message(const char *text, bool is_outgoing, uint32_t msg_seq, int contact_idx);
-void smp_notify_ui_navigate(uint8_t screen);
 void smp_notify_ui_contact(const char *name);
 void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t status);
 
@@ -150,15 +105,15 @@ void smp_notify_ui_show_qr(const char *invite_link);
  *  its short link (kept in PSRAM: longer than a UI event's text). */
 void smp_notify_ui_show_qr_full(const char *link);
 
-/** UI task: copy the full contact link (UI_EVT_SHOW_QR_FULL). Returns its
+/** UI task: copy the full contact link (SG_EVT_SHOW_QR_FULL). Returns its
  *  length, 0 if there is none. */
 size_t smp_get_qr_full(char *out, size_t cap);
 
 /** Joining a short link (App Task): fetch and verify its link data; the
- *  UI gets UI_EVT_LINK_PREVIEW or UI_EVT_LINK_ERROR. Returns -1 if busy. */
+ *  UI gets SG_EVT_LINK_PREVIEW or SG_EVT_LINK_ERROR. Returns -1 if busy. */
 int smp_request_link_fetch(const char *text);
 
-/** The user confirmed the preview: join (UI_EVT_LINK_DONE or _ERROR). */
+/** The user confirmed the preview: join (SG_EVT_LINK_DONE or _ERROR). */
 void smp_request_link_join(void);
 
 /** The user left the preview: forget the link. */
@@ -244,7 +199,7 @@ void smp_abort_pending_contact(void);
  * Flow:
  *   1. UI calls smp_request_load_history(slot)     -- sets volatile flag
  *   2. App Task polls flag, calls smp_history_load_recent()
- *   3. App Task fills shared buffer, sends UI_EVT_HISTORY_BATCH
+ *   3. App Task fills shared buffer, sends SG_EVT_HISTORY_BATCH
  *   4. UI timer reads shared buffer, creates bubbles, clears buffer
  *==========================================================================*/
 

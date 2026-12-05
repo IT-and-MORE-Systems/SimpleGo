@@ -23,8 +23,6 @@
 #include "sodium.h"        // crypto_box_MACBYTES
 #include "smp_ack.h"       // smp_send_ack()
 #include "smp_peer.h"      // peer_send_chat_message()
-#include "ui_chat.h"       // ui_chat_get_last_seq()
-#include "ui_manager.h"    // UI_SCREEN_CHAT
 #include "smp_handshake.h" // handshake_get_last_msg_id()
 #include "smp_ratchet.h"  // ratchet_set_active()
 #include "smp_history.h"  // encrypted chat history on SD
@@ -54,7 +52,6 @@ static const char *TAG_APP = "SMP_APP";  // App Task logging
 
 // Task handles
 TaskHandle_t network_task_handle = NULL;
-TaskHandle_t ui_task_handle = NULL;
 
 // Ring buffer handles
 RingbufHandle_t net_to_app_buf = NULL;
@@ -108,8 +105,58 @@ void smp_clear_42d(int idx) {
     }
 }
 
-// UI Event Queue (protocol -> LVGL thread)
-QueueHandle_t app_to_ui_queue = NULL;
+// Events to the UI: the handler the UI registered, on from smp_tasks_init
+static sg_event_handler_t s_evt_handler = NULL;
+static void *s_evt_ctx = NULL;
+static volatile bool s_events_on = false;
+
+void simplego_core_set_event_handler(sg_event_handler_t handler, void *ctx)
+{
+    s_evt_ctx = ctx;
+    s_evt_handler = handler;
+}
+
+static bool core_events_on(void)
+{
+    return s_events_on && s_evt_handler;
+}
+
+static void core_emit(const sg_event_t *evt)
+{
+    sg_event_handler_t h = s_evt_handler;
+    if (s_events_on && h) h(evt, s_evt_ctx);
+}
+
+// Text to send (UI -> App Task), created on first use
+typedef struct {
+    uint32_t ui_seq;
+    char text[256];
+} core_outgoing_t;
+static QueueHandle_t s_send_queue = NULL;
+static portMUX_TYPE s_send_queue_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static QueueHandle_t send_queue(void)
+{
+    if (!s_send_queue) {
+        QueueHandle_t q = xQueueCreate(4, sizeof(core_outgoing_t));
+        taskENTER_CRITICAL(&s_send_queue_lock);
+        if (!s_send_queue) { s_send_queue = q; q = NULL; }
+        taskEXIT_CRITICAL(&s_send_queue_lock);
+        if (q) vQueueDelete(q);
+    }
+    return s_send_queue;
+}
+
+int simplego_core_send_text(const char *text, uint32_t ui_seq)
+{
+    QueueHandle_t q = send_queue();
+    if (!q || !text || text[0] == '\0') return -1;
+    core_outgoing_t m = { .ui_seq = ui_seq };
+    snprintf(m.text, sizeof(m.text), "%s", text);
+    BaseType_t ok = xQueueSend(q, &m, 0);
+    sodium_memzero(&m, sizeof(m));
+    return ok == pdTRUE ? 0 : -1;
+}
 
 // seq <-> msg_id mapping for delivery receipt matching
 #define MAX_MSG_MAPPINGS 16
@@ -744,51 +791,42 @@ void smp_abort_pending_contact(void)
 
 void smp_notify_ui_message(const char *text, bool is_outgoing, uint32_t msg_seq, int contact_idx)
 {
-    if (!app_to_ui_queue || !text) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_MESSAGE;
+    if (!core_events_on() || !text) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_MESSAGE;
     evt.is_outgoing = is_outgoing;
     evt.msg_seq = msg_seq;
     evt.contact_idx = contact_idx;
     evt.status = is_outgoing ? MSG_STATUS_SENDING : MSG_STATUS_DELIVERED;
     strncpy(evt.text, text, sizeof(evt.text) - 1);
-    xQueueSend(app_to_ui_queue, &evt, 0);
-}
-
-void smp_notify_ui_navigate(uint8_t screen)
-{
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_NAVIGATE;
-    evt.screen = screen;
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 }
 
 void smp_notify_ui_contact(const char *name)
 {
-    if (!app_to_ui_queue || !name) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_SET_CONTACT;
+    if (!core_events_on() || !name) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_SET_CONTACT;
     strncpy(evt.text, name, sizeof(evt.text) - 1);
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 }
 
 void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t status)
 {
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_DELIVERY_STATUS;
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_DELIVERY_STATUS;
     evt.msg_seq = msg_seq;
     evt.status = status;
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 }
 
 // Show QR code on connect screen
 void smp_notify_ui_show_qr(const char *invite_link)
 {
-    if (!app_to_ui_queue || !invite_link) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_SHOW_QR;
+    if (!core_events_on() || !invite_link) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_SHOW_QR;
     int len = strlen(invite_link);
     if (len >= (int)sizeof(evt.text)) {
         ESP_LOGW("QR", "Invite link truncated: %d > %d", len, (int)sizeof(evt.text) - 1);  // log-ok: lengths only
@@ -796,7 +834,7 @@ void smp_notify_ui_show_qr(const char *invite_link)
     }
     memcpy(evt.text, invite_link, len);
     evt.text[len] = '\0';
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 }
 
 void smp_relay_set_state(smp_relay_state_t st, uint32_t retry_in_ms)
@@ -830,11 +868,11 @@ const char *smp_relay_status_text(char *buf, size_t cap)
 
 void smp_notify_ui_status(const char *status_text)
 {
-    if (!app_to_ui_queue || !status_text) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_UPDATE_STATUS;
+    if (!core_events_on() || !status_text) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_UPDATE_STATUS;
     strncpy(evt.text, status_text, sizeof(evt.text) - 1);
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 }
 
 void smp_contact_problem(int idx, uint8_t flag, const struct smp_err_s *err)
@@ -866,22 +904,22 @@ void smp_contact_problem(int idx, uint8_t flag, const struct smp_err_s *err)
 // Switch chat view to a different contact (thread-safe)
 void smp_notify_ui_switch_contact(int contact_idx, const char *name)
 {
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_SWITCH_CONTACT;
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_SWITCH_CONTACT;
     evt.contact_idx = contact_idx;
     if (name) strncpy(evt.text, name, sizeof(evt.text) - 1);
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 }
 
 // Session 47 2d: Someone scanned our QR code (first reply queue MSG)
 void smp_notify_ui_connect_scanned(int contact_idx)
 {
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_CONNECT_SCANNED;
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_CONNECT_SCANNED;
     evt.contact_idx = contact_idx;
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    core_emit(&evt);
 
     // TIMING: Messpunkt 1 - Event gefeuert
     int64_t t1 = esp_timer_get_time();
@@ -891,24 +929,24 @@ void smp_notify_ui_connect_scanned(int contact_idx)
 // Session 47 2d: Peer display name received during handshake
 void smp_notify_ui_connect_name(int contact_idx, const char *name)
 {
-    if (!app_to_ui_queue || !name) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_CONNECT_NAME;
+    if (!core_events_on() || !name) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_CONNECT_NAME;
     evt.contact_idx = contact_idx;
     strncpy(evt.text, name, sizeof(evt.text) - 1);
-    xQueueSend(app_to_ui_queue, &evt, 0);
-    ESP_LOGI("CONNECT", "UI_EVT_CONNECT_NAME fired for contact [%d]", contact_idx);
+    core_emit(&evt);
+    ESP_LOGI("CONNECT", "SG_EVT_CONNECT_NAME fired for contact [%d]", contact_idx);
 }
 
 // Session 47 2d: Contact handshake fully complete
 void smp_notify_ui_connect_done(int contact_idx)
 {
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_CONNECT_DONE;
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_CONNECT_DONE;
     evt.contact_idx = contact_idx;
-    xQueueSend(app_to_ui_queue, &evt, 0);
-    ESP_LOGI("CONNECT", "UI_EVT_CONNECT_DONE fired for contact [%d]", contact_idx);
+    core_emit(&evt);
+    ESP_LOGI("CONNECT", "SG_EVT_CONNECT_DONE fired for contact [%d]", contact_idx);
 }
 
 // ============== Message ID Mapping for Receipts ==============
@@ -1000,7 +1038,7 @@ void smp_request_load_history(int slot)
 
 // --- smp_app_run helpers (static, defined before smp_app_run) ---
 
-static void app_init_run(QueueHandle_t kbd_queue, uint8_t **local_block_out)
+static void app_init_run(uint8_t **local_block_out)
 {
     ESP_LOGI(TAG_APP, "App logic running on main task, core %d", xPortGetCoreID());
     log_heap("app_run");
@@ -1677,10 +1715,10 @@ void smp_notify_ui_show_qr_full(const char *link)
     taskENTER_CRITICAL(&s_qr_full_lock);
     memcpy(s_qr_full, link, n + 1);
     taskEXIT_CRITICAL(&s_qr_full_lock);
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
-    evt.type = UI_EVT_SHOW_QR_FULL;
-    xQueueSend(app_to_ui_queue, &evt, 0);
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_SHOW_QR_FULL;
+    core_emit(&evt);
 }
 
 size_t smp_get_qr_full(char *out, size_t cap)
@@ -1697,14 +1735,14 @@ size_t smp_get_qr_full(char *out, size_t cap)
     return n;
 }
 
-static void notify_link(ui_event_type_t type, const char *text, int arg)
+static void notify_link(sg_event_type_t type, const char *text, int arg)
 {
-    if (!app_to_ui_queue) return;
-    ui_event_t evt = {0};
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
     evt.type = type;
     evt.contact_idx = arg;
     if (text) snprintf(evt.text, sizeof(evt.text), "%s", text);
-    xQueueSend(app_to_ui_queue, &evt, pdMS_TO_TICKS(100));
+    core_emit(&evt);
 }
 
 int smp_request_link_fetch(const char *text)
@@ -1745,14 +1783,14 @@ static void app_link_work(void)
                                     name, sizeof(name), &type, err, sizeof(err));
         sodium_memzero(s_link_text, LINK_TEXT_MAX);
         s_link_fetch_req = false;
-        if (ok) notify_link(UI_EVT_LINK_PREVIEW, name, type);
-        else notify_link(UI_EVT_LINK_ERROR, err, 0);
+        if (ok) notify_link(SG_EVT_LINK_PREVIEW, name, type);
+        else notify_link(SG_EVT_LINK_ERROR, err, 0);
     }
 
     if (s_link_join_req) {
         s_link_join_req = false;
         if (invite_join_stage() != INVITE_JOIN_PREVIEW) {
-            notify_link(UI_EVT_LINK_ERROR, "No link to join", 0);
+            notify_link(SG_EVT_LINK_ERROR, "No link to join", 0);
         } else {
             net_cmd_t cmd = {0};
             cmd.cmd = NET_CMD_ADD_CONTACT;
@@ -1763,7 +1801,7 @@ static void app_link_work(void)
             if (!app_to_net_buf ||
                 xRingbufferSend(app_to_net_buf, &cmd, sizeof(cmd), pdMS_TO_TICKS(2000)) != pdTRUE) {
                 invite_join_forget();
-                notify_link(UI_EVT_LINK_ERROR, "Device busy, try again", 0);
+                notify_link(SG_EVT_LINK_ERROR, "Device busy, try again", 0);
             } else {
                 smp_notify_ui_status("Creating contact...");
             }
@@ -1780,17 +1818,17 @@ static void app_link_work(void)
         snprintf(name, sizeof(name), "%s", invite_join_name());
         if (js < 0) {
             invite_join_forget();
-            notify_link(UI_EVT_LINK_ERROR, "Contact not created", 0);
+            notify_link(SG_EVT_LINK_ERROR, "Contact not created", 0);
         } else if (invite_join_continue(js, err, sizeof(err))) {
             char msg[96];
             if (type == 'i')
                 snprintf(msg, sizeof(msg), "Connecting to %s...", name);
             else
                 snprintf(msg, sizeof(msg), "Request sent. %s must accept it.", name);
-            notify_link(UI_EVT_LINK_DONE, msg, js);
+            notify_link(SG_EVT_LINK_DONE, msg, js);
         } else {
             app_join_drop_contact(js);
-            notify_link(UI_EVT_LINK_ERROR, err, 0);
+            notify_link(SG_EVT_LINK_ERROR, err, 0);
         }
     }
 }
@@ -1813,7 +1851,7 @@ static void app_inviter_retry_due(void)
 #include "driver/usb_serial_jtag.h"
 /* Test builds only: "link <link>" and "join" lines on the serial console
  * drive the Join screen. The link is not logged. */
-static void app_test_serial_poll(QueueHandle_t kbd_queue)
+static void app_test_serial_poll(void)
 {
     static bool inited = false;
     static char line[300];
@@ -1836,25 +1874,22 @@ static void app_test_serial_poll(QueueHandle_t kbd_queue)
         line[n] = '\0';
         if (n > 5 && strncmp(line, "link ", 5) == 0) {
             ESP_LOGI(TAG_APP, "TEST: link entered over serial");
-            notify_link(UI_EVT_LINK_PASTE, line + 5, 0);
+            notify_link(SG_EVT_LINK_PASTE, line + 5, 0);
         } else if (strcmp(line, "join") == 0) {
             ESP_LOGI(TAG_APP, "TEST: join confirmed over serial");
-            notify_link(UI_EVT_LINK_CONFIRM, NULL, 0);
+            notify_link(SG_EVT_LINK_CONFIRM, NULL, 0);
         } else if (strcmp(line, "invite") == 0) {
             /* as the New button: a new one-time invitation */
             ESP_LOGI(TAG_APP, "TEST: new invitation over serial");
             smp_request_add_contact("Test invite");
-        } else if (n > 6 && strncmp(line, "msg ", 4) == 0 && kbd_queue) {
+        } else if (n > 6 && strncmp(line, "msg ", 4) == 0) {
             /* "msg N text": send text to contact N, as typed in its chat */
             char *end = NULL;
             long idx = strtol(line + 4, &end, 10);
             if (end && *end == ' ' && idx >= 0 && idx < MAX_CONTACTS) {
-                char msg[256] = {0};
-                snprintf(msg, sizeof(msg), "%s", end + 1);
                 smp_set_active_contact((int)idx);
                 ESP_LOGI(TAG_APP, "TEST: message to contact [%ld] over serial", idx);
-                xQueueSend(kbd_queue, msg, 0);
-                sodium_memzero(msg, sizeof(msg));
+                simplego_core_send_text(end + 1, 0);
                 /* the keyboard queue reads the active contact when it
                  * sends: no second line before this one is sent */
                 sodium_memzero(line, sizeof(line));
@@ -2000,8 +2035,8 @@ static void app_process_deferred_work(void)
                 chat_rx_display_text(&smp_history_batch[i]);
             }
 
-            ui_event_t evt = {0};
-            evt.type = UI_EVT_HISTORY_BATCH;
+            sg_event_t evt = {0};
+            evt.type = SG_EVT_HISTORY_BATCH;
             evt.contact_idx = slot;
 
             if (err == ESP_OK && loaded > 0) {
@@ -2014,7 +2049,7 @@ static void app_process_deferred_work(void)
                 smp_history_batch_slot = -1;
                 ESP_LOGD(TAG_APP, "History: no messages for slot %d", slot);
             }
-            xQueueSend(app_to_ui_queue, &evt, 0);
+            core_emit(&evt);
         } else {
             ESP_LOGE(TAG_APP, "History: PSRAM alloc failed for batch buffer");
         }
@@ -2026,13 +2061,15 @@ static void app_process_deferred_work(void)
     }
 }
 
-static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
+static void app_process_send_queue(void)
 {
-    char kbd_msg[256];
-    while (kbd_queue && xQueueReceive(kbd_queue, kbd_msg, 0) == pdTRUE) {
-        int send_bytes = (int)strnlen(kbd_msg, sizeof(kbd_msg));
+    static core_outgoing_t out;
+    char *kbd_msg = out.text;
+    QueueHandle_t q = s_send_queue;
+    while (q && xQueueReceive(q, &out, 0) == pdTRUE) {
+        int send_bytes = (int)strnlen(kbd_msg, sizeof(out.text));
         ESP_LOGI(TAG_APP, "Sending: %d bytes", send_bytes);
-        uint32_t seq = ui_chat_get_last_seq();
+        uint32_t seq = out.ui_seq;
         /* Read once: the user may open another chat while this one sends */
         int msg_idx = s_active_contact_idx;
         contact_t *msg_contact = &contacts_db.contacts[msg_idx];
@@ -2081,6 +2118,7 @@ static void app_process_keyboard_queue(QueueHandle_t kbd_queue)
             smp_history_append((uint8_t)msg_idx, &hist_msg);
         }
     }
+    sodium_memzero(&out, sizeof(out));
 }
 
 /* ===== Handshake completion =====
@@ -2325,17 +2363,17 @@ fallback:;
     }
 }
 
-void smp_app_run(QueueHandle_t kbd_queue)
+void smp_app_run(void)
 {
     uint8_t *local_block = NULL;
-    app_init_run(kbd_queue, &local_block);
+    app_init_run(&local_block);
     if (!local_block) return;
 
     while (1) {
         app_process_deferred_work();
-        app_process_keyboard_queue(kbd_queue);
+        app_process_send_queue();
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE
-        app_test_serial_poll(kbd_queue);
+        app_test_serial_poll();
 #endif
 
         /* Fix 3: Restore Reply Queue subscriptions after rotation completes.
@@ -2507,16 +2545,6 @@ void smp_app_run(QueueHandle_t kbd_queue)
 }
 
 
-static void ui_task(void *arg)
-{
-    ESP_LOGI(TAG, "UI task running on core %d", xPortGetCoreID());
-    log_heap("ui_task");
-
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-}
-
 // --- Public API ---
 
 int smp_tasks_init(void)
@@ -2552,11 +2580,8 @@ int smp_tasks_init(void)
     ESP_LOGI(TAG, "  Ring buffers (PSRAM): net->app %dB, app->net %dB",
              NET_TO_APP_BUF_SIZE, APP_TO_NET_BUF_SIZE);
 
-    // UI event queue (8 events, non-blocking push)
-    app_to_ui_queue = xQueueCreate(8, sizeof(ui_event_t));
-    if (!app_to_ui_queue) {
-        ESP_LOGW(TAG, "Failed to create UI event queue (non-fatal)");
-    }
+    // Events to the UI from here on (as the UI queue did before)
+    s_events_on = true;
 
     log_heap("after_init");
 
@@ -2596,19 +2621,7 @@ int smp_tasks_start(smp_session_t *session)
     // crash with PSRAM stack (SPI Flash disables cache = PSRAM inaccessible)
     // Call smp_app_run() from main.c after smp_tasks_start()
 
-    // UI task on Core 1 (stack in PSRAM)
-    ret = xTaskCreatePinnedToCoreWithCaps(
-        ui_task, "ui_task",
-        UI_TASK_STACK, NULL,
-        UI_TASK_PRIO, &ui_task_handle, 1,
-        MALLOC_CAP_SPIRAM);
-    if (ret != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create UI task");
-        smp_tasks_stop();
-        return -1;
-    }
-
-    ESP_LOGI(TAG, "Tasks started (net+ui PSRAM, app on main task)");
+    ESP_LOGI(TAG, "Tasks started (net PSRAM, app on main task)");
     log_heap("after_tasks");
 
     return 0;
@@ -2621,10 +2634,6 @@ void smp_tasks_stop(void)
     if (network_task_handle) {
         vTaskDeleteWithCaps(network_task_handle);
         network_task_handle = NULL;
-    }
-    if (ui_task_handle) {
-        vTaskDeleteWithCaps(ui_task_handle);
-        ui_task_handle = NULL;
     }
 
     if (net_to_app_buf) {

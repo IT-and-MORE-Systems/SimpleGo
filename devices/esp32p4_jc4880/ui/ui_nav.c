@@ -255,6 +255,11 @@ static void render_full(bool on)
     /* the transition's canvas covers the screen: its ground would be a
      * full-screen fill per frame for nothing */
     lv_obj_set_style_bg_opa(s_screen, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+    /* without a screen ground LVGL draws the display's bottom layer, white
+     * and opaque on an RGB565 display, for every tile of the frame: the
+     * lower tile's fill came after the frame was composed and showed white
+     * on the panel (a snapshot draws the screen again and missed it) */
+    lv_obj_set_style_bg_opa(lv_display_get_layer_bottom(d), on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     /* back in direct mode the other buffer is a frame behind: the first
      * frame is drawn whole, so both buffers agree again */
     lv_obj_invalidate(s_screen);

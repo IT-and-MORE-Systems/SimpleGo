@@ -3,6 +3,8 @@
 #
 # Public:  include/simplego_core.h  the API a device's UI uses
 #          include/sg_platform.h    what a device implements for the core
+#          include/sg_transport.h, sg_entropy.h, sg_time.h, sg_storage.h
+#                                   the interfaces for the Tor component
 # Private: everything in private_include/ (only the core and its tests).
 #
 # SPDX-License-Identifier: AGPL-3.0

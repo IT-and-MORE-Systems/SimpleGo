@@ -138,9 +138,10 @@ def cmd_serve(args) -> int:
     s = open_port(args.port)
     os.makedirs(args.shotdir, exist_ok=True)
     log = open(args.log, 'a', encoding='utf-8', buffering=1)
-    if not os.path.exists(args.cmds):
-        open(args.cmds, 'w').close()
-    sent = os.path.getsize(args.cmds)
+    # a fresh command file: lines left from an earlier run are not sent,
+    # and typed text does not stay on disk
+    open(args.cmds, 'w').close()
+    sent = 0
     shot = Shot()
     pending = []                # (name, rects, tries) waiting for their SHOT-END; tries None: a dump
     buf = b''
@@ -173,7 +174,7 @@ def cmd_serve(args) -> int:
                 log.write(line + '\n')
         size = os.path.getsize(args.cmds)
         if size > sent:
-            with open(args.cmds, 'r', encoding='utf-8') as f:
+            with open(args.cmds, 'r', encoding='utf-8', newline='') as f:
                 f.seek(sent)
                 chunk = f.read()
             done = chunk.rfind('\n') + 1
@@ -209,7 +210,11 @@ def cmd_serve(args) -> int:
                 log.write(f'[p4_screenshot] > shot {parts[1]}\n')
             else:
                 s.write((c + '\n').encode('utf-8'))
-                shown = c if not c.startswith('type ') else f'type ({len(c) - 5} bytes)'
+                # typed text and calculator keys can be a code: never logged
+                shown = c
+                for p in ('type ', 'calc ', 'ks time '):
+                    if c.startswith(p):
+                        shown = f'{p.strip()} ({len(c) - len(p)} bytes)'
                 log.write(f'[p4_screenshot] > {shown}\n')
 
 

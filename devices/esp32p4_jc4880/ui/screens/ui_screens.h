@@ -13,6 +13,7 @@
 #include "ui_main.h"
 #include "ui_strings.h"
 #include "theme/ui_theme.h"
+#include "ui_spring.h"
 #include "p4_wifi.h"
 
 /* Setup1Welcome, Setup2Name (arg 1: change the name from the menu),
@@ -37,6 +38,31 @@ extern const ui_page_def_t ui_pg_set_display;
 extern const ui_page_def_t ui_pg_set_tz;
 extern const ui_page_def_t ui_pg_set_storage;
 extern const ui_page_def_t ui_pg_set_about;
+
+/* The calculator lock (ui_calc_pages.c): Setup4Lock (setup step 4), the
+ * code entry (arg: ui_code_mode_t), the change flow (intro, then the
+ * calculator), SettingsLock, EmergencyIntro, EmergencyMode (arg 1: change
+ * the mode of the set calculation) */
+extern const ui_page_def_t ui_pg_lockchoice;
+extern const ui_page_def_t ui_pg_code;
+extern const ui_page_def_t ui_pg_cc_intro;
+extern const ui_page_def_t ui_pg_cc;
+extern const ui_page_def_t ui_pg_set_lock;
+extern const ui_page_def_t ui_pg_emg_intro;
+extern const ui_page_def_t ui_pg_emg_mode;
+
+typedef enum {
+    UI_CODE_SETUP = 0,      /* Setup4bConfirm: choose, confirm, Continue */
+    UI_CODE_ON,             /* switch the calculator on: choose, confirm */
+    UI_CODE_OFF,            /* switch it off: the current code, then a sheet */
+    UI_CODE_EMG,            /* EmergencyCode: choose, confirm, then the mode */
+} ui_code_mode_t;
+
+/** Setup step 4 is still to be answered */
+bool ui_setup_lock_pending(void);
+
+/** The Settings row "Calculator": its subtitle */
+void ui_calc_privacy_sub(char *out, size_t cap);
 
 /** The network chosen for the password page */
 typedef struct {

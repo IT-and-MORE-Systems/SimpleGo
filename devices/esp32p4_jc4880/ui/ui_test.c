@@ -40,6 +40,7 @@
 #include "ui_spring.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "widgets/ui_calc_pad.h"
 #include "p4_display.h"
 
 #include <stdarg.h>
@@ -725,6 +726,18 @@ static bool do_fx(const char *s)
     return true;
 }
 
+static bool do_calc(const char *s)
+{
+    return ui_calc_pad_test(s);
+}
+
+static bool do_lock(const char *s)
+{
+    (void)s;
+    ui_lock_now();
+    return true;
+}
+
 static bool do_lang(const char *s)
 {
     ui_lang_set(strcmp(s, "de") == 0 ? UI_LANG_DE : UI_LANG_EN);
@@ -807,6 +820,12 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "bench") == 0) {
         bench_ppa();
         bench_dock();
+    } else if (strncmp(line, "calc ", 5) == 0) {
+        /* keys on the calculator on screen: never logged (a code) */
+        ok = locked(do_calc, line + 5);
+        ESP_LOGI(TAG, "calc%s", ok ? "" : ": no keypad");
+    } else if (strcmp(line, "lock") == 0) {
+        locked(do_lock, "");
     } else if (strncmp(line, "fx ", 3) == 0) {
         ok = locked(do_fx, line + 3);
         ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");

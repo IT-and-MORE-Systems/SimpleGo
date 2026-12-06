@@ -14,6 +14,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_go.h"
+#include "sg_profile.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -31,11 +32,16 @@ static const char *TAG = "UI_CHATS";
 /* GoReference: a tap opens the menu or closes what is open (the menu,
  * or a GO page back to the chats or the menu below it); the drags open
  * their page as a circle from where GO was released, over the chats or
- * over the menu. */
+ * over the menu. A double tap locks (with the calculator on). */
 void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
 {
     ui_page_t *top = ui_nav_top();
     if (!top) return;
+    if (gesture == UI_GO_DOUBLE) {
+        /* the calculator lock: lock now (nothing without it) */
+        if (sg_profile_calc_enabled()) ui_lock_now();
+        return;
+    }
     if (gesture == UI_GO_TAP) {
         if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
         else ui_nav_pop();
@@ -502,7 +508,9 @@ static void menu_build(ui_page_t *p)
     ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[2],
                 UI_RISE_ITEM);
 
-    lv_obj_t *hint = ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(S_GESTURE_HINT));
+    /* the double tap only with the calculator on */
+    ui_str_t hs = sg_profile_calc_enabled() ? S_GESTURE_HINT_CALC : S_GESTURE_HINT;
+    lv_obj_t *hint = ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(hs));
     ui_nav_rise(p, hint, 0, UI_RISE_HINT);
 }
 

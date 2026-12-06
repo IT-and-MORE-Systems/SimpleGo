@@ -45,6 +45,34 @@ void ui_setup_done(void);
 /** First setup step still to do, or NULL if none: page definition */
 const ui_page_def_t *ui_setup_first(void);
 
+/** The stored UI settings: language, time zone, brightness, auto-lock
+ *  (the lock screen needs them before ui_start). Under the LVGL lock. */
+void ui_prefs_load(void);
+
+/* ---- the calculator lock (ui_lock.c) ---- */
+
+/** The calculator on the screen (the key store says it is on): from
+ *  app_main after NVS and sg_profile_boot; takes the LVGL lock. Starts
+ *  the task that checks the calculations. */
+void ui_lock_show(void);
+
+/** Block until a calculation opened a profile (app_main) */
+void ui_lock_wait(void);
+
+/** Lock now: the screen goes black, the keys are wiped, the P4 restarts
+ *  into the calculator. Does not return. */
+void ui_lock_now(void);
+
+/** Auto-lock: 0 "Now" (15 s untouched), 1, 5 or 15 minutes */
+#define UI_AUTOLOCK_COUNT 4
+int ui_autolock(void);
+void ui_autolock_set(int i);
+void ui_autolock_load(void);
+/** The wait in words ("15 seconds", "1 minute") */
+const char *ui_autolock_text(int i);
+/** The timer that locks after the wait (ui_start) */
+void ui_autolock_start(void);
+
 /* ---- network status (Chats status line) ---- */
 
 typedef enum {

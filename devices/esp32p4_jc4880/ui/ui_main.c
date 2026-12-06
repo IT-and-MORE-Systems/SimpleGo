@@ -39,12 +39,14 @@ static void tz_load(void);
  * start and events
  * ====================================================================*/
 
-void ui_start(void)
+void ui_prefs_load(void)
 {
-    ui_work_start();
-    lvgl_port_lock(0);
+    static bool done;
+    if (done) return;
+    done = true;
     ui_lang_load();
     tz_load();
+    ui_autolock_load();
     nvs_handle_t h;
     uint8_t b = BRIGHT_DEFAULT;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
@@ -52,6 +54,13 @@ void ui_start(void)
         nvs_close(h);
     }
     ui_brightness_set(b, false);
+}
+
+void ui_start(void)
+{
+    ui_work_start();
+    lvgl_port_lock(0);
+    ui_prefs_load();
     /* flags and reactions are drawn by the UI, not written into the text */
     sg_history_set_display_marks(false);
     /* a message enters the open chat as it is stored, not once its
@@ -66,10 +75,11 @@ void ui_start(void)
     ui_nav_init(scr);
     ui_go_init(scr, ui_go_gesture);
     const ui_page_def_t *first = ui_setup_first();
-    ESP_LOGI(TAG, "start: %s, language %s, brightness %u %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
-             ui_lang() == UI_LANG_DE ? "de" : "en", (unsigned)b);
+    ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
+             ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());
     ui_nav_reset(first ? first : &ui_pg_chats, 0, UI_TR_NONE);
     ESP_LOGI(TAG, "LVGL heap (PSRAM): %u KB in use", (unsigned)(ui_lv_mem_used() / 1024));
+    ui_autolock_start();
     lvgl_port_unlock();
 }
 
@@ -83,6 +93,11 @@ void ui_core_event(const sg_event_t *e)
 
 void ui_setup_done(void)
 {
+    if (ui_setup_lock_pending()) {
+        /* step 4: how the device opens */
+        ui_nav_reset(&ui_pg_lockchoice, 0, UI_TR_PUSH);
+        return;
+    }
     ESP_LOGI(TAG, "setup done");
     ui_nav_reset(&ui_pg_chats, 0, UI_TR_PUSH);
 }

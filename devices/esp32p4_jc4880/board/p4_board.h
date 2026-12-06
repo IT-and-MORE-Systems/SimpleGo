@@ -48,10 +48,11 @@
 /** The shared I2C bus (created by p4_board_init). */
 i2c_master_bus_handle_t p4_board_i2c(void);
 
-/** I2C bus, display, backlight, LVGL with the boot screen, touch, codec
- *  detection. Each part logs and is skipped on failure; returns ESP_OK if
- *  the display is up. */
-esp_err_t p4_board_init(void);
+/** I2C bus, display, backlight, LVGL with the boot screen (boot_screen
+ *  false: black, for the calculator lock), touch, codec detection. Each
+ *  part logs and is skipped on failure; returns ESP_OK if the display is
+ *  up. */
+esp_err_t p4_board_init(bool boot_screen);
 
 /** Backlight 0 to 100 % */
 void p4_backlight_set(int percent);

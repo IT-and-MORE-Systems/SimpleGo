@@ -2,8 +2,9 @@
  * SimpleGo - ui_setup.c
  * First start: Setup1Welcome, Setup2Name, Setup3Wifi, Setup3bPassword.
  *
- * The flow has three steps in this step of the project (welcome, name,
- * Wi-Fi); the lock code joins with Phone 14. The name is the core's
+ * The flow has five steps: welcome, name, Wi-Fi here, then how the
+ * device opens (Setup4Lock) and the calculation (Setup4bConfirm) in
+ * ui_calc_pages.c. The name is the core's
  * profile name (storage_set_display_name). The Wi-Fi list is a real scan
  * through the ESP32-C6; the network that connects is stored in NVS by
  * p4_wifi. The name page also changes the name later (from the menu),
@@ -22,7 +23,7 @@
 
 static const char *TAG = "UI_SETUP";
 
-#define SETUP_STEPS     3
+#define SETUP_STEPS     5
 #define SCAN_MAX        24
 
 /* ======================================================================
@@ -696,5 +697,6 @@ const ui_page_def_t *ui_setup_first(void)
 {
     if (!storage_has_display_name()) return &ui_pg_welcome;
     if (!p4_wifi_has_network()) return &ui_pg_wifi;
+    if (ui_setup_lock_pending()) return &ui_pg_lockchoice;
     return NULL;
 }

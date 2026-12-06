@@ -253,7 +253,7 @@ bool p4_codec_detect(i2c_master_bus_handle_t bus)
     return ok;
 }
 
-esp_err_t p4_board_init(void)
+esp_err_t p4_board_init(bool boot_screen)
 {
     esp_err_t err = i2c_init();
     if (err != ESP_OK) {
@@ -263,7 +263,16 @@ esp_err_t p4_board_init(void)
 
     esp_err_t disp_err = lvgl_init();
     if (disp_err == ESP_OK) {
-        p4_boot_screen_show();
+        if (boot_screen) {
+            p4_boot_screen_show();
+        } else {
+            lvgl_port_lock(0);
+            lv_obj_t *scr = lv_screen_active();
+            lv_obj_clean(scr);
+            lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+            lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+            lvgl_port_unlock();
+        }
         p4_backlight_set(100);
     } else {
         ESP_LOGE(TAG, "display: %s", esp_err_to_name(disp_err));

@@ -1,7 +1,8 @@
 /**
  * SimpleGo - p4_main.c
  * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone): the board with
- * its boot screen, plain NVS, the core's stored state, the SD card for
+ * its boot screen (or, with the calculator lock on, the calculator that
+ * opens the profile: ui_lock.c), plain NVS, the core's stored state, the SD card for
  * the chat history, the user interface (ui/), Wi-Fi through the ESP32-C6,
  * and the core on the main task (internal RAM stack); in bring-up builds
  * the core's self-tests first. The core's events go to the serial log and
@@ -137,6 +138,45 @@ static void list_partitions(void)
 }
 #endif
 
+/* The calculator lock is a restart (ui_lock_now): RAM keeps its contents
+ * through a software reset, so before anything else the free heap of the
+ * last run (ratchet keys, messages, the pages' text) is zeroed: every
+ * free block is allocated, cleared and given back. A constructor after
+ * the cache workaround (101) and before every default one (esp_hosted
+ * starts its link in one): nothing else allocates yet, and no lock is
+ * held while the memory is cleared. */
+static size_t s_scrub_bytes;
+static int64_t s_scrub_us;
+
+__attribute__((constructor(102)))
+static void p4_scrub_free_ram(void)
+{
+    int64_t t0 = esp_timer_get_time();
+    static const uint32_t caps[] = { MALLOC_CAP_INTERNAL, MALLOC_CAP_SPIRAM };
+    void *head = NULL;
+    for (size_t k = 0; k < sizeof(caps) / sizeof(caps[0]); k++) {
+        for (;;) {
+            size_t n = heap_caps_get_largest_free_block(caps[k]);
+            if (n < sizeof(void *)) break;
+            void *b = heap_caps_malloc(n, caps[k]);
+            if (!b) break;
+            memset(b, 0, n);
+            *(void **)b = head;
+            head = b;
+            s_scrub_bytes += n;
+        }
+    }
+    while (head) {
+        void *next = *(void **)head;
+        heap_caps_free(head);
+        head = next;
+    }
+    /* the scrub took every free byte: "minimum ever free" counts from here,
+     * or it would stay at 0 */
+    heap_caps_monitor_local_minimum_free_size_start();
+    s_scrub_us = esp_timer_get_time() - t0;
+}
+
 /* Plain NVS: the core keeps its state in namespace "simplego". Encrypted
  * NVS needs the P4's own eFuse key setup (a later step). */
 static esp_err_t nvs_init(void)
@@ -161,9 +201,14 @@ void app_main(void)
     ESP_LOGI(TAG, "SimpleGo %s on ESP32-P4 rev v%d.%d, %d cores",
              simplego_core_version(), chip.revision / 100, chip.revision % 100, chip.cores);
     p4_mem_init();
+    ESP_LOGI(TAG, "free RAM zeroed at start: %u KB in %lld ms", (unsigned)(s_scrub_bytes / 1024),
+             (long long)(s_scrub_us / 1000));
     mem_report("app_main");
 
-    p4_board_init();
+    /* with the calculator on, nothing shows SimpleGo: black until the
+     * calculator is drawn */
+    bool locked = sg_profile_calc_enabled();
+    p4_board_init(!locked);
     mem_report("board up");
 
     p4_platform_register();
@@ -194,6 +239,10 @@ void app_main(void)
         ESP_LOGE(TAG, "no profile");
         return;
     }
+    if (pb == SG_PROFILE_LOCKED) {
+        ui_lock_show();
+        ESP_LOGI(TAG, "calculator after %lld ms", (long long)(esp_timer_get_time() / 1000));
+    }
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
     list_partitions();
@@ -211,17 +260,25 @@ void app_main(void)
     }
     p4_c6_update_check();       /* restarts the P4 if it updated the C6 */
 
+    /* the SD card holds only sealed files under keyed names: mounted
+     * while the calculator may still be locked */
+    simplego_core_mount_storage();
+#if CONFIG_SIMPLEGO_P4_BRINGUP
+    sd_roundtrip();
+#endif
+    mem_report("storage");
+
+    if (pb == SG_PROFILE_LOCKED) {
+        ui_lock_wait();
+        mem_report("unlocked");
+    }
+
     /* contacts, ratchets and settings from NVS; arrays in PSRAM */
     if (simplego_core_load() != 0) {
         ESP_LOGE(TAG, "simplego_core_load failed");
         return;
     }
     p4_events_start();
-    simplego_core_mount_storage();
-#if CONFIG_SIMPLEGO_P4_BRINGUP
-    sd_roundtrip();
-#endif
-    mem_report("storage");
 
     /* the chat list's last messages (SD), then the UI: setup or chats */
     sg_chat_summaries_load();

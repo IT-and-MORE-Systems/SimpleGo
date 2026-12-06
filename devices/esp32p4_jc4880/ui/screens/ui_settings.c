@@ -1,7 +1,7 @@
 /**
  * SimpleGo - ui_settings.c
- * Settings.dc.html with the groups that have a backend now (Connection,
- * Device; Privacy comes with the lock code), and its pages, which the
+ * Settings.dc.html with its groups (Connection, Privacy, Device), and its
+ * pages (the calculator's in ui_calc_pages.c), which the
  * design does not draw: they are built from the same cards, rows and
  * captions.
  *
@@ -249,7 +249,7 @@ static void storage_check(void)
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub;
+    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub;
 } settings_ctx_t;
 
 static void open_wifi(lv_event_t *e)
@@ -288,6 +288,8 @@ static void settings_paint(ui_page_t *p)
     lv_label_set_text(c->relays_sub, t);
     snprintf(t, sizeof(t), ui_str(S_DISPLAY_SUB), ui_brightness(), ui_tz_city(ui_tz_current()));
     lv_label_set_text(c->display_sub, t);
+    ui_calc_privacy_sub(t, sizeof(t));
+    lv_label_set_text(c->calc_sub, t);
     if (!s_store.valid) {
         lv_label_set_text(c->storage_sub, "");
     } else if (!s_store.has_sd) {
@@ -308,6 +310,9 @@ static void settings_build(ui_page_t *p)
     lv_obj_t *card = ui_card(col);
     nav_row(card, &ui_img_lr_wifi_44, S_WIFI, "", open_wifi, NULL, &c->wifi_sub);
     nav_row(card, &ui_img_lr_relays_44, S_RELAYS, "", open_page, (void *)&ui_pg_set_relays, &c->relays_sub);
+    cap_gap(col, ui_str(S_CAP_PRIVACY), false);
+    card = ui_card(col);
+    nav_row(card, &ui_img_lr_lock_44, S_CALCULATOR, "", open_page, (void *)&ui_pg_set_lock, &c->calc_sub);
     cap_gap(col, ui_str(S_CAP_DEVICE), false);
     card = ui_card(col);
     nav_row(card, &ui_img_lr_display_44, S_DISPLAY_LANG, "", open_page, (void *)&ui_pg_set_display,

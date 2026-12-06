@@ -16,8 +16,8 @@
  *  - release: down past 32 px opens search, sideways past 70 px scan or
  *    the one-time link; else the pill snaps back with the go spring.
  *  - tap: the GO menu (or closes the open GO page). A second tap within
- *    280 ms (double tap) and a 2 s hold are reserved for later steps and
- *    do nothing.
+ *    280 ms is the double tap (the calculator lock: lock now); a 2 s hold
+ *    is reserved for a later step and does nothing.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -33,6 +33,7 @@ typedef enum {
     UI_GO_DOWN,
     UI_GO_LEFT,
     UI_GO_RIGHT,
+    UI_GO_DOUBLE,       /* a second tap within 280 ms */
 } ui_go_gesture_t;
 
 typedef enum {

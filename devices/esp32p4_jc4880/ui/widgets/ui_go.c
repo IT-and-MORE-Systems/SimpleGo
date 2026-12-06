@@ -460,9 +460,10 @@ void ui_go_pose(ui_go_mode_t m)
 
 static void fire(ui_go_gesture_t gesture, int x, int y)
 {
-    static const char *const name[] = { "tap", "down", "left", "right" };
+    static const char *const name[] = { "tap", "down", "left", "right", "double tap" };
     ESP_LOGI(TAG, "GO %s", name[gesture]);  // log-ok: fixed gesture name, no user data
-    if (s_go.cb && !ui_nav_busy()) s_go.cb(gesture, x, y);
+    /* the double tap follows a tap whose transition still runs */
+    if (s_go.cb && (gesture == UI_GO_DOUBLE || !ui_nav_busy())) s_go.cb(gesture, x, y);
 }
 
 static void btn_event(lv_event_t *e)
@@ -525,12 +526,11 @@ static void btn_event(lv_event_t *e)
             else if (axis == 'x' && dx < -SIDE_FIRE) fire(UI_GO_LEFT, UI_GO_CX - UI_GO_SIDE, UI_GO_CY);
             return;
         }
-        /* a tap: at once; a second one within 280 ms is the (reserved)
-         * double tap and does nothing */
+        /* a tap: at once; a second one within 280 ms is the double tap */
         int64_t now = esp_timer_get_time();
         if (g->last_tap && now - g->last_tap < (int64_t)ui_ms(DOUBLE_MS) * 1000) {
             g->last_tap = 0;
-            ESP_LOGI(TAG, "GO double tap: reserved");
+            fire(UI_GO_DOUBLE, UI_GO_CX, UI_GO_CY);
             return;
         }
         g->last_tap = now;

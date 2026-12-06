@@ -282,6 +282,7 @@ static void tasks_report(void)
                 n += hs->alloc_count;
             }
             if (!peak) continue;
+            // log-ok: a FreeRTOS task name, not a contact name
             ESP_LOGI(TAG, "internal RAM of %s%s: %u bytes in %u block(s), at most %u",
                      t->name, t->is_alive ? "" : " (deleted)", (unsigned)cur, (unsigned)n, (unsigned)peak);
         }

@@ -48,6 +48,9 @@ void ui_start(void)
     ui_brightness_set(b, false);
     /* flags and reactions are drawn by the UI, not written into the text */
     sg_history_set_display_marks(false);
+    /* a message enters the open chat as it is stored, not once its
+     * receipt is sent */
+    sg_history_set_live(true);
 
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);                  /* the boot screen */

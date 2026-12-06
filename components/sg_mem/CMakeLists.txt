@@ -9,8 +9,9 @@
 # SPDX-License-Identifier: AGPL-3.0
 
 idf_component_register(
-    SRCS "sg_mem.c"
+    SRCS "sg_mem.c" "sg_mem_state.c"
     INCLUDE_DIRS "include"
     PRIV_REQUIRES heap
+    LDFRAGMENTS "linker.lf"
 )
 

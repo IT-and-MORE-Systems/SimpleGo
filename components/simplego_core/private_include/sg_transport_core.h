@@ -83,6 +83,15 @@ void sg_core_isolation(sg_stream_isolation_t *iso, const uint8_t relay_id[SG_REL
 /** Generation of a contact slot (0 if never freed). */
 uint32_t sg_core_slot_generation(int slot);
 
+/** The core stops (a profile lock, Phone 15b): opens in progress are
+ *  cancelled, every registered stream is shut down, and every later open
+ *  returns SG_STREAM_CANCELLED. The owners close their streams. */
+void sg_core_transport_stop(void);
+
+/** Wait until no stream is registered and no open runs (true), at most
+ *  timeout_ms. */
+bool sg_core_transport_idle(uint32_t timeout_ms);
+
 /** A contact slot was freed: bump its generation in NVS (internal RAM
  *  stack) and shut down the slot's PEER streams (their owners see
  *  SG_STREAM_CLOSED and close them). Any task. */

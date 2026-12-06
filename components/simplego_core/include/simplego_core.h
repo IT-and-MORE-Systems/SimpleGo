@@ -99,6 +99,12 @@ void simplego_core_set_event_handler(sg_event_handler_t handler, void *ctx);
  *   simplego_core_run()             contacts and chats at once, offline;
  *                                   connects and subscribes once the
  *                                   network is up; app loop: blocks
+ *
+ * A lock without a restart (the P4, CONFIG_SG_MEM_TRACK): any task calls
+ * simplego_core_request_stop(), simplego_core_run() returns, and its task
+ * calls simplego_core_reset(). The core is then as after a fresh boot,
+ * with no key and no plain text left in its memory; the device starts it
+ * again from simplego_core_init().
  *==========================================================================*/
 
 #define SIMPLEGO_CORE_VERSION "0.4.0-beta"
@@ -130,6 +136,19 @@ void simplego_core_mount_storage(void);
  *  network task and run the app logic on the calling task, which needs an
  *  internal RAM stack. Returns only when the app loop ends. */
 void simplego_core_run(void);
+
+/** Ask the core to stop (any task): every relay connection is shut down,
+ *  no new one opens, and simplego_core_run() returns soon after storing
+ *  what waited for the app loop's next turn. */
+void simplego_core_request_stop(void);
+
+/** On the task that ran simplego_core_run(), after it returned: delete
+ *  the core's tasks, close the connections, wipe the profile keys, zero
+ *  and free every heap block of the core (sg_mem) and put its static
+ *  state back to the loaded program's. Builds without CONFIG_SG_MEM_TRACK
+ *  cannot do this: -1 at once. Returns 0, or -1 if a task did not stop
+ *  (keys may be in memory: the caller restarts the system). */
+int simplego_core_reset(void);
 
 /** Self-tests that need no network, storage or screen: the core's crypto
  *  against known answers (SHA-2, HKDF, AES-GCM, X448, Ed25519), a

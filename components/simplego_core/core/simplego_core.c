@@ -17,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "sodium.h"
@@ -40,6 +41,8 @@
 #include "sg_transport_test.h" // test builds: the test transport
 #include "sntrup761_test.h"  // pq_crypto_selftest_run (test builds)
 #include "pq_crypto_task.h"  // PQ crypto task
+#include "sdkconfig.h"
+#include "sg_mem.h"          // tracked allocator (lock without a restart)
 
 static const char *TAG = "SMP";
 
@@ -201,6 +204,48 @@ int simplego_core_init(void)
     }
 
     return 0;
+}
+
+void simplego_core_request_stop(void)
+{
+    /* the loops first, so none starts a new connection; then every
+     * stream is shut down, which ends the reads they wait in */
+    smp_tasks_request_stop();
+    sg_core_transport_stop();
+}
+
+int simplego_core_reset(void)
+{
+#if CONFIG_SG_MEM_TRACK
+    int64_t t0 = esp_timer_get_time();
+    /* 1. every task of the core ends; on any failure a task may still
+     *    hold keys or a lock: the caller restarts */
+    smp_tasks_request_stop();
+    sg_core_transport_stop();
+    if (smp_tasks_stop() != 0) return -1;
+    if (!sg_core_transport_idle(3000)) {
+        ESP_LOGE(TAG, "reset: a relay connection is still open");
+        return -1;
+    }
+    if (pq_crypto_task_deinit() != ESP_OK) return -1;
+    if (!sg_profile_stop_cleanup(5000)) {
+        ESP_LOGE(TAG, "reset: the profile cleanup did not stop");
+        return -1;
+    }
+    /* 2. libraries with global state */
+    smp_tls_global_cleanup();
+    smp_storage_release();
+    /* 3. the keys, every heap block, the static state */
+    sg_profile_wipe();
+    size_t blocks = sg_mem_release_all();
+    size_t bytes = sg_mem_state_reset();
+    /* from here on the core is as after a fresh boot */
+    ESP_LOGI(TAG, "reset: %u heap block(s) zeroed and freed, %u bytes of static state reset, %lld ms",
+             (unsigned)blocks, (unsigned)bytes, (long long)((esp_timer_get_time() - t0) / 1000));
+    return 0;
+#else
+    return -1;
+#endif
 }
 
 int simplego_core_load(void)

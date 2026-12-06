@@ -118,6 +118,10 @@ static bool s_dsec_ok;
 
 static int64_t s_last_check_us;
 static volatile bool s_cleanup_pending;
+/* Phone 15b: a lock without a restart stops the cleanup between two
+ * files or records; the next unlock starts it again (CLEANUP_REC) */
+static volatile bool s_cleanup_stop;
+static volatile bool s_cleanup_running;
 
 /* ============================================================
  * Small helpers
@@ -1006,7 +1010,7 @@ static void cleanup_files(void)
         return;
     }
     int removed = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && !s_cleanup_stop; i++) {
         if (own_file(files[i], own, n_own)) continue;
         char path[64];
         snprintf(path, sizeof(path), "%s/%s", SG_PROFILE_DATA_DIR, files[i]);
@@ -1038,7 +1042,7 @@ static void cleanup_records(void)
     char (*names)[16] = NULL;
     int n = smp_storage_rec_list(&names);
     int removed = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && !s_cleanup_stop; i++) {
         uint8_t *buf = NULL;
         size_t len = 0;
         if (smp_storage_rec_raw_get(names[i], &buf, &len) != ESP_OK) continue;
@@ -1059,12 +1063,28 @@ static void cleanup_records(void)
 static void cleanup_task(void *arg)
 {
     (void)arg;
-    vTaskDelay(pdMS_TO_TICKS(3000));    /* after the profile has loaded */
-    cleanup_records();
-    cleanup_files();
-    smp_storage_delete(CLEANUP_REC);
-    s_cleanup_pending = false;
+    /* after the profile has loaded */
+    for (int i = 0; i < 30 && !s_cleanup_stop; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!s_cleanup_stop) cleanup_records();
+    if (!s_cleanup_stop) cleanup_files();
+    if (!s_cleanup_stop) {
+        smp_storage_delete(CLEANUP_REC);
+        s_cleanup_pending = false;
+    }
+    s_cleanup_running = false;
     vTaskDelete(NULL);
+}
+
+bool sg_profile_stop_cleanup(uint32_t timeout_ms)
+{
+    s_cleanup_stop = true;
+    for (uint32_t t = 0; s_cleanup_running; t += 20) {
+        if (t >= timeout_ms) return false;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    /* the task deletes itself right after: its last code is not ours */
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return true;
 }
 
 void sg_profile_start_cleanup(void)
@@ -1073,9 +1093,11 @@ void sg_profile_start_cleanup(void)
     if (!s_open || started) return;
     if (!s_cleanup_pending && !smp_storage_exists(CLEANUP_REC)) return;
     started = true;
+    s_cleanup_running = true;
     /* internal RAM stack: it writes NVS */
     if (xTaskCreatePinnedToCore(cleanup_task, "sg_cleanup", 6144, NULL, 1, NULL, 1) != pdPASS) {
         started = false;
+        s_cleanup_running = false;
     }
 }
 

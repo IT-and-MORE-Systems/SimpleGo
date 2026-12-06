@@ -79,6 +79,10 @@ esp_err_t smp_storage_init_sd(void);
  */
 void smp_storage_deinit(void);
 
+/** A lock without a restart: close the NVS handles; the SD card stays
+ *  mounted (the device mounts it again as a no-op). */
+void smp_storage_release(void);
+
 /**
  * Check if SD card is available and mounted.
  *

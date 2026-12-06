@@ -64,11 +64,15 @@ extern "C" {
 esp_err_t pq_crypto_task_init(void);
 
 /**
- * Stop and destroy the crypto task.
- * Not used at run time. Releases queued requests; a request being
- * processed when the task is deleted is not freed.
+ * Stop and destroy the crypto task (a profile lock without a restart).
+ * The task finishes the operation it is in first; queued requests fail.
+ * The pre-computed key pair and the task's stack are zeroed.
+ * Only when no task waits for a result any more.
+ *
+ * @return ESP_OK, or ESP_ERR_TIMEOUT if the task did not stop within 5 s
+ *         (then nothing was freed: the caller restarts the system)
  */
-void pq_crypto_task_deinit(void);
+esp_err_t pq_crypto_task_deinit(void);
 
 /* ---- Blocking operations (safe from any task) ---- */
 

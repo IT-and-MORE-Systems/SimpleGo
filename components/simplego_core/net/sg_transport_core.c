@@ -54,6 +54,7 @@ static volatile bool s_switching;
 static bool s_finishing;                /* someone runs steps 4 and 5 */
 static bool s_background;               /* the caller gave up waiting */
 static int s_opens;                     /* opens in progress */
+static bool s_stopped;                  /* the core stops: no open any more */
 static sg_stream_t *s_reg[SG_CORE_MAX_STREAMS];
 
 static uint32_t s_gen[MAX_CONTACTS];
@@ -138,6 +139,10 @@ static int core_open(const char *host, uint16_t port, const sg_stream_opts_t *op
     ensure_init();
 
     lock();
+    if (s_stopped) {
+        unlock();
+        return SG_STREAM_CANCELLED;
+    }
     if (s_switching) {
         unlock();
         return SG_STREAM_NOT_READY;
@@ -503,6 +508,39 @@ int sg_core_shutdown_streams(sg_stream_purpose_t purpose, int slot)
     }
     unlock();
     return n;
+}
+
+void sg_core_transport_stop(void)
+{
+    ensure_init();
+    lock();
+    s_stopped = true;
+    s_epoch++;                                          /* an open in progress ends stale */
+    unlock();
+    core_cancel_opens();
+    lock();
+    int n = 0;
+    for (int i = 0; i < SG_CORE_MAX_STREAMS; i++) {
+        sg_stream_t *s = s_reg[i];
+        if (!s || s->closing) continue;
+        s->tr->shutdown(s->inner);
+        n++;
+    }
+    unlock();
+    ESP_LOGI(TAG, "stopped: %d stream(s) shut down, no new opens", n);
+}
+
+bool sg_core_transport_idle(uint32_t timeout_ms)
+{
+    ensure_init();
+    int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    for (;;) {
+        int streams = 0, opens = 0;
+        sg_core_transport_counts(&streams, &opens);
+        if (streams == 0 && opens == 0) return true;
+        if (esp_timer_get_time() >= end) return false;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
 }
 
 void sg_core_slot_freed(int slot)

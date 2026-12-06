@@ -64,6 +64,10 @@ typedef struct smp_tls smp_tls_t;
  * connection; smp_tls_open() also calls it. */
 int smp_tls_global_init(void);
 
+/* A lock without a restart: wolfSSL's global state goes; the next
+ * smp_tls_global_init() starts it again. No connection may be open. */
+void smp_tls_global_cleanup(void);
+
 /* Run the TLS 1.3 handshake on an open stream of transport tr and
  * authenticate the server against key_hash. Every wait on the stream is at
  * most io_timeout_ms (reads and writes; SMP_TLS_IO_TIMEOUT_MS on the

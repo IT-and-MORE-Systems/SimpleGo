@@ -105,13 +105,18 @@ int sg_profile_emergency_set(const char *calc, bool erase);
 /** Change the mode of the emergency calculation. 0 or -1. */
 int sg_profile_emergency_set_mode(bool erase);
 
-/** Before a lock (restart): wipe the master key and the keys derived from
- *  it. Every later record operation fails. */
+/** Before a lock: wipe the master key and the keys derived from it.
+ *  Every later record operation fails. */
 void sg_profile_wipe(void);
 
 /** After the profile is loaded (simplego_core_run): records and files of an
  *  erased profile are removed in the background, if an erase asked for it */
 void sg_profile_start_cleanup(void);
+
+/** A lock without a restart: the cleanup stops between two files or
+ *  records (the next unlock starts it again). False if it still runs
+ *  after timeout_ms. */
+bool sg_profile_stop_cleanup(uint32_t timeout_ms);
 
 /** The device secret applied to in (32 bytes out): HMAC-SHA256 with a
  *  random secret kept in NVS today; the P4's HMAC peripheral with an eFuse

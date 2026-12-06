@@ -84,6 +84,14 @@ typedef struct {
 static uint8_t s_precompute_marker;
 #define PQ_PRECOMPUTE_MARKER ((pq_request_t *)(void *)&s_precompute_marker)
 
+/* Marker queued by pq_crypto_task_deinit(): the worker finishes the
+ * operation it is in (it may hold the SHA peripheral or the entropy lock),
+ * then gives s_stopped and waits to be deleted. */
+static uint8_t s_stop_marker;
+#define PQ_STOP_MARKER ((pq_request_t *)(void *)&s_stop_marker)
+static StaticSemaphore_t s_stopped_buf;
+static SemaphoreHandle_t s_stopped = NULL;
+
 /* ---- Static state ---- */
 
 static TaskHandle_t s_crypto_task = NULL;
@@ -240,6 +248,10 @@ static void crypto_task(void *arg) {
             handle_precompute();
             continue;
         }
+        if (req == PQ_STOP_MARKER) {
+            xSemaphoreGive(s_stopped);
+            for (;;) vTaskSuspend(NULL);    /* deleted by deinit */
+        }
 
         handle_request(req);
 
@@ -257,6 +269,8 @@ esp_err_t pq_crypto_task_init(void) {
         ESP_LOGW(TAG, "already initialized");
         return ESP_OK;
     }
+
+    s_stopped = xSemaphoreCreateBinaryStatic(&s_stopped_buf);
 
     /* Create pre-computation mutex */
     s_precomp_mutex = xSemaphoreCreateMutex();
@@ -333,8 +347,20 @@ esp_err_t pq_crypto_task_init(void) {
     return ESP_OK;
 }
 
-void pq_crypto_task_deinit(void) {
+esp_err_t pq_crypto_task_deinit(void) {
+    esp_err_t err = ESP_OK;
     if (s_crypto_task != NULL) {
+        /* Ahead of every queued request: the worker ends its current
+         * operation and stops. A keygen takes about a second. */
+        pq_request_t *stop = PQ_STOP_MARKER;
+        bool stopped = s_request_queue != NULL && s_stopped != NULL &&
+                       xQueueSendToFront(s_request_queue, &stop, pdMS_TO_TICKS(5000)) == pdTRUE &&
+                       xSemaphoreTake(s_stopped, pdMS_TO_TICKS(5000)) == pdTRUE;
+        if (!stopped) {
+            /* it may hold a lock: the caller must not go on as if it had stopped */
+            ESP_LOGE(TAG, "the crypto task did not stop");
+            return ESP_ERR_TIMEOUT;
+        }
         vTaskDelete(s_crypto_task);
         s_crypto_task = NULL;
     }
@@ -345,12 +371,10 @@ void pq_crypto_task_deinit(void) {
         s_crypto_stack = NULL;
     }
     if (s_request_queue != NULL) {
-        /* Drop the worker's reference of every request still queued. A
-         * request the worker was processing when it was deleted keeps one
-         * reference and is not freed (deinit is not used at run time). */
+        /* Drop the worker's reference of every request still queued */
         pq_request_t *req;
         while (xQueueReceive(s_request_queue, &req, 0) == pdTRUE) {
-            if (req != PQ_PRECOMPUTE_MARKER) {
+            if (req != PQ_PRECOMPUTE_MARKER && req != PQ_STOP_MARKER) {
                 req->result = -1;
                 xSemaphoreGive(req->done_sem);
                 req_release(req);
@@ -369,7 +393,12 @@ void pq_crypto_task_deinit(void) {
         vSemaphoreDelete(s_precomp_mutex);
         s_precomp_mutex = NULL;
     }
+    if (s_stopped != NULL) {
+        vSemaphoreDelete(s_stopped);
+        s_stopped = NULL;
+    }
     ESP_LOGI(TAG, "deinitialized");
+    return err;
 }
 
 /* ---- Internal: submit blocking request ---- */

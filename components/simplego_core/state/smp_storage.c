@@ -155,6 +155,14 @@ void smp_storage_deinit(void) {
     }
 }
 
+void smp_storage_release(void) {
+    if (storage.nvs_ready) {
+        nvs_close(storage.nvs_handle);
+        nvs_close(storage.rec_handle);
+        storage.nvs_ready = false;
+    }
+}
+
 bool smp_storage_sd_available(void) {
     return storage.sd_mounted;
 }

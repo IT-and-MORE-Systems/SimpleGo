@@ -105,6 +105,12 @@ int smp_tls_global_init(void) {
     return SMP_TLS_OK;
 }
 
+void smp_tls_global_cleanup(void) {
+    if (!s_wolfssl_ready) return;
+    wolfSSL_Cleanup();
+    s_wolfssl_ready = false;
+}
+
 /* Stream I/O for wolfSSL, mapped as sg_transport.h prescribes:
  *   > 0                 -> that count
  *   SG_STREAM_TIMEOUT   -> WANT_READ / WANT_WRITE (one wait passed, the

@@ -40,4 +40,9 @@ set_source_files_properties(${PQCLEAN_SRCS} PROPERTIES
 if(CONFIG_SG_MEM_TRACK)
     idf_component_get_property(sg_mem_dir sg_mem COMPONENT_DIR)
     target_compile_options(${COMPONENT_LIB} PRIVATE "SHELL:-include ${sg_mem_dir}/include/sg_mem_redirect.h")
+    # no small data: the static state stays in the range sg_mem resets
+    # (components/sg_mem/linker.lf)
+    if(CONFIG_IDF_TARGET_ARCH_RISCV)
+        target_compile_options(${COMPONENT_LIB} PRIVATE -msmall-data-limit=0)
+    endif()
 endif()

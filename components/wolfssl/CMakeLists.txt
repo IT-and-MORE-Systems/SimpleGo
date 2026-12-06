@@ -39,4 +39,8 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PUBLIC WOLFSSL_USER_SETTINGS)
 # Upstream code, not ours to fix: keep the build log readable.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-function -Wno-unused-variable)
-
+# The P4 locks a profile without a restart: wolfSSL's static state stays in
+# the range sg_mem resets (components/sg_mem/linker.lf), so no small data
+if(CONFIG_SG_MEM_TRACK AND CONFIG_IDF_TARGET_ARCH_RISCV)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -msmall-data-limit=0)
+endif()

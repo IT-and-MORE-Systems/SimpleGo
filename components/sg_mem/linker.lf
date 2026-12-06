@@ -1,0 +1,37 @@
+# SimpleGo - sg_mem: the static state of the core's archives in ranges of
+# their own, so a profile lock can put it back as the program loaded it
+# (sg_mem_state_reset). The archives are compiled with
+# -msmall-data-limit=0 on RISC-V: no .sdata, which the linker script places
+# before these mappings.
+
+[mapping:sg_state_core]
+archive: libsimplego_core.a
+entries:
+    if SG_MEM_TRACK = y:
+        * (default);
+            data -> dram0_data ALIGN(4, pre, post) SURROUND(sg_state_core_data),
+            bss -> dram0_bss ALIGN(4, pre, post) SURROUND(sg_state_core_bss)
+
+[mapping:sg_state_pq]
+archive: libsntrup761.a
+entries:
+    if SG_MEM_TRACK = y:
+        * (default);
+            data -> dram0_data ALIGN(4, pre, post) SURROUND(sg_state_pq_data),
+            bss -> dram0_bss ALIGN(4, pre, post) SURROUND(sg_state_pq_bss)
+
+[mapping:sg_state_wolf]
+archive: libwolfssl.a
+entries:
+    if SG_MEM_TRACK = y:
+        * (default);
+            data -> dram0_data ALIGN(4, pre, post) SURROUND(sg_state_wolf_data),
+            bss -> dram0_bss ALIGN(4, pre, post) SURROUND(sg_state_wolf_bss)
+
+[mapping:sg_state_zstd]
+archive: libzstd.a
+entries:
+    if SG_MEM_TRACK = y:
+        * (default);
+            data -> dram0_data ALIGN(4, pre, post) SURROUND(sg_state_zstd_data),
+            bss -> dram0_bss ALIGN(4, pre, post) SURROUND(sg_state_zstd_bss)

@@ -80,8 +80,29 @@ static uint8_t s_session_id[32];  // session ID for ACK signing
  * hand-over carries the memory ordering of the kernel call. */
 #define OWN_TO_APP  BIT0
 #define OWN_TO_NET  BIT1
+#define OWN_STOP    BIT2    /* the core stops (smp_tasks_request_stop) */
+#define NET_DONE    BIT3    /* the Network Task left its loop */
 static EventGroupHandle_t s_owner;
 static StaticEventGroup_t s_owner_buf;
+
+/* Phone 15b: the P4 locks a profile without a restart. The tasks end at
+ * their next turn; smp_tasks_stop() then deletes them. */
+static volatile bool s_stop;
+
+/* The Network Task waits until it owns the main connection (OWN_TO_NET,
+ * cleared on the way out as before) or the core stops (false). */
+static bool net_wait_owned(void)
+{
+    for (;;) {
+        EventBits_t b = xEventGroupWaitBits(s_owner, OWN_TO_NET | OWN_STOP, pdFALSE, pdFALSE,
+                                            portMAX_DELAY);
+        if (b & OWN_STOP) return false;
+        if (b & OWN_TO_NET) {
+            xEventGroupClearBits(s_owner, OWN_TO_NET);
+            return true;
+        }
+    }
+}
 
 /* Main relay state for the screen (smp_relay_get_state) */
 /* Phone 15: the core starts offline (chats before the first connection) */
@@ -501,8 +522,8 @@ static void network_task(void *arg)
      * makes the first one as it makes every later one (OWN_TO_APP) */
     if (!(xEventGroupGetBits(s_owner) & OWN_TO_NET)) {
         ESP_LOGI(TAG, "Network task: waiting for the first relay connection");
-        xEventGroupWaitBits(s_owner, OWN_TO_NET, pdTRUE, pdTRUE, portMAX_DELAY);
     }
+    if (!net_wait_owned()) goto out;
 
     ESP_LOGI(TAG, "Network task: SSL read loop starting...");
 
@@ -519,7 +540,7 @@ static void network_task(void *arg)
     const TickType_t ping_interval_ticks = pdMS_TO_TICKS(30000);  // 30s
     const TickType_t pong_timeout_ticks = pdMS_TO_TICKS(60000);   // 60s warning
 
-    while (1) {
+    while (!s_stop) {
         // Heartbeat (every ~5 min at 1s loop)
         static int loop_count = 0;
         loop_count++;
@@ -606,7 +627,7 @@ static void network_task(void *arg)
              * a new one back (the App Task closes the old stream). */
             xEventGroupClearBits(s_owner, OWN_TO_NET);
             xEventGroupSetBits(s_owner, OWN_TO_APP);
-            xEventGroupWaitBits(s_owner, OWN_TO_NET, pdTRUE, pdTRUE, portMAX_DELAY);
+            if (!net_wait_owned()) break;
 
             /* Reset PING state for fresh connection */
             last_ping_tick     = 0;
@@ -713,9 +734,12 @@ static void network_task(void *arg)
         }
     }
 
-    ESP_LOGW(TAG, "Network task: SSL read loop ended, cleaning up");
+out:
+    ESP_LOGI(TAG, "Network task: stopped");
     heap_caps_free(block);
-    vTaskDelete(NULL);
+    /* deleted by smp_tasks_stop() (its stack came with the task) */
+    xEventGroupSetBits(s_owner, NET_DONE);
+    for (;;) vTaskSuspend(NULL);
 }
 
 // === App Task command helpers ===
@@ -2179,8 +2203,78 @@ static bool app_offline(void)
     return !s_owner || (xEventGroupGetBits(s_owner) & OWN_TO_APP);
 }
 
+/* A new contact: reply queue, handshake state, then the contact list,
+ * so a saved contact always has both. */
+static void app_save_contacts(void)
+{
+    if (s_contacts_dirty) {
+        s_contacts_dirty = false;
+        if (s_rq_save_pending >= 0) {
+            int rq_slot = s_rq_save_pending;
+            s_rq_save_pending = -1;
+            if (!reply_queue_save(rq_slot))
+                ESP_LOGE(TAG_APP, "RQ[%d] NVS save FAILED!", rq_slot);
+        }
+        contact_hs_flush();
+        save_contacts_to_nvs();
+    }
+    contact_hs_flush();
+    invite_keys_flush();
+}
+
+static void app_pending_delete(void)
+{
+    /* Session 48: NVS cleanup for aborted pending contact.
+     * Memory deactivation already happened in smp_abort_pending_contact().
+     * This just cleans up the NVS keys (requires Internal SRAM stack). */
+    if (s_pending_delete_slot >= 0) {
+        int slot = s_pending_delete_slot;
+        s_pending_delete_slot = -1;
+
+        if (slot >= 0 && slot < MAX_CONTACTS) {
+            ESP_LOGI(TAG_APP, "APP: NVS cleanup for aborted contact [%d]", slot);
+
+            /* Phone 02a: this path deleted "ratchet_", "queue_rcv_",
+             * "queue_snd_" and "rq_%02u", names no code writes, so the
+             * pending contact's keys stayed in NVS. Use the shared
+             * helper with the real key names (also clears 42d). */
+            contact_delete_local_state(slot);
+
+            /* Persist contact list (slot now inactive) */
+            save_contacts_to_nvs();
+
+            ESP_LOGI(TAG_APP, "APP: Pending contact [%d] NVS cleanup done (%d remaining)",
+                     slot, contacts_db.num_contacts);
+        }
+    }
+}
+
+static void app_rq_save(void)
+{
+    if (s_rq_save_pending >= 0) {
+        int rq_slot = s_rq_save_pending;
+        s_rq_save_pending = -1;
+        if (reply_queue_save(rq_slot))
+            ESP_LOGI(TAG_APP, "RQ[%d] NVS save completed (deferred)", rq_slot);
+        else
+            ESP_LOGE(TAG_APP, "RQ[%d] NVS save FAILED!", rq_slot);
+    }
+}
+
+/* Phone 15b: the core stops (a profile lock): what waits for the App
+ * Task's next turn is stored now */
+static void app_store_pending(void)
+{
+    app_save_contacts();
+    smp_history_process_pending();
+    app_pending_delete();
+    app_rq_save();
+}
+
 static void app_process_deferred_work(void)
 {
+    if (s_stop) return;
+
     /* A mode change waits for every old stream (sg_transport.h step 3):
      * close the idle peer and rotation connections now; they are opened
      * again on their next use. The main connection comes back through the
@@ -2256,21 +2350,7 @@ static void app_process_deferred_work(void)
         return;  /* Don't process other work during reconnect */
     }
 
-    /* A new contact: reply queue, handshake state, then the contact list,
-     * so a saved contact always has both. */
-    if (s_contacts_dirty) {
-        s_contacts_dirty = false;
-        if (s_rq_save_pending >= 0) {
-            int rq_slot = s_rq_save_pending;
-            s_rq_save_pending = -1;
-            if (!reply_queue_save(rq_slot))
-                ESP_LOGE(TAG_APP, "RQ[%d] NVS save FAILED!", rq_slot);
-        }
-        contact_hs_flush();
-        save_contacts_to_nvs();
-    }
-    contact_hs_flush();
-    invite_keys_flush();
+    app_save_contacts();
 
     app_link_work();
     app_inviter_retry_due();
@@ -2291,38 +2371,8 @@ static void app_process_deferred_work(void)
     /* Phone 02a: history salt for contacts created by the Network Task */
     smp_history_process_pending();
 
-    /* Session 48: NVS cleanup for aborted pending contact.
-     * Memory deactivation already happened in smp_abort_pending_contact().
-     * This just cleans up the NVS keys (requires Internal SRAM stack). */
-    if (s_pending_delete_slot >= 0) {
-        int slot = s_pending_delete_slot;
-        s_pending_delete_slot = -1;
-
-        if (slot >= 0 && slot < MAX_CONTACTS) {
-            ESP_LOGI(TAG_APP, "APP: NVS cleanup for aborted contact [%d]", slot);
-
-            /* Phone 02a: this path deleted "ratchet_", "queue_rcv_",
-             * "queue_snd_" and "rq_%02u", names no code writes, so the
-             * pending contact's keys stayed in NVS. Use the shared
-             * helper with the real key names (also clears 42d). */
-            contact_delete_local_state(slot);
-
-            /* Persist contact list (slot now inactive) */
-            save_contacts_to_nvs();
-
-            ESP_LOGI(TAG_APP, "APP: Pending contact [%d] NVS cleanup done (%d remaining)",
-                     slot, contacts_db.num_contacts);
-        }
-    }
-
-    if (s_rq_save_pending >= 0) {
-        int rq_slot = s_rq_save_pending;
-        s_rq_save_pending = -1;
-        if (reply_queue_save(rq_slot))
-            ESP_LOGI(TAG_APP, "RQ[%d] NVS save completed (deferred)", rq_slot);
-        else
-            ESP_LOGE(TAG_APP, "RQ[%d] NVS save FAILED!", rq_slot);
-    }
+    app_pending_delete();
+    app_rq_save();
 
     /* Session 49: Queue Rotation processing */
     if (rotation_is_active()) {
@@ -2638,7 +2688,7 @@ void smp_app_run(void)
     app_init_run(&local_block);
     if (!local_block) return;
 
-    while (1) {
+    while (!s_stop) {
         app_process_deferred_work();
         /* Phone 15: a message waits in the queue until the relay is
          * connected, as it did before the core started offline */
@@ -2810,7 +2860,9 @@ void smp_app_run(void)
         }
     }
 
-    ESP_LOGW(TAG_APP, "App logic: parse loop ended, cleaning up");
+    /* the core stops: what waited for the next turn is stored now */
+    app_store_pending();
+    ESP_LOGI(TAG_APP, "App logic: stopped");
     heap_caps_free(local_block);
 }
 
@@ -2906,15 +2958,41 @@ int smp_tasks_start(smp_session_t *session)
     return 0;
 }
 
-void smp_tasks_stop(void)
+void smp_tasks_request_stop(void)
 {
-    ESP_LOGW(TAG, "Stopping tasks...");
+    s_stop = true;
+    if (s_owner) xEventGroupSetBits(s_owner, OWN_STOP);
+    app_wake();
+}
 
+bool smp_tasks_stopping(void)
+{
+    return s_stop;
+}
+
+int smp_tasks_stop(void)
+{
+    /* The Network Task first: it may still read the main connection.
+     * Every stream is shut down already (sg_core_transport_stop), so its
+     * read returns within a second. */
     if (network_task_handle) {
+        EventBits_t b = s_owner ? xEventGroupWaitBits(s_owner, NET_DONE, pdFALSE, pdTRUE,
+                                                      pdMS_TO_TICKS(5000)) : 0;
+        if (!(b & NET_DONE)) {
+            ESP_LOGE(TAG, "the Network Task did not stop");
+            return -1;
+        }
         vTaskDeleteWithCaps(network_task_handle);
         network_task_handle = NULL;
     }
 
+    /* every connection the App Task owns */
+    s_ssl = NULL;
+    smp_server_disconnect(&s_main);
+    if (s_rot.tls) app_rotation_disconnect();
+    peer_disconnect();
+
+    /* their memory goes back to the heap, which the caller zeroes */
     if (net_to_app_buf) {
         vRingbufferDeleteWithCaps(net_to_app_buf);
         net_to_app_buf = NULL;
@@ -2923,9 +3001,15 @@ void smp_tasks_stop(void)
         vRingbufferDeleteWithCaps(app_to_net_buf);
         app_to_net_buf = NULL;
     }
-
-    s_ssl = NULL;
-    smp_server_disconnect(&s_main);
-
-    ESP_LOGW(TAG, "All tasks stopped");
+    if (s_send_queue) {
+        vQueueDelete(s_send_queue);
+        s_send_queue = NULL;
+    }
+    smp_frame_pool_deinit();
+    if (s_owner) {
+        vEventGroupDelete(s_owner);
+        s_owner = NULL;
+    }
+    ESP_LOGI(TAG, "tasks stopped, connections closed");
+    return 0;
 }

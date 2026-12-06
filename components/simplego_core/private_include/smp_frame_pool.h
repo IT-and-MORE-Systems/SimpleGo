@@ -16,6 +16,9 @@
 // Initialize the frame pool (call once at startup)
 void smp_frame_pool_init(void);
 
+/** Free the pool (zeroed) and its mutex; no frame may be in use. */
+void smp_frame_pool_deinit(void);
+
 // Allocate a frame from the pool (returns NULL if exhausted)
 smp_frame_t *smp_frame_pool_alloc(void);
 

@@ -45,6 +45,20 @@ void smp_frame_pool_init(void)
              (int)(SMP_FRAME_POOL_SIZE * sizeof(smp_frame_t) / 1024));
 }
 
+void smp_frame_pool_deinit(void)
+{
+    if (s_mutex) {
+        vSemaphoreDelete(s_mutex);
+        s_mutex = NULL;
+    }
+    if (s_pool) {
+        sodium_memzero(s_pool, SMP_FRAME_POOL_SIZE * sizeof(smp_frame_t));
+        heap_caps_free(s_pool);
+        s_pool = NULL;
+    }
+    memset(s_used, 0, sizeof(s_used));
+}
+
 smp_frame_t *smp_frame_pool_alloc(void)
 {
     if (!s_mutex || !s_pool) return NULL;

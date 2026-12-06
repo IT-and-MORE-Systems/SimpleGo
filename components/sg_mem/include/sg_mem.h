@@ -52,6 +52,11 @@ void sg_mem_stats(sg_mem_stats_t *out);
  * them any more (the core is stopped). Returns the number of blocks. */
 size_t sg_mem_release_all(void);
 
+/* The static state (.data and .bss) of the core, sntrup761, wolfSSL and
+ * zstd back to what the program loaded: only while no task runs their
+ * code and after their kernel objects are deleted. Returns the bytes. */
+size_t sg_mem_state_reset(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -59,9 +59,21 @@ int smp_tasks_init(void);
 int smp_tasks_start(smp_session_t *session);
 
 /**
- * Graceful shutdown of all tasks.
+ * Ask the tasks to end (any task): the Network Task leaves its loop, the
+ * app loop (smp_app_run) returns at its next turn.
  */
-void smp_tasks_stop(void);
+void smp_tasks_request_stop(void);
+
+/** True once smp_tasks_request_stop() was called. */
+bool smp_tasks_stopping(void);
+
+/**
+ * After smp_app_run() returned (on its task): delete the Network Task,
+ * close every relay connection, delete the ring buffers, the send queue
+ * and the frame pool.
+ * @return 0, or -1 if the Network Task did not end (it is left running)
+ */
+int smp_tasks_stop(void);
 
 /*============================================================================
  * MAIN RELAY STATE (for the screen)
@@ -88,7 +100,8 @@ smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s);
  * Run app logic (ring buffer read, parse, decrypt, ACK, text queued by
  * simplego_core_send_text).
  * MUST be called from main task (needs Internal SRAM stack for NVS writes).
- * This function blocks (infinite loop) until connection error.
+ * Returns when the core stops (smp_tasks_request_stop), after the pending
+ * state is stored.
  */
 void smp_app_run(void);
 

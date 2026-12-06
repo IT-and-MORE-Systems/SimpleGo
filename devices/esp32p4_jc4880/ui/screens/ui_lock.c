@@ -21,6 +21,7 @@
 #include "ui_screens.h"
 #include "widgets/ui_calc_pad.h"
 #include "sg_profile.h"
+#include "p4_board.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -187,6 +188,8 @@ void ui_lock_show(void)
     lv_label_set_long_mode(s_expr, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_pos(s_expr, TEXT_X, res_y - 6 - 42);
     paint();
+    /* the calculator is the first thing the panel shows */
+    p4_board_reveal();
     lvgl_port_unlock();
 
     /* the derivation writes flash (an erase): internal RAM stack; below

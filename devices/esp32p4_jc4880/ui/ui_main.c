@@ -78,6 +78,7 @@ void ui_start(void)
     ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
              ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());
     ui_nav_reset(first ? first : &ui_pg_chats, 0, UI_TR_NONE);
+    p4_board_reveal();                  /* lit already, unless no boot screen came first */
     ESP_LOGI(TAG, "LVGL heap (PSRAM): %u KB in use", (unsigned)(ui_lv_mem_used() / 1024));
     ui_autolock_start();
     lvgl_port_unlock();

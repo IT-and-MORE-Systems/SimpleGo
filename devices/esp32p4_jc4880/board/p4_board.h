@@ -49,13 +49,26 @@
 i2c_master_bus_handle_t p4_board_i2c(void);
 
 /** I2C bus, display, backlight, LVGL with the boot screen (boot_screen
- *  false: black, for the calculator lock), touch, codec detection. Each
- *  part logs and is skipped on failure; returns ESP_OK if the display is
- *  up. */
+ *  false: nothing, the calculator lock is the first screen), touch, codec
+ *  detection. Each part logs and is skipped on failure; returns ESP_OK if
+ *  the display is up. The backlight stays off until the first screen is
+ *  revealed (p4_board_reveal). */
 esp_err_t p4_board_init(bool boot_screen);
 
-/** Backlight 0 to 100 % */
+/** Backlight 0 to 100 %. Until the first frame is shown (p4_board_reveal)
+ *  the level is kept and the backlight stays off. */
 void p4_backlight_set(int percent);
+
+/** The next complete frame LVGL hands to the panel is the first screen:
+ *  the backlight comes on (at the level set) once that frame is on the
+ *  panel. Under the LVGL lock, after the screen is built. */
+void p4_board_reveal(void);
+
+/** Called by the board once the revealed frame is on the panel */
+void p4_backlight_reveal(void);
+
+/** The backlight is on (the first frame was shown) */
+bool p4_backlight_is_lit(void);
 
 /** ES8311 audio codec: true if it answers with its chip ID */
 bool p4_codec_detect(i2c_master_bus_handle_t bus);

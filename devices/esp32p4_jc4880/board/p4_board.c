@@ -14,6 +14,7 @@
 
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_lvgl_port.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -66,6 +67,7 @@ static lv_draw_buf_t s_buf3;
 static volatile int s_scan;             /* the buffer on the panel */
 static volatile int s_pend = -1;        /* the buffer that waits for the next frame start */
 static SemaphoreHandle_t s_latch;       /* given when the waiting buffer went on the panel */
+static volatile bool s_reveal;          /* the next frame is the first screen */
 
 static IRAM_ATTR bool fb_latched(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *e, void *ctx)
 {
@@ -103,6 +105,14 @@ static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px)
     /* if the frame start came between the two lines, the panel shows px
      * already and the next one sets s_scan: only waits a frame longer */
     s_pend = fb_index(px);
+    if (s_reveal) {
+        /* the first screen: light once its frame is on the panel */
+        while (s_pend >= 0) xSemaphoreTake(s_latch, portMAX_DELAY);
+        s_reveal = false;
+        p4_backlight_reveal();
+        ESP_LOGI(TAG, "first frame on the panel, backlight on, %lld ms after the app start",
+                 (long long)(esp_timer_get_time() / 1000));
+    }
     /* the buffer LVGL takes next (lv_refr.c: 1, 2, 3, 1, ...) */
     lv_draw_buf_t *nx = d->buf_act == d->buf_1 ? d->buf_2
                         : d->buf_act == d->buf_2 ? (d->buf_3 ? d->buf_3 : d->buf_1) : d->buf_1;
@@ -253,6 +263,14 @@ bool p4_codec_detect(i2c_master_bus_handle_t bus)
     return ok;
 }
 
+void p4_board_reveal(void)
+{
+    if (p4_backlight_is_lit()) return;
+    s_reveal = true;
+    /* the whole screen is drawn into the next frame */
+    lv_obj_invalidate(lv_screen_active());
+}
+
 esp_err_t p4_board_init(bool boot_screen)
 {
     esp_err_t err = i2c_init();
@@ -265,15 +283,10 @@ esp_err_t p4_board_init(bool boot_screen)
     if (disp_err == ESP_OK) {
         if (boot_screen) {
             p4_boot_screen_show();
-        } else {
             lvgl_port_lock(0);
-            lv_obj_t *scr = lv_screen_active();
-            lv_obj_clean(scr);
-            lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-            lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+            p4_board_reveal();
             lvgl_port_unlock();
         }
-        p4_backlight_set(100);
     } else {
         ESP_LOGE(TAG, "display: %s", esp_err_to_name(disp_err));
     }

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "p4_board.h"
 
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
@@ -45,6 +46,7 @@ void ui_safe_state_show(void)
     lv_obj_set_style_margin_top(title, 4, 0);
     ui_label_center(col, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 64, ui_str(S_SAFE_TEXT1));
     ui_label_center(col, UI_F_BODY, UI_C_WARNING, 23, UI_W - 64, ui_str(S_SAFE_TEXT2));
+    p4_board_reveal();
 
     lvgl_port_unlock();
     ESP_LOGW(TAG, "safe state screen shown");

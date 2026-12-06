@@ -4,6 +4,15 @@
  * 2-lane MIPI DSI, ST7701 with the board vendor's init table, LEDC
  * backlight. Two frame buffers in PSRAM for the LVGL port (direct mode).
  *
+ * The backlight stays off until the first complete frame of the first
+ * screen is on the panel (p4_backlight_reveal, from the flush). A software
+ * reset keeps the backlight pin high and the panel out of reset while the
+ * DSI link goes down under it, and the ST7701 then shows a blue field
+ * (Phone 15b): before every restart the backlight is switched off and its
+ * pin held low through the reset; the bootloader drives it low as well
+ * (bootloader_components/p4_boot_hooks), for the resets that skip the
+ * shutdown handlers (a panic, a watchdog).
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  * (except the init table, see below)
@@ -12,6 +21,7 @@
 #include "p4_board.h"
 
 #include "driver/ledc.h"
+#include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_ldo_regulator.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -19,6 +29,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_st7701.h"
 #include "esp_log.h"
+#include "esp_system.h"
 
 static const char *TAG = "P4_LCD";
 
@@ -81,12 +92,44 @@ static const st7701_lcd_init_cmd_t s_init_cmds[] = {
 #define VSYNC_BACK   8
 #define VSYNC_FRONT  166
 
+static int s_level = 100;               /* the brightness asked for */
+static volatile bool s_lit;             /* the first frame is on the panel */
+
+static void backlight_apply(int percent)
+{
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (1023 * percent) / 100);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 void p4_backlight_set(int percent)
 {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (1023 * percent) / 100);
-    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+    s_level = percent;
+    if (s_lit) backlight_apply(percent);
+}
+
+void p4_backlight_reveal(void)
+{
+    if (s_lit) return;
+    s_lit = true;
+    backlight_apply(s_level);
+}
+
+bool p4_backlight_is_lit(void)
+{
+    return s_lit;
+}
+
+/* esp_restart(): dark at once, and the pin held low through the reset
+ * until backlight_init of the next start takes it over */
+static void backlight_shutdown(void)
+{
+    s_lit = false;
+    backlight_apply(0);
+    gpio_set_direction(P4_PIN_LCD_BL, GPIO_MODE_OUTPUT);
+    gpio_set_level(P4_PIN_LCD_BL, 0);
+    gpio_hold_en(P4_PIN_LCD_BL);
 }
 
 static esp_err_t backlight_init(void)
@@ -106,7 +149,11 @@ static esp_err_t backlight_init(void)
         .timer_sel = LEDC_TIMER_0,
         .duty = 0,                       /* dark until the first frame */
     };
-    return ledc_channel_config(&ch);
+    esp_err_t err = ledc_channel_config(&ch);
+    /* driven low by the LEDC now: release the hold of the last restart */
+    gpio_hold_dis(P4_PIN_LCD_BL);
+    if (err == ESP_OK) esp_register_shutdown_handler(backlight_shutdown);
+    return err;
 }
 
 esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t *panel)

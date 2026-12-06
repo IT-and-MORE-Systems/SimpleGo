@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "UI_CONV";
 
@@ -78,6 +79,9 @@ typedef struct {
     void *user;
     lv_obj_t *title, *text, *main, *cancel;
     bool closing;
+    int64_t t0;                 /* opened (us), and the frame count then */
+    uint32_t frames0;
+    int rows;                   /* parts still coming in */
 } sheet_t;
 
 typedef struct {
@@ -145,10 +149,71 @@ static void sheet_cancel(lv_event_t *e)
     ui_sheet_close(backdrop);
 }
 
+/* Phone 15b: the sheet's parts come in one by one while it rises, from
+ * the right and the left in turn, with the item spring and a fade, 40 ms
+ * apart (the list rows of ui_nav_rows; the panel is LVGL's, so are they) */
+#define SHEET_ROW_DX        60
+#define SHEET_ROW_STAGGER   40
+#define SHEET_ROW_FADE      200
+#define SHEET_ROW_WAY       400
+
+static void sheet_row_step(lv_anim_t *a, int32_t v)
+{
+    lv_obj_t *o = a->var;
+    int32_t dir = (int32_t)(intptr_t)lv_anim_get_user_data(a);
+    int32_t r = v >= (int32_t)ui_ms(SHEET_ROW_WAY) ? 1024 : ui_spring_at(UI_SPRING_ITEM, v);
+    int32_t f = v >= (int32_t)ui_ms(SHEET_ROW_FADE) ? 1024 : v * 1024 / (int32_t)ui_ms(SHEET_ROW_FADE);
+    lv_obj_set_style_translate_x(o, dir * SHEET_ROW_DX * (1024 - r) / 1024, 0);
+    lv_obj_set_style_opa(o, (lv_opa_t)(255 * ui_bezier(f, 0.25f, 0.1f, 0.25f, 1.0f) / 1024), 0);
+}
+
+static void sheet_row_end(lv_anim_t *a)
+{
+    lv_obj_t *o = a->var;
+    lv_obj_remove_local_style_prop(o, LV_STYLE_TRANSLATE_X, 0);
+    lv_obj_remove_local_style_prop(o, LV_STYLE_OPA, 0);
+    sheet_t *s = lv_obj_get_user_data(lv_obj_get_parent(lv_obj_get_parent(o)));
+    if (s && --s->rows == 0) {
+        uint32_t ms = (uint32_t)((esp_timer_get_time() - s->t0) / 1000);
+        uint32_t n = ui_fps_frames() - s->frames0;
+        ESP_LOGI(TAG, "sheet: in, %lu frames in %lu ms (%lu fps)", (unsigned long)n, (unsigned long)ms,
+                 (unsigned long)(ms ? n * 1000 / ms : 0));
+    }
+}
+
+/* after the options of the same call are in */
+static void sheet_rows(void *arg)
+{
+    lv_obj_t *bd = arg;
+    lv_obj_t *pn = lv_obj_get_child(bd, 0);
+    int k = 0;
+    /* the grabber stays with the panel */
+    for (uint32_t i = 1; pn && i < lv_obj_get_child_count(pn); i++) {
+        lv_obj_t *o = lv_obj_get_child(pn, (int32_t)i);
+        if (lv_obj_is_hidden(o) || lv_obj_get_height(o) <= 1) continue;
+        int32_t dir = (k & 1) ? -1 : 1;
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, o);
+        lv_anim_set_user_data(&a, (void *)(intptr_t)dir);
+        lv_anim_set_values(&a, 0, (int32_t)ui_ms(SHEET_ROW_WAY));
+        lv_anim_set_duration(&a, ui_ms(SHEET_ROW_WAY));
+        lv_anim_set_delay(&a, ui_ms((uint32_t)(k * SHEET_ROW_STAGGER)));
+        lv_anim_set_early_apply(&a, true);
+        lv_anim_set_custom_exec_cb(&a, sheet_row_step);
+        lv_anim_set_completed_cb(&a, sheet_row_end);
+        lv_anim_start(&a);
+        k++;
+    }
+    sheet_t *s = lv_obj_get_user_data(bd);
+    s->rows = k;
+}
+
 static void sheet_deleted(lv_event_t *e)
 {
     lv_obj_t *backdrop = lv_event_get_current_target(e);
     lv_anim_delete(backdrop, NULL);
+    lv_async_call_cancel(sheet_rows, backdrop);
     lv_free(lv_obj_get_user_data(backdrop));
 }
 
@@ -156,6 +221,8 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
                    const char *main_label, bool danger, ui_sheet_cb_t on_main, void *user)
 {
     sheet_t *s = lv_malloc_zeroed(sizeof(*s));
+    s->t0 = esp_timer_get_time();
+    s->frames0 = ui_fps_frames();
     s->on_main = on_main;
     s->user = user;
     /* the dim over the page takes every touch */
@@ -220,6 +287,7 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
     int32_t h = lv_obj_get_height(pn);
     lv_obj_set_y(pn, UI_H);
     sheet_anim(bd, UI_H, UI_H - h + UI_RADIUS_SHEET, false);
+    lv_async_call(sheet_rows, bd);
     return bd;
 }
 

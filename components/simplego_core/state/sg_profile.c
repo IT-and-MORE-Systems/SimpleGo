@@ -988,8 +988,8 @@ static void cleanup_files(void)
         if (d) closedir(d);
         sg_platform_storage_unlock();
     }
-    /* ours: the history files of every contact slot */
-    enum { MAX_OWN = 128 * 3 };
+    /* ours: the history files of every contact slot and the vault's notes */
+    enum { MAX_OWN = 128 * 3 + 256 };
     char (*own)[13] = heap_caps_calloc(MAX_OWN, 13, MALLOC_CAP_SPIRAM);
     int n_own = 0;
     static const char *const ext[] = { "bin", "old", "tmp" };
@@ -1000,6 +1000,7 @@ static void cleanup_files(void)
             if (sg_profile_file_name(logical, own[n_own])) n_own++;
         }
     }
+    if (own) n_own += sg_vault_own_files(own + n_own, MAX_OWN - n_own);
     if (!own) {
         heap_caps_free(files);
         return;

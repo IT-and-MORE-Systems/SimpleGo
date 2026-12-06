@@ -1,8 +1,8 @@
 /**
  * SimpleGo - sg_profile_keys.h
- * The open profile's keys for the storage layer (smp_storage.c) and the
- * chat history (smp_history.c). Nothing here hands a key out: names and
- * seals are computed inside sg_profile.c.
+ * The open profile's keys for the storage layer (smp_storage.c), the chat
+ * history (smp_history.c) and the vault (sg_vault.c). Nothing here hands a
+ * key out: names and seals are computed inside sg_profile.c.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -45,6 +45,10 @@ int sg_profile_file_open(const char *name83, const uint8_t *in, size_t in_len, v
 /** Migration of plaintext state into the open profile (smp_storage.c and
  *  smp_history.c call it): legacy history file names to keyed names. */
 void sg_profile_migrate_history_files(void);
+
+/** The vault's own note files (8.3 names) into out, at most cap; returns
+ *  the count (sg_vault.c). */
+int sg_vault_own_files(char (*out)[13], int cap);
 
 /** Test builds (CONFIG_SIMPLEGO_TEST_LINK_PASTE): the console's "ks ..."
  *  commands (listing, unlock timing, Argon2id bench, RAM scan for the

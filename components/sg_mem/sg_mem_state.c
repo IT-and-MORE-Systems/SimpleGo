@@ -70,7 +70,7 @@ size_t sg_mem_state_reset(void)
             } else {
                 /* no copy (no memory at boot): never start on half-reset
                  * state */
-                ESP_LOGE(TAG, "%s: no copy of the initial data", r->name);
+                ESP_LOGE(TAG, "%s: no copy of the initial data", r->name);  // log-ok: a fixed range name (core, pq, wolf, zstd)
                 abort();
             }
         }

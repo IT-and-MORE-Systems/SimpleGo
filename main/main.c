@@ -32,6 +32,7 @@
 
 // SimpleGo core: the public API only
 #include "simplego_core.h"
+#include "sg_profile.h"
 
 // T-Deck platform: SD card, bus lock, Wi-Fi
 #include "tdeck_platform.h"
@@ -445,6 +446,14 @@ void app_main(void) {
 #else
     ESP_LOGI(TAG, "NVS initialized (unencrypted mode)");
 #endif
+
+    /* Phone 15: the profile key store (docs/security/profiles-and-keys.md).
+     * The T-Deck has no calculator: its profile opens here, on the first
+     * start moving the plaintext state into it. */
+    if (sg_profile_boot() != SG_PROFILE_OPEN) {
+        ESP_LOGE(TAG, "profile not opened, halting");
+        while (1) { vTaskDelay(pdMS_TO_TICKS(10000)); }
+    }
 
     // Storage Phase 1: NVS only (before display, no SPI conflict),
     // contact and ratchet arrays in PSRAM

@@ -13,6 +13,7 @@
 #include "smp_types.h"     // SMP_BLOCK_SIZE
 #include "smp_contacts.h"  // find_contact_by_recipient_id, contacts_db
 #include "smp_storage.h"   // Session 48: smp_storage_delete for pending contact cleanup
+#include "sg_profile_keys.h" // the console's "ks" test commands
 #include "smp_servers.h"   // Session 49: SEC-07 fingerprint verification
 #include "smp_home_relay.h" // home_relay: the relay of our queues
 #include "reply_queue.h"   // per-contact reply queues
@@ -2050,6 +2051,7 @@ bool simplego_core_test_line(const char *line)
 #if CONFIG_SIMPLEGO_TEST_TRANSPORT
     if (sg_test_transport_line(line)) return true;
 #endif
+    if (sg_profile_test_line(line)) return true;
 #if CONFIG_SIMPLEGO_TEST_NET_COUNT
     if (sg_netcount_line(line)) return true;
 #endif

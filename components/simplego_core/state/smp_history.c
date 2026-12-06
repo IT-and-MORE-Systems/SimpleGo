@@ -3,7 +3,7 @@
  * Encrypted Chat History on SD Card
  *
  * Architecture:
- *   - Master key "hist_mk" in NVS
+ *   - Master key "hist_mk": a record of the open profile (Phone 15)
  *   - AES-256-GCM per-message encryption, append-only file with 32-byte header
  *   - Delivery status tracked in the unencrypted header (records are never
  *     rewritten)
@@ -35,6 +35,7 @@
 
 #include "smp_history.h"
 #include "smp_storage.h"       // NVS blobs, smp_storage_sd_available()
+#include "sg_profile_keys.h"   // Phone 15: keyed file names of the open profile
 #include "sg_entropy.h"        // salts and nonces from the fail-closed entropy pool
 #include "esp_log.h"
 #include "nvs_flash.h"
@@ -98,20 +99,33 @@ static inline void sd_unlock(void)
 /* ============================================================
  * Paths and NVS keys
  * ============================================================ */
+/* Phone 15: the files of every profile share SG_PROFILE_DATA_DIR under
+ * names keyed by the open profile (docs/security/profiles-and-keys.md, 7);
+ * the logical names are the old ones. */
+static void history_keyed_path(uint8_t slot, const char *ext, char *path, size_t path_len)
+{
+    char logical[16], n83[13];
+    snprintf(logical, sizeof(logical), "chat_%02X.%s", slot, ext);
+    if (!sg_profile_file_name(logical, n83)) {
+        snprintf(n83, sizeof(n83), "none.%s", ext);   /* no profile: nothing opens */
+    }
+    snprintf(path, path_len, "%s/%s", SG_PROFILE_DATA_DIR, n83);
+}
+
 static void history_build_path(uint8_t slot, char *path, size_t path_len)
 {
-    snprintf(path, path_len, "/sdcard/simplego/msgs/chat_%02X.bin", slot);
+    history_keyed_path(slot, "bin", path, path_len);
 }
 
 /* Stale file of a former contact in this slot, kept once (8.3 name, no LFN). */
 static void history_build_old_path(uint8_t slot, char *path, size_t path_len)
 {
-    snprintf(path, path_len, "/sdcard/simplego/msgs/chat_%02X.old", slot);
+    history_keyed_path(slot, "old", path, path_len);
 }
 
 static void history_build_tmp_path(uint8_t slot, char *path, size_t path_len)
 {
-    snprintf(path, path_len, "/sdcard/simplego/msgs/chat_%02X.tmp", slot);
+    history_keyed_path(slot, "tmp", path, path_len);
 }
 
 static void history_salt_key(uint8_t slot, char *key, size_t key_len)
@@ -463,15 +477,9 @@ esp_err_t smp_history_init(void)
 {
     if (s_initialized) return ESP_OK;
 
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open("simplego", NVS_READWRITE, &nvs);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "NVS open failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    size_t key_len = HISTORY_MASTER_KEY_LEN;
-    err = nvs_get_blob(nvs, HISTORY_NVS_KEY, s_master_key, &key_len);
+    /* Phone 15: the master key is a record of the open profile */
+    size_t key_len = 0;
+    esp_err_t err = smp_storage_load_blob(HISTORY_NVS_KEY, s_master_key, HISTORY_MASTER_KEY_LEN, &key_len);
 
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         // First start: generate master key
@@ -479,36 +487,29 @@ esp_err_t smp_history_init(void)
         if (sg_entropy_fill(s_master_key, HISTORY_MASTER_KEY_LEN) != SG_ENTROPY_OK) {
             ESP_LOGE(TAG, "no random bytes: master key not generated");
             sodium_memzero(s_master_key, sizeof(s_master_key));
-            nvs_close(nvs);
             return ESP_FAIL;
         }
-
-        err = nvs_set_blob(nvs, HISTORY_NVS_KEY, s_master_key, HISTORY_MASTER_KEY_LEN);
-        if (err == ESP_OK) {
-            err = nvs_commit(nvs);
-        }
+        err = smp_storage_save_blob_sync(HISTORY_NVS_KEY, s_master_key, HISTORY_MASTER_KEY_LEN);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "NVS write master key failed: %s", esp_err_to_name(err));
             sodium_memzero(s_master_key, sizeof(s_master_key));
-            nvs_close(nvs);
             return err;
         }
         ESP_LOGI(TAG, "Master key generated and persisted");
     } else if (err != ESP_OK || key_len != HISTORY_MASTER_KEY_LEN) {
         ESP_LOGE(TAG, "NVS read master key failed: %s", esp_err_to_name(err));
         sodium_memzero(s_master_key, sizeof(s_master_key));
-        nvs_close(nvs);
         return err != ESP_OK ? err : ESP_ERR_INVALID_SIZE;
     } else {
         ESP_LOGI(TAG, "Master key loaded from NVS");
     }
 
-    nvs_close(nvs);
-
     // Ensure message directory exists (mutex-protected)
     sd_lock();
     mkdir("/sdcard/simplego", 0755);
-    mkdir("/sdcard/simplego/msgs", 0755);
+    mkdir(SG_PROFILE_DATA_DIR, 0755);
+    /* history files of an older firmware get their keyed names (once) */
+    sg_profile_migrate_history_files();
     sd_unlock();
 
     s_initialized = true;

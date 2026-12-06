@@ -90,28 +90,20 @@ bool load_contacts_from_nvs(void) {
         return false;
     }
 
-    // Session 33: per-contact keys ("cnt_00" to "cnt_7f")
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGI(TAG, "NVS: namespace not found, fresh start");
-        memset(contacts_db.contacts, 0, MAX_CONTACTS * sizeof(contact_t));
-        contacts_db.num_contacts = 0;
-        return false;
-    }
-
     // Reset
     memset(contacts_db.contacts, 0, MAX_CONTACTS * sizeof(contact_t));
     contacts_db.num_contacts = 0;
 
-    // Try loading per-contact keys
+    // Session 33: per-contact keys ("cnt_00" to "cnt_7f"); Phone 15:
+    // records of the open profile (smp_storage.h)
     bool found_any = false;
     for (int i = 0; i < MAX_CONTACTS; i++) {
         char key[16];
         snprintf(key, sizeof(key), "cnt_%02x", i);
 
-        size_t required_size = sizeof(contact_t);
-        err = nvs_get_blob(handle, key, &contacts_db.contacts[i], &required_size);
+        size_t required_size = 0;
+        esp_err_t err = smp_storage_load_blob(key, &contacts_db.contacts[i], sizeof(contact_t),
+                                              &required_size);
         if (err == ESP_OK && required_size == sizeof(contact_t) &&
             contacts_db.contacts[i].active) {
             contacts_db.num_contacts++;
@@ -122,10 +114,10 @@ bool load_contacts_from_nvs(void) {
                      contacts_db.contacts[i].recipient_id[1],
                      contacts_db.contacts[i].recipient_id[2],
                      contacts_db.contacts[i].recipient_id[3]);
+        } else {
+            memset(&contacts_db.contacts[i], 0, sizeof(contact_t));
         }
     }
-
-    nvs_close(handle);
 
     if (found_any) {
         ESP_LOGI(TAG, "NVS: Loaded %d contact(s)!", contacts_db.num_contacts);
@@ -142,36 +134,28 @@ bool save_contacts_to_nvs(void) {
         return false;
     }
 
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "NVS: Failed to open for writing");
-        return false;
-    }
-
     // Session 33: Save each active contact individually
     int saved = 0;
+    bool ok = true;
     for (int i = 0; i < MAX_CONTACTS; i++) {
         char key[16];
         snprintf(key, sizeof(key), "cnt_%02x", i);
 
         if (contacts_db.contacts[i].active) {
-            err = nvs_set_blob(handle, key, &contacts_db.contacts[i], sizeof(contact_t));
+            esp_err_t err = smp_storage_save_blob(key, &contacts_db.contacts[i], sizeof(contact_t));
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "NVS: Failed to save '%s': %s", key, esp_err_to_name(err));
+                ok = false;
             } else {
                 saved++;
             }
-        } else {
+        } else if (smp_storage_exists(key)) {
             // Erase key if contact was removed
-            nvs_erase_key(handle, key);  // Ignore error (key may not exist)
+            smp_storage_delete(key);
         }
     }
 
-    err = nvs_commit(handle);
-    nvs_close(handle);
-
-    if (err == ESP_OK) {
+    if (ok) {
         ESP_LOGI(TAG, "NVS: %d contacts saved (per-contact keys)", saved);
         return true;
     }
@@ -189,21 +173,14 @@ bool save_contact_single(int idx) {
     char key[16];
     snprintf(key, sizeof(key), "cnt_%02x", idx);
 
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) return false;
-
+    esp_err_t err = ESP_OK;
     if (contacts_db.contacts[idx].active) {
-        err = nvs_set_blob(handle, key, &contacts_db.contacts[idx], sizeof(contact_t));
+        err = smp_storage_save_blob(key, &contacts_db.contacts[idx], sizeof(contact_t));
     } else {
-        nvs_erase_key(handle, key);
-        err = ESP_OK;
+        smp_storage_delete(key);
     }
 
-    esp_err_t commit_err = nvs_commit(handle);
-    nvs_close(handle);
-
-    if (err == ESP_OK && commit_err == ESP_OK) {
+    if (err == ESP_OK) {
         ESP_LOGI(TAG, "NVS: Contact [%d] saved (%zu bytes)", idx, sizeof(contact_t));
         return true;
     }

@@ -29,16 +29,31 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "core_platform.h"         // SD card of the device
+#include "sg_profile.h"
+#include "sg_profile_keys.h"      // sealed records of the open profile
+#include "sodium.h"
 
 static const char *TAG = "SMP_STOR";
 
 // ============== Internal State ==============
 
 static struct {
-    nvs_handle_t nvs_handle;
+    nvs_handle_t nvs_handle;        /* namespace "simplego": device keys, plaintext of old firmware */
+    nvs_handle_t rec_handle;        /* namespace "sg_rec": the profiles' sealed records */
     bool nvs_ready;
     bool sd_mounted;
 } storage = {0};
+
+/* Phone 15: device settings stay plain in "simplego"; every other key is a
+ * record of the open profile (docs/security/profiles-and-keys.md, 7). */
+bool smp_storage_is_device_key(const char *key)
+{
+    static const char *const dev[] = { "tr_mode", "tz_offset", "dev_s", "ks", "test_rt", "test_wbs" };
+    for (size_t i = 0; i < sizeof(dev) / sizeof(dev[0]); i++) {
+        if (strcmp(key, dev[i]) == 0) return true;
+    }
+    return false;
+}
 
 // ============== Helper: Create directory recursively ==============
 
@@ -71,6 +86,7 @@ static esp_err_t mkdir_p(const char *path) {
 
 esp_err_t smp_storage_init(void) {
     esp_err_t ret;
+    if (storage.nvs_ready) return ESP_OK;
 
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "=== SimpleGo Storage Init (NVS) ===");
@@ -78,6 +94,12 @@ esp_err_t smp_storage_init(void) {
     ret = nvs_open(SMP_STORAGE_NVS_NAMESPACE, NVS_READWRITE, &storage.nvs_handle);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "NVS open failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    ret = nvs_open(SG_PROFILE_REC_NS, NVS_READWRITE, &storage.rec_handle);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "NVS open (records) failed: %s", esp_err_to_name(ret));
+        nvs_close(storage.nvs_handle);
         return ret;
     }
     storage.nvs_ready = true;
@@ -121,6 +143,7 @@ esp_err_t smp_storage_init_sd(void) {
 void smp_storage_deinit(void) {
     if (storage.nvs_ready) {
         nvs_close(storage.nvs_handle);
+        nvs_close(storage.rec_handle);
         storage.nvs_ready = false;
         ESP_LOGI(TAG, "NVS closed");
     }
@@ -137,12 +160,69 @@ bool smp_storage_sd_available(void) {
 }
 
 // ============== NVS Backend ==============
+//
+// Phone 15: a key that is not a device key is a record of the open
+// profile: stored in "sg_rec" under a keyed name, sealed (nonce, XChaCha20-
+// Poly1305 with the stored name as associated data). The functions keep
+// their behaviour (ESP_ERR_NVS_NOT_FOUND, ESP_ERR_INVALID_SIZE for a
+// buffer smaller than the record); without an open profile a record
+// operation returns ESP_ERR_INVALID_STATE.
 
-esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len) {
+typedef struct {
+    nvs_handle_t h;
+    char name[16];
+    bool sealed;
+} rec_ref_t;
+
+static esp_err_t rec_ref(const char *key, rec_ref_t *r)
+{
     if (!storage.nvs_ready) {
         ESP_LOGE(TAG, "NVS not initialized");
         return ESP_ERR_INVALID_STATE;
     }
+    if (smp_storage_is_device_key(key)) {
+        r->h = storage.nvs_handle;
+        snprintf(r->name, sizeof(r->name), "%s", key);
+        r->sealed = false;
+        return ESP_OK;
+    }
+    if (!sg_profile_rec_name(key, r->name)) return ESP_ERR_INVALID_STATE;
+    r->h = storage.rec_handle;
+    r->sealed = true;
+    return ESP_OK;
+}
+
+static esp_err_t blob_write(const rec_ref_t *r, const void *data, size_t len, uint8_t **stored, size_t *stored_len)
+{
+    const void *v = data;
+    size_t n = len;
+    uint8_t *buf = NULL;
+    if (r->sealed) {
+        n = len + SG_SEAL_OVERHEAD;
+        buf = malloc(n);
+        if (!buf) return ESP_ERR_NO_MEM;
+        if (sg_profile_rec_seal(r->name, data, len, buf) != 0) {
+            free(buf);
+            return ESP_ERR_INVALID_STATE;
+        }
+        v = buf;
+    }
+    esp_err_t ret = nvs_set_blob(r->h, r->name, v, n);
+    if (ret == ESP_OK) ret = nvs_commit(r->h);
+    if (stored && ret == ESP_OK) {
+        *stored = buf ? buf : malloc(n);
+        if (!buf && *stored) memcpy(*stored, data, n);
+        *stored_len = n;
+        buf = NULL;
+    }
+    if (buf) {
+        sodium_memzero(buf, n);
+        free(buf);
+    }
+    return ret;
+}
+
+esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len) {
     if (!key || !data || len == 0) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -150,123 +230,226 @@ esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len) {
         ESP_LOGE(TAG, "Blob too large: %zu > %d", len, SMP_STORAGE_MAX_BLOB_SIZE);
         return ESP_ERR_INVALID_SIZE;
     }
-
-    esp_err_t ret = nvs_set_blob(storage.nvs_handle, key, data, len);
+    rec_ref_t r;
+    esp_err_t ret = rec_ref(key, &r);
+    if (ret != ESP_OK) return ret;
+    ret = blob_write(&r, data, len, NULL, NULL);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "nvs_set_blob('%s') failed: %s", key, esp_err_to_name(ret));
         return ret;
     }
-
-    ret = nvs_commit(storage.nvs_handle);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_commit failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
     ESP_LOGD(TAG, "NVS save: '%s' (%zu bytes)", key, len);
     return ESP_OK;
 }
 
 esp_err_t smp_storage_load_blob(const char *key, void *buf, size_t buf_len, size_t *out_len) {
-    if (!storage.nvs_ready) {
-        ESP_LOGE(TAG, "NVS not initialized");
-        return ESP_ERR_INVALID_STATE;
-    }
     if (!key || !buf || buf_len == 0) {
         return ESP_ERR_INVALID_ARG;
     }
+    rec_ref_t r;
+    esp_err_t ret = rec_ref(key, &r);
+    if (ret != ESP_OK) return ret;
 
     size_t required_size = 0;
-    esp_err_t ret = nvs_get_blob(storage.nvs_handle, key, NULL, &required_size);
+    ret = nvs_get_blob(r.h, r.name, NULL, &required_size);
     if (ret != ESP_OK) {
         return ret;
     }
+    if (!r.sealed) {
+        if (required_size > buf_len) {
+            ESP_LOGE(TAG, "Buffer too small for '%s': need %zu, have %zu", key, required_size, buf_len);
+            return ESP_ERR_INVALID_SIZE;
+        }
+        ret = nvs_get_blob(r.h, r.name, buf, &required_size);
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "nvs_get_blob('%s') failed: %s", key, esp_err_to_name(ret));
+            return ret;
+        }
+        if (out_len) *out_len = required_size;
+        return ESP_OK;
+    }
 
-    if (required_size > buf_len) {
-        ESP_LOGE(TAG, "Buffer too small for '%s': need %zu, have %zu", key, required_size, buf_len);
+    if (required_size < SG_SEAL_OVERHEAD) return ESP_ERR_INVALID_SIZE;
+    size_t pt_len = required_size - SG_SEAL_OVERHEAD;
+    if (pt_len > buf_len) {
+        ESP_LOGE(TAG, "Buffer too small for '%s': need %zu, have %zu", key, pt_len, buf_len);
         return ESP_ERR_INVALID_SIZE;
     }
-
-    ret = nvs_get_blob(storage.nvs_handle, key, buf, &required_size);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "nvs_get_blob('%s') failed: %s", key, esp_err_to_name(ret));
-        return ret;
+    uint8_t *raw = malloc(required_size);
+    if (!raw) return ESP_ERR_NO_MEM;
+    ret = nvs_get_blob(r.h, r.name, raw, &required_size);
+    if (ret == ESP_OK && sg_profile_rec_open(r.name, raw, required_size, buf) != 0) {
+        ESP_LOGE(TAG, "record '%s' does not open", key);
+        ret = ESP_ERR_INVALID_CRC;
     }
-
-    if (out_len) {
-        *out_len = required_size;
-    }
-
-    ESP_LOGD(TAG, "NVS load: '%s' (%zu bytes)", key, required_size);
+    free(raw);
+    if (ret != ESP_OK) return ret;
+    if (out_len) *out_len = pt_len;
+    ESP_LOGD(TAG, "NVS load: '%s' (%zu bytes)", key, pt_len);
     return ESP_OK;
 }
 
 esp_err_t smp_storage_delete(const char *key) {
-    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     if (!key) return ESP_ERR_INVALID_ARG;
+    rec_ref_t r;
+    esp_err_t ret = rec_ref(key, &r);
+    if (ret != ESP_OK) return ret;
 
-    esp_err_t ret = nvs_erase_key(storage.nvs_handle, key);
+    ret = nvs_erase_key(r.h, r.name);
     if (ret != ESP_OK && ret != ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGE(TAG, "nvs_erase_key('%s') failed: %s", key, esp_err_to_name(ret));
         return ret;
     }
 
-    nvs_commit(storage.nvs_handle);
+    nvs_commit(r.h);
     ESP_LOGD(TAG, "NVS delete: '%s' %s", key,
              ret == ESP_ERR_NVS_NOT_FOUND ? "(not found)" : "OK");
     return ret;
 }
 
 bool smp_storage_exists(const char *key) {
-    if (!storage.nvs_ready || !key) return false;
-
+    if (!key) return false;
+    rec_ref_t r;
+    if (rec_ref(key, &r) != ESP_OK) return false;
     size_t required_size = 0;
-    esp_err_t ret = nvs_get_blob(storage.nvs_handle, key, NULL, &required_size);
+    esp_err_t ret = nvs_get_blob(r.h, r.name, NULL, &required_size);
     return (ret == ESP_OK && required_size > 0);
 }
 
 // ============== Write-Before-Send (Evgeny's Pattern) ==============
 
 esp_err_t smp_storage_save_blob_sync(const char *key, const void *data, size_t len) {
-    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     if (!key || !data || len == 0) return ESP_ERR_INVALID_ARG;
     if (len > SMP_STORAGE_MAX_BLOB_SIZE) return ESP_ERR_INVALID_SIZE;
+    rec_ref_t r;
+    esp_err_t ret = rec_ref(key, &r);
+    if (ret != ESP_OK) return ret;
 
     int64_t t_start = esp_timer_get_time();
 
-    esp_err_t ret = nvs_set_blob(storage.nvs_handle, key, data, len);
-    if (ret != ESP_OK) {
+    uint8_t *stored = NULL;
+    size_t n = 0;
+    ret = blob_write(&r, data, len, &stored, &n);
+    if (ret != ESP_OK || !stored) {
         ESP_LOGE(TAG, "SYNC write '%s' failed: %s", key, esp_err_to_name(ret));
-        return ret;
+        free(stored);
+        return ret != ESP_OK ? ret : ESP_ERR_NO_MEM;
     }
 
-    ret = nvs_commit(storage.nvs_handle);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "SYNC commit '%s' failed: %s", key, esp_err_to_name(ret));
-        return ret;
-    }
-
-    uint8_t *verify_buf = malloc(len);
+    /* read back what was written (sealed bytes for a record) */
+    uint8_t *verify_buf = malloc(n);
     if (!verify_buf) {
-        ESP_LOGE(TAG, "SYNC verify malloc failed (%zu bytes)", len);
+        ESP_LOGE(TAG, "SYNC verify malloc failed (%zu bytes)", n);
+        sodium_memzero(stored, n);
+        free(stored);
         return ESP_ERR_NO_MEM;
     }
-
-    size_t verify_len = len;
-    ret = nvs_get_blob(storage.nvs_handle, key, verify_buf, &verify_len);
-    if (ret != ESP_OK || verify_len != len || memcmp(data, verify_buf, len) != 0) {
+    size_t verify_len = n;
+    ret = nvs_get_blob(r.h, r.name, verify_buf, &verify_len);
+    bool same = ret == ESP_OK && verify_len == n && memcmp(stored, verify_buf, n) == 0;
+    sodium_memzero(stored, n);
+    sodium_memzero(verify_buf, n);
+    free(stored);
+    free(verify_buf);
+    if (!same) {
         ESP_LOGE(TAG, "SYNC verify FAILED for '%s'! Data corruption!", key);
-        free(verify_buf);
         return ESP_ERR_INVALID_RESPONSE;
     }
-    free(verify_buf);
 
-    int64_t t_end = esp_timer_get_time();
-    int64_t elapsed_us = t_end - t_start;
-
+    int64_t elapsed_us = esp_timer_get_time() - t_start;
     ESP_LOGI(TAG, "SYNC save: '%s' (%zu bytes) verified in %lld us", key, len, elapsed_us);
-
     return ESP_OK;
+}
+
+// ============== Raw access for sg_profile.c ==============
+
+esp_err_t smp_storage_rec_raw_set(const char *stored, const void *v, size_t len)
+{
+    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = nvs_set_blob(storage.rec_handle, stored, v, len);
+    if (ret == ESP_OK) ret = nvs_commit(storage.rec_handle);
+    return ret;
+}
+
+static esp_err_t raw_get(nvs_handle_t h, const char *name, uint8_t **out, size_t *len)
+{
+    size_t n = 0;
+    *out = NULL;
+    esp_err_t ret = nvs_get_blob(h, name, NULL, &n);
+    if (ret != ESP_OK) return ret;
+    uint8_t *b = malloc(n ? n : 1);
+    if (!b) return ESP_ERR_NO_MEM;
+    ret = nvs_get_blob(h, name, b, &n);
+    if (ret != ESP_OK) {
+        free(b);
+        return ret;
+    }
+    *out = b;
+    *len = n;
+    return ESP_OK;
+}
+
+esp_err_t smp_storage_rec_raw_get(const char *stored, uint8_t **out, size_t *len)
+{
+    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
+    return raw_get(storage.rec_handle, stored, out, len);
+}
+
+esp_err_t smp_storage_rec_raw_erase(const char *stored)
+{
+    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = nvs_erase_key(storage.rec_handle, stored);
+    nvs_commit(storage.rec_handle);
+    return ret;
+}
+
+/* Names of the blobs in a namespace; plain_only: not the device keys */
+static int list_ns(const char *ns, bool plain_only, char (**names)[16])
+{
+    *names = NULL;
+    int n = 0, cap = 0;
+    nvs_iterator_t it = NULL;
+    esp_err_t ret = nvs_entry_find(NVS_DEFAULT_PART_NAME, ns, NVS_TYPE_BLOB, &it);
+    while (ret == ESP_OK) {
+        nvs_entry_info_t info;
+        nvs_entry_info(it, &info);
+        if (!plain_only || !smp_storage_is_device_key(info.key)) {
+            if (n == cap) {
+                cap = cap ? cap * 2 : 64;
+                char (*nn)[16] = realloc(*names, (size_t)cap * 16);
+                if (!nn) break;
+                *names = nn;
+            }
+            snprintf((*names)[n++], 16, "%s", info.key);
+        }
+        ret = nvs_entry_next(&it);
+    }
+    nvs_release_iterator(it);
+    return n;
+}
+
+int smp_storage_rec_list(char (**names)[16])
+{
+    return list_ns(SG_PROFILE_REC_NS, false, names);
+}
+
+int smp_storage_plain_list(char (**names)[16])
+{
+    return list_ns(SMP_STORAGE_NVS_NAMESPACE, true, names);
+}
+
+esp_err_t smp_storage_plain_get(const char *key, uint8_t **out, size_t *len)
+{
+    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
+    return raw_get(storage.nvs_handle, key, out, len);
+}
+
+esp_err_t smp_storage_plain_erase(const char *key)
+{
+    if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = nvs_erase_key(storage.nvs_handle, key);
+    nvs_commit(storage.nvs_handle);
+    return ret;
 }
 
 // ============== SD Card Backend ==============

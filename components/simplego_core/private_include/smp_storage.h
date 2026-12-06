@@ -126,6 +126,29 @@ esp_err_t smp_storage_delete(const char *key);
  */
 bool smp_storage_exists(const char *key);
 
+// ============== Profile records (Phone 15) ==============
+//
+// Every key except the device keys (smp_storage_is_device_key: transport
+// mode, time zone, device secret, key store) is a record of the open
+// profile: sealed in namespace "sg_rec" under a keyed name
+// (docs/security/profiles-and-keys.md, section 7). The functions above and
+// below work unchanged for both; a record needs an open profile.
+
+/** A device key: stays plain in namespace "simplego" */
+bool smp_storage_is_device_key(const char *key);
+
+/** Raw sealed records (sg_profile.c): set, get (malloc'd copy), erase, and
+ *  the stored names (malloc'd array; returns the count) */
+esp_err_t smp_storage_rec_raw_set(const char *stored, const void *v, size_t len);
+esp_err_t smp_storage_rec_raw_get(const char *stored, uint8_t **out, size_t *len);
+esp_err_t smp_storage_rec_raw_erase(const char *stored);
+int smp_storage_rec_list(char (**names)[16]);
+
+/** Plaintext blobs of an older firmware in "simplego" (migration) */
+int smp_storage_plain_list(char (**names)[16]);
+esp_err_t smp_storage_plain_get(const char *key, uint8_t **out, size_t *len);
+esp_err_t smp_storage_plain_erase(const char *key);
+
 // ============== Write-Before-Send (Evgeny's Idempotency Pattern) ==============
 
 /**

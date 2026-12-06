@@ -9,6 +9,7 @@
  */
 
 #include "simplego_core.h"
+#include "sg_profile.h"
 #include "core_platform.h"
 
 #include <string.h>
@@ -342,6 +343,11 @@ void simplego_core_run(void)
         ESP_LOGI(TAG, "No previous session found - fresh start");
         session_restored = false;
     }
+
+    /* Phone 15: an erase asked for by an emergency calculation (or by
+     * switching the calculator off) removes the other profile's records and
+     * files in the background, after the open profile has loaded */
+    sg_profile_start_cleanup();
 
     smp_start_offline();
 

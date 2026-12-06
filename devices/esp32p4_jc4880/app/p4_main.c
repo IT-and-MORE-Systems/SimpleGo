@@ -25,6 +25,7 @@
 #include "hal/cache_ll.h"
 
 #include "simplego_core.h"
+#include "sg_profile.h"
 #include "p4_board.h"
 #include "p4_platform.h"
 #include "p4_wifi.h"
@@ -184,6 +185,15 @@ void app_main(void)
         return;
     }
     ui_test_start();            /* test builds: the console drives the UI */
+
+    /* the profile key store (docs/security/profiles-and-keys.md): opens
+     * the profile, moving plaintext state of an older version into it;
+     * with the calculator on, the calculator opens it */
+    sg_profile_boot_t pb = sg_profile_boot();
+    if (pb == SG_PROFILE_FAILED) {
+        ESP_LOGE(TAG, "no profile");
+        return;
+    }
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
     list_partitions();

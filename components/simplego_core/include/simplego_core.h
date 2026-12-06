@@ -89,11 +89,16 @@ void simplego_core_set_event_handler(sg_event_handler_t handler, void *ctx);
  * main/main.c):
  *   simplego_core_init()            crypto, before anything else
  *   nvs_flash_init()                device: plain or encrypted NVS
+ *   sg_profile_boot()               the key store (sg_profile.h); with the
+ *                                   calculator on, sg_profile_unlock()
+ *                                   first: nothing below runs locked
  *   simplego_core_load()            stored settings, state arrays in PSRAM
  *   (display and UI, register the event handler)
- *   simplego_core_mount_storage()   SD card through the platform
- *   (network up: sg_platform_network_up() true, clock set when possible)
- *   simplego_core_run()             connect, subscribe, app loop: blocks
+ *   simplego_core_mount_storage()   SD card through the platform (it may
+ *                                   also come before sg_profile_boot())
+ *   simplego_core_run()             contacts and chats at once, offline;
+ *                                   connects and subscribes once the
+ *                                   network is up; app loop: blocks
  *==========================================================================*/
 
 #define SIMPLEGO_CORE_VERSION "0.4.0-beta"

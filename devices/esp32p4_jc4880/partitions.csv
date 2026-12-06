@@ -12,6 +12,10 @@
 # C6 when the versions differ (platform/p4_c6_update.c). storage (unused
 # so far) shrinks to the rest.
 #
+# Phone 15: sg_keys holds the profile key store (sg_profile.c) in two 4 KB
+# sectors used in turn, so a replaced key store is physically erased
+# (docs/security/profiles-and-keys.md). Its subtype is an application one.
+#
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x11000,  0x100000,
 otadata,  data, ota,      0x111000, 0x2000,
@@ -20,4 +24,5 @@ nvs_keys, data, nvs_keys, 0x114000, 0x1000,
 ota_0,    app,  ota_0,    0x120000, 0x500000,
 ota_1,    app,  ota_1,    0x620000, 0x500000,
 c6_fw,    data, 0x40,     0xb20000, 0x200000,
-storage,  data, spiffs,   0xd20000, 0x2e0000,
+sg_keys,  data, 0x41,     0xd20000, 0x2000,
+storage,  data, spiffs,   0xd22000, 0x2de000,

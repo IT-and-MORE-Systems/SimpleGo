@@ -7,6 +7,7 @@
  */
 
 #include "reply_queue.h"
+#include "smp_storage.h"   // Phone 15: records of the open profile
 #include "smp_home_relay.h"  // home_relay (server info)
 #include "smp_types.h"       // MAX_CONTACTS
 #include "smp_contacts.h"    // ED25519_SPKI_HEADER, X25519_SPKI_HEADER
@@ -97,25 +98,10 @@ bool reply_queue_save(int slot)
     char key[16];
     make_nvs_key(slot, key, sizeof(key));
 
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    /* Phone 15: a record of the open profile (smp_storage.h) */
+    esp_err_t err = smp_storage_save_blob(key, rq, sizeof(reply_queue_t));
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "RQ[%d] NVS open failed: %s", slot, esp_err_to_name(err));
-        return false;
-    }
-
-    err = nvs_set_blob(h, key, rq, sizeof(reply_queue_t));
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "RQ[%d] NVS set_blob failed: %s", slot, esp_err_to_name(err));
-        nvs_close(h);
-        return false;
-    }
-
-    err = nvs_commit(h);
-    nvs_close(h);
-
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "RQ[%d] NVS commit failed: %s", slot, esp_err_to_name(err));
+        ESP_LOGE(TAG, "RQ[%d] NVS save failed: %s", slot, esp_err_to_name(err));
         return false;
     }
 
@@ -143,15 +129,8 @@ bool reply_queue_load(int slot)
     char key[16];
     make_nvs_key(slot, key, sizeof(key));
 
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &h);
-    if (err != ESP_OK) {
-        return false;  // Normal at first boot, no log spam
-    }
-
-    size_t len = sizeof(reply_queue_t);
-    err = nvs_get_blob(h, key, rq, &len);
-    nvs_close(h);
+    size_t len = 0;
+    esp_err_t err = smp_storage_load_blob(key, rq, sizeof(reply_queue_t), &len);
 
     if (err != ESP_OK || len != sizeof(reply_queue_t)) {
         memset(rq, 0, sizeof(reply_queue_t));

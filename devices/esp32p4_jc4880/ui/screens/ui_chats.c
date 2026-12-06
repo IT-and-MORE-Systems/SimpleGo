@@ -15,6 +15,7 @@
 #include "ui_screens.h"
 #include "widgets/ui_go.h"
 #include "sg_profile.h"
+#include "sg_vault.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -223,12 +224,48 @@ static void status_paint(chats_ctx_t *c)
     lv_obj_set_style_shadow_width(c->dot, c->net == UI_NET_CONNECTED ? 6 : 0, 0);
 }
 
+static void open_vault(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_push(&ui_pg_vault, 0, UI_TR_PUSH);
+}
+
+/* Main.dc.html: the vault after the chats (80 px, Leuchtring 52, 17/22
+ * and 15/20) */
+static void vault_row(lv_obj_t *list)
+{
+    lv_obj_t *r = ui_box(list);
+    lv_obj_set_size(r, lv_pct(100), 80);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 16, 0);
+    ui_overflow(r, 16);
+    ui_style_pressable(r, UI_C_BACKGROUND);
+    lv_obj_add_event_cb(r, open_vault, LV_EVENT_CLICKED, NULL);
+    ui_icon(r, &ui_img_lr_vault_52, 52);
+    lv_obj_t *col = ui_box(r);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 4, 0);
+    ui_label(col, UI_F_HEAD, UI_C_TEXT, 22, ui_str(S_VAULT));
+    lv_obj_t *s = ui_label(col, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 20,
+                           ui_str(sg_vault_available() ? S_VAULT_ROW_SUB : S_VAULT_NO_SD));
+    lv_obj_set_width(s, lv_pct(100));
+    ui_label_one_line(s);
+}
+
 static void list_fill(ui_page_t *p)
 {
     chats_ctx_t *c = p->ctx;
     int64_t t0 = esp_timer_get_time();
     int32_t sy = lv_obj_get_scroll_y(c->list);
     lv_obj_clean(c->list);
+    if (c->mode == 2) {
+        /* the Vault segment */
+        vault_row(c->list);
+        return;
+    }
     entry_t *e = lv_malloc(sizeof(entry_t) * SG_MAX_CONTACTS);
     if (!e) return;
     int n = 0;
@@ -247,7 +284,9 @@ static void list_fill(ui_page_t *p)
         lv_obj_t *l = ui_label_center(c->list, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48,
                                       ui_str(c->mode == 0 ? S_EMPTY_CHATS : S_EMPTY_CONTACTS));
         lv_obj_set_style_pad_top(l, 48, 0);
+        lv_obj_set_style_pad_bottom(l, 48, 0);
     }
+    if (c->mode == 0) vault_row(c->list);
     lv_obj_update_layout(c->list);
     lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
     ESP_LOGI(TAG, "list: %d contact(s) in %lld ms", n, (esp_timer_get_time() - t0) / 1000);
@@ -319,8 +358,8 @@ static void chats_build(ui_page_t *p)
     c->status = ui_label(st, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, "");
     status_paint(c);
 
-    const char *segs[2] = { ui_str(S_SEG_ALL), ui_str(S_SEG_CONTACTS) };
-    c->seg = ui_segment(col, segs, 2, c->mode, seg_changed, p);
+    const char *segs[3] = { ui_str(S_SEG_ALL), ui_str(S_SEG_CONTACTS), ui_str(S_VAULT) };
+    c->seg = ui_segment(col, segs, 3, c->mode, seg_changed, p);
     lv_obj_set_width(c->seg, lv_pct(100));
 
     c->list = ui_box(col);
@@ -428,6 +467,12 @@ static void menu_settings(lv_event_t *e)
     ui_nav_push(&ui_pg_settings, 0, UI_TR_PUSH);
 }
 
+static void menu_vault(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_push(&ui_pg_vault, 0, UI_TR_PUSH);
+}
+
 static lv_obj_t *tile(lv_obj_t *grid, const lv_image_dsc_t *icon, const char *label, lv_event_cb_t cb)
 {
     /* 128 px high, radius 22, surface; icon 54 + 12 gap + 15/18 500 */
@@ -451,7 +496,8 @@ static lv_obj_t *tile(lv_obj_t *grid, const lv_image_dsc_t *icon, const char *la
 
 /* GoReference: the profile rises at 60 ms; the tiles at the delays of
  * their places in the reference's grid (one row of three: 180, 100,
- * 180 ms); the hint fades in after 300 ms */
+ * 180 ms; the vault in the second row at 260 ms); the hint fades in after
+ * 300 ms */
 static void menu_build(ui_page_t *p)
 {
     lv_obj_t *col = ui_box(p->root);
@@ -502,11 +548,12 @@ static void menu_build(ui_page_t *p)
     lv_obj_set_style_pad_column(grid, 12, 0);
     lv_obj_set_style_pad_row(grid, 12, 0);
     ui_overflow(grid, 24);
-    static const uint16_t delay[3] = { 180, 100, 180 };
+    static const uint16_t delay[4] = { 180, 100, 180, 260 };
     ui_nav_rise(p, tile(grid, &ui_img_lr_link_54, ui_str(S_TILE_LINK), menu_link), delay[0], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_scan_54, ui_str(S_TILE_SCAN), menu_scan), delay[1], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[2],
                 UI_RISE_ITEM);
+    ui_nav_rise(p, tile(grid, &ui_img_lr_vault_54, ui_str(S_VAULT), menu_vault), delay[3], UI_RISE_ITEM);
 
     /* the double tap only with the calculator on */
     ui_str_t hs = sg_profile_calc_enabled() ? S_GESTURE_HINT_CALC : S_GESTURE_HINT;

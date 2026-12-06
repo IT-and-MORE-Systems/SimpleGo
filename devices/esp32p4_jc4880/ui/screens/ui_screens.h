@@ -64,6 +64,13 @@ bool ui_setup_lock_pending(void);
 /** The Settings row "Calculator": its subtitle */
 void ui_calc_privacy_sub(char *out, size_t cap);
 
+/* The vault (ui_vault.c): the notes (Vault.dc.html), a note
+ * (NoteView.dc.html, arg: note id), editing (NoteEdit.dc.html, arg: note
+ * id, 0 for a new note) */
+extern const ui_page_def_t ui_pg_vault;
+extern const ui_page_def_t ui_pg_note;
+extern const ui_page_def_t ui_pg_note_edit;
+
 /** The network chosen for the password page */
 typedef struct {
     char ssid[33];

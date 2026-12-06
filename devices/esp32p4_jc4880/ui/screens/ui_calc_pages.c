@@ -1225,6 +1225,7 @@ static void setlock_build(ui_page_t *p)
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 10, 0);
     lv_obj_move_background(col);
+    ui_nav_rows(p, col);
 
     lv_obj_t *card = ui_card(col);
     lv_obj_t *sw_sub;

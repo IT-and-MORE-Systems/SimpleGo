@@ -218,6 +218,7 @@ static void vault_build(ui_page_t *p)
     c->cap = ui_cap(col, "");
     lv_obj_set_style_pad_hor(c->cap, 4, 0);
     c->card = ui_card(col);
+    ui_nav_rows(p, c->card);       /* the notes come in one by one */
     lv_obj_set_hidden(c->card, true);
     c->empty = ui_label_center(col, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48, ui_str(S_NO_NOTES));
     lv_obj_set_hidden(c->empty, true);

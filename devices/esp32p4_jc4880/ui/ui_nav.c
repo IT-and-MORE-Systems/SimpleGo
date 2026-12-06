@@ -99,6 +99,8 @@ static struct {
     uint32_t total;             /* ms, slow motion included */
     int64_t t0;
     uint32_t frames0;
+    int64_t trig;               /* the trigger (the call that started it) */
+    uint32_t first_us;          /* from it to the first composed frame on the panel */
     /* cost per frame: the transition's own work, LVGL's drawing */
     int32_t v;                  /* where it is: ms since the start */
     int64_t exec_us, draw_us, draw_t0, wait_us, flush_t0, comp_us;
@@ -183,8 +185,11 @@ static ui_page_t *page_new(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
     return p;
 }
 
+static void rows_page_gone(ui_page_t *p);
+
 static void page_free(ui_page_t *p)
 {
+    rows_page_gone(p);
     if (p->def->destroy) p->def->destroy(p);
     lv_obj_delete(p->root);
     if (p->ctx) lv_free(p->ctx);
@@ -206,7 +211,8 @@ ui_page_t *ui_nav_find(const ui_page_def_t *def)
 
 bool ui_nav_busy(void)
 {
-    return s_tr.on;
+    /* the rows' composition never holds anything up */
+    return s_tr.on && s_tr.tr != UI_TR_ROWS;
 }
 
 void ui_nav_origin(int x, int y)
@@ -316,6 +322,8 @@ static void frame_cb(lv_event_t *e)
 {
     (void)e;
     ui_fps_frame();
+    if (s_tr.on && s_tr.trig && !s_tr.first_us && s_tr.comp_n)
+        s_tr.first_us = (uint32_t)(esp_timer_get_time() - s_tr.trig);
     /* the touch read (and the throw's next step) before the next frame */
     if (s_scroll_indev) lv_timer_ready(lv_indev_get_read_timer(s_scroll_indev));
     /* the next frame starts at once: the port's task would sleep until
@@ -325,6 +333,7 @@ static void frame_cb(lv_event_t *e)
 
 static void wave_draw(lv_draw_buf_t *fb);
 static void q_wait(void);
+static void rows_draw(int32_t px, int32_t py, uint32_t page_opa);
 
 /* how long LVGL draws a frame while a transition runs */
 static void render_cb(lv_event_t *e)
@@ -1069,6 +1078,7 @@ static void push_apply(int32_t v)
     s_q_on = s_tr.push_q;
     /* the old page shows only left of the new one */
     ppa_page(s_tr.buf_under, 0, 0, -x_under, 0, x_over, UI_H, (uint32_t)veil_u);
+    if (s_tr.reverse) rows_draw(x_under, 0, (uint32_t)(255 - veil_u));
     if (x_over > 0 && x_over < UI_W && sh > 0) ppa_shadow(x_over, (uint32_t)(SHADOW_OPA * sh / 1024));
     ppa_page(s_tr.buf_over, x_over, 0, 0, 0, UI_W - x_over, UI_H, (uint32_t)veil_o);
     /* the messages fly in while the page comes (under its veil); the CPU
@@ -1108,6 +1118,7 @@ static void push_apply(int32_t v)
         ppa_argb(s_tr.buf_plabel, s_tr.plabel_x + 18 * (1024 - p) / 1024, s_tr.plabel_y,
                  (uint32_t)(255 * p / 1024));
     }
+    if (!s_tr.reverse) rows_draw(x_over, 0, (uint32_t)(255 - veil_o));
     t = esp_timer_get_time();
     q_wait();
     s_tr.msg_wait_us += esp_timer_get_time() - t;
@@ -1225,6 +1236,8 @@ static void stage_layers(int32_t v)
     /* the spring overshoots: the two pages may part, the gap is ground */
     int32_t gap0 = y_under + UI_H, gap1 = y_box;
     ppa_page(s_tr.buf_under, 0, y_under, 0, 0, UI_W, UI_H, 0);
+    /* closing: the rows of the page under come in as it comes back */
+    if (s_tr.reverse) rows_draw(0, y_under, 255);
     if (gap1 > gap0) ppa_page(s_tr.buf_over, 0, gap0, 0, 0, UI_W, gap1 - gap0, 255);
     ppa_page(s_tr.buf_over, 0, y_box, 0, 0, UI_W, UI_H, 0);
     for (int i = 0; i < s_tr.n_el; i++) {
@@ -2224,6 +2237,249 @@ static void reveal_free(void)
  * running a transition
  * ====================================================================*/
 
+/* ======================================================================
+ * ROWS (Phone 15b): the rows of a list come in. Each row in view is an
+ * ARGB image; the page is composed without them (its image with the rows
+ * transparent), the rows above it. Within a PUSH push_apply draws them
+ * on the page that comes; after any transition (or by ui_nav_rows_play)
+ * a composition of its own (UI_TR_ROWS) goes on with them. Then the page
+ * is not hidden but transparent: LVGL does not draw it, a touch reaches
+ * it (the layer takes none), and the press ends the rows.
+ * ====================================================================*/
+
+#define ROWS_MAX        12
+#define ROW_DX          60      /* px they come from, right and left */
+#define ROW_STAGGER     40
+#define ROW_FADE        200
+#define ROW_WAY         400     /* no row longer on its way (60 px: < 1 px left) */
+#define ROW_IN_PUSH     200     /* in a push or the menu's close they start this far in */
+
+static struct {
+    bool on;
+    ui_page_t *page;
+    el_t el[ROWS_MAX];
+    lv_obj_t *obj[ROWS_MAX];
+    int n;
+    int64_t t0;                 /* the first row's start (us) */
+    bool hooked;                /* the press hook on the input devices */
+    lv_draw_buf_t *bare;        /* the page without its rows and dock, when the
+                                 * transition's image of it has the dock */
+    int32_t cx0, cx1;           /* the rows stay within this (a card's width) */
+    uint32_t snap_us;           /* taking their images */
+} s_lr;
+
+static void rows_free(void)
+{
+    for (int i = 0; i < s_lr.n; i++) drop_buf(&s_lr.el[i].buf);
+    drop_buf(&s_lr.bare);
+    s_lr.n = 0;
+    s_lr.on = false;
+    s_lr.page = NULL;
+}
+
+/* the rows of box in view as images, cut to the view; they stay
+ * transparent until rows_unbare, so a snapshot of the page is bare */
+static void rows_snap(ui_page_t *p, lv_obj_t *box)
+{
+    rows_free();
+    if (!p || !box) return;
+    int64_t t_in = esp_timer_get_time();
+    bool hidden = lv_obj_is_hidden(p->root);
+    lv_obj_set_hidden(p->root, false);
+    lv_obj_update_layout(p->root);
+    lv_area_t v;
+    lv_obj_get_coords(box, &v);
+    /* rows of a card stay in it; others may cross the page's margin */
+    bool card = lv_obj_get_style_bg_opa(box, LV_PART_MAIN) > LV_OPA_TRANSP;
+    s_lr.cx0 = card ? LV_MAX(v.x1, 0) : 0;
+    s_lr.cx1 = card ? LV_MIN(v.x2 + 1, UI_W) : UI_W;
+    v.y1 = LV_MAX(v.y1, 0);
+    v.y2 = LV_MIN(v.y2, UI_H - 1);
+    uint32_t n = lv_obj_get_child_count(box);
+    for (uint32_t i = 0; i < n && s_lr.n < ROWS_MAX; i++) {
+        lv_obj_t *c = lv_obj_get_child(box, (int32_t)i);
+        if (lv_obj_is_hidden(c)) continue;
+        lv_area_t a;
+        lv_obj_get_coords(c, &a);
+        if (a.y2 < v.y1 || a.y1 > v.y2) continue;
+        el_t *el = &s_lr.el[s_lr.n];
+        memset(el, 0, sizeof(*el));
+        if (!snap_el(c, el)) continue;
+        if (el->y < v.y1) {
+            int32_t d = v.y1 - el->y;
+            el->sy += d;
+            el->y += d;
+            el->h -= d;
+        }
+        if (el->y + el->h > v.y2 + 1) el->h = v.y2 + 1 - el->y;
+        if (el->h <= 0) {
+            drop_buf(&el->buf);
+            continue;
+        }
+        el->delay = (uint16_t)(s_lr.n * ROW_STAGGER);
+        el->kind = (uint8_t)(s_lr.n & 1);         /* 0 from the right, 1 from the left */
+        s_lr.obj[s_lr.n++] = c;
+    }
+    for (int i = 0; i < s_lr.n; i++) lv_obj_set_style_opa(s_lr.obj[i], LV_OPA_TRANSP, 0);
+    lv_obj_set_hidden(p->root, hidden);
+    s_lr.page = p;
+    s_lr.on = s_lr.n > 0;
+    s_lr.snap_us = (uint32_t)(esp_timer_get_time() - t_in);
+}
+
+static void rows_unbare(void)
+{
+    for (int i = 0; i < s_lr.n; i++) lv_obj_remove_local_style_prop(s_lr.obj[i], LV_STYLE_OPA, 0);
+}
+
+static lv_draw_buf_t *snap(ui_page_t *p, bool with_dock, bool bare, bool no_plate);
+
+/* Before rows_unbare, when the transition draws p with the dock on it:
+ * the live dock is above the rows' own composition, so that one takes an
+ * image of p without it (not the dock's glow twice) */
+static void rows_bare_snap(ui_page_t *p, bool dock_in_image)
+{
+    if (s_lr.on && s_lr.page == p && dock_in_image) s_lr.bare = snap(p, false, false, false);
+}
+
+static int64_t rows_end_us(void)
+{
+    return s_lr.t0 + (int64_t)ui_ms((uint32_t)((s_lr.n - 1) * ROW_STAGGER + ROW_WAY)) * 1000;
+}
+
+/* the rows on their page at (px, py), the page at opacity page_opa
+ * (0..255); a row does not leave its page's width (its card's) */
+static void rows_draw(int32_t px, int32_t py, uint32_t page_opa)
+{
+    if (!s_lr.on || !page_opa) return;
+    int32_t t = (int32_t)((esp_timer_get_time() - s_lr.t0) / 1000);
+    for (int i = 0; i < s_lr.n; i++) {
+        el_t *el = &s_lr.el[i];
+        int32_t tt = t - (int32_t)ui_ms(el->delay);
+        if (tt <= 0) continue;
+        int32_t r = tt >= (int32_t)ui_ms(ROW_WAY) ? 1024 : ui_spring_at(UI_SPRING_ITEM, tt);
+        int32_t dx = (el->kind ? -ROW_DX : ROW_DX) * (1024 - r) / 1024;
+        uint32_t a = (uint32_t)(255 * EASE(prog(t, el->delay, ROW_FADE)) / 1024) * page_opa / 255;
+        int32_t x = px + el->x + dx, sx = el->sx, w = el->w;
+        int32_t x0 = px + s_lr.cx0, x1 = px + s_lr.cx1;
+        if (x < x0) {
+            sx += x0 - x;
+            w -= x0 - x;
+            x = x0;
+        }
+        if (x + w > x1) w = x1 - x;
+        if (a && w > 0) ppa_argb_blk(el->buf, sx, el->sy, w, el->h, x, py + el->y, a);
+    }
+}
+
+static void rows_stop(void);
+static void tr_free(void);
+
+/* at once, not later: what the press does (a new list, rows_play) comes
+ * after it */
+static void rows_press(lv_event_t *e)
+{
+    (void)e;
+    rows_stop();
+}
+
+static void rows_hook(bool on)
+{
+    if (on == s_lr.hooked) return;
+    s_lr.hooked = on;
+    for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) {
+        if (on) lv_indev_add_event_cb(i, rows_press, LV_EVENT_PRESSED, NULL);
+        else lv_indev_remove_event_cb_with_user_data(i, rows_press, NULL);
+    }
+}
+
+static void rows_stop(void)
+{
+    if (s_tr.on && s_tr.tr == UI_TR_ROWS) {
+        lv_anim_delete(&s_tr, NULL);
+        tr_free();
+        s_tr.on = false;
+        render_full(false);
+    }
+    if (s_lr.page) {
+        lv_obj_remove_local_style_prop(s_lr.page->root, LV_STYLE_OPA, 0);
+        lv_obj_invalidate(s_lr.page->root);
+    }
+    rows_hook(false);
+    rows_free();
+}
+
+/* a page is freed: its rows go with it */
+static void rows_page_gone(ui_page_t *p)
+{
+    if (s_lr.page == p) rows_stop();
+}
+
+static void tr_exec(lv_anim_t *a, int32_t v);
+
+static void rows_done(lv_anim_t *a)
+{
+    (void)a;
+    uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
+    s_last_frames = ui_fps_frames() - s_tr.frames0;
+    s_last_ms = ms;
+    ESP_LOGI(TAG, "rows: %d in (images %lu us), %lu frames in %lu ms (%lu fps), composing %lu us per frame (max %lu)",
+             s_lr.n, (unsigned long)s_lr.snap_us,
+             (unsigned long)s_last_frames, (unsigned long)ms, (unsigned long)(ms ? s_last_frames * 1000 / ms : 0),
+             (unsigned long)(s_tr.comp_n ? s_tr.comp_us / s_tr.comp_n : 0), (unsigned long)s_tr.comp_max);
+    rows_stop();
+}
+
+/* the rows' own composition, over bare (taken), the page shown */
+static void rows_go(lv_draw_buf_t *bare)
+{
+    ui_page_t *p = s_lr.page;
+    int64_t now = esp_timer_get_time();
+    int64_t end = rows_end_us();
+    if (!bare || !p || !s_lr.on || end <= now || !ppa_ready()) {
+        drop_buf(&bare);
+        rows_free();
+        return;
+    }
+    memset(&s_tr, 0, sizeof(s_tr));
+    s_tr.tr = UI_TR_ROWS;
+    s_tr.show = p;
+    s_tr.buf_under = bare;
+    s_tr.layer = ui_box(s_screen);
+    lv_obj_set_size(s_tr.layer, UI_W, UI_H);
+    lv_obj_set_clickable(s_tr.layer, false);
+    canvas_setup();
+    lv_obj_set_style_opa(p->root, LV_OPA_TRANSP, 0);
+    ui_go_front();
+    s_tr.on = true;
+    render_full(true);
+    rows_hook(true);
+    s_tr.total = (uint32_t)((end - now) / 1000);
+    tr_exec(NULL, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_tr);
+    lv_anim_set_values(&a, 0, (int32_t)s_tr.total);
+    lv_anim_set_duration(&a, s_tr.total);
+    lv_anim_set_custom_exec_cb(&a, tr_exec);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_set_completed_cb(&a, rows_done);
+    s_tr.frames0 = ui_fps_frames();
+    s_tr.t0 = now;
+    lv_anim_start(&a);
+}
+
+static void rows_frame(void)
+{
+    ppa_page(s_tr.buf_under, 0, 0, 0, 0, UI_W, UI_H, 0);
+    rows_draw(0, 0, 255);
+}
+
+void ui_nav_rows(ui_page_t *p, lv_obj_t *box)
+{
+    if (p) p->rows_box = box;
+}
+
 static void tr_exec(lv_anim_t *a, int32_t v)
 {
     (void)a;
@@ -2248,6 +2504,9 @@ static void tr_compose(int32_t v)
         break;
     case UI_TR_REVEAL:
         reveal_frame(v);
+        break;
+    case UI_TR_ROWS:
+        rows_frame();
         break;
     default:
         break;
@@ -2305,6 +2564,7 @@ static void tr_done(lv_anim_t *a)
              (unsigned long)(s_tr.comp_n ? s_tr.comp_us / s_tr.comp_n : 0), (unsigned long)s_tr.comp_max,
              (unsigned long)(s_tr.draw_n ? s_tr.draw_us / s_tr.draw_n : 0), (unsigned long)s_tr.draw_max,
              (unsigned long)(s_tr.draw_n ? s_tr.wait_us / s_tr.draw_n : 0));
+    ESP_LOGI(TAG, "  first frame on the panel %lu us after the trigger", (unsigned long)s_tr.first_us);
     if (s_tr.comp_n) {
         ESP_LOGI(TAG, "  before composing %lu us, cache sync %lu us, after composing until the flush %lu us "
                  "(of which %lu us waiting for the PPA), %lu PPA operations",
@@ -2335,10 +2595,20 @@ static void tr_done(lv_anim_t *a)
                  (unsigned long)s_tr.slow[i].cpu, (unsigned long)s_tr.slow[i].srm, (unsigned long)s_tr.slow[i].q);
     }
     void (*done)(void) = s_tr.done;
+    /* rows still to come: the shown page's image (without them) goes on */
+    lv_draw_buf_t *bare = NULL;
+    if (s_lr.on && s_lr.page == s_tr.show) {
+        lv_draw_buf_t **b = s_lr.bare ? &s_lr.bare : s_tr.reverse ? &s_tr.buf_under : &s_tr.buf_over;
+        bare = *b;
+        *b = NULL;
+    }
+    ui_page_t *show = s_tr.show;
     tr_free();
     s_tr.on = false;
     render_full(false);
-    show_page(s_tr.show);
+    show_page(show);
+    if (bare) rows_go(bare);
+    else rows_free();
     if (done) done();
 }
 
@@ -2353,6 +2623,7 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     if (tr == UI_TR_NONE || !under || !over) return false;
     int64_t t_snap = esp_timer_get_time();
     memset(&s_tr, 0, sizeof(s_tr));
+    s_tr.trig = t_snap;
     s_tr.tr = tr;
     s_tr.reverse = reverse;
     s_tr.show = show;
@@ -2363,8 +2634,12 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     snap_elements(bare ? over : NULL);
     /* PUSH between two pages with a plate: the plate stays (push_plate) */
     bool plates = tr == UI_TR_PUSH && under->plate && over->plate;
+    /* the list of the page shown comes in row by row: its image without them */
+    if (show && show->rows_box) rows_snap(show, show->rows_box);
     s_tr.buf_under = snap(under, has_dock(under) && !s_tr.dock_live, false, plates);
     s_tr.buf_over = snap(over, has_dock(over) && !s_tr.dock_live, bare, plates);
+    rows_bare_snap(show, has_dock(show) && !s_tr.dock_live);
+    rows_unbare();
     if (!s_tr.buf_under || !s_tr.buf_over) {
         ESP_LOGW(TAG, "snapshot failed: no transition");
         tr_free();
@@ -2399,6 +2674,7 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
     }
     if (!ok) {
         tr_free();
+        rows_free();
         return false;
     }
     s_tr.on = true;
@@ -2424,6 +2700,7 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
     lv_anim_set_completed_cb(&a, tr_done);
     s_tr.frames0 = ui_fps_frames();
     s_tr.t0 = esp_timer_get_time();
+    if (s_lr.on) s_lr.t0 = s_tr.t0 + (int64_t)(tr == UI_TR_REVEAL ? s_tr.total : ui_ms(ROW_IN_PUSH)) * 1000;
     lv_anim_start(&a);
     ESP_LOGI(TAG, "transition %d%s: snapshots %d ms, %d element(s)", tr, reverse ? " back" : "", snap_ms,
              s_tr.n_el);
@@ -2466,6 +2743,7 @@ void ui_nav_ready(ui_page_t *p)
 
 ui_page_t *ui_nav_push(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     if (s_tr.on || s_wait.page) return NULL;
     ui_page_t *old = ui_nav_top();
     ui_page_t *p = page_new(def, arg, tr);
@@ -2501,6 +2779,7 @@ static void wait_cancel(void)
 
 void ui_nav_pop(void)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     if (s_tr.on || s_wait.page || s_depth < 2) return;
     ui_page_t *top = s_stack[s_depth - 1];
     ui_page_t *below = s_stack[s_depth - 2];
@@ -2515,6 +2794,7 @@ void ui_nav_pop(void)
 
 void ui_nav_pop_to(const ui_page_def_t *def)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     if (s_tr.on || s_wait.page) return;
     int target = -1;
     for (int i = s_depth - 1; i >= 0; i--) {
@@ -2539,6 +2819,7 @@ void ui_nav_pop_to(const ui_page_def_t *def)
 
 void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     if (s_tr.on) return;
     wait_cancel();
     ui_page_t *old = ui_nav_top();
@@ -2568,6 +2849,7 @@ void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 
 void ui_nav_replace(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     if (s_tr.on) return;
     wait_cancel();
     ui_page_t *old = ui_nav_top();
@@ -2580,6 +2862,21 @@ void ui_nav_replace(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
         s_stack[--s_depth] = NULL;
     }
     if (!started) show_page(p);
+}
+
+void ui_nav_rows_play(ui_page_t *p, lv_obj_t *box)
+{
+    if (!box && p) box = p->rows_box;
+    if (!p || !box || p != ui_nav_top() || ui_nav_busy() || s_wait.page) return;
+    rows_stop();
+    rows_snap(p, box);
+    if (!s_lr.on) return;
+    /* the dock stays live above the composition */
+    lv_draw_buf_t *bare = snap(p, false, false, false);
+    lv_obj_set_hidden(p->root, false);
+    rows_unbare();
+    s_lr.t0 = esp_timer_get_time();
+    rows_go(bare);
 }
 
 /* ---- the calculator lock (ui_lock.c) ---- */
@@ -2637,6 +2934,11 @@ lv_draw_buf_t *ui_nav_snap_screen(void)
 /* a running transition ends where it is (the lock takes the screen as it is) */
 static void tr_abort(void)
 {
+    if (s_tr.on && s_tr.tr == UI_TR_ROWS) {
+        rows_stop();
+        return;
+    }
+    rows_free();
     if (!s_tr.on) return;
     lv_anim_delete(&s_tr, NULL);
     ui_page_t *show = s_tr.show;
@@ -2668,8 +2970,15 @@ static bool lock_push(bool lock, lv_draw_buf_t *calc, void (*done)(void))
     if (lock && !over) return false;
     tr_abort();
     wait_cancel();
-    if (!lock) over = snap(top, has_dock(top), false, false);
+    if (!lock) {
+        /* the unlock: the chats come in with their rows */
+        if (top->rows_box) rows_snap(top, top->rows_box);
+        over = snap(top, has_dock(top), false, false);
+        rows_bare_snap(top, has_dock(top));
+        rows_unbare();
+    }
     memset(&s_tr, 0, sizeof(s_tr));
+    s_tr.trig = t;
     s_tr.tr = UI_TR_PUSH;
     s_tr.reverse = lock;
     s_tr.show = lock ? NULL : top;
@@ -2722,6 +3031,7 @@ void ui_nav_wipe(void)
 
 void ui_nav_rebuild(ui_page_t *p)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     if (!p) return;
     page_clean(p);
     page_build(p);
@@ -2765,6 +3075,7 @@ void ui_nav_event(const sg_event_t *e)
 
 void ui_nav_back(void)
 {
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
     ui_page_t *top = ui_nav_top();
     if (!top || s_tr.on || s_wait.page) return;
     if (top->def->back && top->def->back(top)) return;

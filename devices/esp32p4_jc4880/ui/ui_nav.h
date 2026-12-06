@@ -43,6 +43,7 @@ typedef enum {
     UI_TR_PUSH,
     UI_TR_STAGE,
     UI_TR_REVEAL,
+    UI_TR_ROWS,                 /* internal: a list's rows come in (ui_nav_rows) */
 } ui_tr_t;
 
 typedef struct ui_page ui_page_t;
@@ -105,9 +106,23 @@ struct ui_page {
     lv_obj_t *plate;            /* the continue plate, if it has one */
     ui_rise_t rise[UI_RISE_MAX];
     uint8_t n_rise;
+    lv_obj_t *rows_box;         /* its list (ui_nav_rows), if it has one */
 };
 
 void ui_nav_init(lv_obj_t *screen);
+
+/** Phone 15b: the list of page p. When p appears by a transition, the
+ *  children of box that are in view come in one after the other, 40 ms
+ *  apart: from the right, the left, the right ... (item spring from 60 px,
+ *  a 200 ms fade, at most 400 ms each). In a push they start 200 ms in,
+ *  after the other transitions when they end. The page stays live under
+ *  them: a touch ends them at once and goes through. */
+void ui_nav_rows(ui_page_t *p, lv_obj_t *box);
+
+/** The rows come in now (content that just appeared: a new list mode,
+ *  search results, a sheet): the children of box, NULL for p's list.
+ *  Only for the top page, and not while a transition runs. */
+void ui_nav_rows_play(ui_page_t *p, lv_obj_t *box);
 
 /** Open a page on top */
 ui_page_t *ui_nav_push(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr);

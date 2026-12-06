@@ -124,6 +124,7 @@ static void welcome_next(lv_event_t *e)
 static void welcome_build(ui_page_t *p)
 {
     lv_obj_t *c = flow_column(p->root, 32, 22, true);
+    ui_nav_rows(p, c);
     ui_icon(c, &ui_img_mark_glow, 168);
     lv_obj_t *gap = ui_box(c);
     lv_obj_set_size(gap, 1, 4);
@@ -243,6 +244,7 @@ static void name_build(ui_page_t *p)
 {
     name_ctx_t *c = p->ctx;
     c->col = flow_column(p->root, 32, 22, true);
+    ui_nav_rows(p, c->col);
     lv_obj_set_flex_align(c->col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     char cur[32];
     storage_get_display_name(cur, sizeof(cur));
@@ -462,6 +464,7 @@ static void wifi_build(ui_page_t *p)
     c->sel = -1;
     bool settings = p->arg == 1;
     lv_obj_t *col = flow_column(p->root, 24, 20, true);
+    ui_nav_rows(p, col);
     if (settings) lv_obj_set_style_pad_top(col, UI_TOPBAR_H, 0);
     ui_icon(col, &ui_img_lr_wifi_72, 72);
     lv_obj_set_style_align(col, LV_ALIGN_CENTER, 0);

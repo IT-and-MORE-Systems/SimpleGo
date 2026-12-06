@@ -17,6 +17,7 @@
 
 typedef struct {
     lv_obj_t *ta, *cap, *list, *kb;
+    uint32_t hits;              /* which contacts the list shows (a hash) */
 } search_ctx_t;
 
 /* case-insensitive for ASCII and the Latin-1 letters (UTF-8 C3 xx) */
@@ -49,6 +50,7 @@ static void results(ui_page_t *p)
     char q[64];
     fold(lv_textarea_get_text(c->ta), q, sizeof(q));
     if (!q[0]) {
+        c->hits = 0;
         lv_label_set_text(c->cap, "");
         lv_obj_set_hidden(c->cap, true);
         ui_label(c->list, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ui_str(S_SEARCH_HINT));
@@ -56,6 +58,7 @@ static void results(ui_page_t *p)
     }
     lv_obj_set_hidden(c->cap, false);
     int n = 0;
+    uint32_t hits = 2166136261u;
     for (int i = 0; i < SG_MAX_CONTACTS; i++) {
         if (!sg_contact_is_active(i)) continue;
         char name[40];
@@ -70,6 +73,7 @@ static void results(ui_page_t *p)
         }
         if (!hit) continue;
         ui_chat_row(c->list, i, true, false);
+        hits = (hits ^ (uint32_t)i) * 16777619u;
         n++;
     }
     char cap[32];
@@ -77,6 +81,9 @@ static void results(ui_page_t *p)
     else if (n == 1) snprintf(cap, sizeof(cap), "%s", ui_str(S_RESULTS_ONE));
     else snprintf(cap, sizeof(cap), ui_str(S_RESULTS_MANY), n);
     lv_label_set_text(c->cap, cap);
+    /* other results: they come in row by row (the same ones stay still) */
+    if (n > 0 && hits != c->hits) ui_nav_rows_play(p, c->list);
+    c->hits = n > 0 ? hits : 0;
 }
 
 static void changed(lv_event_t *e)

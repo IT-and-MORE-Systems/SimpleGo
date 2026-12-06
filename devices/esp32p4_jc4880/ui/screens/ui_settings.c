@@ -59,6 +59,8 @@ static lv_obj_t *page_column(ui_page_t *p, const char *title)
     lv_obj_set_style_pad_row(col, 10, 0);
     ui_scroll_ver(col);
     lv_obj_move_background(col);
+    /* the cards and their captions come in one by one */
+    ui_nav_rows(p, col);
     return col;
 }
 

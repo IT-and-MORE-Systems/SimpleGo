@@ -299,6 +299,7 @@ static void seg_changed(lv_event_t *e)
     c->mode = s_mode = ui_segment_get(lv_event_get_current_target(e));
     lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
     list_fill(p);
+    ui_nav_rows_play(p, c->list);
 }
 
 /* A flick sends BEGIN and END twice, nested (the drag, then the throw):
@@ -370,6 +371,7 @@ static void chats_build(ui_page_t *p)
     lv_obj_add_event_cb(c->list, scroll_ev, LV_EVENT_SCROLL_BEGIN, NULL);
     lv_obj_add_event_cb(c->list, scroll_ev, LV_EVENT_SCROLL_END, NULL);
     list_fill(p);
+    ui_nav_rows(p, c->list);
 
     c->refresh = lv_timer_create(refresh_cb, 250, p);
     lv_timer_pause(c->refresh);

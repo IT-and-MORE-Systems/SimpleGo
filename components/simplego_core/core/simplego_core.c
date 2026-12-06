@@ -23,7 +23,6 @@
 #include "smp_types.h"
 #include "smp_network.h"
 #include "smp_tls.h"
-#include "smp_cmd.h"         // smp_retry_next_ms()
 #include "smp_ratchet.h"
 #include "smp_contacts.h"
 #include "smp_peer.h"
@@ -43,7 +42,7 @@
 
 static const char *TAG = "SMP";
 
-// Auftrag 50b: Session restoration flag (set in simplego_core_run, read in smp_connect)
+// Auftrag 50b: Session restoration flag (set in simplego_core_run, read in smp_start_offline)
 static bool session_restored = false;
 
 const char *simplego_core_version(void)
@@ -62,93 +61,23 @@ static void boot_status(const char *text, int progress)
 // smp_servers_get_active() from NVS-persisted selection.
 static smp_server_t *s_active_server = NULL;
 
-// ============== Main SMP Connection ==============
+// ============== Contacts, tasks and the app loop ==============
 
-static void smp_connect(void) {
-    smp_session_t sess = {0};
-
-    uint8_t *block = (uint8_t *)heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
-    if (!block) {
-        ESP_LOGE(TAG, "Failed to allocate buffer!");
-        return;
-    }
-
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "|  SimpleGo v" SIMPLEGO_CORE_VERSION " Connection!    |");
-    ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "");
-
-    // ========== Steps 1-3: TCP, TLS (relay authenticated), SMP hello ==========
-    // A failed or refused connection is retried with growing pauses (5 s
-    // doubling, at most 5 min; a version refusal waits 5 min at once), with
-    // the reason and a countdown on the splash screen.
-    boot_status(NULL, 75);
-    uint32_t pause_ms = 0;
-    for (int attempt = 1; ; attempt++) {
-        /* Wi-Fi, then the transport of the mode (Tor ready; TOR_STRICT
-         * without Tor never is). Waiting for the transport is no failed
-         * attempt: no back-off. */
-        for (;;) {
-            if (!sg_platform_network_up()) {
-                boot_status("Waiting for WiFi...", -1);
-            } else if (!sg_core_transport_ready(NULL)) {
-                smp_relay_set_state(SMP_RELAY_NOT_READY, 0);
-                boot_status(smp_conn_ui_text(SMP_CONN_ERR_NOT_READY), -1);
-            } else {
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(500));
-        }
-        smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
-        if (attempt == 1) {
-            boot_status("Connecting to server...", -1);
-        } else {
-            char msg[48];
-            snprintf(msg, sizeof(msg), "Connecting to server (attempt %d)...", attempt);
-            boot_status(msg, -1);
-        }
-        ESP_LOGI(TAG, "[1/5] Connecting to %s:%d...", s_active_server->host, s_active_server->port);
-        int rc = smp_server_connect(s_active_server->host, s_active_server->port,
-                                    s_active_server->key_hash, SG_PURPOSE_MAIN, -1, block, &sess);
-        if (rc == SMP_CONN_OK) break;
-        if (rc == SMP_CONN_ERR_NOT_READY || rc == SMP_CONN_ERR_CANCELLED) {
-            /* the transport went away or the mode changed: not counted */
-            ESP_LOGW(TAG, "      %s, waiting for the transport", smp_conn_strerror(rc));
-            attempt--;
-            continue;
-        }
-
-        pause_ms = smp_retry_next_ms(pause_ms, rc == SMP_CONN_ERR_VERSION);
-        smp_relay_set_state(SMP_RELAY_WAITING, pause_ms);
-        ESP_LOGE(TAG, "      %s, next attempt in %lu s", smp_conn_strerror(rc),
-                 (unsigned long)(pause_ms / 1000));
-        for (uint32_t left = pause_ms / 1000; left > 0; left--) {
-            char msg[64];
-            snprintf(msg, sizeof(msg), "%s. Retry in %lu:%02lu", smp_conn_ui_text(rc),
-                     (unsigned long)(left / 60), (unsigned long)(left % 60));
-            boot_status(msg, -1);
-            vTaskDelay(pdMS_TO_TICKS(1000));
-        }
-    }
-    smp_relay_set_state(SMP_RELAY_ONLINE, 0);
-    ESP_LOGI(TAG, "      Relay connected, SMP v%u (relay %u-%u)",
-             sess.version, sess.server_min, sess.server_max);
-
-    // ========== Step 4: Load or Create Contacts ==========
-    boot_status("Loading contacts...", 85);
-    ESP_LOGI(TAG, "[4/5] Loading contacts...");
+/* Phone 15: everything the chats need is loaded from storage first, then
+ * the tasks start and the App Task makes the relay connection the way it
+ * makes every reconnection (wait for the network and the transport,
+ * connect, subscribe, back-off). Chats, history, search and the vault work
+ * without a connection; a message waits in the send queue until there is
+ * one. */
+static void smp_start_offline(void) {
+    // ========== Contacts from NVS (no relay needed) ==========
+    boot_status("Loading contacts...", 75);
+    ESP_LOGI(TAG, "Loading contacts...");
 
     /* Phone 02a: contacts are never deleted here. A failed session restore
      * used to call clear_all_contacts(), a leftover test path that erased
      * every contact on the device when, for example, the network was down
      * at boot. */
-    if (session_restored) {
-        ESP_LOGI(TAG, "      Session restored - keeping persisted contacts");
-    } else {
-        ESP_LOGW(TAG, "      Session not restored - keeping persisted contacts");
-    }
-
     load_contacts_from_nvs();
 
     if (contacts_db.num_contacts == 0) {
@@ -163,11 +92,6 @@ static void smp_connect(void) {
 
     list_contacts();
 
-    // ========== Step 5: Subscribe All Contacts ==========
-    boot_status("Subscribing to queues...", 90);
-    ESP_LOGI(TAG, "[5/5] Subscribing to queues...");
-    subscribe_all_contacts(sess.tls, block, sess.session_id);
-
     // Invite links printed to console for debug (not auto-displayed on screen)
     if (contacts_db.num_contacts > 0) {
         print_invitation_links(s_active_server->key_hash, s_active_server->host, s_active_server->port);
@@ -181,11 +105,12 @@ static void smp_connect(void) {
 
     if (smp_tasks_init() != 0) {
         ESP_LOGE(TAG, "Task infrastructure init failed!");
-        goto cleanup;
+        return;
     }
-    if (smp_tasks_start(&sess) != 0) {
+    /* no connection yet: the App Task connects and subscribes */
+    if (smp_tasks_start(NULL) != 0) {
         ESP_LOGE(TAG, "Task start failed!");
-        goto cleanup;
+        return;
     }
 
     // ========== App Logic (runs on main task for NVS access) ==========
@@ -193,8 +118,8 @@ static void smp_connect(void) {
     ESP_LOGI(TAG, "|   App logic on main task (64KB)      |");
     ESP_LOGI(TAG, "+--------------------------------------+");
 
-    /* Session 48: Splash done - subscribe finished in smp_connect(),
-     * tasks started, ready for messages. */
+    /* Session 48: Splash done - the stored state is loaded, tasks
+     * started, ready for messages. */
     {
 #if defined(CONFIG_NVS_ENCRYPTION)
         bool vault = true;
@@ -228,10 +153,6 @@ static void smp_connect(void) {
     ESP_LOGI(TAG, "+--------------------------------------+");
     ESP_LOGI(TAG, "|       Session ended                  |");
     ESP_LOGI(TAG, "+--------------------------------------+");
-
-cleanup:
-    free(block);
-    smp_server_disconnect(&sess);   // no-op once the tasks own it
 }
 
 // ============== Start ==============
@@ -422,7 +343,7 @@ void simplego_core_run(void)
         session_restored = false;
     }
 
-    smp_connect();
+    smp_start_offline();
 
     ESP_LOGI(TAG, "Done!");
 }

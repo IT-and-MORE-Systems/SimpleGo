@@ -364,6 +364,27 @@ static void ui_poll_timer_cb(lv_timer_t *t)
     }
 }
 
+/* Phone 15: waits for Wi-Fi, then starts NTP (non-blocking sync, as
+ * before; Bug #30: timestamps use uptime until it completes) */
+static void ntp_start_task(void *arg)
+{
+    (void)arg;
+    int ticks = 0;
+    while (!wifi_connected) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (++ticks % 100 == 0) {
+            ESP_LOGI(TAG, "WiFi: still waiting... (%ds)", ticks / 10);
+        }
+    }
+    ui_splash_set_status("WiFi connected");
+    ESP_LOGI(TAG, "Starting NTP sync (non-blocking)...");
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_set_time_sync_notification_cb(ntp_sync_callback);
+    esp_sntp_init();
+    vTaskDelete(NULL);
+}
+
 // ============== App Main ==============
 
 void app_main(void) {
@@ -506,26 +527,10 @@ void app_main(void) {
         s_wifi_setup_pending = true;
     }
 
-    ESP_LOGI(TAG, "Waiting for WiFi...");
-    int wifi_wait_ticks = 0;
-    while (!wifi_connected) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        if (++wifi_wait_ticks % 100 == 0) {
-            ESP_LOGI(TAG, "WiFi: still waiting... (%ds)", wifi_wait_ticks / 10);
-        }
-    }
-    ui_splash_set_status("WiFi connected");
-    ui_splash_set_progress(40);
-    vTaskDelay(pdMS_TO_TICKS(500));
-
-    // ========== Auftrag 35g: NTP Time Sync (non-blocking) ==========
-    // Bug #30: Init NTP but don't block boot waiting for sync.
-    // Sync completes in background, timestamps use uptime until then.
-    ESP_LOGI(TAG, "Starting NTP sync (non-blocking)...");
-    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(0, "pool.ntp.org");
-    esp_sntp_set_time_sync_notification_cb(ntp_sync_callback);
-    esp_sntp_init();
+    /* Phone 15: the core starts without waiting for Wi-Fi (contacts and
+     * chats work offline; the core connects once the network is up). NTP
+     * starts when Wi-Fi does. */
+    xTaskCreate(ntp_start_task, "ntp_start", 3072, NULL, 3, NULL);
 
     // PQ task, servers, home relay, session, relay connection, app loop
     simplego_core_run();

@@ -83,7 +83,8 @@ static EventGroupHandle_t s_owner;
 static StaticEventGroup_t s_owner_buf;
 
 /* Main relay state for the screen (smp_relay_get_state) */
-static volatile smp_relay_state_t s_relay_state = SMP_RELAY_ONLINE;
+/* Phone 15: the core starts offline (chats before the first connection) */
+static volatile smp_relay_state_t s_relay_state = SMP_RELAY_CONNECTING;
 static volatile int64_t s_relay_retry_at_us = 0;
 
 /* SUBSCRIBE_ALL after a completed handshake, queued after the ACK */
@@ -493,6 +494,13 @@ static void network_task(void *arg)
         ESP_LOGE(TAG, "Network task: Failed to allocate read buffer in PSRAM!");
         vTaskDelete(NULL);
         return;
+    }
+
+    /* Phone 15: the core starts without a relay connection; the App Task
+     * makes the first one as it makes every later one (OWN_TO_APP) */
+    if (!(xEventGroupGetBits(s_owner) & OWN_TO_NET)) {
+        ESP_LOGI(TAG, "Network task: waiting for the first relay connection");
+        xEventGroupWaitBits(s_owner, OWN_TO_NET, pdTRUE, pdTRUE, portMAX_DELAY);
     }
 
     ESP_LOGI(TAG, "Network task: SSL read loop starting...");
@@ -2151,6 +2159,24 @@ static void relay_wait_for_transport(void)
     }
 }
 
+/* Work of the App Task that needs no relay connection (Phone 15: it
+ * also runs while the core is offline) */
+static void app_local_work(void)
+{
+    if (s_history_load_pending >= 0) {
+        int slot = s_history_load_pending;
+        s_history_load_pending = -1;
+        history_load(slot, true);
+    }
+}
+
+/* True while the App Task has no relay connection (it owns the main
+ * connection to make one) */
+static bool app_offline(void)
+{
+    return !s_owner || (xEventGroupGetBits(s_owner) & OWN_TO_APP);
+}
+
 static void app_process_deferred_work(void)
 {
     /* A mode change waits for every old stream (sg_transport.h step 3):
@@ -2161,6 +2187,10 @@ static void app_process_deferred_work(void)
         if (s_rot.tls) app_rotation_disconnect();
         peer_disconnect();
     }
+
+    /* Phone 15: what needs no relay runs offline too: the history a chat
+     * asks for, a contact deleted while offline */
+    app_local_work();
 
     /* Session 48: Auto-reconnect with exponential backoff */
     if (s_owner && (xEventGroupGetBits(s_owner) & OWN_TO_APP)) {
@@ -2290,12 +2320,6 @@ static void app_process_deferred_work(void)
             ESP_LOGI(TAG_APP, "RQ[%d] NVS save completed (deferred)", rq_slot);
         else
             ESP_LOGE(TAG_APP, "RQ[%d] NVS save FAILED!", rq_slot);
-    }
-
-    if (s_history_load_pending >= 0) {
-        int slot = s_history_load_pending;
-        s_history_load_pending = -1;
-        history_load(slot, true);
     }
 
     /* Session 49: Queue Rotation processing */
@@ -2614,7 +2638,9 @@ void smp_app_run(void)
 
     while (1) {
         app_process_deferred_work();
-        app_process_send_queue();
+        /* Phone 15: a message waits in the queue until the relay is
+         * connected, as it did before the core started offline */
+        if (!app_offline()) app_process_send_queue();
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE && !CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
         app_test_serial_poll();
 #endif
@@ -2832,17 +2858,21 @@ int smp_tasks_init(void)
 
 int smp_tasks_start(smp_session_t *session)
 {
-    if (!session || !session->tls) {
-        ESP_LOGE(TAG, "No relay connection");
-        return -1;
+    s_owner = xEventGroupCreateStatic(&s_owner_buf);
+    if (session && session->tls) {
+        /* Take over the connection */
+        s_main = *session;
+        sodium_memzero(session, sizeof(*session));
+        s_ssl = s_main.tls;
+        memcpy(s_session_id, s_main.session_id, 32);
+        xEventGroupSetBits(s_owner, OWN_TO_NET);       // network task owns s_main
+    } else {
+        /* Phone 15: no connection yet. The App Task owns the (empty) main
+         * connection and connects as on a reconnect, while the chats, the
+         * history and the vault already work. */
+        s_ssl = NULL;
+        xEventGroupSetBits(s_owner, OWN_TO_APP);
     }
-
-    /* Take over the connection */
-    s_main = *session;
-    sodium_memzero(session, sizeof(*session));
-    s_ssl = s_main.tls;
-    memcpy(s_session_id, s_main.session_id, 32);
-    s_owner = xEventGroupCreateStatic(&s_owner_buf);   // network task owns s_main
 
     ESP_LOGI(TAG, "Starting tasks (all in PSRAM)...");
     log_heap("before_tasks");

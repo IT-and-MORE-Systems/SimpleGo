@@ -25,10 +25,12 @@
 // App logic: main task priority (not configurable here)
 
 // Ring buffer sizes
-// Phase 3: net->app carries full SMP blocks (SMP_BLOCK_SIZE = 16384)
-// NOSPLIT ring buffers have significant internal overhead (headers, alignment, free-block)
-// 2x block size gives room for at least 1 frame plus management overhead
-#define NET_TO_APP_BUF_SIZE (2 * 16384 + 4096)
+// Phase 3: net->app carries full SMP blocks (SMP_BLOCK_SIZE = 16384), in
+// PSRAM. The App Task takes seconds per message (decrypt, receipt, history),
+// so a burst from several contacts waits here: room for 8 full frames with
+// the NOSPLIT headers and alignment. A frame that still finds no room is
+// dropped and its queue subscribed again (sub_note_dropped).
+#define NET_TO_APP_BUF_SIZE (8 * (16384 + 2 + 16) + 4096)
 #define APP_TO_NET_BUF_SIZE 1024
 
 // Task handles (extern for status queries)

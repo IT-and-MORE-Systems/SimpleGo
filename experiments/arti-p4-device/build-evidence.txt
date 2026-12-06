@@ -1,0 +1,132 @@
+Engineering Communication #025 / selected output from the Windows laboratory
+
+P4 release, LTO; riscv32imafc-esp-espidf, ESP-IDF 6.1.1
+    Finished `release` profile [optimized] target(s) in 50.81s
+[5/7] Linking CXX executable arti_runtime_probe.elf
+Successfully created ESP32-P4 image.
+arti_runtime_probe.bin binary size 0x2710b0 bytes. Smallest app partition is 0x400000 bytes. 0x18ef50 bytes (39%) free.
+Project build complete. To flash, run:
+Checksum: 0xc0 (valid)
+Validation hash: 2a5d035081c5fe9ce81a2fdfe75e647161de3fa23f0e85d85190a07ed8110257 (valid)
+ELF file SHA256: a719f0256f33f2435334dc1bae707ac0eec3c9a538b36fffe1b456a30fabde5e
+ESP-IDF: v6.1.1
+
+Artifact size (bytes), SHA-256, laboratory-relative path
+  9795930  71087748ea14ebd9b2f33934a0e70992b20397c5b53fbd87ef99ac566f1cdfee  device.a
+  9950980  a719f0256f33f2435334dc1bae707ac0eec3c9a538b36fffe1b456a30fabde5e  idf025/arti_runtime_probe.elf
+  2560176  40f166889909fcc4d9e3582d8247a2b75cc47163871b9ba8578526a328739e71  idf025/arti_runtime_probe.bin
+  5050557  57ef5a51832ff1d0b0ff38d4cd928a5db704d44e9a9f017eb148f84302525d16  idf025/arti_runtime_probe.map
+
+Final ELF identity
+  Class:                             ELF32
+  Type:                              EXEC (Executable file)
+  Machine:                           RISC-V
+  Entry point address:               0x4ff20a38
+  Flags:                             0x3, RVC, single-float ABI
+Key to Flags:
+
+Actual entry and selected Rust calls
+4000cf6a:	78d1d0ef          	jal	4002aef6 <arti_runtime_probe>
+4002af1c:	4e2080e7          	jalr	1250(ra) # 401113fa <sqlite3_vfs_find>
+4002b026:	210080e7          	jalr	528(ra) # 400eb232 <_RNvMNtNtCsj0KNtbsRsEI_12tor_rtcompat5tokio7offlineNtB2_14OfflineRuntime6create>
+4002b092:	c10080e7          	jalr	-1008(ra) # 4002cc9e <_RNvMs4_NtCs9XjUvQaUNnO_11arti_client6clientINtB5_9TorClientNtNtNtCsj0KNtbsRsEI_12tor_rtcompat5tokio7offline14OfflineRuntimeE21create_device_offline>
+4002b0dc:	a84080e7          	jalr	-1404(ra) # 400ddb5c <_RNvXs2_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB5_14DeviceStateMgrNtB7_8StateMgr8try_lock>
+4002b168:	b3a080e7          	jalr	-1222(ra) # 4002cc9e <_RNvMs4_NtCs9XjUvQaUNnO_11arti_client6clientINtB5_9TorClientNtNtNtCsj0KNtbsRsEI_12tor_rtcompat5tokio7offline14OfflineRuntimeE21create_device_offline>
+4002b1c0:	1ac080e7          	jalr	428(ra) # 40012368 <_RINvXs2_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB6_14DeviceStateMgrNtB8_8StateMgr5storemECsfu67TFiSCUQ_16p4_runtime_probe>
+4002b23e:	922080e7          	jalr	-1758(ra) # 400ddb5c <_RNvXs2_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB5_14DeviceStateMgrNtB7_8StateMgr8try_lock>
+4002b5a8:	dc4080e7          	jalr	-572(ra) # 40012368 <_RINvXs2_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB6_14DeviceStateMgrNtB8_8StateMgr5storemECsfu67TFiSCUQ_16p4_runtime_probe>
+4002b6a2:	38e080e7          	jalr	910(ra) # 400dda2c <_RNvMs_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB4_14DeviceStateMgr4open>
+4002b6b2:	908080e7          	jalr	-1784(ra) # 40011fb6 <_RINvXs2_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB6_14DeviceStateMgrNtB8_8StateMgr4loadmECsfu67TFiSCUQ_16p4_runtime_probe>
+4002b6da:	5fa080e7          	jalr	1530(ra) # 40010cd0 <_RINvNtCs1nGgwf3GSf2_4core3ptr9drop_glueNtNtCs8La9Wp5zY4D_11tor_persist6device14DeviceStateMgrECsfu67TFiSCUQ_16p4_runtime_probe>
+4002b760:	a8c080e7          	jalr	-1396(ra) # 400df1e8 <_RNvXs2_NtCs8La9Wp5zY4D_11tor_persist6deviceNtB5_14DeviceStateMgrNtB7_8StateMgr6unlock>
+4002b786:	54e080e7          	jalr	1358(ra) # 40010cd0 <_RINvNtCs1nGgwf3GSf2_4core3ptr9drop_glueNtNtCs8La9Wp5zY4D_11tor_persist6device14DeviceStateMgrECsfu67TFiSCUQ_16p4_runtime_probe>
+4002b792:	542080e7          	jalr	1346(ra) # 40010cd0 <_RINvNtCs1nGgwf3GSf2_4core3ptr9drop_glueNtNtCs8La9Wp5zY4D_11tor_persist6device14DeviceStateMgrECsfu67TFiSCUQ_16p4_runtime_probe>
+
+ELF undefined symbol-table entries (ESP-IDF forced -u roots)
+         U __cxx_fatal_exception
+         U start_app
+         U start_app_other_cores
+There are no relocations in this file.
+
+ESP-IDF size output
+Memory Type Usage Summary
++--------------------------------------------------------------------------------+
+| Memory Type/Section | Used [bytes] | Used [%] | Remain [bytes] | Total [bytes] |
+|---------------------+--------------+----------+----------------+---------------|
+| Flash               |      2480732 |          |                |               |
+|    .text            |      2191108 |          |                |               |
+|    .rodata          |       289060 |          |                |               |
+|    .appdesc         |          288 |          |                |               |
+|    .init_array      |          260 |          |                |               |
+|    .tdata           |           16 |          |                |               |
+| DIRAM               |        90222 |    13.77 |         565138 |        655360 |
+|    .text            |        55084 |     8.41 |                |               |
+|    .data            |        23610 |      3.6 |                |               |
+|    .bss             |        11528 |     1.76 |                |               |
+| HP core RAM         |          618 |     7.54 |           7574 |          8192 |
+|    .text            |          546 |     6.67 |                |               |
+|    .data            |           72 |     0.88 |                |               |
+| LP RAM              |           24 |     0.07 |          32744 |         32768 |
+|    .rtc_reserved    |           24 |     0.07 |                |               |
++--------------------------------------------------------------------------------+
+WARNING: cannot assign memory region sram_seg to chip memory type
+Total image size: 2559784 bytes (.bin may be padded larger)
+Note: The reported total sizes may be smaller than those in the technical reference manual due to reserved memory and application configuration. The total flash size available for the application is not included by default, as it cannot be reliably determined due to the presence of other data like the bootloader, partition table, and application partition size. The total external RAM size is not included either, because the amount of RAM connected to the chip is detected at boot and is not known during the build.
+
+GNU size, decimal bytes and load addresses
+idf025/arti_runtime_probe.elf  :
+section                  size         addr
+.rtc.text                 104   1343258648
+.rtc.force_fast             0   1343258752
+.rtc_noinit                 0   1343258752
+.rtc.force_slow             0   1343258752
+.rtc_reserved              24   1343258624
+.spm.text                 546    806354944
+.spm.data                  72    806355504
+.iram0.text             55084   1341259776
+.iram0.text_end            84   1341314860
+.iram0.data                 0   1341314944
+.iram0.bss                  0   1341314944
+.iram0.end                  0   1341314944
+.dram0.dummy                0   1341314944
+.dram0.data             23610   1341314944
+.noinit                     2   1341338554
+.dram0.bss              11528   1341338560
+.flash.text           2191108   1073741856
+.flash_rodata_dummy   2228224   1073741856
+.flash.appdesc            288   1075970080
+.flash.rodata          289060   1075970368
+.flash.init_array         260   1076259428
+.flash.tdata               16   1076259688
+.dram0.heap_start           8   1341350088
+.noload                     4            0
+.debug_aranges          26456            0
+
+Windows test output
+
+final-state-tests.log
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+device-path-redaction.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+host-final-cache.log
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+host-final-cache-vfs.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.01s
+
+host-lock-roundtrip.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+host-final-device.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+host-final-normal.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+Negative configuration checks
+error[E0061]: this function takes 1 argument but 2 arguments were supplied
+error: the offline device profile does not accept a filesystem keystore, service, bridge, or transport configuration

@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #025 · ESP32-P4-Konstruktor gelinkt
+
+6. Dezember 2026. Das isolierte Offline-Labor erzeugt ein vollständiges ESP32-P4-ELF und ein Anwendungsimage mit **2.560.176 Byte**. Die Disassemblierung bestätigt die Aufrufe des echten Arti-Konstruktors und der RAM-Speicheroperationen. Unter Windows bestanden die Tests für konkurrierende Besitzer, atomaren Wertersatz, den privaten SQLite-Cache und die Ablehnung von Bootstrap, Streams und Namensauflösung. ESP-IDF ordnet dem gesamten Laborimage **90.222 Byte** statisches DIRAM zu. Der P4-Hardwarelauf, Heap- und Stack-Spitzen, PSRAM-Platzierung und der Mehrbedarf in der Messenger-Firmware stehen aus. Vor jedem Netzbetrieb braucht Arti dauerhaften, fehlerfesten Guard-Zustand. [Auftrag #024](engineering/incoming/024-arti-embedded-state-and-link.md) · [Messergebnisse und Artefakte #025](engineering/outgoing/025-arti-embedded-state-and-link.md)
+
 ## SimpleGo Engineering Communication #023 · Speicher und Client-Link
 
 Der Arti-Konstruktor lief auf Windows mit privatem SQLite-RAM-Cache und abgeschotteter Testlaufzeit. Die Zustandssperre hielt einem zweiten Zugriff bis zur Freigabe stand. Die 48 Hosttests des Verzeichnismanagers bestanden, ebenso der separate Konstruktor- und VFS-Test. Auf dem ESP32-P4 wurde das Client-Archiv mit 14.368.958 Byte erzeugt. Beim endgültigen ELF-Link fehlten acht Unix-Identitätsfunktionen sowie `lstat` und `readlink`. Die vier zusätzlichen Unix-Abhängigkeiten des SQLite-Dateisystems sind für den RAM-Cache beseitigt. Ein Client-Image und Messungen auf Hardware stehen aus. [Auftrag #022](engineering/incoming/022-arti-storage-and-link.md) · [Ergebnisse und Sicherheitsgrenzen #023](engineering/outgoing/023-arti-storage-and-link.md)

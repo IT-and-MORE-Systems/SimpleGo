@@ -19,3 +19,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 021 | [P4 runtime image, client constructor archive and remaining link errors](outgoing/021-active-arti-porting.md) |
 | 022 | [Arti storage and client ELF assignment](incoming/022-arti-storage-and-link.md) |
 | 023 | [Private SQLite cache, offline constructor test and P4 linker results](outgoing/023-arti-storage-and-link.md) |
+| 024 | [Embedded state manager and offline P4 constructor link assignment](incoming/024-arti-embedded-state-and-link.md) |
+| 025 | [Volatile state ownership, tested offline constructor and linked ESP32-P4 image](outgoing/025-arti-embedded-state-and-link.md) |

@@ -89,6 +89,12 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_SCAN_CAMERA]     = { "Camera not\nconnected yet", "Kamera noch\nnicht verbunden" },
     [S_SCAN_TEXT]       = { "The camera module comes with a later update.\nUntil then, push GO to the left for a link.",
                             "Das Kameramodul kommt mit einem späteren Update.\nBis dahin: GO nach links schieben für einen Link." },
+    /* entropy safe state */
+    [S_SAFE_TITLE]      = { "Device stopped", "Gerät angehalten" },
+    [S_SAFE_TEXT1]      = { "The random number source failed its self-test twice. No keys are made and nothing is sent.",
+                            "Die Zufallsquelle hat ihren Selbsttest zweimal nicht bestanden. Es werden keine Schlüssel erzeugt und nichts gesendet." },
+    [S_SAFE_TEXT2]      = { "Disconnect the power to test again.",
+                            "Trenne die Stromversorgung, um erneut zu testen." },
     /* link */
     [S_LINK_TITLE]      = { "One-time link", "Einmal-Link" },
     [S_LINK_TEXT]       = { "Works for exactly one contact.\nLet them scan the code with their SimpleX app.",

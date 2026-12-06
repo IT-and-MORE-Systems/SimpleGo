@@ -91,6 +91,7 @@ LV_IMAGE_DECLARE(ui_img_go_act_link_en);   /* 134x40, GO left: "Create link" */
 LV_IMAGE_DECLARE(ui_img_go_act_link_de);   /* 155x40, GO left: "Link erstellen" */
 LV_IMAGE_DECLARE(ui_img_lr_scan_54);   /* 82x82, Menu: scan tile */
 LV_IMAGE_DECLARE(ui_img_lr_camera_64);   /* 92x92, Scan: camera not connected */
+LV_IMAGE_DECLARE(ui_img_lr_warning_72);   /* 100x100, Safe state: entropy source failed (built from the tokens) */
 LV_IMAGE_DECLARE(ui_img_r_up);   /* 14x14, reaction: thumbs up */
 LV_IMAGE_DECLARE(ui_img_r_down);   /* 14x14, reaction: thumbs down */
 LV_IMAGE_DECLARE(ui_img_r_smile);   /* 14x14, reaction: smile */

@@ -34,6 +34,11 @@ bool ui_test_line(const char *line);
  *  console on a task of its own, from boot on (before ui_start). */
 void ui_test_start(void);
 
+/** Entropy safe state (ui_safe.c): replace the boot screen with the
+ *  safe-state screen (simplego_core_init returned
+ *  SIMPLEGO_CORE_SAFE_STATE). The only UI call in that state. */
+void ui_safe_state_show(void);
+
 /** The setup is done: go to the chats (from the last setup page) */
 void ui_setup_done(void);
 

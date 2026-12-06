@@ -166,7 +166,16 @@ void app_main(void)
     mem_report("board up");
 
     p4_platform_register();
-    if (simplego_core_init() != 0) {
+    int rc = simplego_core_init();
+    if (rc == SIMPLEGO_CORE_SAFE_STATE) {
+        /* entropy safe state (sg_entropy.h): the screen only. NVS is read
+         * for the language, never written; no network, no SD card. */
+        nvs_flash_init();
+        ui_test_start();        /* test builds: screenshot of the screen */
+        ui_safe_state_show();
+        return;
+    }
+    if (rc != 0) {
         ESP_LOGE(TAG, "simplego_core_init failed");
         return;
     }

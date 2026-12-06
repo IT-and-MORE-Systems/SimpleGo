@@ -82,6 +82,10 @@ typedef enum {
     S_SCAN_TITLE,
     S_SCAN_CAMERA,
     S_SCAN_TEXT,
+    /* entropy safe state */
+    S_SAFE_TITLE,
+    S_SAFE_TEXT1,
+    S_SAFE_TEXT2,
     /* link */
     S_LINK_TITLE,
     S_LINK_TEXT,

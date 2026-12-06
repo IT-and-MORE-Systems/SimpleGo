@@ -49,6 +49,8 @@ SHEET = (0x0F, 0x0F, 0x11)
 TEXT = (0xF2, 0xF2, 0xF2)
 SECONDARY = (0x9C, 0x9C, 0xA3)
 CHEVRON = (0x5C, 0x5C, 0x62)
+WARNING = (0xFB, 0x92, 0x3C)       # tokens.json "warning" (dark)
+WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
 ICONS = {
@@ -77,6 +79,9 @@ ICONS = {
     'shift_on': '<path d="M12 4l8 8h-4.5v7h-7v-7H4z" fill="#F2F2F2"/>',
     'backspace': '<path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/>',
     'trash': '<path d="M4.5 7h15M10 4h4M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
+    # not drawn in the artboards: a warning triangle for the entropy safe
+    # state (the stroke of the other icons)
+    'warning': '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5h.01"/>',
     # GoReference: push GO right, the scan tile; Scan.dc.html: the camera
     'scan': '<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M8 12h8"/>',
     'camera': '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
@@ -390,8 +395,11 @@ def lr_disc_rgb(size, cx, cy, d):
 
 
 def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_opa=0.25,
-               glow_y=0, icon_glow=True, margin=None):
-    """A Leuchtring circle of diameter d (and its icon), with its glow."""
+               glow_y=0, icon_glow=True, margin=None, tone=None):
+    """A Leuchtring circle of diameter d (and its icon), with its glow.
+    tone: (ring and glow, icon) colours; default gold. The warning tone is
+    for warnings only, as the token says."""
+    ring_rgb, icon_rgb = tone or (GOLD, GOLD_LIGHT)
     m = margin if margin is not None else glow_blur + abs(glow_y)
     size = d + 2 * m
     c = size / 2
@@ -399,13 +407,13 @@ def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_o
     # outer glow: the box blurred, gold
     sh = disc_mask(size, c, c + glow_y, d / 2)
     sh = down(blur(sh, glow_blur / 2 * SS), size)
-    img = over(img, layer(GOLD, scale_alpha(sh, glow_opa)))
+    img = over(img, layer(ring_rgb, scale_alpha(sh, glow_opa)))
     disc = down(disc_mask(size, c, c, d / 2), size)
     grad = lr_disc_rgb(size, c, c, d)
     grad.putalpha(disc)
     img = over(img, grad)
     ring = ImageChops.subtract(disc_mask(size, c, c, d / 2), disc_mask(size, c, c, d / 2 - border))
-    img = over(img, layer(GOLD, down(ring, size)))
+    img = over(img, layer(ring_rgb, down(ring, size)))
     if icon:
         strokes, fills = parse_icon(ICONS[icon])
         sc = icon_px / 24
@@ -416,8 +424,8 @@ def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_o
         sm = down(sm, size)
         if icon_glow:
             g = blur(sm, 2)           # drop-shadow(0 0 4px gold .8)
-            img = over(img, layer(GOLD, scale_alpha(g, 0.8)))
-        img = over(img, layer(GOLD_LIGHT, sm))
+            img = over(img, layer(ring_rgb, scale_alpha(g, 0.8)))
+        img = over(img, layer(icon_rgb, sm))
     return img
 
 
@@ -892,6 +900,8 @@ def main() -> int:
         ('ui_img_go_act_link_de', action_label(font_dir, 'Link erstellen', 'link', True), 'GO left: "Link erstellen"'),
         ('ui_img_lr_scan_54', leuchtring(54, 2.5, 'scan', 24), 'Menu: scan tile'),
         ('ui_img_lr_camera_64', leuchtring(64, 2.5, 'camera', 28), 'Scan: camera not connected'),
+        ('ui_img_lr_warning_72', leuchtring(72, 2.5, 'warning', 32, tone=(WARNING, WARNING_LIGHT)),
+         'Safe state: entropy source failed (built from the tokens)'),
         # ConversationReference: reactions, 14 px gold, stroke 1.8
         ('ui_img_r_up', plain_icon('r_up', 14, GOLD, 1.8), 'reaction: thumbs up'),
         ('ui_img_r_down', plain_icon('r_down', 14, GOLD, 1.8), 'reaction: thumbs down'),

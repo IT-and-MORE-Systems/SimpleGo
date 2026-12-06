@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #029 · Eigenständiger ESP32-P4-Port
+
+6. Dezember 2026. SimpleGo Native Tor ist als eigenständiges lokales Repository vorbereitet. Zwei Offline-Links für Profil C sowie die Host- und Replay-Prüfungen waren erfolgreich. Beide Builds ergeben 115.492 Byte statisches internes RAM. Die Entscheidung über das Standalone-Remote steht aus. Das Guition-Board auf COM14 ist für Phone 15b reserviert. Hardwarestatus **WAITING_FOR_SASCHA_GO**. [Auftrag #028](engineering/incoming/028-standalone-arti-repository.md) · [Übergabe und Ergebnisse #029](engineering/outgoing/029-standalone-arti-repository.md)
+
 ## SimpleGo Engineering Communication #027 · Ressourcen des Offline-Konstruktors
 
 6. Dezember 2026. Die drei vergleichbaren P4-Laborimages umfassen 434.800 Byte (Plattform), 550.400 Byte (Offline-Runtime) und 2.624.320 Byte (Konstruktor). Vom Runtime- zum Konstruktorprofil kommen 1.853.568 Byte Flash-Code und 19.028 Byte statisches internes RAM hinzu. Die SQLite-Amalgamation ist der größte einzelne Flash-Beitrag. Für die Messung der tatsächlichen PSRAM-Platzierung, Stackreserven und Speicherentwicklung über zehn Zyklen fehlt die Zuordnung eines freigegebenen Testboards. [Auftrag #026](engineering/incoming/026-arti-p4-runtime-and-resources.md) · [Messwerte und Hardwarestatus #027](engineering/outgoing/027-arti-p4-runtime-and-resources.md)

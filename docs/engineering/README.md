@@ -23,3 +23,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 025 | [Volatile state ownership, tested offline constructor and linked ESP32-P4 image](outgoing/025-arti-embedded-state-and-link.md) |
 | 026 | [Offline P4 execution and matched resource measurements assignment](incoming/026-arti-p4-runtime-and-resources.md) |
 | 027 | [Matched P4 profiles, resource attribution and pending board execution](outgoing/027-arti-p4-runtime-and-resources.md) |
+| 028 | [Standalone Arti repository assignment and hardware reservation](incoming/028-standalone-arti-repository.md) |
+| 029 | [Independent repository, host checks and offline profile C reproduction](outgoing/029-standalone-arti-repository.md) |

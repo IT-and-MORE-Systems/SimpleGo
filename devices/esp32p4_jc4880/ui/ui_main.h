@@ -57,6 +57,21 @@ void ui_brightness_set(int percent, bool store);
 
 /* ---- time ---- */
 
+/** The time zones to choose from (Settings, Display and language) */
+int ui_tz_count(void);
+
+/** Zone i's city in the UI language ("Berlin", "Wien") */
+const char *ui_tz_city(int i);
+
+/** The chosen zone (Europe/Berlin on a new device) */
+int ui_tz_current(void);
+
+/** Choose zone i: stored, in effect at once (every time shown is local) */
+void ui_tz_set(int i);
+
+/** Zone i's offset from UTC now, daylight saving included: "UTC+1" */
+void ui_tz_offset_text(int i, char *out, size_t cap);
+
 /** A message time for a list: "09:12", "Yesterday", "Mon", "5 Dec" */
 void ui_time_list(int64_t ts, char *out, size_t cap);
 

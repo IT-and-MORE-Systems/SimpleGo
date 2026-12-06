@@ -149,6 +149,10 @@ bool ui_nav_busy(void);
  *  (language change). */
 void ui_nav_rebuild_all(void);
 
+/** Rebuild every page below the top one when it shows again (the time
+ *  zone changed: the times they show) */
+void ui_nav_rebuild_below(void);
+
 /** Rebuild one page now (its data changed) */
 void ui_nav_rebuild(ui_page_t *p);
 

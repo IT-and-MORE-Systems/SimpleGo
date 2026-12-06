@@ -34,6 +34,7 @@ extern const ui_page_def_t ui_pg_conv;
 extern const ui_page_def_t ui_pg_settings;
 extern const ui_page_def_t ui_pg_set_relays;
 extern const ui_page_def_t ui_pg_set_display;
+extern const ui_page_def_t ui_pg_set_tz;
 extern const ui_page_def_t ui_pg_set_storage;
 extern const ui_page_def_t ui_pg_set_about;
 

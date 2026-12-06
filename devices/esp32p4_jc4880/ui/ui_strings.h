@@ -128,7 +128,7 @@ typedef enum {
     S_RELAYS_SUB,               /* %d %d: reachable, count */
     S_RELAYS_CHECKING,
     S_DISPLAY_LANG,
-    S_DISPLAY_SUB,              /* %d: brightness */
+    S_DISPLAY_SUB,              /* %d %s: brightness, time zone */
     S_STORAGE,
     S_STORAGE_SUB,              /* %s: free space */
     S_NO_SD,
@@ -147,6 +147,7 @@ typedef enum {
     S_RELAYS_NOTE,
     S_BRIGHTNESS,
     S_LANGUAGE,
+    S_TIME_ZONE,
     S_SD_CARD,
     S_SD_SIZE,                  /* %s %s: free, total */
     S_HISTORY_SIZE,

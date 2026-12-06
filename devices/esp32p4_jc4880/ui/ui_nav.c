@@ -2516,6 +2516,11 @@ void ui_nav_rebuild(ui_page_t *p)
     page_build(p);
 }
 
+void ui_nav_rebuild_below(void)
+{
+    for (int i = 0; i < s_depth - 1; i++) s_stack[i]->dirty = true;
+}
+
 void ui_nav_rebuild_all(void)
 {
     for (int i = 0; i < s_depth; i++) s_stack[i]->dirty = true;

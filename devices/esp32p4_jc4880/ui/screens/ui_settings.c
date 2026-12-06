@@ -311,7 +311,7 @@ static void settings_paint(ui_page_t *p)
     lv_label_set_text(c->wifi_sub, t);
     relays_summary(t, sizeof(t));
     lv_label_set_text(c->relays_sub, t);
-    snprintf(t, sizeof(t), ui_str(S_DISPLAY_SUB), ui_brightness());
+    snprintf(t, sizeof(t), ui_str(S_DISPLAY_SUB), ui_brightness(), ui_tz_city(ui_tz_current()));
     lv_label_set_text(c->display_sub, t);
     if (!s_store.valid) {
         lv_label_set_text(c->storage_sub, "");
@@ -445,8 +445,17 @@ const ui_page_def_t ui_pg_set_relays = {
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *val, *slider;
+    lv_obj_t *val, *slider, *tz_sub;
 } display_ctx_t;
+
+static void display_paint(ui_page_t *p)
+{
+    display_ctx_t *c = p->ctx;
+    char off[16], t[64];
+    ui_tz_offset_text(ui_tz_current(), off, sizeof(off));
+    snprintf(t, sizeof(t), "%s, %s", ui_tz_city(ui_tz_current()), off);
+    lv_label_set_text(c->tz_sub, t);
+}
 
 static void slider_changed(lv_event_t *e)
 {
@@ -512,6 +521,10 @@ static void display_build(ui_page_t *p)
     lv_obj_set_ext_click_area(c->slider, 20);
     lv_obj_add_event_cb(c->slider, slider_changed, LV_EVENT_VALUE_CHANGED, p);
     lv_obj_add_event_cb(c->slider, slider_changed, LV_EVENT_RELEASED, p);
+    /* the time zone, in the same card: its city and offset, the list
+     * behind it */
+    nav_row(card, &ui_img_lr_clock_44, S_TIME_ZONE, "", open_page, (void *)&ui_pg_set_tz, &c->tz_sub);
+    display_paint(p);
 
     cap_gap(col, ui_str(S_LANGUAGE), false);
     static const char *const langs[] = { "English", "Deutsch" };
@@ -522,7 +535,68 @@ static void display_build(ui_page_t *p)
 const ui_page_def_t ui_pg_set_display = {
     .name = "display",
     .build = display_build,
+    .shown = display_paint,
     .ctx_size = sizeof(display_ctx_t),
+};
+
+/* ======================================================================
+ * Time zone: a list in the style of the Wi-Fi list, the zone in effect
+ * marked (row colour and check) as the chosen network there
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *card;
+} tz_ctx_t;
+
+static void tz_render(ui_page_t *p);
+
+static void tz_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
+    if (i == ui_tz_current()) return;
+    ui_tz_set(i);
+    /* every time shown is local: the pages below show them anew */
+    ui_nav_rebuild_below();
+    tz_render(p);
+}
+
+static void tz_render(ui_page_t *p)
+{
+    tz_ctx_t *c = p->ctx;
+    for (int i = 0; i < ui_tz_count(); i++) {
+        lv_obj_t *r = lv_obj_get_child(c->card, i);
+        bool on = i == ui_tz_current();
+        lv_obj_set_style_bg_color(r, UI_COL(UI_C_ROW_SELECTED), 0);
+        lv_obj_set_style_bg_opa(r, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_hidden(lv_obj_get_child(r, -1), !on);
+    }
+}
+
+static void tz_build(ui_page_t *p)
+{
+    tz_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_TIME_ZONE));
+    c->card = ui_card(col);
+    for (int i = 0; i < ui_tz_count(); i++) {
+        char off[16];
+        ui_tz_offset_text(i, off, sizeof(off));
+        lv_obj_t *r = ui_card_row(c->card, NULL, ui_tz_city(i), off, false, NULL);
+        lv_obj_set_user_data(r, (void *)(intptr_t)i);
+        ui_style_pressable(r, UI_C_ROW_SELECTED);
+        lv_obj_add_event_cb(r, tz_tapped, LV_EVENT_CLICKED, p);
+        ui_icon(r, &ui_img_lr_check_28, 28);
+    }
+    tz_render(p);
+    /* the zone in effect in view */
+    lv_obj_update_layout(col);
+    lv_obj_scroll_to_view(lv_obj_get_child(c->card, ui_tz_current()), LV_ANIM_OFF);
+}
+
+const ui_page_def_t ui_pg_set_tz = {
+    .name = "time zone",
+    .build = tz_build,
+    .ctx_size = sizeof(tz_ctx_t),
 };
 
 /* ======================================================================

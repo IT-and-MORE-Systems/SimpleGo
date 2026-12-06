@@ -13,6 +13,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -26,9 +27,13 @@ static const char *TAG = "UI";
 
 #define NVS_NS          "p4ui"
 #define NVS_BRIGHT      "bright"
+#define NVS_TZ          "tz"            /* the zone's POSIX TZ string */
+#define NVS_TZ_ZONE     "tz_zone"       /* its name: the list marks it */
 #define BRIGHT_DEFAULT  80
 #define WORK_QUEUE_LEN  24
 #define WORK_STACK      8192
+
+static void tz_load(void);
 
 /* ======================================================================
  * start and events
@@ -39,6 +44,7 @@ void ui_start(void)
     ui_work_start();
     lvgl_port_lock(0);
     ui_lang_load();
+    tz_load();
     nvs_handle_t h;
     uint8_t b = BRIGHT_DEFAULT;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
@@ -163,16 +169,138 @@ void ui_brightness_set(int percent, bool store)
  * time
  * ====================================================================*/
 
+/* The zones to choose from: POSIX TZ strings (daylight saving rules as
+ * of 2026), the city in both languages */
+static const struct {
+    const char *zone, *posix, *en, *de;
+} s_tz[] = {
+    { "UTC",                 "UTC0",                         "UTC",         "UTC" },
+    { "Europe/London",       "GMT0BST,M3.5.0/1,M10.5.0",     "London",      "London" },
+    { "Europe/Berlin",       "CET-1CEST,M3.5.0,M10.5.0/3",   "Berlin",      "Berlin" },
+    { "Europe/Paris",        "CET-1CEST,M3.5.0,M10.5.0/3",   "Paris",       "Paris" },
+    { "Europe/Madrid",       "CET-1CEST,M3.5.0,M10.5.0/3",   "Madrid",      "Madrid" },
+    { "Europe/Rome",         "CET-1CEST,M3.5.0,M10.5.0/3",   "Rome",        "Rom" },
+    { "Europe/Vienna",       "CET-1CEST,M3.5.0,M10.5.0/3",   "Vienna",      "Wien" },
+    { "Europe/Zurich",       "CET-1CEST,M3.5.0,M10.5.0/3",   "Zurich",      "Zürich" },
+    { "Europe/Warsaw",       "CET-1CEST,M3.5.0,M10.5.0/3",   "Warsaw",      "Warschau" },
+    { "Europe/Athens",       "EET-2EEST,M3.5.0/3,M10.5.0/4", "Athens",      "Athen" },
+    { "Europe/Istanbul",     "TRT-3",                        "Istanbul",    "Istanbul" },
+    { "Europe/Moscow",       "MSK-3",                        "Moscow",      "Moskau" },
+    { "America/New_York",    "EST5EDT,M3.2.0,M11.1.0",       "New York",    "New York" },
+    { "America/Chicago",     "CST6CDT,M3.2.0,M11.1.0",       "Chicago",     "Chicago" },
+    { "America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0",       "Los Angeles", "Los Angeles" },
+    { "Asia/Dubai",          "GST-4",                        "Dubai",       "Dubai" },
+    { "Asia/Tokyo",          "JST-9",                        "Tokyo",       "Tokio" },
+    { "Australia/Sydney",    "AEST-10AEDT,M10.1.0,M4.1.0/3", "Sydney",      "Sydney" },
+};
+#define TZ_COUNT    ((int)(sizeof(s_tz) / sizeof(s_tz[0])))
+#define TZ_DEFAULT  2                   /* Europe/Berlin */
+
+static int s_tz_cur = TZ_DEFAULT;
+static char s_tz_posix[48];             /* the TZ in effect */
+
+static void tz_apply(const char *posix)
+{
+    setenv("TZ", posix, 1);
+    tzset();
+}
+
+/* the stored zone, at the start: its TZ string as stored, its name for
+ * the list. A new device: Europe/Berlin */
+static void tz_load(void)
+{
+    char zone[40] = "";
+    size_t n;
+    snprintf(s_tz_posix, sizeof(s_tz_posix), "%s", s_tz[TZ_DEFAULT].posix);
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        n = sizeof(zone);
+        if (nvs_get_str(h, NVS_TZ_ZONE, zone, &n) != ESP_OK) zone[0] = '\0';
+        n = sizeof(s_tz_posix);
+        if (nvs_get_str(h, NVS_TZ, s_tz_posix, &n) != ESP_OK || !s_tz_posix[0]) {
+            snprintf(s_tz_posix, sizeof(s_tz_posix), "%s", s_tz[TZ_DEFAULT].posix);
+        }
+        nvs_close(h);
+    }
+    for (int i = 0; i < TZ_COUNT; i++) {
+        if (strcmp(zone, s_tz[i].zone) == 0) s_tz_cur = i;
+    }
+    tz_apply(s_tz_posix);
+    ESP_LOGI(TAG, "time zone %s", s_tz[s_tz_cur].zone);     // log-ok: a fixed zone name
+}
+
+int ui_tz_count(void)
+{
+    return TZ_COUNT;
+}
+
+const char *ui_tz_city(int i)
+{
+    if (i < 0 || i >= TZ_COUNT) return "";
+    return ui_lang() == UI_LANG_DE ? s_tz[i].de : s_tz[i].en;
+}
+
+int ui_tz_current(void)
+{
+    return s_tz_cur;
+}
+
+void ui_tz_set(int i)
+{
+    if (i < 0 || i >= TZ_COUNT) return;
+    s_tz_cur = i;
+    snprintf(s_tz_posix, sizeof(s_tz_posix), "%s", s_tz[i].posix);
+    tz_apply(s_tz_posix);
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, NVS_TZ, s_tz[i].posix);
+        nvs_set_str(h, NVS_TZ_ZONE, s_tz[i].zone);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "time zone %s", s_tz[i].zone);            // log-ok: a fixed zone name
+}
+
+/* days since 1970-01-01 of a civil date (H. Hinnant's days_from_civil) */
+static int64_t days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+void ui_tz_offset_text(int i, char *out, size_t cap)
+{
+    if (i < 0 || i >= TZ_COUNT) i = s_tz_cur;
+    time_t now = time(NULL);
+    struct tm tm;
+    /* the zone's rules for a moment, then the one in effect again (only
+     * the UI task reads local time) */
+    if (strcmp(s_tz[i].posix, s_tz_posix) != 0) tz_apply(s_tz[i].posix);
+    localtime_r(&now, &tm);
+    if (strcmp(s_tz[i].posix, s_tz_posix) != 0) tz_apply(s_tz_posix);
+    int64_t local = days_from_civil(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday) * 86400 +
+                    tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
+    int32_t off = (int32_t)(local - (int64_t)now);
+    int32_t a = off < 0 ? -off : off;
+    if (a % 3600) snprintf(out, cap, "UTC%c%ld:%02ld", off < 0 ? '-' : '+', (long)(a / 3600), (long)(a % 3600 / 60));
+    else snprintf(out, cap, "UTC%c%ld", off < 0 ? '-' : '+', (long)(a / 3600));
+}
+
 static void local_tm(int64_t ts, struct tm *out)
 {
-    time_t t = (time_t)(ts + (int64_t)g_tz_offset_hours * 3600);
-    gmtime_r(&t, out);
+    time_t t = (time_t)ts;
+    localtime_r(&t, out);
 }
 
 int32_t ui_day_of(int64_t ts)
 {
-    int64_t l = ts + (int64_t)g_tz_offset_hours * 3600;
-    return (int32_t)(l >= 0 ? l / 86400 : (l - 86399) / 86400);
+    struct tm tm;
+    local_tm(ts, &tm);
+    return (int32_t)days_from_civil(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
 }
 
 static bool clock_set(void)

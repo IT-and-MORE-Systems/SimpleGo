@@ -1109,10 +1109,11 @@ void sg_profile_start_cleanup(void)
 #include "nvs.h"
 #include "esp_attr.h"
 
-/* A copy of the last opened master key that survives a restart (RTC
- * memory, outside the scanned RAM): after a lock, "ks scan" looks for it
- * in RAM. Test builds only. */
+/* A copy of the last opened master key and of its record key that
+ * survives a restart (RTC memory, outside the scanned RAM): after a lock,
+ * "ks scan" looks for them in RAM. Test builds only. */
 RTC_NOINIT_ATTR static uint8_t s_test_pmk_copy[32];
+RTC_NOINIT_ATTR static uint8_t s_test_krec_copy[32];
 RTC_NOINIT_ATTR static uint32_t s_test_pmk_magic;
 #define TEST_PMK_MAGIC 0x504d4b31u
 
@@ -1120,6 +1121,7 @@ void sg_profile_test_keep(void)
 {
     if (!s_open) return;
     memcpy(s_test_pmk_copy, s_pmk, 32);
+    memcpy(s_test_krec_copy, s_krec, 32);
     s_test_pmk_magic = TEST_PMK_MAGIC;
 }
 
@@ -1266,8 +1268,9 @@ static int scan(const uint8_t *a, const uint8_t *b, const uint8_t *pat)
     return hits;
 }
 
-/* "ks scan": the last opened master key anywhere in RAM (every heap, used
- * and free, and the static data) */
+/* "ks scan": the last opened master key and its record key anywhere in
+ * RAM (every heap, used and free, task stacks with them, and the static
+ * data) */
 static void test_scan(void)
 {
     if (s_test_pmk_magic != TEST_PMK_MAGIC) {
@@ -1289,9 +1292,12 @@ static void test_scan(void)
     }
     int hits_static = scan((const uint8_t *)&_data_start, (const uint8_t *)&_data_end, s_test_pmk_copy) +
                       scan((const uint8_t *)&_bss_start, (const uint8_t *)&_bss_end, s_test_pmk_copy);
-    ESP_LOGW(TAG, "TEST scan: master key found %d times (internal heaps %d, PSRAM %d, static %d); "
-             "%d heaps, %u KB, %lld ms; profile %s",
-             hits_int + hits_ext + hits_static, hits_int, hits_ext, hits_static, h.n,
+    int rec = scan((const uint8_t *)&_data_start, (const uint8_t *)&_data_end, s_test_krec_copy) +
+              scan((const uint8_t *)&_bss_start, (const uint8_t *)&_bss_end, s_test_krec_copy);
+    for (int i = 0; i < h.n; i++) rec += scan((const uint8_t *)h.start[i], (const uint8_t *)h.end[i], s_test_krec_copy);
+    ESP_LOGW(TAG, "TEST scan: master key found %d times (internal heaps %d, PSRAM %d, static %d), "
+             "record key %d times; %d heaps, %u KB, %lld ms; profile %s",
+             hits_int + hits_ext + hits_static, hits_int, hits_ext, hits_static, rec, h.n,
              (unsigned)(bytes / 1024), (esp_timer_get_time() - t0) / 1000, s_open ? "open" : "closed");
 }
 
@@ -1311,6 +1317,7 @@ bool sg_profile_test_line(const char *line)
     }
     if (strcmp(line, "ks forget") == 0) {
         sodium_memzero(s_test_pmk_copy, sizeof(s_test_pmk_copy));
+        sodium_memzero(s_test_krec_copy, sizeof(s_test_krec_copy));
         s_test_pmk_magic = 0;
         return true;
     }

@@ -372,6 +372,36 @@ static uint32_t s_fps_f0;
 static int64_t s_fps_t0;
 static bool s_fps_on;
 
+/* while the counter runs: how long a frame takes from LVGL's render start
+ * until it is handed on (drawing plus waiting for a free buffer), and the
+ * vsyncs that passed without a new frame (a gap of more than one refresh) */
+#define FPS_VSYNC_US 16529             /* 60.5 Hz: 34 MHz DPI, 576 x 976 */
+static int64_t s_fps_draw_t0, s_fps_last;
+static uint64_t s_fps_draw_us;
+static uint32_t s_fps_draw_n, s_fps_draw_max, s_fps_missed;
+
+static void fps_render_cb(lv_event_t *e)
+{
+    if (!s_fps_on) return;
+    int64_t now = esp_timer_get_time();
+    if (lv_event_get_code(e) == LV_EVENT_RENDER_START) {
+        s_fps_draw_t0 = now;
+        return;
+    }
+    if (!s_fps_draw_t0) return;
+    uint32_t us = (uint32_t)(now - s_fps_draw_t0);
+    s_fps_draw_us += us;
+    s_fps_draw_n++;
+    if (us > s_fps_draw_max) s_fps_draw_max = us;
+    if (s_fps_last) {
+        uint32_t gap = (uint32_t)(now - s_fps_last);
+        uint32_t refreshes = (gap + FPS_VSYNC_US / 2) / FPS_VSYNC_US;
+        if (refreshes > 1) s_fps_missed += refreshes - 1;
+    }
+    s_fps_last = now;
+    s_fps_draw_t0 = 0;
+}
+
 void ui_fps_frame(void)
 {
     s_frames++;
@@ -384,9 +414,19 @@ uint32_t ui_fps_frames(void)
 
 void ui_fps_start(void)
 {
+    static bool hooked;
+    if (!hooked) {
+        lv_display_t *d = lv_display_get_default();
+        lv_display_add_event_cb(d, fps_render_cb, LV_EVENT_RENDER_START, NULL);
+        lv_display_add_event_cb(d, fps_render_cb, LV_EVENT_REFR_READY, NULL);
+        hooked = true;
+    }
     s_fps_on = true;
     s_fps_f0 = s_frames;
     s_fps_t0 = esp_timer_get_time();
+    s_fps_draw_t0 = s_fps_last = 0;
+    s_fps_draw_us = 0;
+    s_fps_draw_n = s_fps_draw_max = s_fps_missed = 0;
 }
 
 void ui_fps_stop(void)
@@ -396,8 +436,11 @@ void ui_fps_stop(void)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_fps_t0) / 1000);
     uint32_t n = s_frames - s_fps_f0;
     if (ms >= 200) {
-        ESP_LOGI(TAG, "scroll: %lu frames in %lu ms (%lu fps)", (unsigned long)n, (unsigned long)ms,
-                 (unsigned long)(n * 1000 / ms));
+        ESP_LOGI(TAG, "scroll: %lu frames in %lu ms (%lu fps), a frame %lu us (longest %lu us), "
+                 "%lu vsync(s) without a new frame", (unsigned long)n, (unsigned long)ms,
+                 (unsigned long)(n * 1000 / ms),
+                 (unsigned long)(s_fps_draw_n ? s_fps_draw_us / s_fps_draw_n : 0),
+                 (unsigned long)s_fps_draw_max, (unsigned long)s_fps_missed);
     }
 }
 

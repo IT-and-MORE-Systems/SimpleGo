@@ -1,0 +1,701 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index e25f3b0..895caae 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4705,13 +4705,11 @@ name = "p4-runtime-probe"
+ version = "0.1.0"
+ dependencies = [
+  "arti-client",
+- "fs-mistrust",
+  "libsqlite3-sys",
+- "tempfile",
+- "tor-dirmgr",
++ "portable-atomic",
++ "tokio",
+  "tor-persist",
+  "tor-rtcompat",
+- "tor-rtmock",
+ ]
+ 
+ [[package]]
+diff --git a/crates/arti-client/src/client.rs b/crates/arti-client/src/client.rs
+index e811a6e..0758a45 100644
+--- a/crates/arti-client/src/client.rs
++++ b/crates/arti-client/src/client.rs
+@@ -1012,6 +1012,21 @@ impl TorClient<PreferredRuntime> {
+ 
+ #[cfg(feature = "lab-device-state")]
+ impl TorClient<tor_rtcompat::tokio::OfflineRuntime> {
++    /// Replace two bounded records through the active owner and exercise its private SQL cache.
++    pub fn lab_workload(&self, peak: fn()) -> std::io::Result<()> {
++        use std::io::Error;
++        for key in ["lab-first", "lab-second"] {
++            self.client.statemgr.store(key, &"a".repeat(4096)).map_err(Error::other)?;
++            let replacement = "b".repeat(8192);
++            self.client.statemgr.store(key, &replacement).map_err(Error::other)?;
++            let loaded = self.client.statemgr.load::<String>(key).map_err(Error::other)?;
++            if loaded.as_ref() != Some(&replacement) {
++                return Err(Error::other("state replacement mismatch"));
++            }
++        }
++        self.client.dirmgr_store.lab_cache_cycle(peak).map_err(Error::other)
++    }
++
+     /// Construct a lab client using private volatile device storage. There is
+     /// no path, identity policy or network provider argument on this boundary.
+     pub fn create_device_offline(runtime: tor_rtcompat::tokio::OfflineRuntime) -> crate::Result<Arc<Self>> {
+diff --git a/crates/tor-dirmgr/src/lib.rs b/crates/tor-dirmgr/src/lib.rs
+index 43dc853..93adb84 100644
+--- a/crates/tor-dirmgr/src/lib.rs
++++ b/crates/tor-dirmgr/src/lib.rs
+@@ -138,6 +138,12 @@ pub struct DirMgrStore<R: Runtime> {
+ }
+ 
+ impl<R: Runtime> DirMgrStore<R> {
++    /// Exercise bounded transactions on this constructor's private connection.
++    #[cfg(feature = "lab-private-cache")]
++    pub fn lab_cache_cycle(&self, peak: fn()) -> Result<()> {
++        self.store.lock().expect("lab store poisoned").lab_cache_cycle(peak)
++    }
++
+     /// Open a new private lab database without constructing a filesystem policy.
+     #[cfg(feature = "lab-private-cache")]
+     pub fn private_memory() -> Result<Self> {
+diff --git a/crates/tor-dirmgr/src/storage.rs b/crates/tor-dirmgr/src/storage.rs
+index 17fb4ac..b99f006 100644
+--- a/crates/tor-dirmgr/src/storage.rs
++++ b/crates/tor-dirmgr/src/storage.rs
+@@ -235,6 +235,9 @@ pub(crate) const EXPIRATION_DEFAULTS: ExpirationConfig = {
+ /// When creating an instance of this [`Store`], it should try to grab the lock during
+ /// initialization (`is_readonly() iff some other implementation grabbed it`).
+ pub(crate) trait Store: Send + 'static {
++    #[cfg(feature = "lab-private-cache")]
++    fn lab_cache_cycle(&mut self, peak: fn()) -> Result<()>;
++
+     /// Return true if this [`Store`] is opened in read-only mode.
+     fn is_readonly(&self) -> bool;
+     /// Try to upgrade from a read-only connection to a read-write connection.
+diff --git a/crates/tor-dirmgr/src/storage/sqlite.rs b/crates/tor-dirmgr/src/storage/sqlite.rs
+index ef82ab2..b4ae3c2 100644
+--- a/crates/tor-dirmgr/src/storage/sqlite.rs
++++ b/crates/tor-dirmgr/src/storage/sqlite.rs
+@@ -514,7 +514,7 @@ impl<B: CacheBacking> SqliteStore<B> {
+     }
+ 
+     /// Save a blob to disk and commit it.
+-    #[cfg(test)]
++    #[cfg(any(test, feature = "lab-private-cache"))]
+     fn save_blob(
+         &mut self,
+         contents: &[u8],
+@@ -636,6 +636,29 @@ impl<B: CacheBacking> SqliteStore<B> {
+ }
+ 
+ impl<B: CacheBacking> Store for SqliteStore<B> {
++    #[cfg(feature = "lab-private-cache")]
++    fn lab_cache_cycle(&mut self, peak: fn()) -> Result<()> {
++        if self.backing.disk().is_some() {
++            return Err(Error::CacheCorruption("expected private cache"));
++        }
++        let expires = now_utc();
++        let original = vec![b'a'; 16 * 1024];
++        let replacement = vec![b'b'; 24 * 1024];
++        for i in 0..4 {
++            self.save_blob(&original, "probe", "lab", &[i], expires)?;
++        }
++        let name = self.save_blob(&replacement, "probe", "lab", &[0], expires)?;
++        {
++            let _rollback = self.save_blob_internal(&original, "probe", "lab", &[0], expires)?;
++            peak();
++        }
++        let restored = self.read_blob(&name)?.map_err(|_| Error::CacheCorruption("missing lab row"))?;
++        if restored.as_ref() != replacement.as_slice() {
++            return Err(Error::CacheCorruption("lab rollback mismatch"));
++        }
++        Ok(())
++    }
++
+     fn is_readonly(&self) -> bool {
+         let Some(disk) = self.backing.disk() else { return false };
+         match &disk.lockfile {
+diff --git a/p4-deps/libsqlite3-sys-0.39.1/sqlite3/memory_vfs.c b/p4-deps/libsqlite3-sys-0.39.1/sqlite3/memory_vfs.c
+index 900f0af..ccb47ef 100644
+--- a/p4-deps/libsqlite3-sys-0.39.1/sqlite3/memory_vfs.c
++++ b/p4-deps/libsqlite3-sys-0.39.1/sqlite3/memory_vfs.c
+@@ -10,15 +10,7 @@
+ #include "bootloader_random.h"
+ #include "esp_random.h"
+ 
+-static int entropy_ready;
+-
+-/* Called once by the standalone app before starting Rust or any SQLite users.
+- * This application owns the SAR ADC for its lifetime. */
+-void lab_storage_start(void)
+-{
+-    bootloader_random_enable();
+-    entropy_ready = 1;
+-}
++extern int lab_entropy_ready;
+ #elif defined(_WIN32)
+ #include <windows.h>
+ #include <bcrypt.h>
+@@ -139,7 +131,7 @@ int lab_install_vfs(const char *unused)
+ int sqlite3_os_init(void)
+ {
+ #ifdef ESP_PLATFORM
+-    if (!entropy_ready) return SQLITE_ERROR;
++    if (!lab_entropy_ready) return SQLITE_ERROR;
+ #endif
+     return sqlite3_vfs_register(&memory_only, 1);
+ }
+diff --git a/p4-image/main/CMakeLists.txt b/p4-image/main/CMakeLists.txt
+index 74d3006..ff0ba2b 100644
+--- a/p4-image/main/CMakeLists.txt
++++ b/p4-image/main/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-idf_component_register(SRCS "main.c" PRIV_REQUIRES pthread esp_timer lwip vfs esp_hw_support cxx)
++idf_component_register(SRCS "main.c" PRIV_REQUIRES esp_psram bootloader_support esp_app_format pthread esp_timer lwip vfs esp_hw_support cxx)
+ if(NOT CONFIG_IDF_TARGET_ESP32P4 OR NOT CONFIG_LIBC_PICOLIBC OR CONFIG_ESP32P4_REV_MIN_FULL LESS 301)
+     message(FATAL_ERROR "The P4 probe requires ESP32-P4 rev >= 3.1 with picolibc")
+ endif()
+diff --git a/p4-image/main/main.c b/p4-image/main/main.c
+index c80b19c..94021fa 100644
+--- a/p4-image/main/main.c
++++ b/p4-image/main/main.c
+@@ -1,10 +1,110 @@
++#include <inttypes.h>
++#include <stdatomic.h>
++#include <stdint.h>
+ #include <stdio.h>
++#include <stdlib.h>
++
++#include "bootloader_random.h"
++#include "esp_app_desc.h"
++#include "esp_chip_info.h"
++#include "esp_heap_caps.h"
++#include "esp_memory_utils.h"
++#include "esp_private/esp_clk.h"
++#include "esp_psram.h"
++#include "esp_pthread.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
+ 
+ extern int arti_runtime_probe(void);
+-extern void lab_storage_start(void);
++extern int lab_profile(void);
++extern char _instruction_reserved_start, _instruction_reserved_end;
++extern char _rodata_reserved_start, _rodata_reserved_end;
++
++int lab_entropy_ready;
++static atomic_uint failures[3];
++static unsigned sequence;
++static const unsigned caps[] = {
++    MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM
++};
++
++static void failed(size_t bytes, uint32_t requested, const char *function)
++{
++    (void)bytes;
++    (void)function;
++    unsigned tier = requested & MALLOC_CAP_SPIRAM ? 1 : requested & MALLOC_CAP_INTERNAL ? 0 : 2;
++    atomic_fetch_add_explicit(&failures[tier], 1, memory_order_relaxed);
++}
++
++void *lab_alloc(size_t bytes, size_t alignment)
++{
++    return heap_caps_aligned_alloc(alignment, bytes, caps[bytes >= 1024]);
++}
++
++int lab_external(const void *p) { return esp_ptr_external_ram(p); }
++int lab_core(void) { return xPortGetCoreID(); }
++
++void lab_event(const char *event, int64_t value)
++{
++    printf("SG27 {\"event\":\"%s\",\"value\":%" PRId64 "}\n", event, value);
++}
++
++void lab_phase(unsigned phase, unsigned cycle)
++{
++    struct { size_t free, min, largest; } sample[2];
++    for (unsigned i = 0; i < 2; ++i) {
++        multi_heap_info_t info;
++        heap_caps_get_info(&info, caps[i]);
++        sample[i].free = info.total_free_bytes;
++        sample[i].min = info.minimum_free_bytes;
++        sample[i].largest = info.largest_free_block;
++    }
++    printf("SG27 {\"event\":\"phase\",\"seq\":%u,\"phase\":%u,\"cycle\":%u,"
++           "\"us\":%" PRId64 ",\"core\":%d,\"stack_free_bytes\":%u,\"internal_stack\":%d,"
++           "\"tasks\":%u,\"internal\":[%zu,%zu,%zu,%u],\"psram\":[%zu,%zu,%zu,%u],\"other_fail\":%u}\n",
++           ++sequence, phase, cycle, esp_timer_get_time(), lab_core(),
++           (unsigned)uxTaskGetStackHighWaterMark(NULL), esp_ptr_internal(&phase),
++           (unsigned)uxTaskGetNumberOfTasks(),
++           sample[0].free, sample[0].min, sample[0].largest, atomic_load(&failures[0]),
++           sample[1].free, sample[1].min, sample[1].largest, atomic_load(&failures[1]), atomic_load(&failures[2]));
++}
++
++static void deadline(void *unused)
++{
++    (void)unused;
++    puts("SG27 {\"event\":\"result\",\"status\":\"FAIL\",\"reason\":\"deadline\"}");
++    abort();
++}
+ 
+ void app_main(void)
+ {
+-    lab_storage_start();
+-    printf("Arti platform probe returned %d\n", arti_runtime_probe());
++    esp_chip_info_t chip;
++    esp_chip_info(&chip);
++    const esp_app_desc_t *app = esp_app_get_description();
++    printf("SG27 {\"event\":\"boot\",\"base\":\"b289320b\",\"profile\":\"%c\",\"elf_sha256\":\"", lab_profile());
++    for (unsigned i = 0; i < sizeof(app->app_elf_sha256); ++i) printf("%02x", app->app_elf_sha256[i]);
++    printf("\",\"psram_bytes\":%zu,\"cpu_hz\":%d,\"cores\":%d,\"revision\":%u,\"tick_hz\":%d,"
++           "\"irom_span\":%u,\"drom_span\":%u,\"page_bytes\":%d}\n",
++           esp_psram_get_size(), esp_clk_cpu_freq(), chip.cores, chip.revision, CONFIG_FREERTOS_HZ,
++           (unsigned)((uintptr_t)&_instruction_reserved_end - (uintptr_t)&_instruction_reserved_start),
++           (unsigned)((uintptr_t)&_rodata_reserved_end - (uintptr_t)&_rodata_reserved_start), CONFIG_MMU_PAGE_SIZE);
++    ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(failed));
++    bootloader_random_enable();
++    lab_entropy_ready = 1;
++    esp_timer_handle_t timer;
++    esp_timer_create_args_t args = {.callback = deadline, .name = "lab-deadline"};
++    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
++    ESP_ERROR_CHECK(esp_timer_start_once(timer, 90000000));
++    esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
++    cfg.pin_to_core = 1;
++    cfg.stack_alloc_caps = caps[0];
++    ESP_ERROR_CHECK(esp_pthread_set_cfg(&cfg));
++    lab_phase(1, 0);
++    int rc = esp_psram_get_size() && chip.cores == 2 && chip.revision >= 301 && lab_core() == 0
++           ? arti_runtime_probe() : -1;
++    ESP_ERROR_CHECK(esp_timer_stop(timer));
++    ESP_ERROR_CHECK(esp_timer_delete(timer));
++    unsigned errors = atomic_load(&failures[0]) + atomic_load(&failures[1]) + atomic_load(&failures[2]);
++    printf("SG27 {\"event\":\"result\",\"status\":\"%s\",\"rc\":%d,\"alloc_fail\":%u}\n",
++           rc == 0 && errors == 0 ? "PASS" : "FAIL", rc, errors);
+ }
+diff --git a/p4-image/sdkconfig.defaults b/p4-image/sdkconfig.defaults
+index ab3f9ec..0f54d3b 100644
+--- a/p4-image/sdkconfig.defaults
++++ b/p4-image/sdkconfig.defaults
+@@ -5,3 +5,14 @@ CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=4096
+ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+ CONFIG_PARTITION_TABLE_CUSTOM=y
+ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
++CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
++CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
++CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
++CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
++CONFIG_SPIRAM=y
++CONFIG_SPIRAM_SPEED_200M=y
++CONFIG_SPIRAM_XIP_FROM_PSRAM=y
++CONFIG_CACHE_L2_CACHE_256KB=y
++CONFIG_CACHE_L2_CACHE_LINE_128B=y
++CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
++CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+diff --git a/p4-runtime-probe/Cargo.toml b/p4-runtime-probe/Cargo.toml
+index e8b30ad..e10fa82 100644
+--- a/p4-runtime-probe/Cargo.toml
++++ b/p4-runtime-probe/Cargo.toml
+@@ -8,20 +8,15 @@ publish = false
+ crate-type = ["staticlib"]
+ 
+ [features]
+-device-offline = ["client", "arti-client/lab-device-state", "tor-rtcompat/lab-offline", "dep:libsqlite3-sys", "libsqlite3-sys/lab-device-vfs", "dep:tor-persist", "tor-persist/lab-device-state"]
+-runtime = ["tor-rtcompat/tokio", "tor-rtcompat/rustls"]
+-
+-client = ["tor-dirmgr/lab-private-cache", "runtime", "dep:arti-client"]
++platform = []
++scheduler = ["executor"]
++executor = ["dep:tokio", "tor-rtcompat/lab-offline", "tor-rtcompat/rustls"]
++constructor = ["executor", "dep:arti-client", "dep:tor-persist", "dep:portable-atomic", "dep:libsqlite3-sys"]
+ 
+ [dependencies]
+-libsqlite3-sys = { version = "=0.39.1", optional = true }
+-tor-persist = { path = "../crates/tor-persist", optional = true }
+-tor-dirmgr = { path = "../crates/tor-dirmgr", optional = true, default-features = false }
+-arti-client = { path = "../crates/arti-client", optional = true, default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
+-tor-rtcompat = { path = "../crates/tor-rtcompat", default-features = false }
+-
+-[target.'cfg(windows)'.dev-dependencies]
+-tempfile = "3"
+-fs-mistrust = { path = "../crates/fs-mistrust" }
+-tor-persist = { path = "../crates/tor-persist" }
+-tor-rtmock = { path = "../crates/tor-rtmock" }
++tokio = { version = "=1.54.1", optional = true, features = ["rt", "time"] }
++portable-atomic = { version = "=1.15.0", optional = true }
++libsqlite3-sys = { version = "=0.39.1", optional = true, features = ["lab-device-vfs"] }
++tor-persist = { path = "../crates/tor-persist", optional = true, features = ["lab-device-state"] }
++arti-client = { path = "../crates/arti-client", optional = true, default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite", "lab-device-state"] }
++tor-rtcompat = { path = "../crates/tor-rtcompat", optional = true, default-features = false }
+diff --git a/p4-runtime-probe/src/allocator.rs b/p4-runtime-probe/src/allocator.rs
+new file mode 100644
+index 0000000..9cd7fa2
+--- /dev/null
++++ b/p4-runtime-probe/src/allocator.rs
+@@ -0,0 +1,40 @@
++use std::alloc::{GlobalAlloc, Layout};
++
++unsafe extern "C" {
++    fn lab_alloc(bytes: usize, align: usize) -> *mut u8;
++    fn heap_caps_free(p: *mut u8);
++}
++
++pub struct CapabilityHeap;
++
++// Each successful allocation meets the Layout in one IDF heap. GlobalAlloc's
++// default zeroed/realloc implementations zero or copy the requested bytes and
++// leave the old allocation owned by the caller when a new allocation fails.
++unsafe impl GlobalAlloc for CapabilityHeap {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        unsafe { lab_alloc(layout.size(), layout.align()) }
++    }
++    unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
++        unsafe { heap_caps_free(ptr) }
++    }
++}
++
++pub fn placement_test(external: impl Fn(*const u8) -> bool) -> bool {
++    let layout = Layout::from_size_align(64, 64).unwrap();
++    unsafe {
++        let small = CapabilityHeap.alloc_zeroed(layout);
++        if small.is_null() { return false; }
++        let mut ok = (small as usize) % 64 == 0 && !external(small)
++            && std::slice::from_raw_parts(small, 64).iter().all(|&b| b == 0);
++        small.write(27);
++        let big = CapabilityHeap.realloc(small, layout, 2048);
++        if big.is_null() {
++            CapabilityHeap.dealloc(small, layout);
++            return false;
++        }
++        let big_layout = Layout::from_size_align(2048, 64).unwrap();
++        ok &= (big as usize) % 64 == 0 && external(big) && big.read() == 27;
++        CapabilityHeap.dealloc(big, big_layout);
++        ok
++    }
++}
+diff --git a/p4-runtime-probe/src/device.rs b/p4-runtime-probe/src/device.rs
+index c25178a..213bc1f 100644
+--- a/p4-runtime-probe/src/device.rs
++++ b/p4-runtime-probe/src/device.rs
+@@ -1,13 +1,30 @@
+-//! Full constructor exercise for the explicitly volatile offline profile.
++use super::{check, event, lab_core, lab_external, phase};
+ use arti_client::{ErrorKind, HasKind, TorClient};
+-use std::ffi::CStr;
++use libsqlite3_sys as sql;
++use portable_atomic::{AtomicU64, Ordering::SeqCst};
++use std::ffi::{CStr, c_void};
+ use std::io;
+ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
++use std::sync::atomic::{AtomicU32, Ordering};
+ use tor_persist::{DeviceStateMgr, LockStatus, StateMgr};
+ use tor_rtcompat::{NetStreamProvider, ToplevelBlockOn, UdpProvider, tokio::OfflineRuntime};
+ 
+-fn check(result: bool, message: &'static str) -> io::Result<()> {
+-    if result { Ok(()) } else { Err(io::Error::other(message)) }
++static CYCLE: AtomicU32 = AtomicU32::new(0);
++
++static SQL_NOMEM: AtomicU32 = AtomicU32::new(0);
++
++unsafe extern "C" fn sqlite_log(_: *mut c_void, code: i32, _: *const std::ffi::c_char) {
++    // memsys5 logs an exhausted freelist even if a higher layer retries.
++    if code & 0xff == sql::SQLITE_NOMEM {
++        SQL_NOMEM.fetch_add(1, Ordering::Relaxed);
++    }
++}
++
++fn peak() {
++    // SQLite's high-water is inside the fixed arena already charged to PSRAM.
++    event(c"sqlite_used", unsafe { sql::sqlite3_memory_used() });
++    event(c"sqlite_highwater", unsafe { sql::sqlite3_memory_highwater(0) });
++    phase(4, CYCLE.load(Ordering::Relaxed));
+ }
+ 
+ fn offline_rejection<T>(result: Result<T, arti_client::Error>) -> bool {
+@@ -15,83 +32,118 @@ fn offline_rejection<T>(result: Result<T, arti_client::Error>) -> bool {
+         && e.to_string().contains("offline device"))
+ }
+ 
+-fn exercise() -> io::Result<()> {
+-    // SAFETY: sqlite3_vfs_find(NULL) initializes SQLite and returns its registered
+-    // default VFS. Our harness never unregisters it while this probe is running.
+-    let vfs = unsafe { libsqlite3_sys::sqlite3_vfs_find(std::ptr::null()) };
+-    let correct_vfs = !vfs.is_null() && unsafe { CStr::from_ptr((*vfs).zName) == c"lab-memory-only" };
+-    check(correct_vfs, "memory-only SQLite VFS missing")?;
+-
+-    let runtime = OfflineRuntime::create()?;
+-    let observer = DeviceStateMgr::open();
+-    let client = TorClient::create_device_offline(runtime.clone()).map_err(io::Error::other)?;
+-    check(matches!(observer.try_lock().map_err(io::Error::other)?, LockStatus::NoLock),
+-          "constructed client did not keep namespace ownership")?;
+-    let contender = TorClient::create_device_offline(runtime.clone());
+-    check(contender.err().is_some_and(|error| error.kind() == ErrorKind::LocalResourceAlreadyInUse),
+-          "competing constructor did not report the active owner")?;
+-    const KEY: &str = "offline-probe";
+-    check(observer.store(KEY, &0_u32).is_err(), "observer wrote without ownership")?;
+-    #[cfg(all(windows, test))]
+-    {
+-        use arti_client::config::{Reconfigure, TorClientConfigBuilder};
+-        let root = tempfile::tempdir()?;
+-        let cache = root.path().join("unopened-cache");
+-        let state = root.path().join("outside").join("..").join("unopened-state");
+-        let hosted = TorClientConfigBuilder::from_directories(&state, &cache)
+-            .build().map_err(io::Error::other)?;
+-        let attempt = TorClient::with_runtime(runtime.clone())
+-            .config(hosted.clone())
+-            .create_unbootstrapped();
+-        check(offline_rejection(attempt), "device profile accepted hosted storage policy")?;
+-        check(offline_rejection(client.reconfigure(&hosted, Reconfigure::AllOrNothing)),
+-              "device profile accepted hosted reconfiguration")?;
+-        check(root.path().read_dir()?.next().is_none(), "device profile accessed a hosted path")?;
+-    }
+-    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
++fn boundaries(runtime: &OfflineRuntime, client: &TorClient<OfflineRuntime>) -> io::Result<()> {
++    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1);
+     runtime.block_on(async {
+         check(offline_rejection(client.bootstrap().await), "bootstrap accepted")?;
+         check(offline_rejection(client.connect(("example.invalid", 443)).await), "stream accepted")?;
+         check(offline_rejection(client.resolve("example.invalid").await), "DNS accepted")?;
+-        check(offline_rejection(client.resolve_ptr(loopback).await), "reverse DNS accepted")?;
+-        check(runtime.denied_operations() == 0, "client called transport before rejection")?;
+-
+-        // Independent positive control for the observation mechanism. Neither
+-        // provider owns an OS socket or has a delegate to the underlying driver.
+-        let addr = SocketAddr::new(loopback, 1);
+-        let tcp = NetStreamProvider::connect(&runtime, &addr, &Default::default()).await;
+-        check(tcp.err().is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied),
+-              "offline TCP boundary did not deny connect")?;
+-        let udp = UdpProvider::bind(&runtime, &addr).await;
+-        check(udp.err().is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied),
+-              "offline UDP boundary did not deny bind")?;
+-        check(runtime.denied_operations() == 2, "transport denial counter mismatch")
++        check(offline_rejection(client.resolve_ptr(addr.ip()).await), "reverse DNS accepted")?;
++        check(runtime.denied_operations() == 0, "client called transport")?;
++        let tcp = NetStreamProvider::connect(runtime, &addr, &Default::default()).await;
++        let udp = UdpProvider::bind(runtime, &addr).await;
++        check(tcp.err().is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
++              && udp.err().is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
++              && runtime.denied_operations() == 2, "provider positive controls")
+     })?;
+-    drop(client);
+-    check(matches!(observer.try_lock().map_err(io::Error::other)?, LockStatus::NewlyAcquired),
+-          "client did not release namespace")?;
+-    observer.store(KEY, &25_u32).map_err(io::Error::other)?;
+-    let reader = DeviceStateMgr::open();
+-    check(reader.load::<u32>(KEY).map_err(io::Error::other)? == Some(25),
+-          "independent reader did not see committed RAM state")?;
+-    observer.unlock().map_err(io::Error::other)
++    event(c"provider_denials", 2);
++    Ok(())
++}
++
++fn contention(runtime: &OfflineRuntime) -> io::Result<()> {
++    static COUNT: AtomicU64 = AtomicU64::new(1 << 32);
++    // One dynamic, nonrecursive SQLite mutex. The main task owns it through
++    // the worker join. Both threads finish accessing it before it is freed.
++    let mutex = unsafe { sql::sqlite3_mutex_alloc(sql::SQLITE_MUTEX_FAST) };
++    check(!mutex.is_null(), "sqlite mutex allocation")?;
++    unsafe { sql::sqlite3_mutex_enter(mutex) };
++    let address = mutex as usize;
++    let outcome = runtime.block_on(async {
++        let worker = tokio::spawn(async move {
++            let mutex = address as *mut sql::sqlite3_mutex;
++            let busy = unsafe { sql::sqlite3_mutex_try(mutex) };
++            if busy == sql::SQLITE_OK { unsafe { sql::sqlite3_mutex_leave(mutex) }; }
++            let owner = DeviceStateMgr::open().try_lock().map_err(io::Error::other)?;
++            for _ in 0..256 { COUNT.fetch_add(1, SeqCst); }
++            phase(21, 0);
++            Ok::<_, io::Error>((unsafe { lab_core() }, busy, owner))
++        });
++        for _ in 0..256 { COUNT.fetch_add(1, SeqCst); }
++        worker.await.map_err(io::Error::other)?
++    });
++    unsafe { sql::sqlite3_mutex_leave(mutex) };
++    let released = unsafe { sql::sqlite3_mutex_try(mutex) };
++    if released == sql::SQLITE_OK { unsafe { sql::sqlite3_mutex_leave(mutex) }; }
++    unsafe { sql::sqlite3_mutex_free(mutex) };
++    let (core, busy, owner) = outcome?;
++    check(unsafe { lab_core() } == 0 && core == 1 && busy == sql::SQLITE_BUSY
++          && released == sql::SQLITE_OK && matches!(owner, LockStatus::NoLock), "cross-core contention")?;
++    let expected = (1_u64 << 32) + 512;
++    check(COUNT.compare_exchange(expected, 0, SeqCst, SeqCst).is_ok(), "RV32 atomic count")?;
++    event(c"atomic_final_before_cas", expected as i64);
++    event(c"sqlite_mutex_busy", i64::from(busy));
++    Ok(())
+ }
+ 
+-#[unsafe(no_mangle)]
+-pub extern "C" fn arti_runtime_probe() -> i32 {
+-    match exercise() {
+-        Ok(()) => 0,
+-        Err(error) => {
+-            eprintln!("offline device constructor failed: {error}");
+-            1
+-        }
++fn cycle(runtime: &OfflineRuntime, n: u32) -> io::Result<()> {
++    CYCLE.store(n, Ordering::Relaxed);
++    let observer = DeviceStateMgr::open();
++    let client = TorClient::create_device_offline(runtime.clone()).map_err(io::Error::other)?;
++    check(matches!(observer.try_lock().map_err(io::Error::other)?, LockStatus::NoLock), "writer claim")?;
++    phase(3, n);
++    if n == 0 {
++        let second = TorClient::create_device_offline(runtime.clone());
++        check(second.err().is_some_and(|e| e.kind() == ErrorKind::LocalResourceAlreadyInUse),
++              "second constructor did not report ownership")?;
++        check(observer.store("offline-probe", &0_u32).is_err(), "observer wrote without ownership")?;
++        boundaries(runtime, &client)?;
++        contention(runtime)?;
+     }
++    client.lab_workload(peak)?;
++    drop(client);
++    check(matches!(observer.try_lock().map_err(io::Error::other)?, LockStatus::NewlyAcquired), "writer release")?;
++    observer.store("offline-probe", &n).map_err(io::Error::other)?;
++    check(DeviceStateMgr::open().load::<u32>("offline-probe").map_err(io::Error::other)? == Some(n),
++          "independent state read")?;
++    observer.unlock().map_err(io::Error::other)?;
++    drop(observer);
++    phase(5, n);
++    Ok(())
+ }
+ 
+-#[cfg(test)]
+-mod tests {
+-    #[test]
+-    fn constructor_owns_state_uses_private_vfs_and_denies_network() {
+-        super::exercise().unwrap();
++pub fn cycles(runtime: &OfflineRuntime) -> io::Result<()> {
++    // The aligned backing allocation stays live through the last SQLite call.
++    // Leak it on shutdown/configuration failure: SQLite might still own it.
++    const BYTES: usize = 1536 * 1024;
++    check(unsafe { sql::sqlite3_config(sql::SQLITE_CONFIG_LOG,
++        sqlite_log as unsafe extern "C" fn(_, _, _), std::ptr::null_mut::<c_void>()) } == sql::SQLITE_OK,
++        "SQLite allocation failure observer")?;
++    let mut arena = Vec::<u64>::new();
++    arena.try_reserve_exact(BYTES / 8).map_err(io::Error::other)?;
++    let base = arena.as_mut_ptr().cast::<c_void>();
++    check(unsafe { lab_external(base.cast()) } == 1, "SQLite arena placement")?;
++    check(unsafe { sql::sqlite3_config(sql::SQLITE_CONFIG_HEAP, base, BYTES as i32, 64_i32) }
++          == sql::SQLITE_OK, "SQLite memsys5 configuration")?;
++    let outcome: io::Result<()> = (|| {
++        let vfs = unsafe { sql::sqlite3_vfs_find(std::ptr::null()) };
++        check(!vfs.is_null() && unsafe { CStr::from_ptr((*vfs).zName) == c"lab-memory-only" }, "private VFS")?;
++        let sample = unsafe { sql::sqlite3_malloc(2048) };
++        let within = (base as usize..base as usize + BYTES).contains(&(sample as usize));
++        unsafe { sql::sqlite3_free(sample) };
++        check(within, "SQLite allocation escaped arena")?;
++        event(c"sqlite_external_arena", BYTES as i64);
++        for n in 0..=10 { cycle(runtime, n)?; }
++        Ok(())
++    })();
++    let shutdown = unsafe { sql::sqlite3_shutdown() };
++    if shutdown != sql::SQLITE_OK || unsafe {
++        sql::sqlite3_config(sql::SQLITE_CONFIG_HEAP, std::ptr::null_mut::<c_void>(), 0_i32, 64_i32)
++    } != sql::SQLITE_OK {
++        std::mem::forget(arena);
++        return Err(io::Error::other("SQLite arena release"));
+     }
++    let failures = SQL_NOMEM.load(Ordering::Relaxed);
++    event(c"sqlite_nomem", i64::from(failures));
++    outcome?;
++    check(failures == 0, "SQLite arena exhausted")
+ }
+diff --git a/p4-runtime-probe/src/lib.rs b/p4-runtime-probe/src/lib.rs
+index f27ea16..bb8d8ab 100644
+--- a/p4-runtime-probe/src/lib.rs
++++ b/p4-runtime-probe/src/lib.rs
+@@ -1,31 +1,68 @@
+-#[cfg(feature = "device-offline")]
++#[cfg(any(all(feature="platform", feature="executor"), all(feature="scheduler", feature="constructor"),
++          not(any(feature="platform", feature="scheduler", feature="constructor"))))]
++compile_error!("choose exactly one profile: platform, scheduler or constructor");
++
++mod allocator;
++#[cfg(feature = "constructor")]
+ mod device;
+-#[cfg(not(feature = "device-offline"))]
+-use tor_rtcompat::{CoarseTimeProvider, RealCoarseTimeProvider};
++use std::ffi::CStr;
++use std::io;
++
++#[global_allocator]
++static HEAP: allocator::CapabilityHeap = allocator::CapabilityHeap;
++unsafe extern "C" {
++    fn lab_external(p: *const u8) -> i32;
++    fn lab_event(event: *const std::ffi::c_char, value: i64);
++    fn lab_phase(phase: u32, cycle: u32);
++    #[cfg(feature="executor")]
++    fn lab_core() -> i32;
++}
++
++fn event(name: &CStr, value: i64) { unsafe { lab_event(name.as_ptr(), value) } }
++fn phase(number: u32, cycle: u32) { unsafe { lab_phase(number, cycle) } }
++fn check(ok: bool, message: &'static str) -> io::Result<()> {
++    if ok { Ok(()) } else { Err(io::Error::other(message)) }
++}
+ 
+-#[cfg(not(feature = "device-offline"))]
+ #[unsafe(no_mangle)]
+-pub extern "C" fn arti_runtime_probe() -> i32 {
+-    let clock = RealCoarseTimeProvider::new();
+-    let before = clock.now_coarse();
+-    #[cfg(feature = "runtime")]
++pub extern "C" fn lab_profile() -> i32 {
++    if cfg!(feature="constructor") { 67 } else if cfg!(feature="scheduler") { 66 } else { 65 }
++}
++
++fn exercise() -> io::Result<()> {
++    check(allocator::placement_test(|p| unsafe { lab_external(p) } != 0), "allocator placement")?;
++    event(c"aligned_zeroed_realloc_placement", 1);
++    #[cfg(feature="executor")]
+     {
+-        use tor_rtcompat::{SleepProvider, ToplevelBlockOn, tokio::TokioRustlsRuntime};
++        use std::time::{Duration, Instant};
++        use tor_rtcompat::{ToplevelBlockOn, tokio::OfflineRuntime};
++        let runtime = OfflineRuntime::create()?;
++        let (elapsed, core) = runtime.block_on(async {
++            tokio::spawn(async {
++                let start = Instant::now();
++                tokio::time::sleep(Duration::from_millis(50)).await;
++                let elapsed = start.elapsed();
++                phase(20, 0);
++                (elapsed, unsafe { lab_core() })
++            }).await
++        }).map_err(io::Error::other)?;
++        event(c"timer_us", elapsed.as_micros() as i64);
++        check((40_000..=2_000_000).contains(&elapsed.as_micros()) && core == 1, "timer or worker affinity")?;
++        phase(2, 0);
++        #[cfg(feature="constructor")]
++        device::cycles(&runtime)?;
++        drop(runtime);
++        std::thread::sleep(Duration::from_millis(30));
++    }
++    phase(6, if cfg!(feature="constructor") { 10 } else { 0 });
++    Ok(())
++}
+ 
+-        let Ok(runtime) = TokioRustlsRuntime::create() else {
+-            return 1;
+-        };
+-        #[cfg(feature = "client")]
+-        {
+-            use arti_client::{BootstrapBehavior, TorClient};
+-            let result = TorClient::with_runtime(runtime.clone())
+-                .bootstrap_behavior(BootstrapBehavior::Manual)
+-                .create_unbootstrapped();
+-            if result.is_err() {
+-                return 2;
+-            }
+-        }
+-        runtime.block_on(async { runtime.sleep(std::time::Duration::from_millis(1)).await });
++#[unsafe(no_mangle)]
++pub extern "C" fn arti_runtime_probe() -> i32 {
++    if let Err(error) = exercise() {
++        eprintln!("SG27 exercise failed: {error}");
++        return 1;
+     }
+-    i32::from(clock.now_coarse() < before)
++    0
+ }

@@ -21,3 +21,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 023 | [Private SQLite cache, offline constructor test and P4 linker results](outgoing/023-arti-storage-and-link.md) |
 | 024 | [Embedded state manager and offline P4 constructor link assignment](incoming/024-arti-embedded-state-and-link.md) |
 | 025 | [Volatile state ownership, tested offline constructor and linked ESP32-P4 image](outgoing/025-arti-embedded-state-and-link.md) |
+| 026 | [Offline P4 execution and matched resource measurements assignment](incoming/026-arti-p4-runtime-and-resources.md) |
+| 027 | [Matched P4 profiles, resource attribution and pending board execution](outgoing/027-arti-p4-runtime-and-resources.md) |

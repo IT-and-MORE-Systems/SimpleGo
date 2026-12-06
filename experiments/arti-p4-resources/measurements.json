@@ -1,0 +1,170 @@
+{
+  "A": {
+    "bytes": {
+      "image": 434800,
+      ".flash.text": 272352,
+      ".flash.rodata": 71776,
+      ".flash.appdesc": 256,
+      ".flash.init_array": 276,
+      ".flash.tdata": 16,
+      ".iram0.text": 73252,
+      ".dram0.data": 16134,
+      ".dram0.bss": 6640,
+      "diram": 96026,
+      "instruction_span": 272352,
+      "instruction_mapped": 327680,
+      "rodata_span": 72416,
+      "rodata_mapped": 131072
+    },
+    "top_xip_objects": {
+      "D:/sg27lab/profile.a:p4_runtime_probe-f450b60b7d3b34fb.p4_runtime_probe.8c19d634a86d855f-cgu.0.rcgu.o": 213860,
+      "esp-idf/esp_stdio/libesp_stdio.a:stdio_vfs.c.obj": 31477,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:regdma_link.c.obj": 6967,
+      "esp-idf/freertos/libfreertos.a:tasks.c.obj": 6893,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:sleep_retention.c.obj": 5529,
+      "esp-idf/esp_mm/libesp_mm.a:esp_mmu_map.c.obj": 4051,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a:libc_tinystdio_vfprintf.c.o": 3340,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:intr_alloc.c.obj": 2817
+    },
+    "top_xip_archives": {
+      "D:/sg27lab/profile.a": 213860,
+      "esp-idf/esp_stdio/libesp_stdio.a": 31477,
+      "esp-idf/esp_hw_support/libesp_hw_support.a": 22357,
+      "esp-idf/freertos/libfreertos.a": 11956,
+      "esp-idf/esp_system/libesp_system.a": 11910,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a": 10304,
+      "esp-idf/heap/libheap.a": 4932,
+      "esp-idf/spi_flash/libspi_flash.a": 4223
+    },
+    "sha256": {
+      "archives.json.log": "ba26ba68299318729f13d810ac74047dd2588874832f42c717b7804308fdddf3",
+      "arti_runtime_probe.bin": "17b0ecfad423644a9af736e9fe91ca8c6c567b2458124aa79a456706705c32d4",
+      "arti_runtime_probe.elf": "f94f1ed67922b24e1d90df3234d6b163961dbf58eff7eab7e8ce6a3f96b84a9a",
+      "arti_runtime_probe.map": "88d30a9c913905d9a621556e4265a1b4fea6d48e6e5077b66c8a17a404da5e6a",
+      "bootloader/bootloader.bin": "b8decd88e06363e556bf141603d51f2e209c37485b4a8e58f0c3f06f9a502136",
+      "features.txt": "0e3d65c73e6b62e50966a481dc60c51f8e223c877d41e8aa1fdd9d386f828761",
+      "flasher_args.json": "adef2d1dcb9f5441ed3456fd5a5fc12b88f560a43248f9439cd9e0b30c84ead9",
+      "image-info.txt": "efce1e49630dd192f748ecb41a3349305766b5f6c4886fcbe1a7034fd22a594a",
+      "link.log": "394d6f3a2aaabad99bfed2155429c5259bb725c93d31aba453bee7b3e20973fa",
+      "objects.json.log": "d5ffca81cceb840ee00648c45f0b2103969719ed157a5826b9d4d28e5f6d3953",
+      "partition_table/partition-table.bin": "fd8026bff850ca0dee41c41305160317fffe604dda30a9bd5a701ac82d96fa17",
+      "profile.a": "556e376669d217c62dd6685a1eccbcbc9f47a573522b30a8ba5efa0064b897b1",
+      "rust.log": "2c3bb0023b2f0bcd8ddac4ccfc2d291671dc96207527857910397ad5e4a6123e",
+      "sdkconfig": "810d65339f51d5b25a7d29730969d224c8fdf1ad93ad57915b9d12923384bd36",
+      "sections.txt": "a5aed303694a6a1b33ff73ab916b7ddd56bd79ebb5519d1de642212e1d660f35",
+      "symbols.txt": "2425819b6d2e50bf4d4815c5174ccb7343291ff7a4670efb0053ef479b5ae816"
+    }
+  },
+  "B": {
+    "bytes": {
+      "image": 550400,
+      ".flash.text": 374240,
+      ".flash.rodata": 85072,
+      ".flash.appdesc": 256,
+      ".flash.init_array": 276,
+      ".flash.tdata": 16,
+      ".iram0.text": 73602,
+      ".dram0.data": 16190,
+      ".dram0.bss": 6672,
+      "diram": 96464,
+      "instruction_span": 374240,
+      "instruction_mapped": 393216,
+      "rodata_span": 85728,
+      "rodata_mapped": 131072
+    },
+    "top_xip_objects": {
+      "D:/sg27lab/profile.a:p4_runtime_probe-6416c01906764158.p4_runtime_probe.6f24ecabd2b88155-cgu.0.rcgu.o": 317655,
+      "esp-idf/esp_stdio/libesp_stdio.a:stdio_vfs.c.obj": 31853,
+      "esp-idf/freertos/libfreertos.a:tasks.c.obj": 7978,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:regdma_link.c.obj": 6967,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:sleep_retention.c.obj": 5529,
+      "esp-idf/esp_mm/libesp_mm.a:esp_mmu_map.c.obj": 4051,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a:libc_tinystdio_vfprintf.c.o": 3340,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a:libm_math_s_pow.c.o": 3262
+    },
+    "top_xip_archives": {
+      "D:/sg27lab/profile.a": 318441,
+      "esp-idf/esp_stdio/libesp_stdio.a": 31853,
+      "esp-idf/esp_hw_support/libesp_hw_support.a": 22473,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a": 14324,
+      "esp-idf/freertos/libfreertos.a": 13041,
+      "esp-idf/esp_system/libesp_system.a": 11910,
+      "esp-idf/vfs/libvfs.a": 5803,
+      "esp-idf/heap/libheap.a": 4932
+    },
+    "sha256": {
+      "archives.json.log": "a6f875b7dac3d12c23d86e409f66b2a90c900bdb9d1c3b43a5405914833dc4b3",
+      "arti_runtime_probe.bin": "220cb07708b510fb0cd5d4979f6a43b60b23755426718d309943ad3e7038df65",
+      "arti_runtime_probe.elf": "d6ca8a53d06ffa5510aaf15bc38357c82021e19cbcab9f7c2b82ad95568bf6aa",
+      "arti_runtime_probe.map": "4867cd8909d11e4345791be00a7ff495b3e290364ad1bfe0d47e0e1671b60ac8",
+      "bootloader/bootloader.bin": "b8decd88e06363e556bf141603d51f2e209c37485b4a8e58f0c3f06f9a502136",
+      "features.txt": "4e086feb1a72d682d94bb984e8c0cf4a510598e8926fb55fb4bf75f916d58e53",
+      "flasher_args.json": "adef2d1dcb9f5441ed3456fd5a5fc12b88f560a43248f9439cd9e0b30c84ead9",
+      "image-info.txt": "2fee4c7a5244f2b6334f29d48ae4c8d905ca9a53908accd73c5dc56b3bc6bff2",
+      "link.log": "4a72786da6ba2e211e626d451a354c19be54fb63343da38d3d275cdaa7b0a9a6",
+      "objects.json.log": "5dd1c9022fd9d9188e9b1f6d9ef3ae834694d10250ac00b296bd3e250fef6879",
+      "partition_table/partition-table.bin": "fd8026bff850ca0dee41c41305160317fffe604dda30a9bd5a701ac82d96fa17",
+      "profile.a": "1c5fb7199ae6101c53edde2b79aba80ceb2bd825b39fb18c34ef52944fe6b55e",
+      "rust.log": "6108319f252abe9815fd6d390e158d568ff31816085eecd992a5e39d77c59dac",
+      "sdkconfig": "810d65339f51d5b25a7d29730969d224c8fdf1ad93ad57915b9d12923384bd36",
+      "sections.txt": "ef0fc437a9d6303a2e1d9f2d222349e7e5a3d14748accfc74146309b5be5fc1e",
+      "symbols.txt": "38bf45bdb6a844efd71e265561b83d4568a8e2ea963990e84ac06a5398672324"
+    }
+  },
+  "C": {
+    "bytes": {
+      "image": 2624320,
+      ".flash.text": 2227808,
+      ".flash.rodata": 291560,
+      ".flash.appdesc": 288,
+      ".flash.init_array": 276,
+      ".flash.tdata": 16,
+      ".iram0.text": 74334,
+      ".dram0.data": 29294,
+      ".dram0.bss": 11864,
+      "diram": 115492,
+      "instruction_span": 2227808,
+      "instruction_mapped": 2228224,
+      "rodata_span": 292192,
+      "rodata_mapped": 327680
+    },
+    "top_xip_objects": {
+      "D:/sg27lab/profile.a:8017ddc1302f104c-sqlite3.o": 1199915,
+      "D:/sg27lab/profile.a:p4_runtime_probe-017d628e489c9422.p4_runtime_probe.64482e8bf3f2de6c-cgu.0.rcgu.o": 1125796,
+      "esp-idf/esp_stdio/libesp_stdio.a:stdio_vfs.c.obj": 72845,
+      "esp-idf/freertos/libfreertos.a:tasks.c.obj": 8018,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:regdma_link.c.obj": 6945,
+      "esp-idf/esp_hw_support/libesp_hw_support.a:sleep_retention.c.obj": 5515,
+      "esp-idf/esp_mm/libesp_mm.a:esp_mmu_map.c.obj": 4055,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a:libc_tinystdio_vfprintf.c.o": 3340
+    },
+    "top_xip_archives": {
+      "D:/sg27lab/profile.a": 2327449,
+      "esp-idf/esp_stdio/libesp_stdio.a": 72845,
+      "esp-idf/esp_hw_support/libesp_hw_support.a": 22577,
+      "D:/SimpleGo/espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin/../riscv32-esp-elf/../picolibc/riscv32-esp-elf/lib/rv32imafc_zicsr_zifencei_zaamo_zalrsc/ilp32f/no-rtti\\libc.a": 22320,
+      "esp-idf/freertos/libfreertos.a": 13133,
+      "esp-idf/esp_system/libesp_system.a": 12266,
+      "esp-idf/vfs/libvfs.a": 5957,
+      "esp-idf/heap/libheap.a": 5006
+    },
+    "sha256": {
+      "archives.json.log": "330f3c3d435b1fe87ce139879bff201a5cc1019ac164a1527f045c878ee14f7f",
+      "arti_runtime_probe.bin": "14d541a0a96676bc11dafb3d58587dd8b3161e769479234f77cd909a30c5a17f",
+      "arti_runtime_probe.elf": "25470901a52809df3d903a001d31ad44935243d94636a629e6e725aebd29aa86",
+      "arti_runtime_probe.map": "5f144337b843875635381c51388958e94ee5cf57174914d3a0457b61ccf9a7a2",
+      "bootloader/bootloader.bin": "b8decd88e06363e556bf141603d51f2e209c37485b4a8e58f0c3f06f9a502136",
+      "features.txt": "08af75bde451c825e1e80be5528217356ac5bd3988228fa9bc2b6466ff918703",
+      "flasher_args.json": "adef2d1dcb9f5441ed3456fd5a5fc12b88f560a43248f9439cd9e0b30c84ead9",
+      "image-info.txt": "f6333cb770f4dec471e9b29dbc8871f8f8562575cd59224e42b5010b30527614",
+      "link.log": "11837eb64a185ceeb96c2fed20b7ed35953b4dea860bd4d3251d446d0b7107ba",
+      "objects.json.log": "14e6b980ad0100bb1dc463babe8d8d167a81a8ad181293aeae34536833945a19",
+      "partition_table/partition-table.bin": "fd8026bff850ca0dee41c41305160317fffe604dda30a9bd5a701ac82d96fa17",
+      "profile.a": "e50b5d4986713182212ec72e514cc12ce25e8b7a81b4e0175019f15118373851",
+      "rust.log": "ec6af365012e2cddf1b3a2ea2a5dd749f81b78c3a9b1c6c2fe3459aa1061cabd",
+      "sdkconfig": "810d65339f51d5b25a7d29730969d224c8fdf1ad93ad57915b9d12923384bd36",
+      "sections.txt": "db02659804de1a7cb77a88066e502cdc0a76b40213540b13b753ac4c0eae7e54",
+      "symbols.txt": "b57a2757b5282bfa4e8a7954cbfc73160605551b04dd49d60949b13984ebf6f8"
+    }
+  }
+}

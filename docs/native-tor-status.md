@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #027 · Ressourcen des Offline-Konstruktors
+
+6. Dezember 2026. Die drei vergleichbaren P4-Laborimages umfassen 434.800 Byte (Plattform), 550.400 Byte (Offline-Runtime) und 2.624.320 Byte (Konstruktor). Vom Runtime- zum Konstruktorprofil kommen 1.853.568 Byte Flash-Code und 19.028 Byte statisches internes RAM hinzu. Die SQLite-Amalgamation ist der größte einzelne Flash-Beitrag. Für die Messung der tatsächlichen PSRAM-Platzierung, Stackreserven und Speicherentwicklung über zehn Zyklen fehlt die Zuordnung eines freigegebenen Testboards. [Auftrag #026](engineering/incoming/026-arti-p4-runtime-and-resources.md) · [Messwerte und Hardwarestatus #027](engineering/outgoing/027-arti-p4-runtime-and-resources.md)
+
 ## SimpleGo Engineering Communication #025 · ESP32-P4-Konstruktor gelinkt
 
 6. Dezember 2026. Das isolierte Offline-Labor erzeugt ein vollständiges ESP32-P4-ELF und ein Anwendungsimage mit **2.560.176 Byte**. Die Disassemblierung bestätigt die Aufrufe des echten Arti-Konstruktors und der RAM-Speicheroperationen. Unter Windows bestanden die Tests für konkurrierende Besitzer, atomaren Wertersatz, den privaten SQLite-Cache und die Ablehnung von Bootstrap, Streams und Namensauflösung. ESP-IDF ordnet dem gesamten Laborimage **90.222 Byte** statisches DIRAM zu. Der P4-Hardwarelauf, Heap- und Stack-Spitzen, PSRAM-Platzierung und der Mehrbedarf in der Messenger-Firmware stehen aus. Vor jedem Netzbetrieb braucht Arti dauerhaften, fehlerfesten Guard-Zustand. [Auftrag #024](engineering/incoming/024-arti-embedded-state-and-link.md) · [Messergebnisse und Artefakte #025](engineering/outgoing/025-arti-embedded-state-and-link.md)

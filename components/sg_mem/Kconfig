@@ -1,0 +1,13 @@
+menu "SimpleGo tracked allocator"
+
+config SG_MEM_TRACK
+    bool "Track every heap block of the core (lock without a restart)"
+    default n
+    help
+        Routes every allocation of the core, sntrup761, zstd, cJSON and
+        wolfSSL through sg_mem: each block is zeroed when it is freed, and
+        sg_mem_release_all() zeroes and frees every block still live. A
+        device that locks a profile without a restart needs it. Costs 16
+        bytes per block.
+
+endmenu

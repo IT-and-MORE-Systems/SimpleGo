@@ -50,4 +50,5 @@ set(DEVICE_REQUIRES
     esp_app_format
     lwip
     esp_driver_usb_serial_jtag
+    sg_mem
 )

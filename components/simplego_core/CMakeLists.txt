@@ -42,6 +42,7 @@ idf_component_register(
         zstd
         ${core_json}
         sntrup761
+        sg_mem
 )
 
 # Test builds: count every outgoing connection, DNS query and UDP datagram
@@ -50,4 +51,11 @@ if(CONFIG_SIMPLEGO_TEST_NET_COUNT)
     foreach(fn tcp_connect udp_sendto lwip_getaddrinfo dns_gethostbyname_addrtype)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${fn}")
     endforeach()
+endif()
+
+# The P4 locks a profile without a restart: every heap block of this
+# component goes through the tracked allocator (components/sg_mem).
+if(CONFIG_SG_MEM_TRACK)
+    idf_component_get_property(sg_mem_dir sg_mem COMPONENT_DIR)
+    target_compile_options(${COMPONENT_LIB} PRIVATE "SHELL:-include ${sg_mem_dir}/include/sg_mem_redirect.h")
 endif()

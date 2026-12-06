@@ -73,3 +73,6 @@ CONFIG_LV_DRAW_BUF_ALIGN=128
 CONFIG_ESP_HOSTED=y
 CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
+# Phone 15b: a lock without a restart: every heap block of the core is
+# tracked and zeroed (components/sg_mem)
+CONFIG_SG_MEM_TRACK=y

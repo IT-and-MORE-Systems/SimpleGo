@@ -26,6 +26,7 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "pqclean" "platform"
     REQUIRES esp_hw_support libsodium freertos esp_timer
+    PRIV_REQUIRES sg_mem
 )
 
 # Suppress warnings in PQClean code (public domain, we don't modify)
@@ -33,3 +34,10 @@ idf_component_register(
 set_source_files_properties(${PQCLEAN_SRCS} PROPERTIES
     COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter"
 )
+
+# The P4 locks a profile without a restart: every heap block of this
+# component goes through the tracked allocator (components/sg_mem).
+if(CONFIG_SG_MEM_TRACK)
+    idf_component_get_property(sg_mem_dir sg_mem COMPONENT_DIR)
+    target_compile_options(${COMPONENT_LIB} PRIVATE "SHELL:-include ${sg_mem_dir}/include/sg_mem_redirect.h")
+endif()

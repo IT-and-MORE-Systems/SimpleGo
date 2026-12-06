@@ -33,11 +33,16 @@ static void *psram_alloc(size_t n)
     return heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
 }
 
+static void psram_free(void *p)
+{
+    heap_caps_free(p);
+}
+
 void chat_rx_init(void)
 {
     /* A large profile parses into many small nodes: keep them out of the
      * internal heap */
-    smp_chat_set_allocator(psram_alloc, heap_caps_free);
+    smp_chat_set_allocator(psram_alloc, psram_free);
 }
 
 bool chat_rx_new_msg_id(char out[17])

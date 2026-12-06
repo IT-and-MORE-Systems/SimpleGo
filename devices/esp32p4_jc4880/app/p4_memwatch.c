@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include "sg_mem.h"
 #include "esp_log.h"
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
@@ -303,6 +304,13 @@ void p4_mem_report(void)
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned long)fails);
     if (fails) ESP_LOGW(TAG, "the last failed allocation asked for %u bytes", (unsigned)last);
+#if CONFIG_SG_MEM_TRACK
+    sg_mem_stats_t ms;
+    sg_mem_stats(&ms);
+    ESP_LOGI(TAG, "core heap (sg_mem): %u block(s), %u KB live, peak %u KB; the last lock released %u",
+             (unsigned)ms.blocks, (unsigned)(ms.bytes / 1024), (unsigned)(ms.peak_bytes / 1024),
+             (unsigned)ms.released);
+#endif
 #if CONFIG_SIMPLEGO_P4_MEM_WATCH
     for (int i = 0; i < P4_MEM_STATE_COUNT; i++) {
         if (s_state_min[i] == SIZE_MAX) continue;

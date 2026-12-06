@@ -28,6 +28,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lwip/dns.h"
+#include "sdkconfig.h"
+#include "esp_heap_caps.h"
+#include "sg_mem.h"
 #include "lwip/tcpip.h"
 #include "lwip/ip_addr.h"
 static const char *TAG = "SG_DIRECT";
@@ -215,11 +218,22 @@ typedef struct {
     char host[256];
 } dns_ctx_t;
 
+#if CONFIG_SG_MEM_TRACK
+/* The tcpip thread may drop the last reference after a lock released every
+ * tracked block: the context is not on sg_mem's list; it is zeroed when
+ * it is freed (it holds the relay's host name) */
+#define dns_ctx_alloc()  ((dns_ctx_t *)sg_mem_untracked_calloc(1, sizeof(dns_ctx_t), MALLOC_CAP_DEFAULT))
+#define dns_ctx_free(c)  sg_mem_untracked_free((c), sizeof(dns_ctx_t))
+#else
+#define dns_ctx_alloc()  ((dns_ctx_t *)calloc(1, sizeof(dns_ctx_t)))
+#define dns_ctx_free(c)  free(c)
+#endif
+
 static void dns_unref(dns_ctx_t *c)
 {
     if (atomic_fetch_sub(&c->refs, 1) == 1) {
         vSemaphoreDelete(c->done);
-        free(c);
+        dns_ctx_free(c);
     }
 }
 
@@ -251,14 +265,14 @@ static int resolve_v4(const char *host, uint16_t port, struct sockaddr_in *sa,
                       int64_t deadline_us, unsigned gen)
 {
     size_t hl = strlen(host);
-    dns_ctx_t *c = calloc(1, sizeof(*c));
+    dns_ctx_t *c = dns_ctx_alloc();
     if (!c || hl >= sizeof(c->host)) {
-        free(c);
+        if (c) dns_ctx_free(c);
         return RESOLVE_FAIL;
     }
     c->done = xSemaphoreCreateBinary();
     if (!c->done) {
-        free(c);
+        dns_ctx_free(c);
         return RESOLVE_FAIL;
     }
     memcpy(c->host, host, hl + 1);

@@ -33,9 +33,10 @@ endforeach()
 idf_component_register(
     SRCS ${WOLFSSL_SRCS} "smp_wolfssl_port.c"
     INCLUDE_DIRS "include" "wolfssl"
-    PRIV_REQUIRES heap
+    PRIV_REQUIRES heap sg_mem
 )
 
 target_compile_definitions(${COMPONENT_LIB} PUBLIC WOLFSSL_USER_SETTINGS)
 # Upstream code, not ours to fix: keep the build log readable.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-function -Wno-unused-variable)
+

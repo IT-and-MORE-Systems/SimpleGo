@@ -15,13 +15,18 @@
 #include "cJSON.h"
 #include "zstd.h"
 
-static void *(*s_alloc)(size_t) = malloc;
-static void (*s_free)(void *) = free;
+/* calls, not pointers to malloc and free: a build that routes the core's
+ * heap calls elsewhere (sg_mem_redirect.h) routes these too */
+static void *heap_alloc(size_t n) { return malloc(n); }
+static void heap_free(void *p) { free(p); }
+
+static void *(*s_alloc)(size_t) = heap_alloc;
+static void (*s_free)(void *) = heap_free;
 
 void smp_chat_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *))
 {
-    s_alloc = alloc_fn ? alloc_fn : malloc;
-    s_free = free_fn ? free_fn : free;
+    s_alloc = alloc_fn ? alloc_fn : heap_alloc;
+    s_free = free_fn ? free_fn : heap_free;
     cJSON_Hooks hooks = { .malloc_fn = s_alloc, .free_fn = s_free };
     cJSON_InitHooks(&hooks);
 }

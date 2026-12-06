@@ -134,9 +134,18 @@ The open profile's primary entry is resealed under the new calculation (new entr
 ## 9. Locked state
 
 - Lock now, auto-lock (Now, 1, 5, 15 minutes without touch), a double tap on GO and every boot lead to the calculator.
-- As built: locking wipes the PMK and its derived keys (`sodium_memzero`) and restarts the device. A restart ends every relay connection and every task; the next boot (section 10) overwrites all free RAM before anything is allocated, so no key, no decrypted record and no chat text survives in internal RAM or PSRAM. The core was written to start once per boot; a restart gives the same guarantee for every buffer, including those the code does not know to be sensitive, without a teardown path through 30,000 lines.
-- While locked the core is not loaded: no Wi-Fi association, no DNS, no relay connection, no SNTP, no notification.
-- Unlock loads the profile (contacts, chats, history, vault) and then starts Wi-Fi and the relay connection; the chats are visible before the connection exists (Phone 15, section 1).
+- As built (Phone 15b): the P4 locks without a restart. The open page pushes away to the right and the calculator comes in under it, at the panel's full frame rate; then, behind the calculator, the device takes the open profile apart in place:
+  1. The UI stops taking core events, the pages, toasts and image caches are freed (the snapshots of open pages zeroed first) and all three frame buffers are drawn again with the calculator only.
+  2. Wi-Fi stops: no association, no relay connection.
+  3. The core stops its tasks and resets (`simplego_core_reset`): every heap block it allocated goes through the tracked allocator `components/sg_mem` and is zeroed and freed, and all of its static state (`.data` and `.bss` of the core, sntrup761, wolfSSL and zstd) is put back to its initial values from ranges the linker gives it (`components/sg_mem/linker.lf`). `tools/check_core_alloc.py` proves both on every build: no object of those archives calls a heap function past `sg_mem` (one listed exception: DNS lookup contexts, zeroed when freed), and every static section lies in a reset range.
+  4. The unused part of each remaining task stack is overwritten, then all free heap (internal RAM and PSRAM) is zeroed, as at boot.
+  5. The core starts again, the key store is read: the profile is locked, the calculator takes the next calculation.
+  If any step fails, the device restarts instead (fail closed); the boot (section 10) then gives the same result.
+- Libraries outside the core that see plain data (cJSON through the core's allocator hooks, libsodium, lwIP, the SD card's FILE and FATFS buffers) free their blocks before the reset or hold only ciphertext; whatever they freed is zeroed by step 4.
+- Test builds keep a copy of the PMK and of one record key in RTC memory so the RAM scan can look for them; release builds have no such copies.
+- While locked the core holds no profile: no Wi-Fi association, no DNS, no relay connection, no SNTP, no notification.
+- Unlock loads the profile (contacts, chats, history, vault) and then starts Wi-Fi and the relay connection; the chats are visible before the connection exists (Phone 15, section 1). The calculator pushes away to the left under the incoming chats.
+- The T-Deck has no calculator and never locks.
 
 ## 10. Boot
 
@@ -145,6 +154,8 @@ The open profile's primary entry is resealed under the new calculation (new entr
 3. Without a key store: first start or migration (section 11), slot A is created without protection, then setup runs.
 4. Without `CALC`: the primary entry sealed under the device-only KEK opens at once.
 5. With `CALC`: the calculator; the matching entry opens its profile; an `ERASE_OTHER` flag acts before the profile loads.
+
+A lock in place (section 9) ends in the same state as step 5, without a restart.
 
 ## 11. Migration
 
@@ -188,4 +199,6 @@ Within one boot the cases differ by at most 0.22 ms, between boots the same case
 
 **Sizes.** Key store: 420 bytes in every state (header 28 bytes, four entries of 89 bytes, then a sequence number and a SHA-256 over both). A record: its data plus 40 bytes (nonce 24, tag 16). Setting an emergency calculation adds two records (the profile's `emg` record and the new profile's name), under keyed names like every other.
 
-**Boot.** Free RAM zeroed at start: 28.6 MB in 122 ms. With the calculator on, it is on the screen 1.84 s after the reset (450 ms after `app_main` starts).
+**Boot.** Free RAM zeroed at start: 28.6 MB in 122 ms. With the calculator on, it is on the screen 1.23 s after the reset (Phone 15: 1.84 s); the backlight comes on with that first frame. With the calculator off, the boot screen is the first frame, 1.13 to 1.15 s after the reset.
+
+**Lock in place** (Phone 15b test build, calculator on, 50 locks in a row): the first frame of the lock's push is on the panel 17 to 21 ms after the trigger (the copy of the shown frame about 7 ms, composing the first frame about 10 ms), the push runs at 61 to 64 fps, and the calculator is in 579 to 595 ms after the trigger. Taking the profile apart then takes 190 to 245 ms behind the calculator: the UI and the core 97 to 115 ms, zeroing 12 to 24 MB of free RAM 58 to 109 ms, the core again 34 to 35 ms. After a lock a scan of all RAM (28.7 MB) finds neither the PMK nor a record key; the network counters stay at 0 while locked. Internal RAM free after a lock stays at 157 KB over 50 cycles (lowest ever 138 KB).

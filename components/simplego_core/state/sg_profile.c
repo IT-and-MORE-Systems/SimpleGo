@@ -1117,6 +1117,7 @@ static void test_ls(void)
             size_t len = 0;
             if (open && info.type == NVS_TYPE_BLOB) nvs_get_blob(h, info.key, NULL, &len);
             else if (open && info.type == NVS_TYPE_STR) nvs_get_str(h, info.key, NULL, &len);
+            // log-ok: test build; the NVS type byte and the entry's (keyed) name, no value
             ESP_LOGI(TAG, "TEST ls nvs %s/%s type 0x%02x %u bytes", ns_list[k], info.key, info.type,
                      (unsigned)len);
             n++;
@@ -1138,6 +1139,7 @@ static void test_ls(void)
             struct stat st;
             snprintf(path, sizeof(path), "%s/%s", dirs[k], de->d_name);
             long size = stat(path, &st) == 0 ? (long)st.st_size : -1;
+            // log-ok: test build; a keyed 8.3 file name and its size, no content
             ESP_LOGI(TAG, "TEST ls sd %s/%s %ld bytes", dirs[k], de->d_name, size);
             n++;
         }

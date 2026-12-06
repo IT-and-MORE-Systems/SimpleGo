@@ -16,6 +16,7 @@
 #include <time.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "smp_utils.h"        // smp_big_alloc
 #include "smp_entropy.h"   // random bytes from a real entropy source
 #include "smp_cmd.h"         // SEND head, size limit
 #include "sg_crypto.h"
@@ -261,7 +262,7 @@ static bool encrypt_and_send_agent_msg(
     s_has_last_send_err = false;
     
     // 1. Build AgentMsgEnvelope (Ratchet encrypt)
-    uint8_t *agent_envelope = malloc(SEND_BUFFER_SIZE);
+    uint8_t *agent_envelope = smp_big_alloc(SEND_BUFFER_SIZE);
     if (!agent_envelope) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc agent_envelope failed!", label);
         return false;
@@ -289,7 +290,7 @@ static bool encrypt_and_send_agent_msg(
     ESP_LOGD(TAG, "   [%s] ClientMessage: %d bytes", label, total_plain_len);
 
     // 2. E2E Pad: [Word16 BE len][ClientMessage][0x23 padding -> 16000]
-    uint8_t *padded = malloc(E2E_PADDED_LENGTH);
+    uint8_t *padded = smp_big_alloc(E2E_PADDED_LENGTH);
     if (!padded) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc padded failed!", label);
         sodium_memzero(agent_envelope, SEND_BUFFER_SIZE);
@@ -308,7 +309,7 @@ static bool encrypt_and_send_agent_msg(
     uint8_t nonce[24];
     smp_entropy_fill(nonce, 24);
     
-    uint8_t *client_msg = malloc(SEND_BUFFER_SIZE);
+    uint8_t *client_msg = smp_big_alloc(SEND_BUFFER_SIZE);
     if (!client_msg) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc client_msg failed!", label);
         sodium_memzero(padded, E2E_PADDED_LENGTH);
@@ -329,7 +330,7 @@ static bool encrypt_and_send_agent_msg(
     cmp += 24;
     
     // Encrypt
-    uint8_t *enc_buf = malloc(E2E_PADDED_LENGTH + crypto_box_MACBYTES);
+    uint8_t *enc_buf = smp_big_alloc(E2E_PADDED_LENGTH + crypto_box_MACBYTES);
     if (!enc_buf) {
         ESP_LOGE(TAG, "   [FAIL] [%s] malloc enc_buf failed!", label);
         free(client_msg);
@@ -358,7 +359,7 @@ static bool encrypt_and_send_agent_msg(
     ESP_LOGD(TAG, "   [%s] ClientMsgEnvelope: %d bytes", label, cmp);
     
     // 4. Build SEND command
-    uint8_t *send_body = malloc(SEND_BUFFER_SIZE);
+    uint8_t *send_body = smp_big_alloc(SEND_BUFFER_SIZE);
     if (!send_body) {
         free(client_msg);
         return false;
@@ -386,7 +387,7 @@ static bool encrypt_and_send_agent_msg(
     ESP_LOGD(TAG, "   [%s] SEND body: %d bytes (notify=%c)", label, sbp, notify ? 'T' : 'F');
     
     // 5. Sign: authorized = sessionId + send_body
-    uint8_t *authorized = malloc(SEND_BUFFER_SIZE);
+    uint8_t *authorized = smp_big_alloc(SEND_BUFFER_SIZE);
     if (!authorized) {
         free(send_body);
         return false;
@@ -410,7 +411,7 @@ static bool encrypt_and_send_agent_msg(
     
     // 6. Transmission = [sigLen][signature][send_body]
     //    the sessionId is signed but not sent
-    uint8_t *transmission = malloc(SEND_BUFFER_SIZE);
+    uint8_t *transmission = smp_big_alloc(SEND_BUFFER_SIZE);
     if (!transmission) {
         free(authorized);
         return false;

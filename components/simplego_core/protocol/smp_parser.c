@@ -247,7 +247,7 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
         ESP_LOGI(TAG, "");
         ESP_LOGI(TAG, "      [LOCK] Attempting DH decryption on post-key data...");
         
-        uint8_t *decrypted = malloc(after_key_len);
+        uint8_t *decrypted = smp_big_alloc(after_key_len);
         if (decrypted) {
             int dec_len = decrypt_client_msg(&content[after_key_offset], after_key_len,
                                              sender_key_raw,

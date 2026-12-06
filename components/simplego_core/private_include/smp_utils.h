@@ -10,6 +10,20 @@
 #define SMP_UTILS_H
 
 #include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include "esp_heap_caps.h"
+
+/* Buffers of a few KB and more (message blocks, decrypted envelopes): PSRAM
+ * first, internal RAM only when there is no PSRAM left. Plain malloc puts
+ * everything below the board's SPIRAM_MALLOC_ALWAYSINTERNAL (16 KB on the
+ * P4) into internal RAM, which is short. free() releases either. Not for
+ * buffers used while the flash cache is off. */
+static inline void *smp_big_alloc(size_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
+}
 
 extern const char base64url_chars[];
 

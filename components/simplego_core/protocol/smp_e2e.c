@@ -14,6 +14,7 @@
 #include "sodium.h"
 #include "smp_types.h"
 #include "simplex_crypto.h"   // simplex_secretbox_open
+#include "smp_utils.h"        // smp_big_alloc
 
 // TODO: move to simplex_crypto.h
 extern int decrypt_client_msg(const uint8_t *data, int data_len,
@@ -166,7 +167,7 @@ static int try_e2e_decrypt_ex(const uint8_t *envelope, size_t envelope_len,
     ESP_LOGD(TAG, "Trying decrypt_client_msg...");
     {
         int block_len = envelope_len - nonce_offset;
-        uint8_t *m0 = malloc(block_len);
+        uint8_t *m0 = smp_big_alloc(block_len);
         if (m0) {
             int dec = decrypt_client_msg(&envelope[nonce_offset], block_len,
                                           sender_pub, e2e_private, m0);
@@ -225,7 +226,7 @@ int smp_e2e_decrypt_reply_message_ex(
     memset(server_nonce, 0, 24);
     memcpy(server_nonce, msg_id, msg_id_len > 24 ? 24 : msg_id_len);
 
-    uint8_t *server_plain = malloc(encrypted_len);
+    uint8_t *server_plain = smp_big_alloc(encrypted_len);
     if (!server_plain) return -1;
 
     if (crypto_box_open_easy_afternm(server_plain, encrypted, encrypted_len,
@@ -296,7 +297,7 @@ int smp_e2e_decrypt_reply_message_ex(
     int cipher_offset = offset + 24;
     size_t cipher_len = envelope_len - cipher_offset;
 
-    uint8_t *e2e_plain = malloc(cipher_len);
+    uint8_t *e2e_plain = smp_big_alloc(cipher_len);
     if (!e2e_plain) {
         free(server_plain);
         return -1;

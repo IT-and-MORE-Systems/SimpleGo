@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "sodium.h"
+#include "smp_utils.h"        // smp_big_alloc
 
 /**
  * Decrypt a SimpleX cbEncrypt message
@@ -67,7 +68,7 @@ int simplex_secretbox_open(uint8_t *plain,
     
     // Allocate keystream: 32 bytes for Poly1305 + ct_len for decryption
     size_t stream_len = 32 + ct_len;
-    uint8_t *stream = (uint8_t *)malloc(stream_len);
+    uint8_t *stream = (uint8_t *)smp_big_alloc(stream_len);
     if (!stream) {
         sodium_memzero(subkey1, 32);
         sodium_memzero(subkey2, 32);
@@ -138,7 +139,7 @@ int simplex_secretbox(uint8_t *cipher,
     
     // Step 3: Generate keystream
     size_t stream_len = 32 + plainlen;
-    uint8_t *stream = (uint8_t *)malloc(stream_len);
+    uint8_t *stream = (uint8_t *)smp_big_alloc(stream_len);
     if (!stream) {
         sodium_memzero(subkey1, 32);
         sodium_memzero(subkey2, 32);

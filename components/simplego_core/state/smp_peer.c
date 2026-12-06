@@ -29,6 +29,7 @@
 #include "smp_cmd.h"      // SKEY, SEND head, signed transmission
 #include "smp_contact_hs.h" // is our reply queue sender-securable
 #include "smp_chat.h"       // connInfo JSON with the escaped profile name
+#include "smp_utils.h"      // smp_big_alloc
 
 // Phone 02a (D.4): e2e_params holds two X448 private keys
 static void e2e_params_free(e2e_params_t *p) {
@@ -163,7 +164,7 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32]) {
         return false;
     }
 
-    uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
+    uint8_t *block = smp_big_alloc(SMP_BLOCK_SIZE);
     if (!block) {
         ESP_LOGE(TAG, "   [FAIL] Block alloc failed");
         return false;
@@ -352,13 +353,6 @@ static bool peer_send_skey(uint8_t *block, const uint8_t *snd_id, uint8_t snd_id
     return false;
 }
 
-/* Buffers of a few KB and more go to PSRAM: internal RAM is short. */
-static void *big_alloc(size_t n)
-{
-    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return p ? p : malloc(n);
-}
-
 /*
  * Send one agent envelope to a peer queue over the open peer connection:
  * ClientMessage (PrivHeader PHEmpty + envelope), padded to the confirmation
@@ -379,10 +373,10 @@ static bool peer_send_envelope(uint8_t *block, const uint8_t *queue_id, int queu
     if (queue_id_len <= 0 || queue_id_len > 32 || 1 + env_len > E2E_ENC_CONFIRMATION_LENGTH - 2)
         return false;
 
-    uint8_t *padded = big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
-    uint8_t *client_msg = big_alloc(cm_cap);
-    uint8_t *send_body = big_alloc(sb_cap);
-    uint8_t *transmission = big_alloc(sb_cap + 1 + crypto_sign_BYTES);
+    uint8_t *padded = smp_big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
+    uint8_t *client_msg = smp_big_alloc(cm_cap);
+    uint8_t *send_body = smp_big_alloc(sb_cap);
+    uint8_t *transmission = smp_big_alloc(sb_cap + 1 + crypto_sign_BYTES);
     if (!padded || !client_msg || !send_body || !transmission) {
         ESP_LOGE(TAG, "   [FAIL] Out of memory for the envelope");
         goto out;
@@ -430,7 +424,7 @@ static bool peer_send_envelope(uint8_t *block, const uint8_t *queue_id, int queu
     int tp;
     if (sign_priv) {
         /* Signed bytes [32][sessionId][body]; on the wire [64][sig][body]. */
-        uint8_t *to_sign = big_alloc(1 + 32 + (size_t)sbp);
+        uint8_t *to_sign = smp_big_alloc(1 + 32 + (size_t)sbp);
         int sign_len = to_sign ? smp_cmd_authorized(to_sign, 1 + 32 + (size_t)sbp,
                                                     peer_state.s.session_id,
                                                     send_body, (size_t)sbp) : -1;
@@ -580,7 +574,7 @@ bool send_agent_confirmation(contact_t *contact, int contact_idx, bool *fast_out
 
     // ========== E2E ratchet parameters, X3DH, ratchet ==========
     e2e_params_t *e2e_params = heap_caps_malloc(sizeof(e2e_params_t), MALLOC_CAP_8BIT);
-    uint8_t *agent_msg = big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
+    uint8_t *agent_msg = smp_big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
     bool ok = false;
     if (!e2e_params || !agent_msg) goto done;
     if (!e2e_generate_params(e2e_params)) {
@@ -659,7 +653,7 @@ bool peer_send_inviter_confirmation(contact_t *contact, int contact_idx,
     memcpy(&body[1], conn_info, (size_t)json_len);
     size_t body_len = 1 + (size_t)json_len;
 
-    uint8_t *agent_msg = big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
+    uint8_t *agent_msg = smp_big_alloc(E2E_ENC_CONFIRMATION_LENGTH);
     if (!agent_msg) return false;
     bool ok = false;
 

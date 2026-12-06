@@ -31,6 +31,7 @@
 #include "smp_invite.h"   // inviting party: our one-time invitations
 #include "smp_handshake.h" // handshake_set_active
 #include "esp_heap_caps.h"
+#include "smp_utils.h"        // smp_big_alloc
 
 static const char *TAG = "SMP_AGENT";
 
@@ -217,7 +218,7 @@ static bool ratchet_decrypt_message(
     }
 
     size_t header_plain_size = (size_t)eh_body_len + 16;
-    uint8_t *header_plain = malloc(header_plain_size);
+    uint8_t *header_plain = smp_big_alloc(header_plain_size);
     if (!header_plain) return false;
 
     if (!ratchet_header_try_decrypt(em_header, em_header_len,
@@ -277,7 +278,7 @@ static bool ratchet_decrypt_message(
     ESP_LOGD(TAG, "Body decrypt: len=%zu", body_data_len);
 
     size_t body_plain_size = body_data_len + 16;
-    uint8_t *body_plain = malloc(body_plain_size);
+    uint8_t *body_plain = smp_big_alloc(body_plain_size);
     if (!body_plain) {
         sodium_memzero(header_plain, header_plain_size);
         free(header_plain);

@@ -16,6 +16,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
+#include "smp_utils.h"        // smp_big_alloc
 #include "sg_crypto.h"
 
 static const char *TAG = "SMP_RATCH";
@@ -1088,7 +1089,7 @@ int ratchet_encrypt(const uint8_t *plaintext, size_t pt_len,
     memcpy(p_aad, ratchet_state.assoc_data, 112);
     memcpy(p_aad + 112, em_hdr, em_hdr_total);
 
-    padded_payload = malloc(padded_msg_len);
+    padded_payload = smp_big_alloc(padded_msg_len);
     if (!padded_payload) { ESP_LOGE(TAG, "Encrypt: padded_payload alloc failed"); goto cleanup; }
 
     padded_payload[0] = (pt_len >> 8) & 0xFF;
@@ -1096,7 +1097,7 @@ int ratchet_encrypt(const uint8_t *plaintext, size_t pt_len,
     memcpy(&padded_payload[2], plaintext, pt_len);
     memset(&padded_payload[2 + pt_len], '#', padded_msg_len - 2 - pt_len);
 
-    encrypted_payload = malloc(padded_msg_len);
+    encrypted_payload = smp_big_alloc(padded_msg_len);
     if (!encrypted_payload) { ESP_LOGE(TAG, "Encrypt: encrypted_payload alloc failed"); goto cleanup; }
 
     uint8_t payload_tag[GCM_TAG_LEN];

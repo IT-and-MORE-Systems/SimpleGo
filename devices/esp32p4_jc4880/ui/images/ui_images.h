@@ -92,6 +92,29 @@ LV_IMAGE_DECLARE(ui_img_go_act_link_de);   /* 155x40, GO left: "Link erstellen" 
 LV_IMAGE_DECLARE(ui_img_lr_scan_54);   /* 82x82, Menu: scan tile */
 LV_IMAGE_DECLARE(ui_img_lr_camera_64);   /* 92x92, Scan: camera not connected */
 LV_IMAGE_DECLARE(ui_img_lr_warning_72);   /* 100x100, Safe state: entropy source failed (built from the tokens) */
+LV_IMAGE_DECLARE(ui_img_lr_calc_72);   /* 100x100, Setup4Lock: header icon */
+LV_IMAGE_DECLARE(ui_img_lr_calc_46);   /* 74x74, Setup4Lock: "As a calculator" */
+LV_IMAGE_DECLARE(ui_img_lr_lock_open_46);   /* 74x74, Setup4Lock: "Without protection" */
+LV_IMAGE_DECLARE(ui_img_lr_calc_44);   /* 72x72, SettingsLock: the switch row */
+LV_IMAGE_DECLARE(ui_img_lr_lock_44);   /* 72x72, Settings: Privacy row; EmergencyIntro */
+LV_IMAGE_DECLARE(ui_img_lr_key_44);   /* 72x72, SettingsLock: change calculation; EmergencyIntro */
+LV_IMAGE_DECLARE(ui_img_lr_shield_44);   /* 72x72, SettingsLock: emergency calculation */
+LV_IMAGE_DECLARE(ui_img_lr_people_44);   /* 72x72, EmergencyIntro: a second profile */
+LV_IMAGE_DECLARE(ui_img_lr_shield_72);   /* 100x100, EmergencyIntro: header icon */
+LV_IMAGE_DECLARE(ui_img_lr_lock_46);   /* 74x74, EmergencyMode: keep it closed */
+LV_IMAGE_DECLARE(ui_img_lr_erase_46);   /* 74x74, EmergencyMode: erase it */
+LV_IMAGE_DECLARE(ui_img_lr_key_72);   /* 100x100, ChangeCalculationReference: intro icon */
+LV_IMAGE_DECLARE(ui_img_lr_check_96);   /* 124x124, ChangeCalculationReference: done icon */
+LV_IMAGE_DECLARE(ui_img_lr_blank_40);   /* 68x68, ChangeCalculationReference: step numbers */
+LV_IMAGE_DECLARE(ui_img_lr_vault_56);   /* 84x84, Vault: header card */
+LV_IMAGE_DECLARE(ui_img_lr_vault_52);   /* 80x80, Main: the vault row */
+LV_IMAGE_DECLARE(ui_img_lr_vault_54);   /* 82x82, Menu: vault tile */
+LV_IMAGE_DECLARE(ui_img_lr_note_44);   /* 72x72, Vault: note rows */
+LV_IMAGE_DECLARE(ui_img_edit);   /* 22x22, NoteView: edit */
+LV_IMAGE_DECLARE(ui_img_plus_dark);   /* 20x20, Vault: "New note" plate */
+LV_IMAGE_DECLARE(ui_img_lock_gold);   /* 20x20, SettingsLock, Vault: "Lock now" */
+LV_IMAGE_DECLARE(ui_img_calc_del);   /* 30x30, Lock: the delete key */
+LV_IMAGE_DECLARE(ui_img_check_gold_14);   /* 14x14, ChangeCalculationReference: the flash chip */
 LV_IMAGE_DECLARE(ui_img_r_up);   /* 14x14, reaction: thumbs up */
 LV_IMAGE_DECLARE(ui_img_r_down);   /* 14x14, reaction: thumbs down */
 LV_IMAGE_DECLARE(ui_img_r_smile);   /* 14x14, reaction: smile */

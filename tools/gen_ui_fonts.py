@@ -17,6 +17,9 @@
 #       fontTools 4.60.1:
 #         fonttools varLib.instancer "SpaceGrotesk[wght].ttf" wght=600 --static
 #                   -o SpaceGrotesk-SemiBold.ttf
+#   SpaceGrotesk-Regular.ttf
+#       the instance at wght 400, made the same way (wght=400), for the
+#       calculator's display
 #   SpaceGrotesk-Bold.ttf
 #       Space Grotesk 2.0.0, ttf/static
 #   Inter-LICENSE.txt, SpaceGrotesk-OFL.txt
@@ -40,11 +43,17 @@ OUT = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'fonts')
 TEXT_RANGES = '0x20-0x7E,0xA0-0xFF,0x2013,0x2018-0x201E,0x2022,0x2026,0x20AC'
 # Initials in large circles: letters and digits only
 INITIAL_RANGES = '0x30-0x39,0x41-0x5A,0x61-0x7A,0xC0-0xD6,0xD8-0xF6,0xF8-0xFF'
+# The calculator: digits, separators, operators, parentheses, percent, and
+# the letters of its error ("Error", "Fehler")
+CALC_RANGES = '0x20,0x25,0x28,0x29,0x2B-0x2E,0x30-0x39,0x3D,0x45,0x46,0x65,0x68,0x6C,0x6F,0x72,0xA0,0xD7,0xF7,0x2212'
+# Its keys: digits, C, separators, operators, parentheses, percent, =
+CALC_KEY_RANGES = '0x20,0x25,0x28,0x29,0x2B-0x2E,0x30-0x39,0x3D,0x43,0xD7,0xF7,0x2212'
 
 FAMILIES = {
     'inter_400': 'Inter-Regular.ttf',
     'inter_500': 'Inter-Medium.ttf',
     'inter_600': 'Inter-SemiBold.ttf',
+    'sg_400': 'SpaceGrotesk-Regular.ttf',
     'sg_600': 'SpaceGrotesk-SemiBold.ttf',
     'sg_700': 'SpaceGrotesk-Bold.ttf',
 }
@@ -53,10 +62,11 @@ FAMILIES = {
 SIZES = {
     'inter_400': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),
                   (16, TEXT_RANGES), (18, TEXT_RANGES), (19, TEXT_RANGES), (20, TEXT_RANGES)],
-    'inter_500': [(15, TEXT_RANGES), (21, TEXT_RANGES)],
+    'inter_500': [(15, TEXT_RANGES), (21, TEXT_RANGES), (28, CALC_KEY_RANGES)],
     'inter_600': [(13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES), (16, TEXT_RANGES),
                   (17, TEXT_RANGES)],
-    'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, INITIAL_RANGES),
+    'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES)],
+    'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, TEXT_RANGES),       # 19: initials, note titles
                (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),
                (30, TEXT_RANGES), (38, INITIAL_RANGES), (44, INITIAL_RANGES)],
     'sg_700': [(22, '0x20,0x47,0x4F')],          # "GO"

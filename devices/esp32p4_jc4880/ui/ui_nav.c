@@ -2525,11 +2525,25 @@ void ui_nav_rebuild_all(void)
     if (top) ui_go_set_mode(top->def->go);
 }
 
+static bool page_open(const ui_page_t *p)
+{
+    for (int i = 0; i < s_depth; i++) {
+        if (s_stack[i] == p) return true;
+    }
+    return false;
+}
+
 void ui_nav_event(const sg_event_t *e)
 {
-    for (int i = s_depth - 1; i >= 0; i--) {
-        ui_page_t *p = s_stack[i];
-        if (p->def->event) p->def->event(p, e);
+    /* a handler may close pages: the link page goes back to the chats
+     * when its invitation was used, the menu below it with it. The
+     * pages open when the event came, each only while still open */
+    ui_page_t *pages[STACK_MAX];
+    int n = s_depth;
+    memcpy(pages, s_stack, sizeof(pages[0]) * (size_t)n);
+    for (int i = n - 1; i >= 0; i--) {
+        ui_page_t *p = pages[i];
+        if (page_open(p) && p->def->event) p->def->event(p, e);
     }
 }
 

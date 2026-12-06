@@ -208,7 +208,7 @@ static int s_mode;              /* the segment survives the page */
 static void status_paint(chats_ctx_t *c)
 {
     c->net = ui_net_state();
-    static const ui_str_t txt[3] = { S_ST_OFFLINE, S_ST_CONNECTING, S_ST_CONNECTED };
+    static const ui_str_t txt[4] = { S_ST_OFFLINE, S_ST_CONNECTING, S_ST_CONNECTED, S_ST_TOR_WAIT };
     lv_label_set_text(c->status, ui_str(txt[c->net]));
     /* gold dot with its glow when connected, warning colour when offline */
     uint32_t col = c->net == UI_NET_CONNECTED ? UI_C_GOLD

@@ -46,6 +46,7 @@ typedef enum {
     UI_NET_OFFLINE = 0,     /* no Wi-Fi */
     UI_NET_CONNECTING,      /* Wi-Fi up, the home relay is not online yet */
     UI_NET_CONNECTED,       /* the home relay is online */
+    UI_NET_TOR_WAIT,        /* Wi-Fi up, the transport (Tor) is not ready */
 } ui_net_t;
 
 ui_net_t ui_net_state(void);

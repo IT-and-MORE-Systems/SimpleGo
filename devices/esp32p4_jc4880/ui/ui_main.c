@@ -135,7 +135,8 @@ ui_net_t ui_net_state(void)
 {
     if (!p4_wifi_is_up()) return UI_NET_OFFLINE;
     char buf[48];
-    return smp_relay_status_text(buf, sizeof(buf)) ? UI_NET_CONNECTING : UI_NET_CONNECTED;
+    if (!smp_relay_status_text(buf, sizeof(buf))) return UI_NET_CONNECTED;
+    return smp_relay_transport_not_ready() ? UI_NET_TOR_WAIT : UI_NET_CONNECTING;
 }
 
 /* ======================================================================

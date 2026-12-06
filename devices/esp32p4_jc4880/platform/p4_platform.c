@@ -29,6 +29,7 @@
 #include "sd_pwr_ctrl_by_on_chip_ldo.h"
 
 static const char *TAG = "P4_SD";
+static const char *TAG_TR = "P4_TRANSPORT";
 
 static sdmmc_card_t *s_card;
 static sd_pwr_ctrl_handle_t s_pwr;
@@ -86,10 +87,22 @@ static void p4_sd_unmount(void)
     }
 }
 
+/* Step 4 of a mode change, and once after the core read the stored mode.
+ * No Tor component yet: SNTP is the only direct traffic of the device's
+ * own that the mode decides. */
+static void p4_transport_mode_changed(sg_transport_mode_t mode)
+{
+    const bool strict = mode == SG_TRANSPORT_TOR_STRICT;
+    ESP_LOGI(TAG_TR, "transport mode %s: SNTP %s", strict ? "TOR_STRICT" : "DIRECT",
+             strict ? "off" : "allowed");
+    p4_wifi_sntp_allow(!strict);
+}
+
 static const sg_platform_t s_p4_platform = {
     .sd_mount   = p4_sd_mount,
     .sd_unmount = p4_sd_unmount,
     .network_up = p4_wifi_is_up,
+    .transport_mode_changed = p4_transport_mode_changed,
 };
 
 void p4_platform_register(void)

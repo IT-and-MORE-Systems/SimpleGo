@@ -8,7 +8,10 @@
  *  Wi-Fi                the network list and password pages (setup.c)
  *  Relays               the relays of the core and whether each answers:
  *                       the home relay from the core's own connection, the
- *                       others by a TCP connection to their port
+ *                       others by a stream to their port through the core's
+ *                       transport (simplego_core_probe_relay: Tor in
+ *                       TOR_STRICT; while Tor is not ready the page says
+ *                       reachability cannot be checked)
  *  Display and language brightness (p4_backlight_set, stored), language
  *  Storage              SD card size and free space, chat history size
  *  About                firmware version, build, licences
@@ -22,11 +25,6 @@
 #include <stdio.h>
 #include <dirent.h>
 #include <sys/stat.h>
-#include <sys/socket.h>
-#include <netdb.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <errno.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_app_desc.h"
@@ -81,7 +79,7 @@ static lv_obj_t *row_value(lv_obj_t *row, const char *text)
  * relays: reachability (shared by Settings and the Relays page)
  * ====================================================================*/
 
-typedef enum { RS_UNKNOWN = 0, RS_CHECKING, RS_OK, RS_FAIL } relay_state_t;
+typedef enum { RS_UNKNOWN = 0, RS_CHECKING, RS_OK, RS_FAIL, RS_NOT_READY } relay_state_t;
 
 static relay_state_t s_relay[RELAY_MAX];
 static int64_t s_relay_when;
@@ -90,45 +88,14 @@ typedef struct {
     int idx;
     char host[64];
     uint16_t port;
-    bool ok;
+    uint8_t key_hash[32];
+    sg_probe_result_t result;
 } probe_t;
-
-static bool tcp_probe(const char *host, uint16_t port)
-{
-    char ps[8];
-    snprintf(ps, sizeof(ps), "%u", (unsigned)port);
-    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
-    struct addrinfo *res = NULL;
-    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) return false;
-    bool ok = false;
-    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (fd >= 0) {
-        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-        int r = connect(fd, res->ai_addr, res->ai_addrlen);
-        if (r == 0) {
-            ok = true;
-        } else if (errno == EINPROGRESS) {
-            fd_set w;
-            FD_ZERO(&w);
-            FD_SET(fd, &w);
-            struct timeval tv = { .tv_sec = RELAY_PROBE_MS / 1000, .tv_usec = 0 };
-            if (select(fd + 1, NULL, &w, NULL, &tv) > 0) {
-                int err = 0;
-                socklen_t len = sizeof(err);
-                getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
-                ok = err == 0;
-            }
-        }
-        close(fd);
-    }
-    freeaddrinfo(res);
-    return ok;
-}
 
 static void probe_run(void *arg)
 {
     probe_t *pr = arg;
-    pr->ok = tcp_probe(pr->host, pr->port);
+    pr->result = simplego_core_probe_relay(pr->host, pr->port, pr->key_hash, RELAY_PROBE_MS);
 }
 
 static void relays_repaint(void);
@@ -136,9 +103,12 @@ static void relays_repaint(void);
 static void probe_done(void *arg)
 {
     probe_t *pr = arg;
-    if (pr->idx >= 0 && pr->idx < RELAY_MAX) s_relay[pr->idx] = pr->ok ? RS_OK : RS_FAIL;
+    static const relay_state_t st[] = { RS_OK, RS_FAIL, RS_NOT_READY };
+    static const char *const txt[] = { "reachable", "not reachable", "not checked, transport not ready" };
+    int r = pr->result <= SG_PROBE_NOT_READY ? (int)pr->result : (int)SG_PROBE_UNREACHABLE;
+    if (pr->idx >= 0 && pr->idx < RELAY_MAX) s_relay[pr->idx] = st[r];
     // log-ok: a relay's host is public configuration
-    ESP_LOGI(TAG, "relay %s: %s", pr->host, pr->ok ? "reachable" : "not reachable");
+    ESP_LOGI(TAG, "relay %s: %s", pr->host, txt[r]);
     lv_free(pr);
     relays_repaint();
 }
@@ -165,7 +135,9 @@ static relay_state_t relay_state(int i)
 static void relays_check(bool force)
 {
     int64_t now = esp_timer_get_time();
-    if (!force && s_relay_when && now - s_relay_when < RELAY_FRESH_US) return;
+    bool unchecked = false;                 /* a result of "not ready" is not kept */
+    for (int i = 0; i < RELAY_MAX; i++) unchecked |= s_relay[i] == RS_NOT_READY;
+    if (!force && !unchecked && s_relay_when && now - s_relay_when < RELAY_FRESH_US) return;
     if (!p4_wifi_is_up()) return;
     s_relay_when = now;
     int n = smp_servers_count();
@@ -177,6 +149,7 @@ static void relays_check(bool force)
         pr->idx = i;
         snprintf(pr->host, sizeof(pr->host), "%s", s->host);
         pr->port = s->port ? s->port : 5223;
+        memcpy(pr->key_hash, s->key_hash, sizeof(pr->key_hash));
         if (!ui_work(probe_run, probe_done, pr)) {
             lv_free(pr);
             break;
@@ -187,15 +160,17 @@ static void relays_check(bool force)
 
 static void relays_summary(char *out, size_t cap)
 {
-    int n = smp_servers_count(), listed = 0, ok = 0, checking = 0;
+    int n = smp_servers_count(), listed = 0, ok = 0, checking = 0, not_ready = 0;
     for (int i = 0; i < n && i < RELAY_MAX; i++) {
         if (!relay_listed(i)) continue;
         listed++;
         relay_state_t st = relay_state(i);
         if (st == RS_OK) ok++;
         else if (st == RS_CHECKING || st == RS_UNKNOWN) checking++;
+        else if (st == RS_NOT_READY) not_ready++;
     }
     if (checking && p4_wifi_is_up()) snprintf(out, cap, "%s", ui_str(S_RELAYS_CHECKING));
+    else if (not_ready && p4_wifi_is_up()) snprintf(out, cap, "%s", ui_str(S_RELAYS_NOT_CHECKABLE));
     else snprintf(out, cap, ui_str(S_RELAYS_SUB), ok, listed);
 }
 
@@ -377,7 +352,8 @@ static void relays_paint(ui_page_t *p)
     for (int i = 0; i < RELAY_MAX; i++) {
         if (!c->val[i]) continue;
         relay_state_t st = relay_state(i);
-        ui_str_t s = st == RS_OK ? S_RELAY_REACHABLE : st == RS_FAIL ? S_RELAY_UNREACHABLE : S_RELAY_CHECKING;
+        ui_str_t s = st == RS_OK ? S_RELAY_REACHABLE : st == RS_FAIL ? S_RELAY_UNREACHABLE
+                   : st == RS_NOT_READY ? S_RELAY_NOT_CHECKABLE : S_RELAY_CHECKING;
         if (!p4_wifi_is_up() && st != RS_OK) s = S_RELAY_UNREACHABLE;
         lv_label_set_text(c->val[i], ui_str(s));
         lv_obj_set_style_text_color(c->val[i], UI_COL(st == RS_OK ? UI_C_GOLD : UI_C_TEXT_SECONDARY), 0);

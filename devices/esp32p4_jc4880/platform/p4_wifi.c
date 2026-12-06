@@ -18,6 +18,11 @@
  * are not called: the core keeps reading the P4's own entropy source
  * (see smp_entropy.h).
  *
+ * SNTP runs only while allowed (p4_wifi_sntp_allow, from the core's
+ * transport mode: never in TOR_STRICT, where nothing may leave the device
+ * outside Tor). It starts once allowed and the network is up, and is
+ * stopped when the permission is withdrawn.
+ *
  * Nothing is stored on the C6 (WIFI_STORAGE_RAM). Neither name nor
  * password is logged.
  *
@@ -68,6 +73,9 @@ static esp_timer_handle_t s_join_timer;
 static int64_t s_t_connect_us;          /* last connect call */
 static int64_t s_t_down_us;             /* last disconnect event */
 static bool s_sntp_started;
+static bool s_sntp_allowed;             /* off until the core's mode is known */
+static SemaphoreHandle_t s_sntp_mu;     /* start (event task) vs. allow (any task) */
+static StaticSemaphore_t s_sntp_mu_buf;
 static esp_hosted_coprocessor_fwver_t s_cp_ver;
 static bool s_cp_ver_ok;
 static SemaphoreHandle_t s_scan_done;
@@ -193,14 +201,41 @@ static void join_timer_cb(void *arg)
     post(EV_JOIN_TIMEOUT);
 }
 
-static void start_sntp(void)
+/* Caller holds s_sntp_mu */
+static void start_sntp_locked(void)
 {
-    if (s_sntp_started) return;
+    if (s_sntp_started || !s_sntp_allowed) return;
     s_sntp_started = true;
     esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     cfg.start = true;
     esp_err_t err = esp_netif_sntp_init(&cfg);
     ESP_LOGI(TAG, "SNTP (pool.ntp.org): %s", esp_err_to_name(err));
+}
+
+static void start_sntp(void)
+{
+    if (!s_sntp_mu) return;
+    xSemaphoreTake(s_sntp_mu, portMAX_DELAY);
+    start_sntp_locked();
+    xSemaphoreGive(s_sntp_mu);
+}
+
+void p4_wifi_sntp_allow(bool allow)
+{
+    if (!s_sntp_mu) {
+        s_sntp_allowed = allow;                 /* no link: nothing runs */
+        return;
+    }
+    xSemaphoreTake(s_sntp_mu, portMAX_DELAY);
+    s_sntp_allowed = allow;
+    if (allow) {
+        if (s_up) start_sntp_locked();
+    } else if (s_sntp_started) {
+        esp_netif_sntp_deinit();
+        s_sntp_started = false;
+        ESP_LOGI(TAG, "SNTP stopped");
+    }
+    xSemaphoreGive(s_sntp_mu);
 }
 
 /* ---- joining ---- */
@@ -487,6 +522,7 @@ bool p4_wifi_cp_version(uint32_t *major, uint32_t *minor, uint32_t *patch)
 
 esp_err_t p4_wifi_link_init(void)
 {
+    if (!s_sntp_mu) s_sntp_mu = xSemaphoreCreateMutexStatic(&s_sntp_mu_buf);
     esp_err_t err = esp_netif_init();
     if (err != ESP_OK) return err;
     err = esp_event_loop_create_default();

@@ -34,6 +34,10 @@ esp_err_t p4_wifi_start(void);
 /** True while the station has an IP address (the core's network_up). */
 bool p4_wifi_is_up(void);
 
+/** Allow SNTP (DIRECT) or stop and forbid it (TOR_STRICT). Off until the
+ *  first call; it starts once allowed and the network is up. Any task. */
+void p4_wifi_sntp_allow(bool allow);
+
 /** True if a network is stored. */
 bool p4_wifi_has_network(void);
 

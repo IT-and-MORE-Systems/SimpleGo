@@ -98,6 +98,34 @@ LV_IMAGE_DECLARE(ui_img_r_sad);   /* 14x14, reaction: sad */
 LV_IMAGE_DECLARE(ui_img_r_heart);   /* 14x14, reaction: heart */
 LV_IMAGE_DECLARE(ui_img_r_launch);   /* 14x14, reaction: launch */
 LV_IMAGE_DECLARE(ui_img_r_check);   /* 14x14, reaction: check */
+LV_IMAGE_DECLARE(ui_img_fx_heart_14);   /* 14x14, reaction effect: heart, 14 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_16);   /* 16x16, reaction effect: heart, 16 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_18);   /* 18x18, reaction effect: heart, 18 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_20);   /* 20x20, reaction effect: heart, 20 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_22);   /* 22x22, reaction effect: heart, 22 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_24);   /* 24x24, reaction effect: heart, 24 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_26);   /* 26x26, reaction effect: heart, 26 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_28);   /* 28x28, reaction effect: heart, 28 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_30);   /* 30x30, reaction effect: heart, 30 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_32);   /* 32x32, reaction effect: heart, 32 px */
+LV_IMAGE_DECLARE(ui_img_fx_heart_34);   /* 34x34, reaction effect: heart, 34 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_5);   /* 5x5, reaction effect: drop, 5 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_6);   /* 6x6, reaction effect: drop, 6 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_7);   /* 7x7, reaction effect: drop, 7 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_8);   /* 8x8, reaction effect: drop, 8 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_9);   /* 9x9, reaction effect: drop, 9 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_10);   /* 10x10, reaction effect: drop, 10 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_11);   /* 11x11, reaction effect: drop, 11 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_12);   /* 12x12, reaction effect: drop, 12 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_13);   /* 13x13, reaction effect: drop, 13 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_14);   /* 14x14, reaction effect: drop, 14 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_15);   /* 15x15, reaction effect: drop, 15 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_16);   /* 16x16, reaction effect: drop, 16 px */
+LV_IMAGE_DECLARE(ui_img_fx_drop_17);   /* 17x17, reaction effect: drop, 17 px */
+LV_IMAGE_DECLARE(ui_img_fx_star_14);   /* 14x14, reaction effect: star, 14 px (scaled) */
+LV_IMAGE_DECLARE(ui_img_fx_star_26);   /* 26x26, reaction effect: star, 26 px (scaled) */
+LV_IMAGE_DECLARE(ui_img_fx_chip);   /* 10x14, reaction effect: confetti chip (scaled) */
+LV_IMAGE_DECLARE(ui_img_fx_rocket);   /* 80x80, reaction effect: the rocket, turned by 35 degrees */
 LV_IMAGE_DECLARE(ui_img_setup_glow);   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 LV_IMAGE_DECLARE(ui_img_setup_glow_420);   /* 480x166 A8 (gold), Setup3bPassword: background glow */
 LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */

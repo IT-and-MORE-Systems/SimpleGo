@@ -17,6 +17,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "widgets/ui_fx.h"
 #include "ui_spring.h"
 
 #include <string.h>
@@ -42,6 +43,7 @@ typedef struct {
 typedef struct {
     int64_t ts;
     uint32_t react;             /* hash of the reactions, 0: none */
+    uint16_t set;               /* which of them: react_set() */
 } seen_t;
 
 typedef struct {
@@ -268,6 +270,20 @@ static uint32_t react_hash(const char *r)
     uint32_t h = 2166136261u;
     for (; *r; r++) h = (h ^ (uint8_t)*r) * 16777619u;
     return h ? h : 1;
+}
+
+/* the reactions of s_react in r as bits (in its order, the order of
+ * ui_fx_t), one more bit for a reaction outside SimpleX's set */
+#define REACT_OTHER     (1u << 8)
+
+static uint16_t react_set(const char *r)
+{
+    if (!r || !r[0]) return 0;
+    uint16_t set = 0;
+    for (size_t i = 0; i < sizeof(s_react) / sizeof(s_react[0]); i++) {
+        if (strstr(r, s_react[i].e)) set |= (uint16_t)(1u << i);
+    }
+    return set ? set : REACT_OTHER;
 }
 
 /* a new reaction pops in: 520 ms cubic-bezier(.2,.9,.3,1.2), scale .2 ->
@@ -685,6 +701,8 @@ static void render_batch(ui_page_t *p)
     int n_enter = 0;
     lv_obj_t *pop[4];
     int n_pop = 0;
+    int fx = -1;
+    bool fx_out = false;
     seen_t seen[SEEN_MAX];
     int n_seen = 0;
     int64_t newest_in = c->newest_in;
@@ -702,6 +720,7 @@ static void render_batch(ui_page_t *p)
             /* what is new since the last batch: a received message enters
              * (own ones entered when they were sent), a reaction pops in */
             uint32_t rh = react_hash(h->reactions);
+            uint16_t rs = react_set(h->reactions);
             if (c->rendered) {
                 if (!out && h->timestamp > c->newest_in && n_enter < 4) {
                     enter_out[n_enter] = out;
@@ -711,10 +730,23 @@ static void render_batch(ui_page_t *p)
                 if (rh && (si < 0 ? h->timestamp <= c->newest_in : c->seen[si].react != rh) && n_pop < 4) {
                     lv_obj_t *pill = lv_obj_get_child(row, 1);
                     if (pill) pop[n_pop++] = pill;
+                    /* a reaction that was not there plays its effect (the
+                     * last one of the batch); one taken back does not */
+                    uint16_t added = rs & (uint16_t)~(si < 0 ? 0 : c->seen[si].set);
+                    if (added) {
+                        fx = UI_FX_UP;      /* stands for one outside the set */
+                        for (int b = 0; b < UI_FX_COUNT; b++) {
+                            if (added & (1u << b)) {
+                                fx = b;
+                                break;
+                            }
+                        }
+                        fx_out = out;
+                    }
                 }
             }
             if (!out && h->timestamp > newest_in) newest_in = h->timestamp;
-            if (n - k <= SEEN_MAX) seen[n_seen++] = (seen_t){ h->timestamp, rh };
+            if (n - k <= SEEN_MAX) seen[n_seen++] = (seen_t){ h->timestamp, rh, rs };
         }
     }
     state_note(c);
@@ -729,6 +761,7 @@ static void render_batch(ui_page_t *p)
     } else {
         for (int i = 0; i < n_enter; i++) enter_anim(c, enter[i], enter_out[i]);
         for (int i = 0; i < n_pop; i++) pop_in(pop[i]);
+        if (fx >= 0) ui_fx_play(p->root, (ui_fx_t)fx, fx_out);
     }
     ESP_LOGI(TAG, "history of [%d]: %d message(s)", c->idx, n);
 }

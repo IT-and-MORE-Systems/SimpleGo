@@ -265,10 +265,55 @@ void ui_nav_every_frame(bool on)
     refr_period();
 }
 
+/* ---- scrolling at the refresh rate ----
+ * While a list scrolls, frames follow each other at the vsync, as in a
+ * transition, instead of on LVGL's 15 ms refresh timer, which drifted
+ * against the panel's 16.5 ms refresh. The touch is also read right after
+ * each frame, so the throw moves the list one step per frame instead of
+ * twice in one frame and not at all in the next. Its own 15 ms timer goes
+ * on: a read after a frame may find the finger where it was. */
+static lv_indev_t *s_scroll_indev;
+static lv_obj_t *s_scroll_obj;
+static int s_scroll_depth;
+
+static void scroll_pace_off(void)
+{
+    s_scroll_indev = NULL;
+    s_scroll_obj = NULL;
+    s_scroll_depth = 0;
+    ui_nav_every_frame(false);
+}
+
+/* A flick sends BEGIN and END twice, nested (the drag, then the throw) */
+static void scroll_pace_ev(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *o = lv_event_get_current_target(e);
+    if (code == LV_EVENT_SCROLL_BEGIN) {
+        if (s_scroll_depth > 0 && o != s_scroll_obj) return;   /* one at a time */
+        if (s_scroll_depth++ > 0) return;
+        s_scroll_obj = o;
+        s_scroll_indev = lv_indev_active();     /* NULL for an animated scroll */
+        ui_nav_every_frame(true);
+    } else if (o == s_scroll_obj && s_scroll_depth > 0) {
+        /* SCROLL_END, or the object deleted while it scrolls */
+        if (code == LV_EVENT_DELETE || --s_scroll_depth == 0) scroll_pace_off();
+    }
+}
+
+void ui_nav_pace_scroll(lv_obj_t *o)
+{
+    lv_obj_add_event_cb(o, scroll_pace_ev, LV_EVENT_SCROLL_BEGIN, NULL);
+    lv_obj_add_event_cb(o, scroll_pace_ev, LV_EVENT_SCROLL_END, NULL);
+    lv_obj_add_event_cb(o, scroll_pace_ev, LV_EVENT_DELETE, NULL);
+}
+
 static void frame_cb(lv_event_t *e)
 {
     (void)e;
     ui_fps_frame();
+    /* the touch read (and the throw's next step) before the next frame */
+    if (s_scroll_indev) lv_timer_ready(lv_indev_get_read_timer(s_scroll_indev));
     /* the next frame starts at once: the port's task would sleep until
      * its next tick (up to 1 ms) on top of its fixed 1 tick delay */
     if (every_frame()) lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);

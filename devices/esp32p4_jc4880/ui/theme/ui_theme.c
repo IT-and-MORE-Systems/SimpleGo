@@ -7,6 +7,7 @@
  */
 #include "ui_theme.h"
 #include "ui_spring.h"
+#include "ui_nav.h"
 #include "misc/lv_area_private.h"
 
 #include <string.h>
@@ -32,6 +33,7 @@ void ui_scroll_ver(lv_obj_t *o)
     lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_scroll_elastic(o, true);
     lv_obj_set_scroll_momentum(o, true);
+    ui_nav_pace_scroll(o);
 }
 
 static void set_lh(lv_obj_t *l, const lv_font_t *font, int lh)

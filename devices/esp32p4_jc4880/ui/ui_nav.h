@@ -170,4 +170,9 @@ void ui_nav_last_fps(uint32_t *frames, uint32_t *ms);
  *  is handed to the panel. Counted: each on needs its off. */
 void ui_nav_every_frame(bool on);
 
+/** A scrollable object (ui_scroll_ver): while it scrolls, by the finger,
+ *  its throw or an animation, frames follow each other at the vsync and
+ *  the touch is read once per frame */
+void ui_nav_pace_scroll(lv_obj_t *o);
+
 #endif /* UI_NAV_H */

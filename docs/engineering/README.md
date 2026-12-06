@@ -9,3 +9,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 011 | [Foundation verification report](outgoing/011-sg-tor-002-verification.md) |
 | 012 | [Correspondence and backend evaluation assignment](incoming/012-sg-tor-003-assignment.md) |
 | 013 | [SG-TOR-003 evaluation submitted for review](outgoing/013-sg-tor-003-review.md) |
+| 014 | [SG-TOR-004A platform and resource feasibility assignment](incoming/014-sg-tor-004a-assignment.md) |
+| 015 | [P4 build results for Arti and Minitor](outgoing/015-sg-tor-004a-feasibility.md) |

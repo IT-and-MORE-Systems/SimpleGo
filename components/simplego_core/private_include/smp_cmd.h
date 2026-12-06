@@ -263,8 +263,8 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
 /* SMPQueueInfo of the peer (AgentConnInfoReply 'D'). */
 typedef struct {
     uint16_t client_version;
-    char     host[64];              /* the first host that is not an onion address */
-    uint16_t port;                  /* 5223 if the server leaves it out */
+    char     host[64];              /* the host to use (smp_set_onion_allowed) */
+    uint16_t port;                 /* 5223 if the server leaves it out */
     uint8_t  key_hash[32];
     uint8_t  snd_id[SMP_QUEUE_ID_MAX];
     uint8_t  snd_id_len;
@@ -308,5 +308,12 @@ int smp_link_agent_version(const char *uri, size_t len, uint16_t min_v, uint16_t
 #define SMP_RETRY_FIRST_MS   5000u
 #define SMP_RETRY_MAX_MS   300000u
 uint32_t smp_retry_next_ms(uint32_t prev_ms, bool version_refused);
+
+/* Onion hosts (".onion"). DIRECT mode: never chosen; a server with only
+ * onion hosts is refused, as before API version 1. TOR_STRICT: allowed, and
+ * an onion host is preferred when a server lists one (no exit relay). Set
+ * by the core's transport mode (sg_transport_core.c); false until then. */
+void smp_set_onion_allowed(bool allowed);
+bool smp_onion_allowed(void);
 
 #endif /* SMP_CMD_H */

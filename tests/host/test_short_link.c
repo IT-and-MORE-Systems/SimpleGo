@@ -217,7 +217,7 @@ int main(void)
     CHECK(parse(s, &l) == SL_OK && l.type == 'a' && l.n_hosts == 2 &&
           strcmp(l.hosts[0], "smp.simplex.im") == 0 && strcmp(l.hosts[1], ONION) == 0 &&
           l.port == 5223 && memcmp(l.link_key, "0123456789abcdef0123456789abcdef", 32) == 0 &&
-          strcmp(sl_dns_host(&l), "smp.simplex.im") == 0, "https contact link: hosts, port, key");
+          strcmp(sl_use_host(&l), "smp.simplex.im") == 0, "https contact link: hosts, port, key");
     snprintf(s, sizeof(s), "https://smp.simplex.im/i#%s/%s?h=%s&p=5223&c=%s", ID_B64, KEY_B64, ONION, KH32);
     CHECK(parse(s, &l) == SL_OK && l.type == 'i' &&
           memcmp(l.link_id, "0123456789abcdef01234567", 24) == 0 &&

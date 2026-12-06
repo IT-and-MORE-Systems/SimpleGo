@@ -71,6 +71,8 @@ typedef enum {
     SMP_RELAY_ONLINE = 0,
     SMP_RELAY_CONNECTING,   /* attempt running */
     SMP_RELAY_WAITING,      /* failed or refused, next attempt pending */
+    SMP_RELAY_NOT_READY,    /* the transport (Tor) is not ready: no attempt,
+                             * no back-off; tried again once it is */
 } smp_relay_state_t;
 
 /** Set by the connection code (boot connect, reconnect). retry_in_ms

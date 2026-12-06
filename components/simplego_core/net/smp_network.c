@@ -1,6 +1,7 @@
 /**
  * SimpleGo - smp_network.c
- * TLS/TCP networking for SMP protocol
+ * SMP relay connections: a transport stream (sg_transport.h), TLS 1.3 in
+ * it, the SMP transport handshake, block I/O
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -9,12 +10,8 @@
 #include "smp_network.h"
 #include "smp_types.h"
 #include "smp_cmd.h"
+#include "sg_transport_core.h"
 #include <string.h>
-#include <sys/socket.h>
-#include <netinet/tcp.h>
-#include <netdb.h>
-#include <errno.h>
-#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -22,57 +19,6 @@
 #include "sodium.h"
 
 static const char *TAG = "SMP_NET";
-
-// ============== TCP Helpers ==============
-
-int smp_tcp_connect(const char *host, int port) {
-    struct addrinfo hints = {0}, *res;
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    
-    char port_str[6];
-    snprintf(port_str, sizeof(port_str), "%d", port);
-    
-    int err = getaddrinfo(host, port_str, &hints, &res);
-    if (err != 0 || res == NULL) {
-        ESP_LOGE(TAG, "DNS failed: %d", err);
-        return -1;
-    }
-    
-    int sock = socket(res->ai_family, res->ai_socktype, 0);
-    if (sock < 0) {
-        ESP_LOGE(TAG, "Socket failed");
-        freeaddrinfo(res);
-        return -1;
-    }
-    
-    // TCP Keep-Alive (matches Haskell client: keepIdle=30, keepIntvl=15, keepCnt=4)
-    int keepalive = 1;
-    setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
-    int keepidle = 30;
-    setsockopt(sock, IPPROTO_TCP, TCP_KEEPIDLE, &keepidle, sizeof(keepidle));
-    int keepintvl = 15;
-    setsockopt(sock, IPPROTO_TCP, TCP_KEEPINTVL, &keepintvl, sizeof(keepintvl));
-    int keepcnt = 4;
-    setsockopt(sock, IPPROTO_TCP, TCP_KEEPCNT, &keepcnt, sizeof(keepcnt));
-    ESP_LOGI(TAG, "TCP Keep-Alive set: idle=%d, intvl=%d, cnt=%d", keepidle, keepintvl, keepcnt);
-
-    struct timeval tv;
-    tv.tv_sec = 15;
-    tv.tv_usec = 0;
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    
-    if (connect(sock, res->ai_addr, res->ai_addrlen) != 0) {
-        ESP_LOGE(TAG, "Connect failed");
-        close(sock);
-        freeaddrinfo(res);
-        return -1;
-    }
-    
-    freeaddrinfo(res);
-    ESP_LOGI(TAG, "TCP connected: sock %d to %s:%d", sock, host, port);
-    return sock;
-}
 
 // ============== SMP Block I/O ==============
 
@@ -313,6 +259,9 @@ const char *smp_conn_strerror(int err) {
     case SMP_CONN_ERR_IDENTITY:   return "server hello names another relay";
     case SMP_CONN_ERR_VERSION:    return "relay SMP version not supported";
     case SMP_CONN_ERR_IO:         return "connection lost";
+    case SMP_CONN_ERR_NOT_READY:  return "transport not ready";
+    case SMP_CONN_ERR_CANCELLED:  return "open cancelled by a transport mode change";
+    case SMP_CONN_ERR_UNREACHABLE: return "relay not reachable with this transport";
     }
     return "unknown error";
 }
@@ -325,7 +274,10 @@ const char *smp_conn_ui_text(int err) {
     case SMP_CONN_ERR_TLS:
     case SMP_CONN_ERR_SESSION:
     case SMP_CONN_ERR_IDENTITY:   return "Relay not authenticated";
-    case SMP_CONN_ERR_TCP:        return "Relay unreachable";
+    case SMP_CONN_ERR_TCP:
+    case SMP_CONN_ERR_UNREACHABLE: return "Relay unreachable";
+    case SMP_CONN_ERR_NOT_READY:  return "Tor not ready";
+    case SMP_CONN_ERR_CANCELLED:  return "Connection cancelled";
     }
     return "Relay connection failed";
 }
@@ -336,21 +288,69 @@ void smp_server_disconnect(smp_session_t *s) {
     sodium_memzero(s, sizeof(*s));
 }
 
+/* A stream result of open() as a connection result. The name could not be
+ * resolved, the relay refused or did not answer: "TCP" as before. */
+static int conn_result_of(int stream_rc)
+{
+    switch (stream_rc) {
+    case SG_STREAM_NOT_READY:       return SMP_CONN_ERR_NOT_READY;
+    case SG_STREAM_CANCELLED:       return SMP_CONN_ERR_CANCELLED;
+    case SG_STREAM_ERR_UNREACHABLE: return SMP_CONN_ERR_UNREACHABLE;
+    case SG_STREAM_ERR_ARG:         return SMP_CONN_ERR_ARG;
+    default:                        return SMP_CONN_ERR_TCP;
+    }
+}
+
+sg_probe_result_t simplego_core_probe_relay(const char *host, uint16_t port,
+                                            const uint8_t key_hash[32], uint32_t timeout_ms)
+{
+    if (!host || !host[0] || timeout_ms > SG_STREAM_TIMEOUT_MAX_MS) return SG_PROBE_UNREACHABLE;
+    const sg_transport_t *net = sg_core_net();
+    sg_stream_opts_t opts;
+    sg_core_isolation(&opts.isolation, key_hash, SG_PURPOSE_PROBE, -1);
+    opts.connect_timeout_ms = timeout_ms;
+    sg_stream_t *s = NULL;
+    int rc = net->open(host, port ? port : 5223, &opts, &s);
+    if (rc == SG_STREAM_OK) {
+        net->close(s);
+        return SG_PROBE_REACHABLE;
+    }
+    return rc == SG_STREAM_NOT_READY ? SG_PROBE_NOT_READY : SG_PROBE_UNREACHABLE;
+}
+
 int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
+                       sg_stream_purpose_t purpose, int peer_slot,
                        uint8_t *block, smp_session_t *out) {
     if (!out) return SMP_CONN_ERR_ARG;
     memset(out, 0, sizeof(*out));
-    if (!host || !host[0] || port <= 0 || !block) return SMP_CONN_ERR_ARG;
+    if (!host || !host[0] || port <= 0 || port > 65535 || !block) return SMP_CONN_ERR_ARG;
     if (!key_hash || sodium_is_zero(key_hash, 32)) {
         ESP_LOGE(TAG, "Refusing %s:%d: no key hash for this relay", host, port);
         return SMP_CONN_ERR_NO_KEYHASH;
     }
 
-    int sock = smp_tcp_connect(host, port);
-    if (sock < 0) return SMP_CONN_ERR_TCP;
+    /* The host goes unresolved to the transport of the current mode; the
+     * isolation tuple: the relay's keyHash, why, and for a contact's relay
+     * the slot and its generation. */
+    const sg_transport_t *net = sg_core_net();
+    sg_stream_opts_t opts;
+    sg_core_isolation(&opts.isolation, key_hash, purpose, peer_slot);
+    opts.connect_timeout_ms = SMP_CONNECT_TIMEOUT_MS;
+    sg_stream_t *stream = NULL;
+    int orc = net->open(host, (uint16_t)port, &opts, &stream);
+    if (orc != SG_STREAM_OK) {
+        int err = conn_result_of(orc);
+        if (err == SMP_CONN_ERR_NOT_READY || err == SMP_CONN_ERR_CANCELLED) {
+            ESP_LOGW(TAG, "Relay %s:%d: %s", host, port, smp_conn_strerror(err));
+        } else {
+            ESP_LOGE(TAG, "Relay %s:%d: connect failed (transport %d)", host, port, orc);
+        }
+        return err;
+    }
 
     smp_tls_reason_t why = SMP_TLS_REASON_NONE;
-    int rc = smp_tls_open(sock, host, key_hash, &out->tls, &why);   // closes sock on error
+    int rc = smp_tls_open(net, stream, host, key_hash, SMP_TLS_IO_TIMEOUT_MS,
+                          &out->tls, &why);                 // closes the stream on error
     if (rc != SMP_TLS_OK) {
         ESP_LOGE(TAG, "Relay %s:%d refused: TLS error %d (%s)", host, port, rc,
                  why != SMP_TLS_REASON_NONE ? smp_tls_reason_str(why) : "handshake");

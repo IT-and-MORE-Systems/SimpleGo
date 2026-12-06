@@ -24,6 +24,7 @@
 #include "smp_history.h"  // Bug #26: smp_history_delete for SD card cleanup
 #include "smp_rotation.h" // Session 49: skip RQ SUB during rotation
 #include "smp_contact_hs.h" // queues known to be gone are not subscribed
+#include "sg_transport_core.h" // slot generation of the isolation tuple
 extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 #include "freertos/ringbuf.h"
 
@@ -248,6 +249,7 @@ void contact_delete_local_state(int idx)
     }
     smp_history_delete((uint8_t)idx);   // SD file and history salt
     smp_clear_42d(idx);                 // allow 42d re-handshake in this slot
+    sg_core_slot_freed(idx);            // new isolation generation, its streams end
     ESP_LOGI(TAG, "Slot [%d]: NVS keys, ratchet, reply queue and history deleted", idx);
 }
 

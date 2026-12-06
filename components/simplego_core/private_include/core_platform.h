@@ -16,5 +16,6 @@ void sg_platform_sd_unmount(void);
 bool sg_platform_storage_lock(uint32_t timeout_ms);
 void sg_platform_storage_unlock(void);
 bool sg_platform_network_up(void);
+void sg_platform_transport_mode_changed(sg_transport_mode_t mode);
 
 #endif /* CORE_PLATFORM_H */

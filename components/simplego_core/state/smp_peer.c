@@ -11,7 +11,6 @@
 #include "smp_network.h"
 #include "smp_crypto.h"
 #include <string.h>
-#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -30,6 +29,7 @@
 #include "smp_contact_hs.h" // is our reply queue sender-securable
 #include "smp_chat.h"       // connInfo JSON with the escaped profile name
 #include "smp_utils.h"      // smp_big_alloc
+#include "sg_transport_core.h" // isolation per contact slot
 
 // Phone 02a (D.4): e2e_params holds two X448 private keys
 static void e2e_params_free(e2e_params_t *p) {
@@ -61,8 +61,11 @@ static struct {
     char last_host[64];          // relay of the active contact, for reconnect
     int last_port;
     uint8_t last_key_hash[32];   // its keyHash; all zero means unknown
+    int last_slot;               // contact slot of the target, -1 none (LGET)
     uint8_t conn_key_hash[32];   // keyHash the open connection was verified with
-} peer_state = {0};
+    int conn_slot;               // isolation of the open connection: slot,
+    uint32_t conn_gen;           //   and that slot's generation
+} peer_state = { .last_slot = -1, .conn_slot = -1 };
 
 // ============== Send Keys ==============
 
@@ -147,7 +150,7 @@ static void peer_set_target(const char *host, int port, const uint8_t key_hash[3
     }
 }
 
-bool peer_connect(const char *host, int port, const uint8_t key_hash[32]) {
+bool peer_connect(const char *host, int port, const uint8_t key_hash[32], int slot) {
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "[CONN] CONNECTING TO PEER SERVER...");
     ESP_LOGI(TAG, "   Host: %s:%d", host, port);
@@ -156,6 +159,7 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32]) {
         peer_disconnect();
     }
     peer_set_target(host, port, key_hash);
+    peer_state.last_slot = slot;
 
     /* No keyHash, no connection (smp_server_connect refuses it too). */
     if (sodium_is_zero(peer_state.last_key_hash, 32)) {
@@ -169,7 +173,8 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32]) {
         ESP_LOGE(TAG, "   [FAIL] Block alloc failed");
         return false;
     }
-    int rc = smp_server_connect(host, port, peer_state.last_key_hash, block, &peer_state.s);
+    int rc = smp_server_connect(host, port, peer_state.last_key_hash, SG_PURPOSE_PEER, slot,
+                                block, &peer_state.s);
     free(block);
     if (rc != SMP_CONN_OK) {
         ESP_LOGE(TAG, "   [FAIL] %s", smp_conn_strerror(rc));
@@ -178,6 +183,8 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32]) {
     }
 
     memcpy(peer_state.conn_key_hash, peer_state.last_key_hash, 32);
+    peer_state.conn_slot = slot;
+    peer_state.conn_gen = sg_core_slot_generation(slot);
     peer_state.connected = true;
     peer_conn.connected = true;
     memcpy(peer_conn.session_id, peer_state.s.session_id, 32);
@@ -191,7 +198,7 @@ static bool peer_reconnect(void) {
         return false;
     }
     return peer_connect(peer_state.last_host, peer_state.last_port,
-                        peer_state.last_key_hash);
+                        peer_state.last_key_hash, peer_state.last_slot);
 }
 
 void peer_disconnect(void) {
@@ -255,6 +262,16 @@ static bool peer_prepare_for_contact(contact_t *contact) {
                  old_host, old_port, pending_peer.host, pending_peer.port);
         peer_disconnect();
     }
+    // Where streams can share a circuit (not DIRECT), a connection opened
+    // for another contact slot, or for this slot before it was freed, is
+    // not reused (isolation tuple, sg_transport.h)
+    if (peer_state.connected && sg_core_isolation_matters() &&
+        (peer_state.conn_slot != contact_idx ||
+         peer_state.conn_gen != sg_core_slot_generation(contact_idx))) {
+        ESP_LOGI(TAG, "peer_prepare: connection of another contact slot, disconnecting");
+        peer_disconnect();
+    }
+    peer_state.last_slot = contact_idx;
 
     ESP_LOGI(TAG, "peer_prepare: contact [%d] -> %s:%d, queue %02x%02x%02x%02x...",
              contact_idx, pending_peer.host, pending_peer.port,
@@ -1137,20 +1154,24 @@ static const uint8_t *rd_bytes(rd_t *r, size_t len)
 }
 
 /* SMPServer: hosts (count, then shortStrings), port, keyHash. Picks the
- * first host that is not an onion address. */
+ * first host that is not an onion address, or in TOR_STRICT the first onion
+ * address if there is one (smp_set_onion_allowed). */
 static void rd_server(rd_t *r, char *host, size_t host_cap, int *port, uint8_t key_hash[32])
 {
     host[0] = '\0';
+    const bool want_onion = smp_onion_allowed();
+    bool have_onion = false;
     uint8_t hosts = rd_u8(r);
     if (hosts == 0) r->bad = true;
     for (uint8_t i = 0; i < hosts && !r->bad; i++) {
         uint8_t hl = rd_u8(r);
         const uint8_t *h = rd_bytes(r, hl);
-        if (!h || host[0]) continue;
-        if (hl >= 6 && memcmp(&h[hl - 6], ".onion", 6) == 0) continue;
-        if (hl == 0 || hl >= host_cap) continue;
+        if (!h || have_onion || hl == 0 || hl >= host_cap) continue;
+        bool onion = hl >= 6 && memcmp(&h[hl - 6], ".onion", 6) == 0;
+        if (onion ? !want_onion : host[0] != '\0') continue;
         memcpy(host, h, hl);
         host[hl] = '\0';
+        if (onion) have_onion = true;
     }
     uint8_t pl = rd_u8(r);
     const uint8_t *ps = rd_bytes(r, pl);
@@ -1360,7 +1381,7 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
 
     bool ok = false;
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
-    if (block && peer_connect(new_peer.host, new_peer.port, new_peer.key_hash)) {
+    if (block && peer_connect(new_peer.host, new_peer.port, new_peer.key_hash, idx)) {
         ok = peer_send_skey(block, sid, sid_len, rec->keys.auth_public, rec->keys.auth_private);
         if (!ok) ESP_LOGW(TAG, "[ROT] SKEY on the new queue failed");
         ok = ok && peer_send_switch_confirmation(block, sid, sid_len, new_peer.dh_public,

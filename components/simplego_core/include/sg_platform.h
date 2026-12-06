@@ -19,9 +19,11 @@
  *    history.
  *  - Clock: the core takes timestamps from time(). The device sets the
  *    clock (SNTP or a real-time clock); until then times are uptime.
- *  - Network: the core opens TCP sockets through lwIP. The device brings
- *    the network up (Wi-Fi, Wi-Fi on a companion chip, Ethernet, cellular)
- *    and reports it with network_up().
+ *  - Network: the core opens every relay connection through a transport
+ *    (sg_transport.h): the built-in direct one (TCP through lwIP) or, in
+ *    TOR_STRICT, the Tor transport the device registered. The device
+ *    brings the network up (Wi-Fi, Wi-Fi on a companion chip, Ethernet,
+ *    cellular) and reports it with network_up().
  *  - Tasks: the network task's core and stack memory are set in Kconfig
  *    (SIMPLEGO_CORE_NET_TASK_*); the app logic runs on the task that calls
  *    simplego_core_run(), which needs an internal RAM stack (NVS writes).
@@ -34,6 +36,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "sg_transport.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -67,6 +70,14 @@ typedef struct {
     /** True while the network is up (an IP address). Read from the core's
      *  tasks before connecting to a relay. Default: always up. */
     bool (*network_up)(void);
+
+    /** The transport mode changed (sg_transport.h, API version 1): called
+     *  at step 4 of a mode change and once after simplego_core_init(), from
+     *  simplego_core_load(), with the stored mode. Runs on the task that
+     *  changed the mode; must not block for long. The device starts or
+     *  stops its Tor component and its own direct network paths (SNTP).
+     *  NULL: the device has no Tor (the T-Deck). */
+    void (*transport_mode_changed)(sg_transport_mode_t mode);
 } sg_platform_t;
 
 /** Register the device's platform functions. The table is used, not

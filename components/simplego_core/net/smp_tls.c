@@ -25,7 +25,8 @@
 #include <string.h>
 #include <time.h>
 
-/* Socket receive timeouts allowed during the TLS handshake. */
+/* The TLS handshake is given up after this many stream timeouts' worth of
+ * time (each io_timeout_ms long) without a byte moving. */
 #define SMP_TLS_HANDSHAKE_WAITS 2
 
 #ifndef WOLFSSL_USER_SETTINGS
@@ -37,9 +38,6 @@
 #include <wolfssl/wolfcrypt/hash.h>
 
 #ifdef ESP_PLATFORM
-#include <unistd.h>
-#include <errno.h>
-#include <sys/socket.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 static const char *TAG = "SMP_TLS";
@@ -48,24 +46,26 @@ static const char *TAG = "SMP_TLS";
 #define TLS_LOGE(...) ESP_LOGE(TAG, __VA_ARGS__)
 #define TLS_ALLOC(sz) heap_caps_calloc(1, (sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define TLS_FREE(p)   heap_caps_free(p)
-#define TLS_CLOSE_SOCKET(s) close(s)
+#include "esp_timer.h"
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 #else
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef _WIN32
-#include <winsock2.h>
-#define TLS_CLOSE_SOCKET(s) closesocket(s)
-#else
-#include <unistd.h>
-#include <errno.h>
-#include <sys/socket.h>
-#define TLS_CLOSE_SOCKET(s) close(s)
-#endif
 #define TLS_LOGI(...) do { printf("I SMP_TLS: " __VA_ARGS__); printf("\n"); } while (0)
 #define TLS_LOGW(...) do { printf("W SMP_TLS: " __VA_ARGS__); printf("\n"); } while (0)
 #define TLS_LOGE(...) do { printf("E SMP_TLS: " __VA_ARGS__); printf("\n"); } while (0)
 #define TLS_ALLOC(sz) calloc(1, (sz))
 #define TLS_FREE(p)   free(p)
+#ifdef _WIN32
+#include <windows.h>
+static int64_t now_ms(void) { return (int64_t)GetTickCount64(); }
+#else
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+#endif
 #endif
 
 #ifndef WC_NO_ERR_TRACE
@@ -85,7 +85,11 @@ static const char SMP_TLS_ALPN[] = "smp/1";
 struct smp_tls {
     WOLFSSL_CTX *ctx;
     WOLFSSL *ssl;
-    int sock;
+    const sg_transport_t *tr;   /* the stream's transport */
+    sg_stream_t *stream;        /* owned: closed with the TLS object */
+    uint32_t rd_timeout_ms;     /* one wait of io_recv (SMP_TLS_WANT_IO after it) */
+    uint32_t wr_timeout_ms;     /* one wait of io_send */
+    int64_t last_io_ms;         /* monotonic time a byte last moved */
     uint8_t key_hash[SMP_TLS_KEY_HASH_LEN];
     bool ca_pinned;          /* the verify callback accepted the CA */
     bool leaf_verified;      /* wolfSSL verified the leaf against it */
@@ -102,43 +106,44 @@ int smp_tls_global_init(void) {
     return SMP_TLS_OK;
 }
 
-/* Socket I/O for wolfSSL. The socket is blocking with SO_RCVTIMEO set by
- * the callers, so a receive timeout shows up as EAGAIN (lwIP) or
- * WSAETIMEDOUT (Windows host tests) and is reported as "want read". */
-static int io_would_block(void) {
-#ifdef _WIN32
-    int e = WSAGetLastError();
-    return e == WSAEWOULDBLOCK || e == WSAETIMEDOUT;
-#else
-    return errno == EAGAIN || errno == EWOULDBLOCK;
-#endif
+/* Stream I/O for wolfSSL, mapped as sg_transport.h prescribes:
+ *   > 0                 -> that count
+ *   SG_STREAM_TIMEOUT   -> WANT_READ / WANT_WRITE (one wait passed, the
+ *                          stream is intact; the caller decides to retry)
+ *   SG_STREAM_CLOSED    -> CONN_CLOSE on read, CONN_RST on write
+ *   any other negative  -> GENERAL (the connection is closed and
+ *                          reconnected by the caller)
+ * A stream never returns 0 for a non-zero length; 0 is taken as GENERAL. */
+int smp_tls_map_read(int n) {
+    if (n > 0) return n;
+    if (n == SG_STREAM_TIMEOUT) return WOLFSSL_CBIO_ERR_WANT_READ;
+    if (n == SG_STREAM_CLOSED) return WOLFSSL_CBIO_ERR_CONN_CLOSE;
+    return WOLFSSL_CBIO_ERR_GENERAL;
+}
+
+int smp_tls_map_write(int n) {
+    if (n > 0) return n;
+    if (n == SG_STREAM_TIMEOUT) return WOLFSSL_CBIO_ERR_WANT_WRITE;
+    if (n == SG_STREAM_CLOSED) return WOLFSSL_CBIO_ERR_CONN_RST;
+    return WOLFSSL_CBIO_ERR_GENERAL;
 }
 
 static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     (void)ssl;
-    int sock = *(int *)ctx;
-    int n = (int)recv(sock, buf, sz, 0);
-    if (n > 0) return n;
-    if (n == 0) return WOLFSSL_CBIO_ERR_CONN_CLOSE;
-    if (io_would_block()) return WOLFSSL_CBIO_ERR_WANT_READ;
-#ifndef _WIN32
-    if (errno == EINTR) return WOLFSSL_CBIO_ERR_ISR;
-    if (errno == ECONNRESET) return WOLFSSL_CBIO_ERR_CONN_RST;
-#endif
-    return WOLFSSL_CBIO_ERR_GENERAL;
+    smp_tls_t *t = ctx;
+    if (sz <= 0) return 0;
+    int n = t->tr->read(t->stream, (uint8_t *)buf, (size_t)sz, t->rd_timeout_ms);
+    if (n > 0) t->last_io_ms = now_ms();
+    return smp_tls_map_read(n);
 }
 
 static int io_send(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     (void)ssl;
-    int sock = *(int *)ctx;
-    int n = (int)send(sock, buf, sz, 0);
-    if (n > 0) return n;
-    if (n < 0 && io_would_block()) return WOLFSSL_CBIO_ERR_WANT_WRITE;
-#ifndef _WIN32
-    if (n < 0 && errno == EINTR) return WOLFSSL_CBIO_ERR_ISR;
-    if (n < 0 && (errno == ECONNRESET || errno == EPIPE)) return WOLFSSL_CBIO_ERR_CONN_RST;
-#endif
-    return WOLFSSL_CBIO_ERR_GENERAL;
+    smp_tls_t *t = ctx;
+    if (sz <= 0) return 0;
+    int n = t->tr->write(t->stream, (const uint8_t *)buf, (size_t)sz, t->wr_timeout_ms);
+    if (n > 0) t->last_io_ms = now_ms();
+    return smp_tls_map_write(n);
 }
 
 static void secure_zero(void *p, size_t n) {
@@ -239,32 +244,35 @@ static void tls_free(smp_tls_t *t) {
     if (!t) return;
     if (t->ssl) wolfSSL_free(t->ssl);
     if (t->ctx) wolfSSL_CTX_free(t->ctx);
-    if (t->sock >= 0) TLS_CLOSE_SOCKET(t->sock);
+    if (t->stream) t->tr->close(t->stream);
     secure_zero(t, sizeof(*t));
     TLS_FREE(t);
 }
 
-int smp_tls_open(int sock, const char *host,
-                 const uint8_t key_hash[SMP_TLS_KEY_HASH_LEN],
+int smp_tls_open(const sg_transport_t *tr, sg_stream_t *stream, const char *host,
+                 const uint8_t key_hash[SMP_TLS_KEY_HASH_LEN], uint32_t io_timeout_ms,
                  smp_tls_t **out, smp_tls_reason_t *reason) {
     if (reason) *reason = SMP_TLS_REASON_NONE;
     if (out) *out = NULL;
-    if (sock < 0 || !key_hash || !out) {
-        if (sock >= 0) TLS_CLOSE_SOCKET(sock);
+    if (!tr || !stream || !key_hash || !out || io_timeout_ms > SG_STREAM_TIMEOUT_MAX_MS) {
+        if (tr && stream) tr->close(stream);
         return SMP_TLS_ERR_ARG;
     }
 
     if (smp_tls_global_init() != SMP_TLS_OK) {
-        TLS_CLOSE_SOCKET(sock);
+        tr->close(stream);
         return SMP_TLS_ERR_INIT;
     }
 
     smp_tls_t *t = TLS_ALLOC(sizeof(*t));
     if (!t) {
-        TLS_CLOSE_SOCKET(sock);
+        tr->close(stream);
         return SMP_TLS_ERR_NOMEM;
     }
-    t->sock = sock;
+    t->tr = tr;
+    t->stream = stream;
+    t->rd_timeout_ms = io_timeout_ms;
+    t->wr_timeout_ms = io_timeout_ms;
     memcpy(t->key_hash, key_hash, SMP_TLS_KEY_HASH_LEN);
 
     int rc = SMP_TLS_ERR_INIT;
@@ -290,18 +298,22 @@ int smp_tls_open(int sock, const char *host,
     if (wolfSSL_UseSupportedCurve(t->ssl, WOLFSSL_ECC_X25519) != WOLFSSL_SUCCESS) goto out_fail;
     if (wolfSSL_UseSupportedCurve(t->ssl, WOLFSSL_ECC_X448) != WOLFSSL_SUCCESS) goto out_fail;
     if (wolfSSL_UseKeyShare(t->ssl, WOLFSSL_ECC_X25519) != WOLFSSL_SUCCESS) goto out_fail;
-    wolfSSL_SetIOReadCtx(t->ssl, &t->sock);
-    wolfSSL_SetIOWriteCtx(t->ssl, &t->sock);
+    wolfSSL_SetIOReadCtx(t->ssl, t);
+    wolfSSL_SetIOWriteCtx(t->ssl, t);
 
-    /* Each "want" result means one full socket receive timeout passed
-     * without data (15 s on the device). A server that stalls in the
-     * handshake is given up after SMP_TLS_HANDSHAKE_WAITS of them. */
+    /* A "want" result means a stream wait passed without data (at most
+     * io_timeout_ms, 15 s on the device as the socket receive timeout
+     * before; a transport may also return earlier after partial progress).
+     * A server that stalls in the handshake is given up once
+     * SMP_TLS_HANDSHAKE_WAITS such waits' worth of time passed since a byte
+     * last moved, measured on the monotonic clock. */
     int ret;
-    int waits = 0;
+    const int64_t stall_ms = (int64_t)SMP_TLS_HANDSHAKE_WAITS * io_timeout_ms;
+    t->last_io_ms = now_ms();
     while ((ret = wolfSSL_connect(t->ssl)) != WOLFSSL_SUCCESS) {
         int e = wolfSSL_get_error(t->ssl, ret);
         if ((e == WOLFSSL_ERROR_WANT_READ || e == WOLFSSL_ERROR_WANT_WRITE) &&
-            ++waits < SMP_TLS_HANDSHAKE_WAITS) {
+            now_ms() - t->last_io_ms < stall_ms) {
             continue;
         }
         TLS_LOGE("TLS handshake failed: wolfSSL error %d", e);
@@ -388,8 +400,12 @@ int smp_tls_binding(const smp_tls_t *t, uint8_t out[SMP_TLS_BINDING_LEN]) {
     return SMP_TLS_OK;
 }
 
-int smp_tls_socket(const smp_tls_t *t) {
-    return t ? t->sock : -1;
+void smp_tls_set_read_timeout(smp_tls_t *t, uint32_t ms) {
+    if (t && ms <= SG_STREAM_TIMEOUT_MAX_MS) t->rd_timeout_ms = ms;
+}
+
+void smp_tls_shutdown(smp_tls_t *t) {
+    if (t && t->stream) t->tr->shutdown(t->stream);
 }
 
 void smp_tls_set_smp_version(smp_tls_t *t, uint16_t version) {

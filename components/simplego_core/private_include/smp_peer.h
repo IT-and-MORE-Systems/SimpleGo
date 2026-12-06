@@ -29,9 +29,10 @@ extern peer_connection_t peer_conn;
  * Connect to the peer's SMP relay through smp_server_connect(), which
  * authenticates it against key_hash. key_hash all zero (a contact stored
  * before keyHash pinning) falls back to the server list; with no keyHash
- * the connection is refused and the UI shows why.
+ * the connection is refused and the UI shows why. slot: the contact slot
+ * the connection is for (its isolation tuple), -1 for none (LGET).
  */
-bool peer_connect(const char *host, int port, const uint8_t key_hash[32]);
+bool peer_connect(const char *host, int port, const uint8_t key_hash[32], int slot);
 
 // Disconnect from peer
 void peer_disconnect(void);

@@ -9,6 +9,7 @@
  */
 
 #include "smp_short_link.h"
+#include "smp_cmd.h"         /* smp_onion_allowed */
 
 #include <ctype.h>
 #include <stdio.h>
@@ -191,13 +192,16 @@ bool sl_preset_key_hash(const char *host, uint8_t key_hash[32])
     return false;
 }
 
-const char *sl_dns_host(const sl_link_t *l)
+const char *sl_use_host(const sl_link_t *l)
 {
+    const char *plain = NULL;
     for (int i = 0; i < l->n_hosts; i++) {
         size_t n = strlen(l->hosts[i]);
-        if (n < 6 || strcmp(l->hosts[i] + n - 6, ".onion") != 0) return l->hosts[i];
+        bool onion = n >= 6 && strcmp(l->hosts[i] + n - 6, ".onion") == 0;
+        if (onion && smp_onion_allowed()) return l->hosts[i];
+        if (!onion && !plain) plain = l->hosts[i];
     }
-    return NULL;
+    return plain;
 }
 
 /* ---------------- link string ---------------- */
@@ -344,7 +348,7 @@ sl_err_t sl_parse(const char *s, size_t len, sl_link_t *out)
         if (!sl_preset_key_hash(out->hosts[0], out->key_hash)) return SL_ERR_SERVER;
         out->preset = true;
     }
-    if (!sl_dns_host(out)) return SL_ERR_SERVER;
+    if (!sl_use_host(out)) return SL_ERR_SERVER;
     derive_keys(out);
     return SL_OK;
 }

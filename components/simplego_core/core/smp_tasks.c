@@ -38,13 +38,13 @@
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
-#include <sys/socket.h>
-#include <unistd.h>            // Session 48: close() for reconnect
+#include "freertos/event_groups.h" // hand-over of the main connection
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"      // Session 47: Timing analysis (us precision)
 #include <inttypes.h>       // PRId64
 #include "core_platform.h"       // network state of the device
+#include "sg_transport_core.h"   // transport readiness, streams of a switch
 
 
 static const char *TAG = "SMP_TASKS";
@@ -58,15 +58,25 @@ RingbufHandle_t net_to_app_buf = NULL;
 RingbufHandle_t app_to_net_buf = NULL;
 
 // Main relay connection (owned here from smp_tasks_start on; replaced by
-// app_do_reconnect). s_ssl, s_sock_fd and s_session_id mirror it for the
-// network task.
+// app_do_reconnect). s_ssl and s_session_id mirror it for the network task.
 static smp_session_t s_main = {0};
 static smp_tls_t *s_ssl = NULL;
-static int s_sock_fd = -1;  // Socket FD for timeout control
 static uint8_t s_session_id[32];  // session ID for ACK signing
 
-/* Session 48: Auto-reconnect state */
-static volatile bool s_reconnect_needed = false;
+/* One wait of the network task's read: the loop also sends the app task's
+ * commands and the keep-alive PING, so it must come back once a second. */
+#define NET_READ_TIMEOUT_MS  1000u
+
+/* Ownership of the main connection. The network task owns it while it runs
+ * its loop; when the connection is lost it sets OWN_TO_APP and waits for
+ * OWN_TO_NET. From OWN_TO_APP until it sets OWN_TO_NET, the app task owns
+ * s_main, s_ssl and s_session_id (app_do_reconnect replaces them). An
+ * event group, so the network task sleeps instead of polling, and the
+ * hand-over carries the memory ordering of the kernel call. */
+#define OWN_TO_APP  BIT0
+#define OWN_TO_NET  BIT1
+static EventGroupHandle_t s_owner;
+static StaticEventGroup_t s_owner_buf;
 
 /* Main relay state for the screen (smp_relay_get_state) */
 static volatile smp_relay_state_t s_relay_state = SMP_RELAY_ONLINE;
@@ -75,7 +85,6 @@ static volatile int64_t s_relay_retry_at_us = 0;
 /* SUBSCRIBE_ALL after a completed handshake, queued after the ACK */
 static bool s_resubscribe_pending = false;
 static int  s_resubscribe_contact = -1;   /* one contact's queues */
-static volatile bool s_reconnect_done   = false;
 
 /* Session 49: Queue Rotation - second connection to the target server */
 static smp_session_t s_rot = {0};
@@ -484,14 +493,9 @@ static void network_task(void *arg)
 
     ESP_LOGI(TAG, "Network task: SSL read loop starting...");
 
-    // Reduce socket timeout for responsive read loop
-    {
-        struct timeval tv;
-        tv.tv_sec = 1;
-        tv.tv_usec = 0;
-        setsockopt(s_sock_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        ESP_LOGI(TAG, "Network task: socket timeout set to 1s");
-    }
+    // Short read wait for a responsive loop (the stream's own timeout)
+    smp_tls_set_read_timeout(s_ssl, NET_READ_TIMEOUT_MS);
+    ESP_LOGI(TAG, "Network task: read timeout %u ms", (unsigned)NET_READ_TIMEOUT_MS);
 
     // PING keepalive state
     TickType_t last_ping_tick = 0;
@@ -557,15 +561,14 @@ static void network_task(void *arg)
                 pong_timeout_warned = false;
                 if (!first_pong_logged) {
                     first_pong_logged = true;
-                    ESP_LOGI("PING", "First PONG received on sock %d", s_sock_fd);
+                    ESP_LOGI("PING", "First PONG received");
                 }
 
                 // Do NOT forward PONG to App Task
             } else {
                 // Forward data frame to App Task
                 if (first_ping_sent) {
-                    ESP_LOGD("PING", "Data frame on sock %d (content_len=%d)",
-                             s_sock_fd, content_len);
+                    ESP_LOGD("PING", "Data frame (content_len=%d)", content_len);
                 }
 
                 BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
@@ -586,15 +589,11 @@ static void network_task(void *arg)
         } else {
             /* Session 48: Connection lost - request reconnect from App Task */
             ESP_LOGW(TAG, "NET: Connection lost (error %d), requesting reconnect...", content_len);
-            s_reconnect_needed = true;
-            s_reconnect_done   = false;
-
-            /* Poll until App Task completes reconnect */
-            while (!s_reconnect_done) {
-                vTaskDelay(pdMS_TO_TICKS(500));
-            }
-            s_reconnect_needed = false;
-            s_reconnect_done   = false;
+            /* Hand the connection to the App Task and sleep until it gives
+             * a new one back (the App Task closes the old stream). */
+            xEventGroupClearBits(s_owner, OWN_TO_NET);
+            xEventGroupSetBits(s_owner, OWN_TO_APP);
+            xEventGroupWaitBits(s_owner, OWN_TO_NET, pdTRUE, pdTRUE, portMAX_DELAY);
 
             /* Reset PING state for fresh connection */
             last_ping_tick     = 0;
@@ -604,13 +603,10 @@ static void network_task(void *arg)
             pong_timeout_warned = false;
             loop_count         = 0;
 
-            /* Set socket timeout on new connection */
-            struct timeval tv_new;
-            tv_new.tv_sec  = 1;
-            tv_new.tv_usec = 0;
-            setsockopt(s_sock_fd, SOL_SOCKET, SO_RCVTIMEO, &tv_new, sizeof(tv_new));
+            /* Short read wait on the new connection */
+            smp_tls_set_read_timeout(s_ssl, NET_READ_TIMEOUT_MS);
 
-            ESP_LOGI(TAG, "NET: Reconnected, resuming SSL read loop on sock %d", s_sock_fd);
+            ESP_LOGI(TAG, "NET: Reconnected, resuming SSL read loop");
             continue;
         }
 
@@ -689,16 +685,14 @@ static void network_task(void *arg)
                 first_ping_sent = true;
                 pong_timeout_warned = false;
 
-                ESP_LOGI("PING", "PING sent on sock %d (tick=%lu)",
-                         s_sock_fd, (unsigned long)now);
+                ESP_LOGI("PING", "PING sent (tick=%lu)", (unsigned long)now);
             }
 
             // Warn once if no PONG within 60s
             if (first_ping_sent && !pong_timeout_warned &&
                 last_pong_tick < last_ping_tick &&
                 now - last_ping_tick >= pong_timeout_ticks) {
-                ESP_LOGW("PING", "No PONG for 60s! Server may have dropped sub. sock=%d",
-                         s_sock_fd);
+                ESP_LOGW("PING", "No PONG for 60s! Server may have dropped sub.");
                 pong_timeout_warned = true;
             }
         }
@@ -913,8 +907,14 @@ const char *smp_relay_status_text(char *buf, size_t cap)
     case SMP_RELAY_CONNECTING: snprintf(buf, cap, "Connecting..."); break;
     case SMP_RELAY_WAITING:    snprintf(buf, cap, "Offline, retry %lu:%02lu",
                                         (unsigned long)(s / 60), (unsigned long)(s % 60)); break;
+    case SMP_RELAY_NOT_READY:  snprintf(buf, cap, "Tor not ready"); break;
     }
     return buf;
+}
+
+bool smp_relay_transport_not_ready(void)
+{
+    return s_relay_state == SMP_RELAY_NOT_READY;
 }
 
 void smp_notify_ui_status(const char *status_text)
@@ -1191,9 +1191,10 @@ static void app_init_run(uint8_t **local_block_out)
 /* ================================================================
  * Session 48: Auto-Reconnect (runs on App Task, Internal SRAM stack)
  *
- * Called from app_process_deferred_work() when Network Task signals
- * s_reconnect_needed. Does full TCP + TLS + SMP handshake + subscribe.
- * Updates s_ssl, s_session_id, s_sock_fd for Network Task to resume.
+ * Called from app_process_deferred_work() while the Network Task has
+ * handed over the connection (OWN_TO_APP). Does full TCP + TLS + SMP
+ * handshake + subscribe. Updates s_ssl, s_session_id for the Network Task
+ * to resume.
  * ================================================================ */
 
 static int app_do_reconnect(void)
@@ -1203,7 +1204,6 @@ static int app_do_reconnect(void)
     /* Close the old connection (the server may already have reset it) */
     smp_server_disconnect(&s_main);
     s_ssl = NULL;
-    s_sock_fd = -1;
 
     /* The relay is authenticated against the keyHash stored with the home
      * relay (set on the first start and by rotation), else the one in the
@@ -1230,7 +1230,7 @@ static int app_do_reconnect(void)
         ESP_LOGE(TAG_APP, "RECONNECT: block alloc failed");
         return SMP_CONN_ERR_IO;
     }
-    int rc = smp_server_connect(host, port, key_hash, hblock, &s_main);
+    int rc = smp_server_connect(host, port, key_hash, SG_PURPOSE_MAIN, -1, hblock, &s_main);
     heap_caps_free(hblock);
     if (rc != SMP_CONN_OK) {
         ESP_LOGE(TAG_APP, "RECONNECT: %s", smp_conn_strerror(rc));
@@ -1240,7 +1240,6 @@ static int app_do_reconnect(void)
     /* Update globals for Network Task */
     memcpy(s_session_id, s_main.session_id, 32);
     s_ssl = s_main.tls;
-    s_sock_fd = smp_tls_socket(s_main.tls);
 
     /* Re-subscribe all contacts: a new connection, every queue gets its SUB */
     sub_clear_pending();
@@ -1254,7 +1253,7 @@ static int app_do_reconnect(void)
         }
     }
 
-    ESP_LOGI(TAG_APP, "=== RECONNECT: Success (sock %d, SMP v%u) ===", s_sock_fd, s_main.version);
+    ESP_LOGI(TAG_APP, "=== RECONNECT: Success (SMP v%u) ===", s_main.version);
     return SMP_CONN_OK;
 }
 
@@ -1295,7 +1294,8 @@ static bool app_rotation_connect(void)
     /* Authenticated against the target server's keyHash from the server
      * list (smp_rotation.c); an all-zero keyHash is refused. */
     int rc = smp_server_connect(ctx->target_host, ctx->target_port,
-                                ctx->target_key_hash, hblock, &s_rot);
+                                ctx->target_key_hash, SG_PURPOSE_ROTATION, -1,
+                                hblock, &s_rot);
     heap_caps_free(hblock);
     if (rc != SMP_CONN_OK) {
         ESP_LOGE(TAG_APP, "[ROT] %s", smp_conn_strerror(rc));
@@ -1799,9 +1799,7 @@ static void app_rotation_step(void)
              * QTEST from the App will arrive on the new queue there. */
             ESP_LOGI(TAG_APP, "[ROT] Forcing reconnect to new server %s:%d...",
                      home_relay.host, home_relay.port);
-            if (s_sock_fd >= 0) {
-                shutdown(s_sock_fd, SHUT_RDWR);
-            }
+            smp_tls_shutdown(s_ssl);
         }
     }
 }
@@ -2002,6 +2000,22 @@ bool simplego_core_test_line(const char *line)
             return true;
         }
     }
+    if (strncmp(line, "transport ", 10) == 0) {
+        /* "transport direct|tor [MS]": the mode switch of sg_transport.h */
+        const char *m = line + 10;
+        sg_transport_mode_t mode;
+        if (strncmp(m, "direct", 6) == 0) mode = SG_TRANSPORT_DIRECT;
+        else if (strncmp(m, "tor", 3) == 0) mode = SG_TRANSPORT_TOR_STRICT;
+        else return false;
+        const char *sp = strchr(m, ' ');
+        uint32_t to = sp ? (uint32_t)strtoul(sp + 1, NULL, 10) : 10000;
+        int64_t t0 = esp_timer_get_time();
+        int rc = simplego_core_set_transport_mode(mode, to);
+        ESP_LOGW(TAG_APP, "TEST: transport mode %s: result %d after %lld ms",
+                 mode == SG_TRANSPORT_DIRECT ? "DIRECT" : "TOR_STRICT", rc,
+                 (esp_timer_get_time() - t0) / 1000);
+        return true;
+    }
     return false;
 }
 
@@ -2044,15 +2058,53 @@ static void app_test_serial_poll(void)
 #endif
 #endif
 
+/* The relay waits for the transport of the mode (Tor not ready, TOR_STRICT
+ * without Tor, a mode change): tell the screen once, try again in 1 s. */
+#define NOT_READY_RETRY_US  1000000
+
+static void relay_wait_for_transport(void)
+{
+    if (sg_core_switch_waiting()) {
+        /* a mode change, not a Tor problem: the relay comes back after it */
+        if (smp_relay_get_state(NULL) != SMP_RELAY_CONNECTING) {
+            smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
+            smp_notify_ui_status("Connecting to relay...");
+        }
+        return;
+    }
+    if (smp_relay_get_state(NULL) != SMP_RELAY_NOT_READY) {
+        smp_relay_set_state(SMP_RELAY_NOT_READY, 0);
+        smp_notify_ui_status(smp_conn_ui_text(SMP_CONN_ERR_NOT_READY));
+        ESP_LOGW(TAG_APP, "RECONNECT: transport not ready, waiting (no back-off)");
+    }
+}
+
 static void app_process_deferred_work(void)
 {
+    /* A mode change waits for every old stream (sg_transport.h step 3):
+     * close the idle peer and rotation connections now; they are opened
+     * again on their next use. The main connection comes back through the
+     * Network Task's hand-over below. */
+    if (sg_core_switch_waiting()) {
+        if (s_rot.tls) app_rotation_disconnect();
+        peer_disconnect();
+    }
+
     /* Session 48: Auto-reconnect with exponential backoff */
-    if (s_reconnect_needed && !s_reconnect_done) {
+    if (s_owner && (xEventGroupGetBits(s_owner) & OWN_TO_APP)) {
         /* Pause between attempts: 5 s doubling to 5 min (smp_retry_next_ms);
          * a version refusal waits 5 min at once. The loop keeps running
-         * (keyboard, UI) while waiting; the screen shows the countdown. */
+         * (keyboard, UI) while waiting; the screen shows the countdown.
+         * A transport that is not ready is no failed attempt: no back-off. */
         static uint32_t backoff_ms = 0;
         static int64_t next_try_us = 0;
+
+        /* The old stream is closed at once, so a mode change waiting for it
+         * can complete (app_do_reconnect would close it only later) */
+        if (s_main.tls) {
+            smp_server_disconnect(&s_main);
+            s_ssl = NULL;
+        }
 
         /* Wait for the network before attempting TCP */
         if (!sg_platform_network_up()) {
@@ -2066,6 +2118,11 @@ static void app_process_deferred_work(void)
             return;  /* Will retry next loop iteration */
         }
         if (esp_timer_get_time() < next_try_us) return;
+        if (!sg_core_transport_ready(NULL)) {
+            relay_wait_for_transport();
+            next_try_us = esp_timer_get_time() + NOT_READY_RETRY_US;
+            return;
+        }
 
         smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
         smp_notify_ui_status("Connecting to relay...");
@@ -2075,8 +2132,12 @@ static void app_process_deferred_work(void)
             next_try_us = 0;
             smp_relay_set_state(SMP_RELAY_ONLINE, 0);
             smp_notify_ui_status("Relay connected");
-            s_reconnect_done = true;
             ESP_LOGI(TAG_APP, "RECONNECT: Signalling Network Task to resume");
+            xEventGroupClearBits(s_owner, OWN_TO_APP);
+            xEventGroupSetBits(s_owner, OWN_TO_NET);       /* the Network Task owns it again */
+        } else if (rc == SMP_CONN_ERR_NOT_READY || rc == SMP_CONN_ERR_CANCELLED) {
+            relay_wait_for_transport();
+            next_try_us = esp_timer_get_time() + NOT_READY_RETRY_US;
         } else {
             backoff_ms = smp_retry_next_ms(backoff_ms, rc == SMP_CONN_ERR_VERSION);
             next_try_us = esp_timer_get_time() + (int64_t)backoff_ms * 1000;
@@ -2491,9 +2552,7 @@ void smp_app_run(void)
          * Trigger a clean reconnect which will subscribe everything fresh. */
         if (rotation_rq_subs_needed()) {
             ESP_LOGI(TAG_APP, "[ROT] Rotation complete - triggering reconnect for RQ subscriptions");
-            if (s_sock_fd >= 0) {
-                shutdown(s_sock_fd, SHUT_RDWR);
-            }
+            smp_tls_shutdown(s_ssl);
         }
 
         // Read frame from ring buffer (blocking with timeout)
@@ -2711,7 +2770,7 @@ int smp_tasks_start(smp_session_t *session)
     sodium_memzero(session, sizeof(*session));
     s_ssl = s_main.tls;
     memcpy(s_session_id, s_main.session_id, 32);
-    s_sock_fd = smp_tls_socket(s_main.tls);  // for network task timeout
+    s_owner = xEventGroupCreateStatic(&s_owner_buf);   // network task owns s_main
 
     ESP_LOGI(TAG, "Starting tasks (all in PSRAM)...");
     log_heap("before_tasks");
@@ -2762,7 +2821,6 @@ void smp_tasks_stop(void)
     }
 
     s_ssl = NULL;
-    s_sock_fd = -1;
     smp_server_disconnect(&s_main);
 
     ESP_LOGW(TAG, "All tasks stopped");

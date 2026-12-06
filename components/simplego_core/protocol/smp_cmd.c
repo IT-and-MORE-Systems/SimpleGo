@@ -438,6 +438,11 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
     return done(&w);
 }
 
+static volatile bool s_onion_allowed;
+
+void smp_set_onion_allowed(bool allowed) { s_onion_allowed = allowed; }
+bool smp_onion_allowed(void) { return s_onion_allowed; }
+
 int smp_cmd_parse_queue_info(const uint8_t *p, size_t n, smp_queue_info_t *out,
                              size_t *used) {
     if (!p || !out) return -1;
@@ -448,17 +453,24 @@ int smp_cmd_parse_queue_info(const uint8_t *p, size_t n, smp_queue_info_t *out,
     if (out->client_version < 2) return -1;      /* legacy server encoding */
     o = 2;
 
+    /* the host to use: the first that is not an onion address, or in
+     * TOR_STRICT the first onion address if there is one */
     uint8_t hosts = p[o++];
     if (hosts == 0) return -1;
+    const bool want_onion = smp_onion_allowed();
+    bool have_onion = false;
     for (uint8_t h = 0; h < hosts; h++) {
         if (o >= n) return -1;
         uint8_t hl = p[o++];
         if (hl == 0 || o + hl > n) return -1;
         const char *hs = (const char *)&p[o];
         bool onion = hl >= 6 && memcmp(hs + hl - 6, ".onion", 6) == 0;
-        if (!out->host[0] && !onion && hl < sizeof(out->host)) {
+        bool take = hl < sizeof(out->host) &&
+                    (onion ? want_onion && !have_onion : !out->host[0] && !have_onion);
+        if (take) {
             memcpy(out->host, hs, hl);
             out->host[hl] = '\0';
+            if (onion) have_onion = true;
         }
         o += hl;
     }

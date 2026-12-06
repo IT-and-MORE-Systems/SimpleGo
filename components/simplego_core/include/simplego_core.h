@@ -421,6 +421,26 @@ const char *smp_operators_get_name(uint8_t op_id);
  *  NULL when online. */
 const char *smp_relay_status_text(char *buf, size_t cap);
 
+/** True while the home relay waits for the transport of the mode (Tor not
+ *  ready, or TOR_STRICT without a Tor transport): the device shows its own
+ *  text for it. */
+bool smp_relay_transport_not_ready(void);
+
+typedef enum {
+    SG_PROBE_REACHABLE = 0,     /* a TCP stream to the relay opened */
+    SG_PROBE_UNREACHABLE,       /* it did not (name, refused, timeout) */
+    SG_PROBE_NOT_READY,         /* the transport of the mode is not ready
+                                 * (Tor): cannot be checked now */
+} sg_probe_result_t;
+
+/** Whether a relay answers, for the Settings page: a TCP stream through
+ *  the transport of the current mode (purpose PROBE), closed at once; never
+ *  a direct connection in TOR_STRICT. key_hash: the relay's (isolation;
+ *  NULL allowed). port 0: 5223. Blocks up to timeout_ms: not on the UI
+ *  task. */
+sg_probe_result_t simplego_core_probe_relay(const char *host, uint16_t port,
+                                            const uint8_t key_hash[32], uint32_t timeout_ms);
+
 /*============================================================================
  * SERVER SWITCH (queue rotation: contacts move to a new home relay)
  *==========================================================================*/

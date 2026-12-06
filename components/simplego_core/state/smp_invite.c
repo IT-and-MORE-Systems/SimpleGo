@@ -131,7 +131,7 @@ void invite_keys_delete(int slot)
 static bool send_inviter_confirmation(int idx, uint16_t agent_version)
 {
     contact_t *c = &contacts_db.contacts[idx];
-    if (!peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash))
+    if (!peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash, idx))
         return false;
     bool ok = peer_send_inviter_confirmation(c, idx, agent_version);
     peer_disconnect();
@@ -272,13 +272,13 @@ bool invite_link_fetch(const char *text, size_t len, char *name, size_t name_cap
         goto out;
     }
 
-    const char *host = sl_dns_host(&link);
+    const char *host = sl_use_host(&link);
     if (!host) {
         set_err(err, err_cap, "Only onion hosts: not supported");
         goto out;
     }
     smp_notify_ui_status("Fetching link...");
-    if (!peer_connect(host, link.port, link.key_hash)) {
+    if (!peer_connect(host, link.port, link.key_hash, -1)) {   /* LGET: no contact yet */
         set_err(err, err_cap, "Relay of the link not reachable");
         goto out;
     }
@@ -394,7 +394,7 @@ static bool join_invitation(int slot, char *err, size_t err_cap)
     pending_peer_snd_secure = true;
     pending_peer_agent_version = s_join.agent_version;
 
-    if (!peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash)) {
+    if (!peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash, slot)) {
         set_err(err, err_cap, "Relay of the link not reachable");
         return false;
     }
@@ -458,7 +458,7 @@ static bool join_address(int slot, char *err, size_t err_cap)
     memcpy(env + n, conn_info, (size_t)cl);
     n += (size_t)cl;
 
-    if (!peer_connect(s_join.host, s_join.port, s_join.key_hash)) {
+    if (!peer_connect(s_join.host, s_join.port, s_join.key_hash, slot)) {
         set_err(err, err_cap, "Relay of the address not reachable");
         goto out;
     }

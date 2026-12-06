@@ -490,7 +490,7 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 smp_notify_ui_status("Connecting to peer...");
                                 
                                 bool sent = false, fast = false;
-                                if (peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash)) {
+                                if (peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash, inv_idx)) {
                                     smp_notify_ui_status("Key exchange...");
                                     // Switch ratchet to this contact's slot
                                     ratchet_set_active(inv_idx);

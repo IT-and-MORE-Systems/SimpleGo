@@ -36,6 +36,7 @@
 #include "smp_contact_hs.h"  // sg_contact_state
 #include "smp_servers.h"
 #include "smp_entropy.h"     // libsodium RNG backend
+#include "sg_transport_core.h" // transport mode, slot generations
 #include "sntrup761_test.h"  // pq_crypto_selftest_run (test builds)
 #include "pq_crypto_task.h"  // PQ crypto task
 
@@ -84,8 +85,18 @@ static void smp_connect(void) {
     boot_status(NULL, 75);
     uint32_t pause_ms = 0;
     for (int attempt = 1; ; attempt++) {
-        while (!sg_platform_network_up()) {
-            boot_status("Waiting for WiFi...", -1);
+        /* Wi-Fi, then the transport of the mode (Tor ready; TOR_STRICT
+         * without Tor never is). Waiting for the transport is no failed
+         * attempt: no back-off. */
+        for (;;) {
+            if (!sg_platform_network_up()) {
+                boot_status("Waiting for WiFi...", -1);
+            } else if (!sg_core_transport_ready(NULL)) {
+                smp_relay_set_state(SMP_RELAY_NOT_READY, 0);
+                boot_status(smp_conn_ui_text(SMP_CONN_ERR_NOT_READY), -1);
+            } else {
+                break;
+            }
             vTaskDelay(pdMS_TO_TICKS(500));
         }
         smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
@@ -98,8 +109,14 @@ static void smp_connect(void) {
         }
         ESP_LOGI(TAG, "[1/5] Connecting to %s:%d...", s_active_server->host, s_active_server->port);
         int rc = smp_server_connect(s_active_server->host, s_active_server->port,
-                                    s_active_server->key_hash, block, &sess);
+                                    s_active_server->key_hash, SG_PURPOSE_MAIN, -1, block, &sess);
         if (rc == SMP_CONN_OK) break;
+        if (rc == SMP_CONN_ERR_NOT_READY || rc == SMP_CONN_ERR_CANCELLED) {
+            /* the transport went away or the mode changed: not counted */
+            ESP_LOGW(TAG, "      %s, waiting for the transport", smp_conn_strerror(rc));
+            attempt--;
+            continue;
+        }
 
         pause_ms = smp_retry_next_ms(pause_ms, rc == SMP_CONN_ERR_VERSION);
         smp_relay_set_state(SMP_RELAY_WAITING, pause_ms);
@@ -272,6 +289,10 @@ int simplego_core_load(void)
     if (!reply_queues_init()) {
         ESP_LOGE(TAG, "Reply queues PSRAM init failed!");
     }
+
+    /* transport mode and contact slot generations from NVS; tells the
+     * device the stored mode (sg_platform_t.transport_mode_changed) */
+    sg_core_transport_load();
 
     return 0;
 }

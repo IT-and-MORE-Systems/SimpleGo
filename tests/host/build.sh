@@ -6,8 +6,9 @@
 # test_pq_commit  ratchet PQ state is committed only after the body AEAD
 #                 check (Mbed TLS from ESP-IDF, built here for the host, is
 #                 only the independent reference inside the crypto tests)
-# tls_client      components/simplego_core/net/smp_tls.c against a relay or the MITM proxy:
-#                 tls_client HOST PORT KEYHASH_B64URL [flip]
+# tls_client      components/simplego_core/net/smp_tls.c over the direct transport against a
+#                 relay or the MITM proxy: tls_client HOST PORT KEYHASH_B64URL [flip] [split]
+#                 (split: one byte per stream call and a timeout every third call)
 # test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, LKEY, LGET, LNK, authorised
 #                 SEND, private header, queue info, queue URI mode, retry)
 # test_smp_chat   chat message bodies: JSON, JSON batch, compressed batch
@@ -64,7 +65,7 @@ done
 # shellcheck disable=SC2086
 gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
     -I "$R/components/wolfssl/include" -I "$W" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
-    $SRCS "$R/components/simplego_core/net/smp_tls.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
+    $SRCS "$R/components/simplego_core/net/smp_tls.c" "$R/components/simplego_core/net/sg_transport_direct.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
     -o "$OUT/tls_client" -lws2_32 -lcrypt32 -ladvapi32
 
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
@@ -117,7 +118,7 @@ gcc -c -O1 -w "$HERE/host_port.c" -o "$OUT/host_port.o"
 # shellcheck disable=SC2086
 gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -idirafter "$HERE/stub" \
     -I "$R/components/zstd/include" -I "$J" \
-    "$R/components/simplego_core/protocol/smp_short_link.c" "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_short_link.c" \
+    "$R/components/simplego_core/protocol/smp_short_link.c" "$R/components/simplego_core/protocol/smp_cmd.c" "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_short_link.c" \
     "$OUT/sha3.o" "$OUT/host_port.o" "$OUT/zstd.o" "$OUT/cJSON.o" "$HERE/sodium_host_stub.c" \
     "$OUT/libsodium_host.a" -o "$OUT/test_short_link" -ladvapi32
 

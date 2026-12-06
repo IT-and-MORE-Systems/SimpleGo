@@ -13,9 +13,12 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "smp_tls.h"
+#include "sg_transport.h"
 
-// TCP connection
-int smp_tcp_connect(const char *host, int port);
+/* Longest wait for a relay's transport stream to open (DNS and TCP on the
+ * direct transport). The API's maximum: before API version 1 a blocking
+ * lwIP connect() gave up only after its SYN retries. */
+#define SMP_CONNECT_TIMEOUT_MS  SG_STREAM_TIMEOUT_MAX_MS
 
 // Block I/O
 /**
@@ -72,6 +75,9 @@ typedef enum {
     SMP_CONN_ERR_IDENTITY  = -7,   /* hello certificate is not the pinned CA */
     SMP_CONN_ERR_VERSION   = -8,   /* no common SMP version */
     SMP_CONN_ERR_IO        = -9,
+    SMP_CONN_ERR_NOT_READY = -10,  /* transport not ready (TOR_STRICT: Tor not ready or none) */
+    SMP_CONN_ERR_CANCELLED = -11,  /* open cancelled by a transport mode change */
+    SMP_CONN_ERR_UNREACHABLE = -12, /* the transport cannot reach this host (onion on direct) */
 } smp_conn_result_t;
 
 typedef struct {
@@ -83,16 +89,23 @@ typedef struct {
 } smp_session_t;
 
 /**
- * The one way to open a relay connection. TCP, TLS 1.3 with the relay
- * authenticated against key_hash (smp_tls.c), server hello: sessionId must
- * equal the TLS channel binding, the hello's CA must be the pinned one, the
- * version ranges must overlap. Then the client hello with the chosen
- * version. Any failure closes the connection and returns an error;
- * key_hash NULL or all zero is refused (no keyHash, no connection).
+ * The one way to open a relay connection. A stream through the transport
+ * of the current mode (sg_core_net(): direct, or Tor in TOR_STRICT), TLS
+ * 1.3 with the relay authenticated against key_hash (smp_tls.c), server
+ * hello: sessionId must equal the TLS channel binding, the hello's CA must
+ * be the pinned one, the version ranges must overlap. Then the client hello
+ * with the chosen version. Any failure closes the connection and returns an
+ * error; key_hash NULL or all zero is refused (no keyHash, no connection).
+ *
+ * purpose and peer_slot form the isolation tuple with key_hash
+ * (SG_PURPOSE_PEER: the contact slot, -1 before one exists; else ignored).
+ * SMP_CONN_ERR_NOT_READY and _CANCELLED are not failures of the relay: the
+ * reconnect logic does not count them into its back-off.
  *
  * block: SMP_BLOCK_SIZE scratch buffer.
  */
 int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
+                       sg_stream_purpose_t purpose, int peer_slot,
                        uint8_t *block, smp_session_t *out);
 
 /* Close the TLS connection and clear the session. NULL-safe. */

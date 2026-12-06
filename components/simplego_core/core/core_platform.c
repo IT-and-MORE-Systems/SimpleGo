@@ -42,3 +42,8 @@ bool sg_platform_network_up(void)
 {
     return (s_platform && s_platform->network_up) ? s_platform->network_up() : true;
 }
+
+void sg_platform_transport_mode_changed(sg_transport_mode_t mode)
+{
+    if (s_platform && s_platform->transport_mode_changed) s_platform->transport_mode_changed(mode);
+}

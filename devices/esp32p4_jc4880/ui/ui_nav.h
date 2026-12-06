@@ -161,4 +161,9 @@ void ui_nav_back(void);
 /** Frame rate of the last transition (frames, ms) */
 void ui_nav_last_fps(uint32_t *frames, uint32_t *ms);
 
+/** An animation outside a transition that changes every frame (the
+ *  reaction effects): while on, each frame starts as soon as the last one
+ *  is handed to the panel. Counted: each on needs its off. */
+void ui_nav_every_frame(bool on);
+
 #endif /* UI_NAV_H */

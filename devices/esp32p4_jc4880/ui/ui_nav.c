@@ -241,14 +241,37 @@ void ui_nav_plate(ui_page_t *p, lv_obj_t *plate)
 
 /* ---- frame rate, render mode ---- */
 
+static int s_every_frame;   /* ui_nav_every_frame() users */
+
+static bool every_frame(void)
+{
+    return s_tr.on || s_every_frame > 0;
+}
+
+/* While a transition or an effect runs, each frame starts as soon as the
+ * last one is handed to the panel (the flush waits for the vsync), not on
+ * LVGL's 15 ms refresh timer: that timer and the 16.7 ms vsync drift
+ * apart, and every few frames a vsync passed without a new frame */
+static void refr_period(void)
+{
+    lv_timer_t *rt = lv_display_get_refr_timer(lv_display_get_default());
+    if (rt) lv_timer_set_period(rt, every_frame() ? 1 : LV_DEF_REFR_PERIOD);
+}
+
+void ui_nav_every_frame(bool on)
+{
+    s_every_frame += on ? 1 : -1;
+    if (s_every_frame < 0) s_every_frame = 0;
+    refr_period();
+}
+
 static void frame_cb(lv_event_t *e)
 {
     (void)e;
     ui_fps_frame();
-    /* while a transition runs the next frame starts at once: the port's
-     * task would sleep until its next tick (up to 1 ms) on top of its
-     * fixed 1 tick delay */
-    if (s_tr.on) lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    /* the next frame starts at once: the port's task would sleep until
+     * its next tick (up to 1 ms) on top of its fixed 1 tick delay */
+    if (every_frame()) lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
 }
 
 static void wave_draw(lv_draw_buf_t *fb);
@@ -302,11 +325,7 @@ static void render_full(bool on)
 {
     lv_display_t *d = lv_display_get_default();
     lv_display_set_render_mode(d, on ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_DIRECT);
-    /* each frame must be drawn between two vsyncs (two frame buffers): the
-     * next one starts as soon as the last is shown, not on LVGL's 15 ms
-     * refresh timer */
-    lv_timer_t *rt = lv_display_get_refr_timer(d);
-    if (rt) lv_timer_set_period(rt, on ? 1 : LV_DEF_REFR_PERIOD);
+    refr_period();
     /* the transition's canvas covers the screen: its ground would be a
      * full-screen fill per frame for nothing */
     lv_obj_set_style_bg_opa(s_screen, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);

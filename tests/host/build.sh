@@ -174,4 +174,11 @@ gcc -O1 -w -DSODIUM_STATIC $WF $SI -I "$PQ/include" -I "$PQ/pqclean" -I "$PQ/pla
 gcc -c -O1 -Wall -Wextra -DSG_DIRECT_HOST_SNDBUF=8192 -Dcalloc=hx_calloc -Dfree=hx_free     -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include"     "$R/components/simplego_core/net/sg_transport_direct.c" -o "$OUT/direct_poison.o"
 gcc -O1 -Wall -Wextra -pthread -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include"     "$HERE/test_transport_direct.c" "$OUT/direct_poison.o" -o "$OUT/test_transport_direct" -lws2_32
 
-echo "built: $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+# The P4 calculator against its reference (calc_ref.py writes the cases;
+# run: test_calc "$OUT/calc_cases.txt"). MinGW's own printf: correctly
+# rounded as newlib and Python are.
+P4W="$R/devices/esp32p4_jc4880/ui/widgets"
+gcc -O1 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -I "$P4W" "$P4W/ui_calc_engine.c" "$HERE/test_calc.c" -o "$OUT/test_calc" -lm
+python "$HERE/calc_ref.py" "$OUT/calc_cases.txt"
+
+echo "built: $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

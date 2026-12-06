@@ -20,7 +20,7 @@
 #include "smp_chat.h"
 #include "smp_contact_hs.h"
 #include "smp_contacts.h"
-#include "smp_entropy.h"
+#include "sg_entropy.h"
 #include "smp_history.h"
 #include "smp_peer.h"
 #include "smp_tasks.h"
@@ -40,11 +40,15 @@ void chat_rx_init(void)
     smp_chat_set_allocator(psram_alloc, heap_caps_free);
 }
 
-void chat_rx_new_msg_id(char out[17])
+bool chat_rx_new_msg_id(char out[17])
 {
     uint8_t id[12];
-    smp_entropy_fill(id, sizeof(id));
+    if (sg_entropy_fill(id, sizeof(id)) != SG_ENTROPY_OK) {
+        out[0] = '\0';
+        return false;
+    }
     sodium_bin2base64(out, 17, id, sizeof(id), sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+    return true;
 }
 
 /* ============================================================
@@ -390,7 +394,10 @@ static void decline_call(int idx, const char *call_id)
         return;
     }
     char msg_id[17];
-    chat_rx_new_msg_id(msg_id);
+    if (!chat_rx_new_msg_id(msg_id)) {
+        ESP_LOGE(TAG, "no random bytes: call decline aborted");
+        return;
+    }
     char json[160];
     int n = snprintf(json, sizeof(json),
                      "M{\"v\":\"1-16\",\"msgId\":\"%s\",\"event\":\"x.call.end\","

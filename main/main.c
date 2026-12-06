@@ -100,6 +100,11 @@ static void core_event_handler(const sg_event_t *evt, void *ctx)
         if (evt->progress >= 0) ui_splash_set_progress(evt->progress);
         return;
     }
+    if (evt->type == SG_EVT_ENTROPY_FAILED) {
+        /* the core stops the system right after this: no queueing */
+        ESP_LOGE(TAG, "entropy source failed: the system stops");
+        return;
+    }
     if (!s_ui_evt_queue) return;
     /* Link events wait a little for room, the others are dropped when the
      * queue is full (the screen catches up from the stored state). */
@@ -352,6 +357,8 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;  /* no test commands of its own on the T-Deck */
             case SG_EVT_CHATS_CHANGED:
                 break;  /* the T-Deck does not load the chat summaries */
+            case SG_EVT_ENTROPY_FAILED:
+                break;  /* handled in core_event_handler, never queued */
         }
     }
 }
@@ -363,7 +370,15 @@ void app_main(void) {
     ESP_LOGI(TAG, "SimpleGo v%s starting...", simplego_core_version());
 
     tdeck_platform_register();
-    if (simplego_core_init() != 0) return;
+    int core_rc = simplego_core_init();
+    if (core_rc == SIMPLEGO_CORE_SAFE_STATE) {
+        /* the entropy source failed at two boots in a row (sg_entropy.h):
+         * no screen of its own on the T-Deck yet, it stays dark until it
+         * is powered off */
+        ESP_LOGE(TAG, "safe state: the entropy source failed twice, power the device off");
+        return;
+    }
+    if (core_rc != 0) return;
 
     /* ========== SEC-02: NVS Initialization (Open or Vault Mode) ==========
      *

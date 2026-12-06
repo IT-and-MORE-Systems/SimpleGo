@@ -63,6 +63,31 @@ menu "Debug Options"
             PC without the keyboard.
             Never enable this in a build that is given to anyone.
 
+    config SIMPLEGO_TEST_ENTROPY_FAIL
+        bool "Entropy source stuck from boot (test builds only)"
+        default n
+        help
+            Test builds only. The hardware random bytes are replaced by a
+            constant before the health tests, so the start-up test fails:
+            the first boot stops the system, the second goes to the safe
+            state (sg_entropy.h). Proves the start-up path. A build with
+            this option never makes a key. Never enable it in a build that
+            is given to anyone.
+
+    config SIMPLEGO_TEST_ENTROPY_HOOKS
+        bool "Entropy failure test commands (test builds only)"
+        depends on SIMPLEGO_TEST_LINK_PASTE && !SIMPLEGO_TEST_ENTROPY_FAIL
+        default n
+        help
+            Test builds only. Serial console commands to prove the
+            fail-closed paths of sg_entropy.h at run time: "entropy stuck"
+            makes the hardware source return a constant from then on;
+            "entropy try core" asks the pool for bytes as the core's own
+            code does (expects an error), "entropy try wolf" makes a wolfCrypt
+            RNG (expects its seed to fail), "entropy try sodium" calls
+            libsodium's randombytes_buf (expects the system to stop).
+            Never enable this in a build that is given to anyone.
+
     config SIMPLEGO_TEST_SERIAL_BY_DEVICE
         bool "The device reads the serial console (test builds only)"
         depends on SIMPLEGO_TEST_LINK_PASTE

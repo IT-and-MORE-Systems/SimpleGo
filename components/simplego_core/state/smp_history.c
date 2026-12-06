@@ -35,7 +35,7 @@
 
 #include "smp_history.h"
 #include "smp_storage.h"       // NVS blobs, smp_storage_sd_available()
-#include "smp_entropy.h"       // salts and nonces from a real entropy source
+#include "sg_entropy.h"        // salts and nonces from the fail-closed entropy pool
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -222,7 +222,10 @@ static esp_err_t history_get_salt(uint8_t slot, uint8_t *salt, bool create)
         return err;
     }
 
-    smp_entropy_fill(salt, HISTORY_SALT_LEN);
+    if (sg_entropy_fill(salt, HISTORY_SALT_LEN) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "no random bytes: salt for slot %u not created", slot);
+        return ESP_FAIL;
+    }
     err = smp_storage_save_blob_sync(key, salt, HISTORY_SALT_LEN);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Salt for slot %u not stored: %s", slot, esp_err_to_name(err));
@@ -270,7 +273,13 @@ static void history_apply_new_contact(uint8_t slot)
     }
 
     uint8_t salt[HISTORY_SALT_LEN];
-    smp_entropy_fill(salt, sizeof(salt));
+    if (sg_entropy_fill(salt, sizeof(salt)) != SG_ENTROPY_OK) {
+        /* No salt stored: remove a stale one so it is never reused for
+         * the new contact (the first append then tries again). */
+        smp_storage_delete(key);
+        ESP_LOGE(TAG, "no random bytes: salt for new contact in slot %u not created", slot);
+        return;
+    }
     esp_err_t err = smp_storage_save_blob_sync(key, salt, sizeof(salt));
     sodium_memzero(salt, sizeof(salt));
     if (err != ESP_OK) {
@@ -407,7 +416,11 @@ static uint8_t *history_seal(const uint8_t *key, uint16_t msg_index,
     uint8_t *iv = &rec[3];
     uint8_t *ct = &rec[3 + HISTORY_GCM_IV_LEN];
     uint8_t *tag = ct + pt_len;
-    smp_entropy_fill(iv, HISTORY_GCM_IV_LEN);
+    if (sg_entropy_fill(iv, HISTORY_GCM_IV_LEN) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "no random bytes: GCM encrypt aborted");
+        free(rec);
+        return NULL;
+    }
 
     uint8_t aad[HISTORY_AAD_LEN];
     history_build_aad(msg_index, aad);
@@ -463,7 +476,12 @@ esp_err_t smp_history_init(void)
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         // First start: generate master key
         ESP_LOGI(TAG, "Generating new master key");
-        smp_entropy_fill(s_master_key, HISTORY_MASTER_KEY_LEN);
+        if (sg_entropy_fill(s_master_key, HISTORY_MASTER_KEY_LEN) != SG_ENTROPY_OK) {
+            ESP_LOGE(TAG, "no random bytes: master key not generated");
+            sodium_memzero(s_master_key, sizeof(s_master_key));
+            nvs_close(nvs);
+            return ESP_FAIL;
+        }
 
         err = nvs_set_blob(nvs, HISTORY_NVS_KEY, s_master_key, HISTORY_MASTER_KEY_LEN);
         if (err == ESP_OK) {

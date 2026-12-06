@@ -9,7 +9,9 @@
 #include "smp_x448.h"
 #include "smp_utils.h"
 #include "smp_entropy.h"
+#include "sg_entropy.h"
 #include <string.h>
+#include <stdlib.h>
 #include "esp_log.h"
 #include "sodium.h"
 #include "freertos/FreeRTOS.h"
@@ -45,11 +47,24 @@ static void reverse_bytes(const uint8_t *src, uint8_t *dst, size_t len) {
 
 /* wolfSSL DRBG seed source (CUSTOM_RAND_GENERATE_SEED in user_settings.h).
  * wolfSSL's ESP-IDF default reads esp_random() at any time, also before
- * Wi-Fi starts when the hardware RNG is only pseudo-random. */
+ * Wi-Fi starts when the hardware RNG is only pseudo-random. Fail closed:
+ * without the pool's bytes the seed fails, and with it wc_InitRng (every
+ * TLS connection's RNG, X448's). */
 int smp_wolfssl_seed(unsigned char *output, unsigned int sz) {
-    smp_entropy_fill(output, sz);
-    return 0;
+    return sg_entropy_fill(output, sz) == SG_ENTROPY_OK ? 0 : -1;
 }
+
+#if CONFIG_SIMPLEGO_TEST_ENTROPY_HOOKS
+/* Test builds: a fresh wolfCrypt RNG, so its seed is drawn now. */
+int smp_wolfssl_test_new_rng(void) {
+    WC_RNG *r = calloc(1, sizeof(*r));
+    if (!r) return -1;
+    int rc = wc_InitRng(r);
+    if (rc == 0) wc_FreeRng(r);
+    free(r);
+    return rc;
+}
+#endif
 
 #ifdef HAVE_CURVE448
 
@@ -83,6 +98,11 @@ bool x448_init(void) {
 
 bool x448_generate_keypair(x448_keypair_t *keypair) {
     if (!rng_initialized && !x448_init()) {
+        return false;
+    }
+    /* The DRBG was seeded before; it is not used once the pool failed */
+    if (!sg_entropy_ok()) {
+        ESP_LOGE(TAG, "entropy source failed: no X448 key");
         return false;
     }
     

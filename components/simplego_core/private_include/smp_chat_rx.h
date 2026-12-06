@@ -48,7 +48,8 @@ void chat_rx_reactions_emoji(history_message_t *m);
  *  record. */
 void chat_rx_info(int contact_idx, sg_info_type_t type);
 
-/** A new random chat message id (12 bytes, base64url, 16 chars + NUL). */
-void chat_rx_new_msg_id(char out[17]);
+/** A new random chat message id (12 bytes, base64url, 16 chars + NUL).
+ *  False when the entropy pool fails: out is "" and must not be sent. */
+bool chat_rx_new_msg_id(char out[17]);
 
 #endif /* SMP_CHAT_RX_H */

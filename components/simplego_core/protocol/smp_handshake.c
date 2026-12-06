@@ -17,7 +17,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "smp_utils.h"        // smp_big_alloc
-#include "smp_entropy.h"   // random bytes from a real entropy source
+#include "sg_entropy.h"    // random bytes from the fail-closed entropy pool
 #include "smp_cmd.h"         // SEND head, size limit
 #include "sg_crypto.h"
 #include "sodium.h"
@@ -112,6 +112,14 @@ const char *handshake_last_chat_msg_id(void) {
 static int build_chat_message(const char *message, uint8_t *output, int max_len) {
     int p = 0;
     
+    // msgBody carries a random msgId the peer's reactions refer to. It is
+    // drawn first, so a failed entropy pool aborts before the message
+    // counter moves.
+    if (!chat_rx_new_msg_id(s_last_chat_msg_id)) {
+        ESP_LOGE(TAG, "no random bytes: A_MSG aborted");
+        return -1;
+    }
+    
     // agentMessage tag = 'M'
     output[p++] = 'M';
     
@@ -139,10 +147,8 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     // aMessage = A_MSG = 'M' + msgBody (ChatMessage JSON)
     output[p++] = 'M';
     
-    // msgBody = ChatMessage JSON format, with a random msgId the peer's
-    // reactions refer to. The text is JSON-escaped; nothing is written
-    // past max_len.
-    chat_rx_new_msg_id(s_last_chat_msg_id);
+    // msgBody = ChatMessage JSON format, with the random msgId drawn
+    // above. The text is JSON-escaped; nothing is written past max_len.
     char pre[128];
     int pre_len = snprintf(pre, sizeof(pre),
         "{\"v\":\"1-16\",\"msgId\":\"%s\",\"event\":\"x.msg.new\","
@@ -307,7 +313,12 @@ static bool encrypt_and_send_agent_msg(
     
     // 3. crypto_box: PubHeader + nonce + encrypted
     uint8_t nonce[24];
-    smp_entropy_fill(nonce, 24);
+    if (sg_entropy_fill(nonce, 24) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "   [FAIL] [%s] no random bytes: send aborted", label);
+        sodium_memzero(padded, E2E_PADDED_LENGTH);
+        free(padded);
+        return false;
+    }
     
     uint8_t *client_msg = smp_big_alloc(SEND_BUFFER_SIZE);
     if (!client_msg) {
@@ -367,7 +378,12 @@ static bool encrypt_and_send_agent_msg(
     // corrId(24 random) entityId(peer queue) "SEND " flags ' '
     // (flags 'T' = notification, 'F' = silent); the body must fit one SEND.
     uint8_t corr[SMP_CORR_ID_LEN];
-    smp_entropy_fill(corr, sizeof(corr));
+    if (sg_entropy_fill(corr, sizeof(corr)) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "   [FAIL] [%s] no random bytes: send aborted", label);
+        free(client_msg);
+        free(send_body);
+        return false;
+    }
     int sbp = smp_cmd_send_fits((size_t)cmp)
             ? smp_cmd_send_head(send_body, SEND_BUFFER_SIZE, corr,
                                 peer_queue_id, (uint8_t)peer_queue_id_len, notify)

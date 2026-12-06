@@ -82,7 +82,7 @@ typedef struct __attribute__((packed)) {
  * On-disk record layout, v3 (all records written since Phone 02a):
  *   uint16_t  record_len     -- total bytes of this record (big-endian)
  *   uint8_t   format         -- HISTORY_REC_FMT_V3
- *   uint8_t   iv[12]         -- random GCM nonce (smp_entropy_fill)
+ *   uint8_t   iv[12]         -- random GCM nonce (sg_entropy_fill)
  *   uint8_t   ciphertext[N]  -- encrypted payload, v2 layout
  *   uint8_t   tag[16]        -- GCM auth tag
  *   record_len = 2 + 1 + 12 + N + 16

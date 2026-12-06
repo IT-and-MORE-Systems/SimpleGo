@@ -9,7 +9,7 @@
 #include "smp_ack.h"
 #include <string.h>
 #include "esp_log.h"
-#include "smp_entropy.h"   // random bytes from a real entropy source
+#include "sg_entropy.h"    // random bytes from the fail-closed entropy pool
 #include "sodium.h"
 #include "smp_network.h"
 
@@ -38,7 +38,10 @@ bool smp_send_ack(smp_tls_t *ssl, uint8_t *block,
     // T6-Fix4b: corrId must be 24 random bytes per SMP protocol spec
     ack_body[ap++] = 24;                                         // corrId length
     uint8_t ack_corr_id[24];
-    smp_entropy_fill(ack_corr_id, 24);
+    if (sg_entropy_fill(ack_corr_id, 24) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "no random bytes: ACK aborted");
+        return false;
+    }
     memcpy(&ack_body[ap], ack_corr_id, 24);
     ap += 24;
     ack_body[ap++] = (uint8_t)recipient_id_len;                  // recipient ID length

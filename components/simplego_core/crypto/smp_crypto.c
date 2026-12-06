@@ -11,7 +11,7 @@
 #include <string.h>
 #include "sodium.h"
 #include "esp_log.h"
-#include "smp_entropy.h"     // nonces from a real entropy source
+#include "sg_entropy.h"      // nonces from the fail-closed entropy pool
 
 static const char *TAG = "SMP_CRYP";
 
@@ -84,8 +84,11 @@ int encrypt_for_peer(const uint8_t *plain, int plain_len,
                      uint8_t *encrypted) {
     // Generate random nonce
     uint8_t nonce[24];
-    smp_entropy_fill(nonce, 24);
-    
+    if (sg_entropy_fill(nonce, 24) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "no random bytes: encryption aborted");
+        return -1;
+    }
+
     // Output format: [24-byte nonce][ciphertext + 16-byte tag]
     memcpy(encrypted, nonce, 24);
     

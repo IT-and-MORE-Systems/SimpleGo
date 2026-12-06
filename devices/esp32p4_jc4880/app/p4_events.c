@@ -187,6 +187,8 @@ static void handle(const sg_event_t *e)
     case SG_EVT_CHATS_CHANGED:
         ESP_LOGI(TAG, "chat summaries read");
         break;
+    case SG_EVT_ENTROPY_FAILED:
+        break;                          /* handled on the core's task */
     }
 }
 
@@ -227,6 +229,11 @@ static void on_core_event(const sg_event_t *evt, void *ctx)
             // log-ok: the core's fixed start-up texts
             ESP_LOGI(TAG, "start: %s (%d %%)", evt->text, evt->progress);
         }
+        return;
+    }
+    if (evt->type == SG_EVT_ENTROPY_FAILED) {
+        /* the core stops the system right after this: no queueing */
+        ESP_LOGE(TAG, "entropy source failed: the system stops");
         return;
     }
     bool link = evt->type == SG_EVT_LINK_PREVIEW || evt->type == SG_EVT_LINK_ERROR ||

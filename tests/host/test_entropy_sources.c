@@ -1,11 +1,11 @@
 /*
  * Host test: every key generator the core uses draws its randomness only
- * from the source the core installs (smp_entropy_fill on the device).
+ * from the source the core installs (sg_entropy_fill on the device).
  *
  *  - sntrup761 (PQClean randombytes, components/sntrup761/platform/
  *    randombytes_sodium.c) and libsodium's X25519 key pairs take their
  *    bytes from libsodium's randombytes, which the core replaces with
- *    smp_entropy_fill (smp_entropy_install_sodium). Here a deterministic,
+ *    sg_entropy_fill (smp_entropy_install_sodium). Here a deterministic,
  *    counting implementation is installed instead.
  *  - wolfCrypt's DRBG (X448 of the ratchet, the TLS key shares and TLS
  *    random, which come from the WC_RNG of each connection) is seeded only

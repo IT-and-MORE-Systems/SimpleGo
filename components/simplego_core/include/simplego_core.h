@@ -47,6 +47,8 @@ typedef enum {
     SG_EVT_BOOT_STATUS,     /* start-up progress: text (empty: unchanged), progress */
     SG_EVT_TEST_LINE,       /* test builds: a serial console line the core does not know: text */
     SG_EVT_CHATS_CHANGED,   /* the chat summaries were read again (sg_chat_summary) */
+    SG_EVT_ENTROPY_FAILED,  /* the entropy source failed (sg_entropy.h): the system
+                             * stops right after this event, on the failing task */
 } sg_event_type_t;
 
 /** Delivery status of an outgoing message */
@@ -101,6 +103,15 @@ const char *simplego_core_version(void);
 
 /** Entropy pool, libsodium, X448, TLS. Returns 0 or -1 (do not go on). */
 int simplego_core_init(void);
+
+/** Returned by simplego_core_init() in the entropy safe state. */
+#define SIMPLEGO_CORE_SAFE_STATE  (-2)
+
+/** True in the entropy safe state: the start-up test of the entropy
+ *  source failed twice in a row (sg_entropy.h). The device shows its
+ *  safe-state screen and nothing else: no network, no storage, no core
+ *  calls, until power is removed. */
+bool simplego_core_entropy_safe_state(void);
 
 /** After NVS: the core's storage, the time zone, contact, ratchet,
  *  handshake and reply queue arrays in PSRAM. Returns 0 or -1. */

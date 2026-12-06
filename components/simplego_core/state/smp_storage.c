@@ -25,7 +25,7 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "smp_entropy.h"   // random bytes from a real entropy source
+#include "sg_entropy.h"    // random bytes from the fail-closed entropy pool
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "core_platform.h"         // SD card of the device
@@ -485,7 +485,10 @@ esp_err_t smp_storage_self_test(void) {
     uint8_t read_buf[256];
     size_t read_len = 0;
 
-    smp_entropy_fill(test_data, TEST_SIZE);
+    if (sg_entropy_fill(test_data, TEST_SIZE) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "  FAIL: no random bytes, self-test aborted");
+        return ESP_FAIL;
+    }
 
     // ==========================================
     // Test A: NVS Basic Roundtrip

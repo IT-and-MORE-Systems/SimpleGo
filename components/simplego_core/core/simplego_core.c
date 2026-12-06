@@ -235,8 +235,21 @@ cleanup:
 
 // ============== Start ==============
 
+bool simplego_core_entropy_safe_state(void)
+{
+    return smp_entropy_safe_state();
+}
+
 int simplego_core_init(void)
 {
+    /* Start-up test of the entropy source before anything can make a key
+     * (sg_entropy.h). A first failure does not return (the system stops
+     * and the next boot tests again); the second in a row: safe state. */
+    if (smp_entropy_startup() != 0) {
+        ESP_LOGE(TAG, "entropy safe state: the core does not start");
+        return SIMPLEGO_CORE_SAFE_STATE;
+    }
+
     /* libsodium key pairs from the seeded entropy pool (smp_entropy.h) */
     if (smp_entropy_install_sodium() != 0) {
         ESP_LOGE(TAG, "libsodium RNG setup failed!");

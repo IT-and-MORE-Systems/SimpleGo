@@ -34,7 +34,8 @@
 #include "smp_invite.h"     // our one-time invitations, joining short links
 #include "smp_short_link.h" // short link strings
 #include "smp_x448.h"       // X448 keys of our invitations
-#include "smp_entropy.h"    // correlation ids from a real entropy source
+#include "sg_entropy.h"     // correlation ids from the fail-closed entropy pool
+#include "smp_entropy.h"    // test builds: entropy failure hooks
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -660,7 +661,11 @@ static void network_task(void *arg)
         {
             TickType_t now = xTaskGetTickCount();
 
-            if (now - last_ping_tick >= ping_interval_ticks) {
+            // The corrId is drawn first: without random bytes this round's
+            // PING is skipped (no drain, no write, the ping tick unchanged).
+            uint8_t ping_corr[24];
+            if (now - last_ping_tick >= ping_interval_ticks &&
+                sg_entropy_fill(ping_corr, 24) == SG_ENTROPY_OK) {
                 // Drain pending frames before PING write
                 drain_pending_frames(s_ssl, block, 10);
 
@@ -670,8 +675,6 @@ static void network_task(void *arg)
                 int pp = 0;
                 ping_trans[pp++] = 0;     // no signature
                 ping_trans[pp++] = 24;    // corrId length = 0x18
-                uint8_t ping_corr[24];
-                smp_entropy_fill(ping_corr, 24);
                 memcpy(&ping_trans[pp], ping_corr, 24);
                 pp += 24;
                 ping_trans[pp++] = 0;     // no entityId
@@ -915,6 +918,17 @@ const char *smp_relay_status_text(char *buf, size_t cap)
 bool smp_relay_transport_not_ready(void)
 {
     return s_relay_state == SMP_RELAY_NOT_READY;
+}
+
+/* sg_entropy_fatal(): the UI hears of it on the failing task, right
+ * before the system stops (the handler copies events and returns). */
+void smp_notify_entropy_failed(void)
+{
+    sg_event_handler_t h = s_evt_handler;
+    if (!h) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_ENTROPY_FAILED;
+    h(&evt, s_evt_ctx);
 }
 
 void smp_notify_ui_status(const char *status_text)
@@ -1335,7 +1349,10 @@ static bool app_rotation_send_new(int contact_idx, bool is_rq)
      * sender-securable (mode M): the contact secures it with SKEY (agent
      * 8). The main queue replaces our contact queue, nobody sends to it. */
     uint8_t corr[SMP_CORR_ID_LEN];
-    smp_entropy_fill(corr, sizeof(corr));
+    if (sg_entropy_fill(corr, sizeof(corr)) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG_APP, "[ROT][%d] no random bytes: NEW aborted", contact_idx);
+        return false;
+    }
     uint8_t trans_body[256];
     int body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
                                     auth_public, dh_public, s_rot.version, is_rq);
@@ -1450,7 +1467,10 @@ static bool app_rotation_send_key(int contact_idx)
     /* corrId = 24 random bytes */
     body[bp++] = 24;
     uint8_t corr[24];
-    smp_entropy_fill(corr, 24);
+    if (sg_entropy_fill(corr, 24) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG_APP, "[ROT][%d] KEY: no random bytes, aborted", contact_idx);
+        return false;
+    }
     memcpy(&body[bp], corr, 24);
     bp += 24;
 
@@ -2016,6 +2036,38 @@ bool simplego_core_test_line(const char *line)
                  (esp_timer_get_time() - t0) / 1000);
         return true;
     }
+#if CONFIG_SIMPLEGO_TEST_ENTROPY_HOOKS
+    /* the fail-closed paths of sg_entropy.h (Kconfig help) */
+    if (strcmp(line, "entropy stuck") == 0) {
+        smp_entropy_test_stuck();
+        return true;
+    }
+    if (strcmp(line, "entropy try core") == 0) {
+        uint8_t b[16];
+        int rc = sg_entropy_fill(b, sizeof(b));
+        bool zero = sodium_is_zero(b, sizeof(b));
+        sodium_memzero(b, sizeof(b));
+        ESP_LOGW(TAG_APP, "TEST: entropy core path: fill %s, buffer %s, ok() %s",
+                 rc == SG_ENTROPY_OK ? "OK" : "ERR_FATAL", zero ? "zero" : "not zero",
+                 sg_entropy_ok() ? "true" : "false");
+        return true;
+    }
+    if (strcmp(line, "entropy try wolf") == 0) {
+        int rc = smp_wolfssl_test_new_rng();
+        ESP_LOGW(TAG_APP, "TEST: entropy wolfCrypt path: wc_InitRng %d (%s)", rc,
+                 rc == 0 ? "seeded" : "refused");
+        return true;
+    }
+    if (strcmp(line, "entropy try sodium") == 0) {
+        ESP_LOGW(TAG_APP, "TEST: entropy libsodium path: randombytes_buf (expect a stop)");
+        uint8_t b[16];
+        randombytes_buf(b, sizeof(b));
+        ESP_LOGE(TAG_APP, "TEST: randombytes_buf returned (%s)",
+                 sodium_is_zero(b, sizeof(b)) ? "zero" : "not zero");
+        sodium_memzero(b, sizeof(b));
+        return true;
+    }
+#endif
     return false;
 }
 

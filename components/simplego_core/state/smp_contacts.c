@@ -14,7 +14,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "esp_log.h"
-#include "smp_entropy.h"   // random bytes from a real entropy source
+#include "sg_entropy.h"    // random bytes from the fail-closed entropy pool
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
 #include "sodium.h"
@@ -410,20 +410,34 @@ int add_contact(smp_tls_t *ssl, uint8_t *block,
     
     // Generate Ed25519 keypair
     uint8_t seed[32];
-    smp_entropy_fill(seed, 32);
+    if (sg_entropy_fill(seed, 32) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "      [FAIL] no random bytes: contact not created");
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
+    }
     crypto_sign_seed_keypair(c->rcv_auth_public, c->rcv_auth_secret, seed);
-    
+
     // Generate X25519 keypair
-    smp_entropy_fill(c->rcv_dh_secret, 32);
+    if (sg_entropy_fill(c->rcv_dh_secret, 32) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "      [FAIL] no random bytes: contact not created");
+        sodium_memzero(seed, sizeof(seed));
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
+    }
     crypto_scalarmult_base(c->rcv_dh_public, c->rcv_dh_secret);
-    
+
     ESP_LOGI(TAG, "      Keys generated!");
-    
+
     // NEW at the negotiated version (smp_cmd.c). This queue is the contact
     // address: it is created without a queue mode (senders write to it
     // without securing it).
     uint8_t corr[SMP_CORR_ID_LEN];
-    smp_entropy_fill(corr, sizeof(corr));
+    if (sg_entropy_fill(corr, sizeof(corr)) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "      [FAIL] no random bytes: contact not created");
+        sodium_memzero(seed, sizeof(seed));
+        sodium_memzero(c, sizeof(contact_t));
+        return -1;
+    }
     uint8_t trans_body[256];
     int trans_body_len = smp_cmd_new_body(trans_body, sizeof(trans_body), corr,
                                           c->rcv_auth_public, c->rcv_dh_public,
@@ -530,7 +544,10 @@ bool remove_contact(smp_tls_t *ssl, uint8_t *block,
     int dp = 0;
     
     del_body[dp++] = SMP_CORR_ID_LEN;         // corrId: 24 random bytes
-    smp_entropy_fill(&del_body[dp], SMP_CORR_ID_LEN);
+    if (sg_entropy_fill(&del_body[dp], SMP_CORR_ID_LEN) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "      [FAIL] no random bytes: DEL aborted");
+        return false;
+    }
     dp += SMP_CORR_ID_LEN;
     del_body[dp++] = c->recipient_id_len;
     memcpy(&del_body[dp], c->recipient_id, c->recipient_id_len);
@@ -710,7 +727,10 @@ static bool sub_contact_queue(smp_tls_t *ssl, uint8_t *block,
     // T6-Fix4: corrId must be 24 random bytes per SMP protocol spec
     sub_body[pos++] = 24;         // corrId length
     uint8_t corr_id[24];
-    smp_entropy_fill(corr_id, 24);
+    if (sg_entropy_fill(corr_id, 24) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "       [FAIL] no random bytes: SUB aborted");
+        return false;
+    }
     memcpy(&sub_body[pos], corr_id, 24);
     pos += 24;
     sub_body[pos++] = c->recipient_id_len;
@@ -921,7 +941,10 @@ static bool sub_reply_queue(smp_tls_t *ssl, uint8_t *block,
 
     rq_body[rqp++] = 24;
     uint8_t rq_corr_id[24];
-    smp_entropy_fill(rq_corr_id, 24);
+    if (sg_entropy_fill(rq_corr_id, 24) != SG_ENTROPY_OK) {
+        ESP_LOGE(TAG, "       [FAIL] no random bytes: SUB aborted");
+        return false;
+    }
     memcpy(&rq_body[rqp], rq_corr_id, 24);
     rqp += 24;
 

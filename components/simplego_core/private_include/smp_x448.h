@@ -82,4 +82,8 @@ bool e2e_generate_params(e2e_params_t *params);
  */
 int e2e_encode_params(const e2e_params_t *params, uint8_t *output);
 
+/** Test builds (CONFIG_SIMPLEGO_TEST_ENTROPY_HOOKS): wc_InitRng on a new
+ *  RNG (0, or wolfCrypt's error when its seed fails). */
+int smp_wolfssl_test_new_rng(void);
+
 #endif // SMP_X448_H

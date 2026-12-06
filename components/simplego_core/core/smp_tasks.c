@@ -37,6 +37,8 @@
 #include "sg_entropy.h"     // correlation ids from the fail-closed entropy pool
 #include "smp_entropy.h"    // test builds: entropy failure hooks
 #include "sg_time.h"        // test builds: manual time
+#include "sg_transport_test.h" // test builds: fault-injecting transport
+#include "sg_netcount.h"    // test builds: outgoing traffic counts
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -2037,6 +2039,12 @@ bool simplego_core_test_line(const char *line)
                  (esp_timer_get_time() - t0) / 1000);
         return true;
     }
+#if CONFIG_SIMPLEGO_TEST_TRANSPORT
+    if (sg_test_transport_line(line)) return true;
+#endif
+#if CONFIG_SIMPLEGO_TEST_NET_COUNT
+    if (sg_netcount_line(line)) return true;
+#endif
 #if CONFIG_SIMPLEGO_TEST_TIME_MANUAL
     if (n > 5 && strncmp(line, "time ", 5) == 0) {
         char *end = NULL;

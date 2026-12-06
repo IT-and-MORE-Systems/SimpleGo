@@ -98,6 +98,34 @@ menu "Debug Options"
             makes TRUSTED (sg_time.h). Without it a manual time is at most
             PLAUSIBLE. Never enable this in a build that is given to anyone.
 
+    config SIMPLEGO_TEST_TRANSPORT
+        bool "Fault-injecting test transport as the Tor transport (test builds only)"
+        depends on SIMPLEGO_TEST_LINK_PASTE
+        default n
+        help
+            Test builds only. Registers a transport that wraps the direct
+            one as the Tor transport, so TOR_STRICT runs over plain TCP
+            whose behaviour the serial console bends within the contract of
+            sg_transport.h: split reads and writes, delays, timeouts after
+            progress, NOT_READY phases, I/O errors mid-stream, closure after
+            buffered data, shutdown() and cancel_opens() from another task,
+            status READY or STARTING ("tt ..." commands), and the mode
+            switch ("transport direct|tor"). See net/sg_transport_test.c.
+            Never enable this in a build that is given to anyone: in
+            TOR_STRICT it connects directly.
+
+    config SIMPLEGO_TEST_NET_COUNT
+        bool "Count outgoing connections, DNS queries and UDP (test builds only)"
+        depends on SIMPLEGO_TEST_LINK_PASTE
+        default n
+        help
+            Test builds only. Wraps lwIP's tcp_connect, udp_sendto,
+            lwip_getaddrinfo and dns_gethostbyname_addrtype at link time
+            and counts every call (DNS and SNTP send through udp_sendto).
+            The serial console command "netcount" prints the counts,
+            "netcount reset" clears them. Proves that TOR_STRICT without
+            Tor sends nothing outside Wi-Fi itself.
+
     config SIMPLEGO_TEST_SERIAL_BY_DEVICE
         bool "The device reads the serial console (test builds only)"
         depends on SIMPLEGO_TEST_LINK_PASTE

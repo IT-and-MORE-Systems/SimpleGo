@@ -37,6 +37,7 @@
 #include "smp_servers.h"
 #include "smp_entropy.h"     // libsodium RNG backend
 #include "sg_transport_core.h" // transport mode, slot generations
+#include "sg_transport_test.h" // test builds: the test transport
 #include "sntrup761_test.h"  // pq_crypto_selftest_run (test builds)
 #include "pq_crypto_task.h"  // PQ crypto task
 
@@ -249,6 +250,11 @@ int simplego_core_init(void)
         ESP_LOGE(TAG, "entropy safe state: the core does not start");
         return SIMPLEGO_CORE_SAFE_STATE;
     }
+
+#if CONFIG_SIMPLEGO_TEST_TRANSPORT
+    /* test builds: the fault-injecting transport stands in for Tor */
+    simplego_core_register_tor_transport(sg_test_transport());
+#endif
 
     /* libsodium key pairs from the seeded entropy pool (smp_entropy.h) */
     if (smp_entropy_install_sodium() != 0) {

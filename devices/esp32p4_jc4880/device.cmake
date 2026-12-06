@@ -15,6 +15,7 @@ set(DEVICE_SRC_DIRS
     "${DEVICE_DIR}/ui/screens"
 )
 set(DEVICE_INCLUDE_DIRS
+    "${DEVICE_DIR}/app"
     "${DEVICE_DIR}/board"
     "${DEVICE_DIR}/platform"
     "${DEVICE_DIR}/ui"

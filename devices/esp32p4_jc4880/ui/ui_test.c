@@ -58,6 +58,7 @@
 #include "freertos/semphr.h"
 #include "widgets/ui_go.h"
 #include "widgets/ui_fx.h"
+#include "p4_memwatch.h"
 #include "sodium.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -812,6 +813,9 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");
     } else if (strcmp(line, "mem") == 0) {
         mem();
+        p4_mem_report();
+    } else if (sscanf(line, "htrace %d", &a) == 1) {
+        p4_mem_trace(a);
     } else if (strcmp(line, "wifi-drop") == 0) {
         p4_wifi_force_disconnect();
     } else {

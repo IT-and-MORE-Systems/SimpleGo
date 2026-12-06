@@ -30,6 +30,7 @@
 #include "p4_wifi.h"
 #include "p4_c6_update.h"
 #include "p4_events.h"
+#include "p4_memwatch.h"
 #include "ui_main.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
@@ -158,6 +159,7 @@ void app_main(void)
     esp_chip_info(&chip);
     ESP_LOGI(TAG, "SimpleGo %s on ESP32-P4 rev v%d.%d, %d cores",
              simplego_core_version(), chip.revision / 100, chip.revision % 100, chip.cores);
+    p4_mem_init();
     mem_report("app_main");
 
     p4_board_init();

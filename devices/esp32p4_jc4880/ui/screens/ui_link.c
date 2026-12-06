@@ -21,6 +21,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "esp_log.h"
+#include "p4_memwatch.h"
 
 static const char *TAG = "UI_LINK";
 
@@ -134,6 +135,7 @@ static void request(ui_page_t *p)
     char name[32];
     contact_name_new(name, sizeof(name));
     if (smp_request_add_contact(name) == 0) {
+        p4_mem_state(P4_MEM_INVITATION);
         c->requested = true;
         set_state(c, S_LINK_MAKING);
         ui_plate_set_enabled(c->plate, false);

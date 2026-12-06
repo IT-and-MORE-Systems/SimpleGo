@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "p4_events.h"
+#include "p4_memwatch.h"
 #include "p4_wifi.h"
 #include "simplego_core.h"
 #include "ui_main.h"
@@ -31,6 +32,17 @@ static const char *TAG = "P4_EVT";
 
 #define QUEUE_LEN       8
 #define MEM_PERIOD_US   (60LL * 1000 * 1000)
+#define MSG_STATE_US    (3LL * 1000 * 1000)    /* "message": this long after one */
+
+static int64_t s_msg_until;
+static p4_mem_state_t s_mem_state = P4_MEM_START;
+
+/* what the device does, for the lowest RAM per state (test builds) */
+static void mem_state(p4_mem_state_t s)
+{
+    s_mem_state = s;
+    p4_mem_state(s);
+}
 
 static QueueHandle_t s_queue;
 
@@ -57,12 +69,14 @@ static const char *pq_name(sg_pq_status_t s)
 
 static void mem_log(const char *why)
 {
-    ESP_LOGI(TAG, "MEM [%s]: internal free %u KB (largest block %u KB, minimum ever %u KB), PSRAM free %u KB",
+    ESP_LOGI(TAG, "MEM [%s]: internal free %u KB (largest block %u KB, minimum ever %u KB), PSRAM free %u KB, "
+             "%lu allocation(s) failed",
              why,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned long)p4_mem_failures(NULL));
 }
 
 static void log_message(const sg_event_t *e)
@@ -86,6 +100,10 @@ static void handle(const sg_event_t *e)
     switch (e->type) {
     case SG_EVT_MESSAGE:
         log_message(e);
+        if (s_mem_state == P4_MEM_IDLE || s_mem_state == P4_MEM_MESSAGE) {
+            mem_state(P4_MEM_MESSAGE);
+            s_msg_until = esp_timer_get_time() + MSG_STATE_US;
+        }
         break;
     case SG_EVT_DELIVERY_STATUS:
         ESP_LOGI(TAG, "message seq %lu: %s", (unsigned long)e->msg_seq, status_name(e->status));
@@ -104,6 +122,7 @@ static void handle(const sg_event_t *e)
         break;
     case SG_EVT_SHOW_QR_FULL:
         ESP_LOGI(TAG, "full invitation link ready");
+        if (s_mem_state == P4_MEM_INVITATION) mem_state(P4_MEM_IDLE);
         break;
     case SG_EVT_UPDATE_STATUS:
     {
@@ -111,6 +130,7 @@ static void handle(const sg_event_t *e)
         char buf[48];
         const char *relay = smp_relay_status_text(buf, sizeof(buf));
         ESP_LOGI(TAG, "status changed, relay %s", relay ? relay : "online");
+        if (!relay && s_mem_state == P4_MEM_START) mem_state(P4_MEM_IDLE);
         break;
     }
     case SG_EVT_HISTORY_BATCH:
@@ -119,6 +139,7 @@ static void handle(const sg_event_t *e)
         break;
     case SG_EVT_CONNECT_SCANNED:
         ESP_LOGI(TAG, "contact [%d] used our invitation", e->contact_idx);
+        mem_state(P4_MEM_HANDSHAKE);
         break;
     case SG_EVT_CONNECT_NAME:
         // log-ok: the length only
@@ -127,6 +148,7 @@ static void handle(const sg_event_t *e)
     case SG_EVT_CONNECT_DONE:
         ESP_LOGI(TAG, "contact [%d] connected, %d contact(s)", e->contact_idx, sg_contact_count());
         mem_log("contact connected");
+        mem_state(P4_MEM_IDLE);
         break;
     case SG_EVT_LINK_PASTE:
         ESP_LOGI(TAG, "link from the console: fetching");
@@ -154,6 +176,7 @@ static void handle(const sg_event_t *e)
             p4_wifi_force_disconnect();
         } else if (strcmp(e->text, "mem") == 0) {
             mem_log("asked");
+            p4_mem_report();
         } else {
             // log-ok: the length only
             ESP_LOGW(TAG, "unknown console line (%u characters)", (unsigned)strlen(e->text));
@@ -177,6 +200,11 @@ static void event_task(void *arg)
             handle(&e);
             ui_core_event(&e);
             sodium_memzero(&e, sizeof(e));
+        }
+        if (s_mem_state == P4_MEM_MESSAGE && esp_timer_get_time() >= s_msg_until) mem_state(P4_MEM_IDLE);
+        if (s_mem_state == P4_MEM_START && p4_wifi_is_up()) {
+            char rb[48];
+            if (!smp_relay_status_text(rb, sizeof(rb))) mem_state(P4_MEM_IDLE);
         }
         if (esp_timer_get_time() >= next_mem) {
             next_mem += MEM_PERIOD_US;

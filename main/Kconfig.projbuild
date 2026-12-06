@@ -64,6 +64,19 @@ menu "ESP32-P4 JC4880 board"
             every touch. Never in a build that is given to anyone: once
             there is a UI, touch positions can spell out a PIN.
 
+    config SIMPLEGO_P4_MEM_WATCH
+        bool "Watch the internal RAM (test builds only)"
+        default n
+        help
+            A task looks at the free internal RAM every millisecond and
+            keeps the lowest value per state (start, idle, invitation,
+            handshake, message) and the moments of every new low; the
+            console's "mem" logs them with the stack never used by every
+            task. With CONFIG_HEAP_TRACING_STANDALONE, "htrace N" traces
+            the allocations and keeps those still held when the free
+            internal RAM first goes below N KB (CONFIG_HEAP_TASK_TRACKING
+            adds the use per task). Costs a little CPU time.
+
 endmenu
 
 # The core's options (task placement, test builds) are in

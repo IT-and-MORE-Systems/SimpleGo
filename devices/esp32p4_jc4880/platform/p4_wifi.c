@@ -47,6 +47,7 @@
 #include "esp_hosted_host_fw_ver.h"
 #include "nvs.h"
 #include "sodium.h"
+#include "sg_time.h"
 
 static const char *TAG = "P4_WIFI";
 
@@ -201,6 +202,12 @@ static void join_timer_cb(void *arg)
     post(EV_JOIN_TIMEOUT);
 }
 
+/* SNTP set the clock: tell the core where it came from (sg_time.h) */
+static void sntp_synced(struct timeval *tv)
+{
+    sg_time_set(tv->tv_sec, SG_TIME_SRC_NETWORK);
+}
+
 /* Caller holds s_sntp_mu */
 static void start_sntp_locked(void)
 {
@@ -208,6 +215,7 @@ static void start_sntp_locked(void)
     s_sntp_started = true;
     esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     cfg.start = true;
+    cfg.sync_cb = sntp_synced;
     esp_err_t err = esp_netif_sntp_init(&cfg);
     ESP_LOGI(TAG, "SNTP (pool.ntp.org): %s", esp_err_to_name(err));
 }

@@ -13,6 +13,7 @@
 #include <time.h>
 #include <inttypes.h>          // Session 47: PRId64 for timing
 #include "esp_sntp.h"
+#include "sg_time.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -60,7 +61,7 @@ static const char *TAG = "SMP";
 // NTP sync success callback (non-blocking, fires when time is available)
 static void ntp_sync_callback(struct timeval *tv)
 {
-    (void)tv;
+    sg_time_set(tv->tv_sec, SG_TIME_SRC_NETWORK);   /* provenance for the core */
     time_t now = time(NULL);
     struct tm ti;
     gmtime_r(&now, &ti);

@@ -70,7 +70,7 @@ done
 # shellcheck disable=SC2086
 gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
     -I "$R/components/wolfssl/include" -I "$W" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
-    $SRCS "$R/components/simplego_core/net/smp_tls.c" "$R/components/simplego_core/net/sg_transport_direct.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
+    $SRCS "$R/components/simplego_core/net/smp_tls.c" "$R/components/simplego_core/core/sg_time.c" "$R/components/simplego_core/net/sg_transport_direct.c" "$HERE/host_port.c" "$HERE/tls_client.c" \
     -o "$OUT/tls_client" -lws2_32 -lcrypt32 -ladvapi32
 
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"

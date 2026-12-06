@@ -21,6 +21,7 @@
  */
 
 #include "smp_tls.h"
+#include "sg_time.h"
 
 #include <string.h>
 #include <time.h>
@@ -79,8 +80,6 @@ static int64_t now_ms(void) {
 static const char SMP_TLS_CIPHERS[] = "TLS13-CHACHA20-POLY1305-SHA256";
 static const char SMP_TLS_ALPN[] = "smp/1";
 
-/* Before this time the clock is taken as not set (no NTP yet). */
-#define SMP_TLS_CLOCK_VALID_AFTER  1735689600   /* 2025-01-01T00:00:00Z */
 
 struct smp_tls {
     WOLFSSL_CTX *ctx;
@@ -157,8 +156,12 @@ static bool ct_equal(const uint8_t *a, const uint8_t *b, size_t n) {
     return d == 0;
 }
 
+/* Certificate dates are checked once the clock is at least plausible
+ * (sg_time.h: set, and not before the firmware's build date). */
 static bool clock_is_set(void) {
-    return time(NULL) > (time_t)SMP_TLS_CLOCK_VALID_AFTER;
+    sg_time_status_t st;
+    sg_time_status(&st);
+    return st.validity >= SG_TIME_PLAUSIBLE;
 }
 
 const char *smp_tls_reason_str(smp_tls_reason_t r) {

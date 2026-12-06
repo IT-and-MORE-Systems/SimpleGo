@@ -36,6 +36,7 @@ idf_component_register(
         esp_ringbuf
         esp_driver_usb_serial_jtag
         bootloader_support
+        esp_app_format
         lwip
         vfs
         zstd

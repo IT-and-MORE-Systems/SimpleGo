@@ -36,6 +36,7 @@
 #include "smp_x448.h"       // X448 keys of our invitations
 #include "sg_entropy.h"     // correlation ids from the fail-closed entropy pool
 #include "smp_entropy.h"    // test builds: entropy failure hooks
+#include "sg_time.h"        // test builds: manual time
 #include <string.h>
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
@@ -2036,6 +2037,17 @@ bool simplego_core_test_line(const char *line)
                  (esp_timer_get_time() - t0) / 1000);
         return true;
     }
+#if CONFIG_SIMPLEGO_TEST_TIME_MANUAL
+    if (n > 5 && strncmp(line, "time ", 5) == 0) {
+        char *end = NULL;
+        long long t = strtoll(line + 5, &end, 10);
+        if (end && *end == '\0' && t > 0) {
+            sg_time_validity_t v = sg_time_set((time_t)t, SG_TIME_SRC_MANUAL);
+            ESP_LOGW(TAG_APP, "TEST: time set by hand, validity %d", (int)v);
+            return true;
+        }
+    }
+#endif
 #if CONFIG_SIMPLEGO_TEST_ENTROPY_HOOKS
     /* the fail-closed paths of sg_entropy.h (Kconfig help) */
     if (strcmp(line, "entropy stuck") == 0) {

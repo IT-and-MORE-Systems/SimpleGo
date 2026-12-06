@@ -88,6 +88,16 @@ menu "Debug Options"
             libsodium's randombytes_buf (expects the system to stop).
             Never enable this in a build that is given to anyone.
 
+    config SIMPLEGO_TEST_TIME_MANUAL
+        bool "Trust a manually set time (test builds only)"
+        depends on SIMPLEGO_TEST_LINK_PASTE
+        default n
+        help
+            Test builds only. The serial console command "time <unix>" sets
+            the clock with source SG_TIME_SRC_MANUAL, which this option
+            makes TRUSTED (sg_time.h). Without it a manual time is at most
+            PLAUSIBLE. Never enable this in a build that is given to anyone.
+
     config SIMPLEGO_TEST_SERIAL_BY_DEVICE
         bool "The device reads the serial console (test builds only)"
         depends on SIMPLEGO_TEST_LINK_PASTE

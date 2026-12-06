@@ -36,6 +36,13 @@ void chat_rx_conn_info(int contact_idx, const uint8_t *info, size_t len);
  */
 void chat_rx_display_text(history_message_t *m);
 
+/**
+ * The stored reactions (one code each, CHAT_REACT_*) as the batch carries
+ * them to a UI without display marks: emoji, space separated, "?" for one
+ * outside SimpleX's set (simplego_core.h, history_message_t). In place.
+ */
+void chat_rx_reactions_emoji(history_message_t *m);
+
 /** A notice of the device itself (SG_INFO_RENEGOTIATED or
  *  SG_INFO_RENEG_FAILED) into the chat and the SD history, as an info
  *  record. */

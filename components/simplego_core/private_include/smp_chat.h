@@ -88,6 +88,9 @@ char smp_chat_reaction_code(const char *emoji);
 /** A short ASCII mark for a reaction code (the device font has no emoji). */
 const char *smp_chat_reaction_mark(char code);
 
+/** The emoji (UTF-8) of a reaction code, NULL for CHAT_REACT_OTHER. */
+const char *smp_chat_reaction_emoji(char code);
+
 /** Sets the allocator of the JSON parser (the device: PSRAM). */
 void smp_chat_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *));
 

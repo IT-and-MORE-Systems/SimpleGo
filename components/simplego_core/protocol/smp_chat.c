@@ -74,6 +74,14 @@ const char *smp_chat_reaction_mark(char code)
     return "*";
 }
 
+const char *smp_chat_reaction_emoji(char code)
+{
+    for (size_t i = 0; i < sizeof(s_reactions) / sizeof(s_reactions[0]); i++) {
+        if (s_reactions[i].code == code) return s_reactions[i].utf8;
+    }
+    return NULL;
+}
+
 bool smp_chat_wants_receipt(chat_ev_type_t type)
 {
     /* x.msg.new, x.grp.inv and x.call.inv, as in the apps */

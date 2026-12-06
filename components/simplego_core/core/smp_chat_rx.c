@@ -531,6 +531,21 @@ void chat_rx_info(int contact_idx, sg_info_type_t type)
  * Display
  * ============================================================ */
 
+void chat_rx_reactions_emoji(history_message_t *m)
+{
+    char out[HISTORY_REACT_MAX];
+    size_t o = 0;
+    out[0] = '\0';
+    for (const char *r = m->reactions; *r; r++) {
+        const char *e = smp_chat_reaction_emoji(*r);
+        if (!e) e = "?";
+        size_t n = strlen(e) + (o ? 1 : 0);
+        if (o + n >= sizeof(out)) break;
+        o += (size_t)snprintf(&out[o], sizeof(out) - o, "%s%s", o ? " " : "", e);
+    }
+    memcpy(m->reactions, out, o + 1);
+}
+
 void chat_rx_display_text(history_message_t *m)
 {
     if (m->flags & HISTORY_FLAG_DELETED) {

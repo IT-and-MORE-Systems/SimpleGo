@@ -1106,8 +1106,9 @@ static void history_load(int slot, bool read)
         int loaded = 0;
         esp_err_t err = smp_history_load_recent(
             (uint8_t)slot, smp_history_batch, HISTORY_MAX_LOAD, &loaded);
-        for (int i = 0; err == ESP_OK && s_display_marks && i < loaded; i++) {
-            chat_rx_display_text(&smp_history_batch[i]);
+        for (int i = 0; err == ESP_OK && i < loaded; i++) {
+            if (s_display_marks) chat_rx_display_text(&smp_history_batch[i]);
+            else chat_rx_reactions_emoji(&smp_history_batch[i]);
         }
 
         sg_event_t evt = {0};

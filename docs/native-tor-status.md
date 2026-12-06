@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #017 · SG-TOR-004B
+
+6. Dezember 2026. [Auftrag #016](engineering/incoming/016-sg-tor-004b-assignment.md) nimmt #015 an. Im isolierten P4-Versuch scheiterte C-Tors offizieller Client-Build beim Linktest für libevent. [Bericht #017](engineering/outgoing/017-sg-tor-004b-feasibility.md) empfiehlt eine bedingte weitere Upstream-Prüfung für Arti und vorerst keine Portierung von Minitor oder C-Tor. Für den Produktionseinsatz erhalten alle drei ein NO GO. Die bisherigen Speicherbudgets bleiben vorläufige Ziele, bis vergleichbare Messungen mit einem gelinkten Client vorliegen. Die Auswahl ist offen.
+
 ## SimpleGo Engineering Communication #015 · SG-TOR-004A
 
 6. Dezember 2026. Mit [Auftrag #014](engineering/incoming/014-sg-tor-004a-assignment.md) wurde SG-TOR-003 angenommen. Der [Versuchsbericht #015](engineering/outgoing/015-sg-tor-004a-feasibility.md) dokumentiert einen erfolgreichen P4-Link für eine Rust-Kontrollfunktion (+32 Byte im App-Image). Arti scheiterte beim Ziel-Build unter anderem an Betriebssystem- und Atomics-Abhängigkeiten. Minitor benötigt neben lwIP auch wolfSSL-Funktionen und interne Datenstrukturen, die der freigegebene Build nicht bereitstellt. Für beide Kandidaten fehlen ein gelinktes Client-Image und Messungen auf Hardware. C-Tor bleibt Reserve, die Backend-Auswahl ist offen.

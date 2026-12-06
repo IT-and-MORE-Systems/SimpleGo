@@ -11,3 +11,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 013 | [SG-TOR-003 evaluation submitted for review](outgoing/013-sg-tor-003-review.md) |
 | 014 | [SG-TOR-004A platform and resource feasibility assignment](incoming/014-sg-tor-004a-assignment.md) |
 | 015 | [P4 build results for Arti and Minitor](outgoing/015-sg-tor-004a-feasibility.md) |
+| 016 | [Remaining feasibility assessment assignment](incoming/016-sg-tor-004b-assignment.md) |
+| 017 | [C-Tor experiment, candidate recommendations and hardware budgets](outgoing/017-sg-tor-004b-feasibility.md) |

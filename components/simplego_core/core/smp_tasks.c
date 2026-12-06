@@ -313,6 +313,7 @@ static int drain_pending_frames(smp_tls_t *ssl, uint8_t *block, int max_rounds)
                                                pdMS_TO_TICKS(100));
             if (sent != pdTRUE) {
                 ESP_LOGW(TAG, "DRAIN: Ring buffer full, frame dropped!");
+                sub_note_dropped(block + 2, content_len);  /* a MSG comes again after a new SUB */
             } else {
                 sub_note_frame(block + 2, content_len);  /* only a delivered MSG is pending */
             }
@@ -572,6 +573,7 @@ static void network_task(void *arg)
                                                    pdMS_TO_TICKS(1000));
                 if (sent != pdTRUE) {
                     ESP_LOGW(TAG, "Network task: Ring buffer full, frame dropped!");
+                    sub_note_dropped(block + 2, content_len);  /* a MSG comes again after a new SUB */
                 } else {
                     sub_note_frame(block + 2, content_len);  /* only a delivered MSG is pending */
                 }
@@ -2109,7 +2111,7 @@ static void app_process_deferred_work(void)
     app_inviter_retry_due();
     app_invitation_retry_due();
     if (smp_contacts_take_lost_msgs()) {
-        ESP_LOGW(TAG_APP, "APP: a message of a SUB reply was dropped, subscribing again");
+        ESP_LOGW(TAG_APP, "APP: a delivered message was dropped, subscribing again");
         s_resubscribe_pending = true;
     }
     if (s_resubscribe_pending) {

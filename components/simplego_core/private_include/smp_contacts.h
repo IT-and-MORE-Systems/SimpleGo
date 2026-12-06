@@ -59,8 +59,9 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
                                const char *host, int port,
                                char *out_link, size_t out_len);
 
-// True once after a message delivered with a SUB reply was dropped; the
-// caller subscribes again so that the relay delivers it again.
+// True once after a delivered message was dropped (it came with a SUB reply
+// before the ring buffer existed, or the ring buffer was full); the caller
+// subscribes again so that the relay delivers it again.
 bool smp_contacts_take_lost_msgs(void);
 
 // Subscribe to all contacts. Skips a queue whose delivered message is not
@@ -72,9 +73,11 @@ void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
 void subscribe_contact(smp_tls_t *ssl, uint8_t *block,
                        const uint8_t *session_id, int idx);
 
-// Network Task: a received frame (a MSG marks its queue as pending), an
-// ACK sent (clears it), a new connection (clears all).
+// Network Task: a received frame (a MSG marks its queue as pending), a
+// frame that could not be handed on (a MSG asks for a new SUB), an ACK sent
+// (clears it), a new connection (clears all).
 void sub_note_frame(const uint8_t *resp, int content_len);
+void sub_note_dropped(const uint8_t *resp, int content_len);
 void sub_note_ack(const uint8_t *id, uint8_t len);
 void sub_clear_pending(void);
 

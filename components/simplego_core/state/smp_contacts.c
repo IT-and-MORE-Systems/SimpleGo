@@ -30,10 +30,11 @@ extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 // Ring buffer for forwarding batched TX2 frames to App Task
 extern RingbufHandle_t net_to_app_buf;
 
-/* A message that came with a SUB reply but could not be handed to the App
- * Task (at boot the ring buffer does not exist yet). It was not
- * acknowledged, so a new SUB later makes the relay deliver it again. */
-static bool s_msgs_lost = false;
+/* A message the Network Task could not hand to the App Task: one that came
+ * with a SUB reply before the ring buffer existed, or any while the ring
+ * buffer was full. It was not acknowledged, so a new SUB later makes the
+ * relay deliver it again. Set by the Network Task, taken by the App Task. */
+static volatile bool s_msgs_lost = false;
 
 bool smp_contacts_take_lost_msgs(void)
 {
@@ -631,20 +632,30 @@ static int sub_pending_find(const uint8_t *id, uint8_t len)
     return -1;
 }
 
-void sub_note_frame(const uint8_t *resp, int content_len)
+/* The queue (entity id) of a frame whose first command is MSG, or false */
+static bool frame_msg_entity(const uint8_t *resp, int content_len,
+                             const uint8_t **ent_out, uint8_t *len_out)
 {
     /* txCount(1) txLen(2) authLen auth corrLen corr entLen ent command */
     int p = 3;
-    if (p >= content_len) return;
+    if (p >= content_len) return false;
     p += 1 + resp[p];
-    if (p >= content_len) return;
+    if (p >= content_len) return false;
     p += 1 + resp[p];
-    if (p >= content_len) return;
+    if (p >= content_len) return false;
     uint8_t ent_len = resp[p++];
-    if (ent_len == 0 || ent_len > SUB_ENTITY_MAX || p + ent_len + 4 > content_len) return;
-    const uint8_t *ent = &resp[p];
-    p += ent_len;
-    if (memcmp(&resp[p], "MSG ", 4) != 0) return;
+    if (ent_len == 0 || ent_len > SUB_ENTITY_MAX || p + ent_len + 4 > content_len) return false;
+    if (memcmp(&resp[p + ent_len], "MSG ", 4) != 0) return false;
+    *ent_out = &resp[p];
+    *len_out = ent_len;
+    return true;
+}
+
+void sub_note_frame(const uint8_t *resp, int content_len)
+{
+    const uint8_t *ent;
+    uint8_t ent_len;
+    if (!frame_msg_entity(resp, content_len, &ent, &ent_len)) return;
     if (sub_pending_find(ent, ent_len) >= 0) return;
     if (!sub_pending_table()) return;
     for (int i = 0; i < SUB_PENDING_MAX; i++) {
@@ -654,6 +665,13 @@ void sub_note_frame(const uint8_t *resp, int content_len)
             return;
         }
     }
+}
+
+void sub_note_dropped(const uint8_t *resp, int content_len)
+{
+    const uint8_t *ent;
+    uint8_t ent_len;
+    if (frame_msg_entity(resp, content_len, &ent, &ent_len)) s_msgs_lost = true;
 }
 
 void sub_note_ack(const uint8_t *id, uint8_t len)

@@ -77,6 +77,23 @@ void ui_sheet_update(lv_obj_t *sheet, const char *title, const char *text, const
 
 void ui_sheet_close(lv_obj_t *sheet);
 
+typedef enum {
+    UI_SHEET_OUTLINE = 0,       /* outlined plate, gold label */
+    UI_SHEET_DANGER,            /* outlined plate, label in the warning colour */
+    UI_SHEET_TEXT,              /* a plain text button (secondary) */
+} ui_sheet_style_t;
+
+/** One more choice, above Cancel: the sheet closes, then cb(user) */
+lv_obj_t *ui_sheet_option(lv_obj_t *sheet, const char *label, ui_sheet_style_t style, ui_sheet_cb_t cb, void *user);
+
+/** No Cancel plate (a choice must be made) */
+void ui_sheet_hide_cancel(lv_obj_t *sheet);
+
+/* ---- calculator displays (ui_lock.c) ---- */
+
+/** Set text in the first of fonts (n, largest first) it fits w px in */
+void ui_calc_label_fit(lv_obj_t *l, const char *text, int w, const lv_font_t *const *fonts, int n);
+
 /* ---- worker task for blocking calls (scan, relay probe, SD) ---- */
 
 typedef void (*ui_work_fn_t)(void *arg);

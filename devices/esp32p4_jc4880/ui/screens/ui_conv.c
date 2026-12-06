@@ -76,8 +76,15 @@ static uint32_t s_seq = 0x10000;
 typedef struct {
     ui_sheet_cb_t on_main;
     void *user;
-    lv_obj_t *title, *text, *main;
+    lv_obj_t *title, *text, *main, *cancel;
+    bool closing;
 } sheet_t;
+
+typedef struct {
+    lv_obj_t *backdrop;
+    ui_sheet_cb_t cb;
+    void *user;
+} sheet_opt_t;
 
 static void sheet_closed_anim(lv_anim_t *a)
 {
@@ -113,6 +120,8 @@ void ui_sheet_close(lv_obj_t *sheet)
 {
     if (!sheet) return;
     lv_obj_t *panel = lv_obj_get_child(sheet, 0);
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    s->closing = true;
     lv_obj_set_clickable(sheet, false);
     sheet_anim(sheet, lv_obj_get_y(panel), UI_H, true);
 }
@@ -205,12 +214,90 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
     lv_obj_t *cancel = ui_plate_outline(pn, ui_str(S_CANCEL), sheet_cancel, bd);
     lv_obj_set_ignore_layout(cancel, false);
     lv_obj_set_width(cancel, lv_pct(100));
+    s->cancel = cancel;
 
     lv_obj_update_layout(bd);
     int32_t h = lv_obj_get_height(pn);
     lv_obj_set_y(pn, UI_H);
     sheet_anim(bd, UI_H, UI_H - h + UI_RADIUS_SHEET, false);
     return bd;
+}
+
+static void sheet_opt_click(lv_event_t *e)
+{
+    sheet_opt_t *o = lv_event_get_user_data(e);
+    ui_sheet_cb_t cb = o->cb;
+    void *user = o->user;
+    sheet_t *s = lv_obj_get_user_data(o->backdrop);
+    s->on_main = NULL;
+    ui_sheet_close(o->backdrop);
+    if (cb) cb(user);
+}
+
+static void sheet_opt_deleted(lv_event_t *e)
+{
+    lv_free(lv_event_get_user_data(e));
+}
+
+/* the sheet's height changed: its bottom stays at the screen edge. An
+ * opening animation goes on from where it is to the new top (it was
+ * started with the old height); a closing one is left alone */
+static void sheet_relayout(lv_obj_t *sheet)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    lv_obj_t *pn = lv_obj_get_child(sheet, 0);
+    lv_obj_update_layout(sheet);
+    if (s->closing) return;
+    int32_t top = UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET;
+    if (lv_anim_get(sheet, NULL)) {
+        int32_t y = lv_obj_get_y(pn);
+        lv_anim_delete(sheet, NULL);
+        sheet_anim(sheet, y, top, false);
+    } else {
+        lv_obj_set_y(pn, top);
+    }
+}
+
+lv_obj_t *ui_sheet_option(lv_obj_t *sheet, const char *label, ui_sheet_style_t style, ui_sheet_cb_t cb, void *user)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    sheet_opt_t *o = lv_malloc_zeroed(sizeof(*o));
+    if (!o) return NULL;
+    o->backdrop = sheet;
+    o->cb = cb;
+    o->user = user;
+    lv_obj_t *pn = lv_obj_get_child(sheet, 0);
+    lv_obj_t *b;
+    if (style == UI_SHEET_TEXT) {
+        /* a text button: 44 px, secondary, 15 px */
+        b = ui_box(pn);
+        lv_obj_set_size(b, lv_pct(100), 44);
+        lv_obj_set_clickable(b, true);
+        lv_obj_t *l = ui_label(b, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 0, label);
+        lv_obj_center(l);
+    } else {
+        b = ui_plate_outline(pn, label, NULL, NULL);
+        lv_obj_set_ignore_layout(b, false);
+        lv_obj_set_width(b, lv_pct(100));
+        if (style == UI_SHEET_DANGER) {
+            lv_obj_set_style_text_color(b, UI_COL(UI_C_WARNING), 0);
+            lv_obj_t *l = lv_obj_get_child(b, 0);
+            if (l) lv_obj_set_style_text_color(l, UI_COL(UI_C_WARNING), 0);
+        }
+    }
+    lv_obj_add_event_cb(b, sheet_opt_click, LV_EVENT_CLICKED, o);
+    lv_obj_add_event_cb(b, sheet_opt_deleted, LV_EVENT_DELETE, o);
+    /* before Cancel */
+    lv_obj_move_to_index(b, lv_obj_get_index(s->cancel));
+    sheet_relayout(sheet);
+    return b;
+}
+
+void ui_sheet_hide_cancel(lv_obj_t *sheet)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    lv_obj_set_hidden(s->cancel, true);
+    sheet_relayout(sheet);
 }
 
 void ui_sheet_update(lv_obj_t *sheet, const char *title, const char *text, const char *main_label)

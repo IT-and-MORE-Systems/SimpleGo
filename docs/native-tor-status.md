@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #019 · SG-TOR-004C
+
+6. Dezember 2026. Mit dem esp-rs-Template und dessen Rust-Nightly vom 19. Oktober ließ sich ein unmodifizierter Rust-`std`-Kontrollbuild mit Dateisystemaufruf für ESP32-P4 und ESP-IDF 6.1.1 linken. Das App-Image hat 432.944 Byte. Es gab keinen Hardwarelauf. Die sechs in #015 beobachteten Arti-Abhängigkeitsfehler bleiben offen. [Bericht und Empfehlung zur Portierungspause](engineering/outgoing/019-sg-tor-004c-rust-platform.md)
+
 ## SimpleGo Engineering Communication #017 · SG-TOR-004B
 
 6. Dezember 2026. [Auftrag #016](engineering/incoming/016-sg-tor-004b-assignment.md) nimmt #015 an. Im isolierten P4-Versuch scheiterte C-Tors offizieller Client-Build beim Linktest für libevent. [Bericht #017](engineering/outgoing/017-sg-tor-004b-feasibility.md) empfiehlt eine bedingte weitere Upstream-Prüfung für Arti und vorerst keine Portierung von Minitor oder C-Tor. Für den Produktionseinsatz erhalten alle drei ein NO GO. Die bisherigen Speicherbudgets bleiben vorläufige Ziele, bis vergleichbare Messungen mit einem gelinkten Client vorliegen. Die Auswahl ist offen.

@@ -13,3 +13,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 015 | [P4 build results for Arti and Minitor](outgoing/015-sg-tor-004a-feasibility.md) |
 | 016 | [Remaining feasibility assessment assignment](incoming/016-sg-tor-004b-assignment.md) |
 | 017 | [C-Tor experiment, candidate recommendations and hardware budgets](outgoing/017-sg-tor-004b-feasibility.md) |
+| 018 | [Bounded esp-rs platform investigation assignment](incoming/018-sg-tor-004c-assignment.md) |
+| 019 | [Rust standard-library control and implications for Arti](outgoing/019-sg-tor-004c-rust-platform.md) |

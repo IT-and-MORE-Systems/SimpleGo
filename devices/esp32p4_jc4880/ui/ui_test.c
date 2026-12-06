@@ -57,6 +57,7 @@
 #include "driver/ppa.h"
 #include "freertos/semphr.h"
 #include "widgets/ui_go.h"
+#include "widgets/ui_fx.h"
 #include "sodium.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -712,6 +713,17 @@ static bool do_setup(const char *s)
     return true;
 }
 
+/* "fx N [in]": play reaction effect N (ui_fx_t) over the page on top, as
+ * for a reaction on an own message (or on a received one) */
+static bool do_fx(const char *s)
+{
+    int n = atoi(s);
+    ui_page_t *p = ui_nav_top();
+    if (!p || n < 0 || n >= UI_FX_COUNT) return false;
+    ui_fx_play(p->root, (ui_fx_t)n, strstr(s, "in") == NULL);
+    return true;
+}
+
 static bool do_lang(const char *s)
 {
     ui_lang_set(strcmp(s, "de") == 0 ? UI_LANG_DE : UI_LANG_EN);
@@ -795,6 +807,9 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "bench") == 0) {
         bench_ppa();
         bench_dock();
+    } else if (strncmp(line, "fx ", 3) == 0) {
+        ok = locked(do_fx, line + 3);
+        ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");
     } else if (strcmp(line, "mem") == 0) {
         mem();
     } else if (strcmp(line, "wifi-drop") == 0) {

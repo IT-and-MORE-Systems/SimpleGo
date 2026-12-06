@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #023 · Speicher und Client-Link
+
+Der Arti-Konstruktor lief auf Windows mit privatem SQLite-RAM-Cache und abgeschotteter Testlaufzeit. Die Zustandssperre hielt einem zweiten Zugriff bis zur Freigabe stand. Die 48 Hosttests des Verzeichnismanagers bestanden, ebenso der separate Konstruktor- und VFS-Test. Auf dem ESP32-P4 wurde das Client-Archiv mit 14.368.958 Byte erzeugt. Beim endgültigen ELF-Link fehlten acht Unix-Identitätsfunktionen sowie `lstat` und `readlink`. Die vier zusätzlichen Unix-Abhängigkeiten des SQLite-Dateisystems sind für den RAM-Cache beseitigt. Ein Client-Image und Messungen auf Hardware stehen aus. [Auftrag #022](engineering/incoming/022-arti-storage-and-link.md) · [Ergebnisse und Sicherheitsgrenzen #023](engineering/outgoing/023-arti-storage-and-link.md)
+
 ## SimpleGo Engineering Communication #021 · Aktive Arti-Portierung
 
 6. Dezember 2026. Das isolierte ESP32-P4-Image mit Arti-Laufzeit, Tokio, Rustls und monotoner Uhr ist gelinkt und umfasst 522.576 Byte. Der echte Client-Konstruktor mit manuellem Bootstrap, Onion-Service-Unterstützung, Kompression und SQLite wurde in ein P4-Archiv von 14.092.108 Byte übersetzt. Beim ELF-Link fehlen zehn Unix-Funktionen zur Identitäts- und Pfadprüfung. Der FatFS-Treiber erzwingt die von SQLite benötigten Dateisperren nicht. Hardwarelauf, TLS-Provider, Tor-Verbindung und Speicherbudgets bleiben offen. [Auftrag #020](engineering/incoming/020-active-arti-porting.md) · [Messergebnisse und Einschränkungen #021](engineering/outgoing/021-active-arti-porting.md)

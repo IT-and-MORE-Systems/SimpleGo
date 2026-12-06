@@ -1,0 +1,26 @@
+# Windows tor-dirmgr suite
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+# Windows constructor
+test offline_constructor_owns_state_and_keeps_cache_private ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+# Memory-only SQLite VFS
+PASS pthread mutex contention and reacquisition
+PASS private pager, rollback and OS callbacks
+PASS disk open, attach, access and deletion refused
+
+# P4 Rust static archive
+    Finished `release` profile [optimized] target(s) in 2m 36s
+
+# P4 final ELF link (distinct references, paths omitted)
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text.unlikely.arti_runtime_probe+0x468): undefined reference to `geteuid'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text.unlikely.arti_runtime_probe+0x472): undefined reference to `getuid'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text.unlikely.arti_runtime_probe+0x47c): undefined reference to `getegid'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text.unlikely.arti_runtime_probe+0x486): undefined reference to `getgid'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text._RNvMs1s_NtCsemsATuef1wB_11arti_client6configNtB6_22TorClientConfigBuilder5build+0x3b82): undefined reference to `getgroups'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text._RNvNtCscW21Fpw8HKY_8dirs_sys21target_unix_not_redox8home_dir+0xbc): undefined reference to `getpwuid_r'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text._RINvNtCshukTM462kcW_7pwd_grp7unsafe_14getgrnam_innerNtNtB4_9lmockable8RealLibcECslyvztjKBwcK_11fs_mistrust+0x96): undefined reference to `getgrnam_r'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text._RNCINvNtCshukTM462kcW_7pwd_grp7unsafe_14getpwnam_innerNtNtB6_9lmockable8RealLibcE0CslyvztjKBwcK_11fs_mistrust+0xc): undefined reference to `getpwnam_r'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text._RNvNtNtCs85ZhA64dTkc_3std3sys2fs16symlink_metadata+0x10a): undefined reference to `lstat'
+p4_runtime_probe.3dce2697c45f2b27-cgu.0:(.text._RNvNtNtNtCs85ZhA64dTkc_3std3sys2fs4unix8readlink+0x32): undefined reference to `readlink'

@@ -1,0 +1,525 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3998,8 +3998,6 @@
+ [[package]]
+ name = "libsqlite3-sys"
+ version = "0.39.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3"
+ dependencies = [
+  "cc",
+  "pkg-config",
+@@ -4707,7 +4705,12 @@
+ version = "0.1.0"
+ dependencies = [
+  "arti-client",
++ "fs-mistrust",
++ "tempfile",
++ "tor-dirmgr",
++ "tor-persist",
+  "tor-rtcompat",
++ "tor-rtmock",
+ ]
+ 
+ [[package]]
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -177,3 +177,4 @@
+ radium = { path = "p4-deps/radium-0.7.0" }
+ filetime = { path = "p4-deps/filetime-0.2.29" }
+ pwd-grp = { path = "p4-deps/pwd-grp-1.0.2" }
++libsqlite3-sys = { path = "p4-deps/libsqlite3-sys-0.39.1" }
+--- a/p4-runtime-probe/Cargo.toml
++++ b/p4-runtime-probe/Cargo.toml
+@@ -10,8 +10,15 @@
+ [features]
+ runtime = ["tor-rtcompat/tokio", "tor-rtcompat/rustls"]
+ 
+-client = ["runtime", "dep:arti-client"]
++client = ["tor-dirmgr/lab-private-cache", "runtime", "dep:arti-client"]
+ 
+ [dependencies]
++tor-dirmgr = { path = "../crates/tor-dirmgr", optional = true, default-features = false }
+ arti-client = { path = "../crates/arti-client", optional = true, default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
+ tor-rtcompat = { path = "../crates/tor-rtcompat", default-features = false }
++
++[target.'cfg(windows)'.dev-dependencies]
++tempfile = "3"
++fs-mistrust = { path = "../crates/fs-mistrust" }
++tor-persist = { path = "../crates/tor-persist" }
++tor-rtmock = { path = "../crates/tor-rtmock" }
+--- a/p4-image/main/CMakeLists.txt
++++ b/p4-image/main/CMakeLists.txt
+@@ -5,5 +5,5 @@
+ if(NOT IS_ABSOLUTE "${PROBE_ARCHIVE}")
+     message(FATAL_ERROR "Set PROBE_ARCHIVE to the cross-built libp4_runtime_probe.a")
+ endif()
+-add_prebuilt_library(arti_probe "${PROBE_ARCHIVE}" PRIV_REQUIRES esp_libc vfs pthread lwip esp_timer esp_hw_support cxx)
++add_prebuilt_library(arti_probe "${PROBE_ARCHIVE}" PRIV_REQUIRES bootloader_support esp_libc vfs pthread lwip esp_timer esp_hw_support cxx)
+ target_link_libraries(${COMPONENT_LIB} PRIVATE arti_probe)
+--- a/p4-image/main/main.c
++++ b/p4-image/main/main.c
+@@ -4,9 +4,11 @@
+ #include "esp_vfs_eventfd.h"
+ 
+ extern int arti_runtime_probe(void);
++extern void lab_storage_start(void);
+ 
+ void app_main(void)
+ {
++    lab_storage_start();
+     const esp_vfs_eventfd_config_t config = ESP_VFS_EVENTD_CONFIG_DEFAULT();
+     ESP_ERROR_CHECK(esp_vfs_eventfd_register(&config));
+     printf("Arti platform probe returned %d\n", arti_runtime_probe());
+--- a/crates/tor-dirmgr/Cargo.toml
++++ b/crates/tor-dirmgr/Cargo.toml
+@@ -15,6 +15,7 @@
+ all-features = true
+ 
+ [features]
++lab-private-cache = []
+ default = ["mmap", "compression"]
+ full = [
+     "routerdesc",
+--- a/crates/tor-dirmgr/src/config.rs
++++ b/crates/tor-dirmgr/src/config.rs
+@@ -93,6 +93,9 @@
+     /// Note that each time this is called, a new store object will be
+     /// created: you probably only want to call this once.
+     pub(crate) fn open_store(&self, readonly: bool) -> Result<DynStore> {
++        #[cfg(feature = "lab-private-cache")]
++        return Ok(Box::new(crate::storage::SqliteStore::private_memory(readonly)?));
++        #[cfg(not(feature = "lab-private-cache"))]
+         Ok(Box::new(
+             crate::storage::SqliteStore::from_path_and_mistrust(
+                 &self.cache_dir,
+--- a/crates/tor-dirmgr/src/storage/sqlite.rs
++++ b/crates/tor-dirmgr/src/storage/sqlite.rs
+@@ -39,6 +39,9 @@
+ /// (Sqlite does its own locking, but we would like to cover the blobs directory
+ /// as well)
+ enum LockFile {
++    /// An exclusively owned, unnamed in-memory connection with all blobs in SQL.
++    PrivateMemory,
++
+     /// We are not even trying to lock, but permitting write operations
+     /// regardless.
+     ///
+@@ -68,7 +71,7 @@
+     /// Location for the sqlite3 database; used to reopen it.
+     sql_path: Option<PathBuf>,
+     /// Location to store blob files.
+-    blob_dir: CheckedDir,
++    blob_dir: Option<CheckedDir>,
+     /// Lockfile to prevent concurrent write attempts from different
+     /// processes.
+     ///
+@@ -236,7 +239,7 @@
+             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+         };
+         let conn = rusqlite::Connection::open_with_flags(&sqlpath, flags)?;
+-        let mut store = SqliteStore::from_conn_internal(conn, blob_dir, readonly)?;
++        let mut store = SqliteStore::from_conn_internal(conn, Some(blob_dir), readonly)?;
+         store.sql_path = Some(sqlpath);
+         store.lockfile = lockfile;
+         Ok(store)
+@@ -251,7 +254,26 @@
+     /// this database, since we will freely remove unreferenced files from this directory.
+     #[cfg(test)]
+     fn from_conn(conn: rusqlite::Connection, blob_dir: CheckedDir) -> Result<Self> {
+-        Self::from_conn_internal(conn, blob_dir, false)
++        Self::from_conn_internal(conn, Some(blob_dir), false)
++    }
++
++    /// Private disposable directory cache. The handle is the only access capability.
++    pub(crate) fn private_memory(readonly: bool) -> Result<Self> {
++        if readonly {
++            // A new connection cannot reopen another instance's private cache.
++            return Err(ReadOnlyStorageError::NoDatabase.into());
++        }
++        let conn = rusqlite::Connection::open_in_memory()?;
++        conn.execute_batch("PRAGMA page_size=4096; PRAGMA max_page_count=256;
++                            PRAGMA temp_store=MEMORY; PRAGMA journal_mode=MEMORY;")?;
++        let store = Self::from_conn_internal(conn, None, false)?;
++        store.conn.execute_batch(
++            "CREATE TABLE PrivateBlobs (
++                digest TEXT PRIMARY KEY NOT NULL REFERENCES ExtDocs(digest) ON DELETE CASCADE,
++                contents BLOB NOT NULL
++            )",
++        )?;
++        Ok(store)
+     }
+ 
+     /// Construct a new SqliteStore from a database connection and a location
+@@ -260,7 +282,7 @@
+     /// The `readonly` argument specifies whether the database connection should be read-only.
+     fn from_conn_internal(
+         conn: rusqlite::Connection,
+-        blob_dir: CheckedDir,
++        blob_dir: Option<CheckedDir>,
+         readonly: bool,
+     ) -> Result<Self> {
+         // sqlite (as of Jun 2024) does not enforce foreign keys automatically unless you set this
+@@ -269,8 +291,8 @@
+ 
+         let mut result = SqliteStore {
+             conn,
++            lockfile: if blob_dir.is_some() { LockFile::NotLocking } else { LockFile::PrivateMemory },
+             blob_dir,
+-            lockfile: LockFile::NotLocking,
+             sql_path: None,
+         };
+ 
+@@ -356,7 +378,14 @@
+     ///
+     /// (See [`blob_consistency`] for information on why the blob might be absent.)
+     fn read_blob(&self, path: &str) -> Result<StdResult<InputString, AbsentBlob>> {
+-        let file = match self.blob_dir.open(path, OpenOptions::new().read(true)) {
++        let Some(dir) = &self.blob_dir else {
++            let bytes: Vec<u8> = self.conn.query_row(
++                "SELECT b.contents FROM ExtDocs e JOIN PrivateBlobs b USING(digest)
++                 WHERE e.filename = ?1", [path], |row| row.get(0),
++            )?;
++            return Ok(Ok(bytes.into()));
++        };
++        let file = match dir.open(path, OpenOptions::new().read(true)) {
+             Ok(file) => file,
+             Err(fs_mistrust::Error::NotFound(_)) => {
+                 warn!(
+@@ -395,10 +424,16 @@
+         let digeststr = format!("{}-{}", digest_type, digest);
+         let fname = format!("{}_{}", doctype, digeststr);
+ 
+-        let full_path = self.blob_dir.join(&fname)?;
++        let Some(dir) = &self.blob_dir else {
++            let tx = self.conn.transaction()?;
++            tx.execute(INSERT_EXTDOC, params![digeststr, expires, doctype, fname])?;
++            tx.execute("INSERT INTO PrivateBlobs(digest, contents) VALUES (?1, ?2)",
++                       params![digeststr, contents])?;
++            return Ok(blob_handle::SavedBlobHandle::new(tx, fname, digeststr, None));
++        };
++        let full_path = dir.join(&fname)?;
+         let unlinker = blob_handle::Unlinker::new(&full_path);
+-        self.blob_dir
+-            .write_and_replace(&fname, contents)
++        dir.write_and_replace(&fname, contents)
+             .map_err(|e| match e {
+                 fs_mistrust::Error::Io { err, .. } => Error::CacheFile {
+                     action: "saving",
+@@ -412,7 +447,7 @@
+         tx.execute(INSERT_EXTDOC, params![digeststr, expires, doctype, fname])?;
+ 
+         Ok(blob_handle::SavedBlobHandle::new(
+-            tx, fname, digeststr, unlinker,
++            tx, fname, digeststr, Some(unlinker),
+         ))
+     }
+ 
+@@ -477,8 +512,9 @@
+     /// See [`blob_consistency`]: we should call this only having first ensured
+     /// that the blob is removed from the ExtDocs table.
+     fn remove_blob_or_warn<P: AsRef<Path>>(&self, fname: P) {
++        let Some(dir) = &self.blob_dir else { return };
+         let fname = fname.as_ref();
+-        if let Err(e) = self.blob_dir.remove_file(fname) {
++        if let Err(e) = dir.remove_file(fname) {
+             warn_report!(e, "Unable to remove {}", fname.display_lossy());
+         }
+     }
+@@ -493,7 +529,8 @@
+         expiration: &ExpirationConfig,
+     ) -> Result<()> {
+         // Now, look for any unreferenced blobs that are a bit old.
+-        for ent in self.blob_dir.read_directory(".")?.flatten() {
++        let Some(dir) = &self.blob_dir else { return Ok(()) };
++        for ent in dir.read_directory(".")?.flatten() {
+             let md_error = |io_error| Error::CacheFile {
+                 action: "getting metadata",
+                 fname: ent.file_name().into(),
+@@ -570,6 +607,7 @@
+ impl Store for SqliteStore {
+     fn is_readonly(&self) -> bool {
+         match &self.lockfile {
++            LockFile::PrivateMemory => false,
+             LockFile::NotLocking => false, // no locks used; we can always write.
+             LockFile::Unlocked(_) => true, // lock in use but we don't have it; can't write.
+             LockFile::Locked(_) => false,  // we have the lock; we can write.
+@@ -589,7 +627,7 @@
+                     internal!("No lockfile open; cannot upgrade to read-write storage").into(),
+                 );
+             }
+-            LockFile::Locked(_) => return Ok(true),
++            LockFile::PrivateMemory | LockFile::Locked(_) => return Ok(true),
+             LockFile::Unlocked(path) => path,
+         };
+         // We aren't locked. Try to fix that.
+@@ -670,8 +708,10 @@
+         let mut remove_blob_files: HashSet<_> = expired_blobs.iter().collect();
+         remove_blob_files.extend(remove_consensus_blobs.iter());
+ 
++        // PrivateBlobs rows were removed by the foreign key in the same transaction.
++        let Some(dir) = &self.blob_dir else { return Ok(()) };
+         for name in remove_blob_files {
+-            let fname = self.blob_dir.join(name);
++            let fname = dir.join(name);
+             if let Ok(fname) = fname {
+                 if let Err(e) = std::fs::remove_file(&fname) {
+                     warn_report!(
+@@ -717,7 +757,8 @@
+         // or we could add a mutex,
+         // or we could just not use a transaction object.
+         let tx = self.conn.unchecked_transaction()?;
+-        Self::remove_entries_for_vanished_blobs(&self.blob_dir, &tx)?;
++        Self::remove_entries_for_vanished_blobs(self.blob_dir.as_ref()
++            .ok_or(Error::CacheCorruption("unexpected missing private blob"))?, &tx)?;
+         tx.commit()?;
+ 
+         match self.latest_consensus_internal(flavor, pending)? {
+@@ -1068,7 +1109,7 @@
+         /// "digesttype-hexstr".
+         digeststr: String,
+         /// An 'unlinker' for the blob file.
+-        unlinker: Unlinker,
++        unlinker: Option<Unlinker>,
+     }
+ 
+     impl<'a> SavedBlobHandle<'a> {
+@@ -1077,7 +1118,7 @@
+             tx: Transaction<'a>,
+             fname: String,
+             digeststr: String,
+-            unlinker: Unlinker,
++            unlinker: Option<Unlinker>,
+         ) -> Self {
+             Self {
+                 tx,
+@@ -1110,7 +1151,7 @@
+             // but the transaction is still visible in the database.)
+             self.tx.commit()?;
+             // If we reach this point, we don't want to remove the file.
+-            self.unlinker.forget();
++            if let Some(unlinker) = self.unlinker { unlinker.forget(); }
+             Ok(())
+         }
+     }
+@@ -1547,15 +1588,64 @@
+     fn bad_blob_fname() -> Result<()> {
+         let (_tmp_dir, store) = new_empty()?;
+ 
+-        assert!(store.blob_dir.join("abcd").is_ok());
+-        assert!(store.blob_dir.join("abcd..").is_ok());
+-        assert!(store.blob_dir.join("..abcd..").is_ok());
+-        assert!(store.blob_dir.join(".abcd").is_ok());
+-
+-        assert!(store.blob_dir.join("..").is_err());
+-        assert!(store.blob_dir.join("../abcd").is_err());
+-        assert!(store.blob_dir.join("/abcd").is_err());
+-
++        assert!(store.blob_dir.as_ref().unwrap().join("abcd").is_ok());
++        assert!(store.blob_dir.as_ref().unwrap().join("abcd..").is_ok());
++        assert!(store.blob_dir.as_ref().unwrap().join("..abcd..").is_ok());
++        assert!(store.blob_dir.as_ref().unwrap().join(".abcd").is_ok());
++
++        assert!(store.blob_dir.as_ref().unwrap().join("..").is_err());
++        assert!(store.blob_dir.as_ref().unwrap().join("../abcd").is_err());
++        assert!(store.blob_dir.as_ref().unwrap().join("/abcd").is_err());
++
++        Ok(())
++    }
++
++    #[test]
++    fn private_cache_transactions() -> Result<()> {
++        let mut store = SqliteStore::private_memory(false)?;
++        let expires = now_utc() + 1.weeks();
++        let name = store.save_blob(b"first", "test", "fixture", &[1], expires)?;
++        {
++            // Dropping the replacement must roll back both rows, including the
++            // foreign-key cascade triggered by INSERT OR REPLACE on ExtDocs.
++            let _pending = store.save_blob_internal(b"second", "test", "fixture", &[1], expires)?;
++        }
++        assert_eq!(store.read_blob(&name)?.unwrap().as_ref(), b"first");
++        store.save_blob(b"second", "test", "fixture", &[1], expires)?;
++        assert_eq!(store.read_blob(&name)?.unwrap().as_ref(), b"second");
++        store.conn.execute("DELETE FROM ExtDocs", [])?;
++        let rows: i64 = store.conn.query_row("SELECT count(*) FROM PrivateBlobs", [], |r| r.get(0))?;
++        assert_eq!(rows, 0);
++        Ok(())
++    }
++
++    #[test]
++    fn private_cache_isolated_and_volatile() -> Result<()> {
++        let mut a = SqliteStore::private_memory(false)?;
++        let b = SqliteStore::private_memory(false)?;
++        a.save_blob(b"private", "test", "fixture", &[1], now_utc())?;
++        let count = |s: &SqliteStore| s.conn.query_row(
++            "SELECT count(*) FROM PrivateBlobs", [], |r| r.get::<_, i64>(0),
++        );
++        assert_eq!(count(&a)?, 1);
++        assert_eq!(count(&b)?, 0);
++        drop(a);
++        assert_eq!(count(&SqliteStore::private_memory(false)?)?, 0);
++        assert!(matches!(SqliteStore::private_memory(true), Err(Error::ReadOnlyStorage(_))));
++        let path: String = b.conn.query_row("SELECT file FROM pragma_database_list WHERE name='main'", [], |r| r.get(0))?;
++        assert!(path.is_empty());
++        Ok(())
++    }
++
++    #[test]
++    fn private_cache_capacity_failure() -> Result<()> {
++        let mut store = SqliteStore::private_memory(false)?;
++        let expires = now_utc() + 1.weeks();
++        let name = store.save_blob(b"kept", "test", "fixture", &[1], expires)?;
++        let result = store.save_blob(&vec![0; 1024 * 1024], "test", "fixture", &[1], expires);
++        assert!(matches!(result, Err(Error::SqliteError(ref e))
++            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)));
++        assert_eq!(store.read_blob(&name)?.unwrap().as_ref(), b"kept");
+         Ok(())
+     }
+ 
+@@ -1587,11 +1677,11 @@
+             "greeting_sha1-7b502c3a1f48c8609ae212cdfb639dee39673f5e"
+         );
+         assert_eq!(
+-            &std::fs::read(store.blob_dir.join(&fname1)?).unwrap()[..],
++            &std::fs::read(store.blob_dir.as_ref().unwrap().join(&fname1)?).unwrap()[..],
+             b"Hello world"
+         );
+         assert_eq!(
+-            &std::fs::read(store.blob_dir.join(&fname2)?).unwrap()[..],
++            &std::fs::read(store.blob_dir.as_ref().unwrap().join(&fname2)?).unwrap()[..],
+             b"Goodbye, dear friends"
+         );
+ 
+@@ -1606,10 +1696,10 @@
+         // Now expire: the second file should go away.
+         store.expire_all(&EXPIRATION_DEFAULTS)?;
+         assert_eq!(
+-            &std::fs::read(store.blob_dir.join(&fname1)?).unwrap()[..],
++            &std::fs::read(store.blob_dir.as_ref().unwrap().join(&fname1)?).unwrap()[..],
+             b"Hello world"
+         );
+-        assert!(std::fs::read(store.blob_dir.join(&fname2)?).is_err());
++        assert!(std::fs::read(store.blob_dir.as_ref().unwrap().join(&fname2)?).is_err());
+         let n: u32 = store
+             .conn
+             .query_row("SELECT COUNT(filename) FROM ExtDocs", [], |row| row.get(0))?;
+@@ -1862,11 +1952,11 @@
+     fn orphaned_blobs() -> Result<()> {
+         let (_tmp_dir, mut store) = new_empty()?;
+         /*
+-        for ent in store.blob_dir.read_directory(".")?.flatten() {
++        for ent in store.blob_dir.as_ref().unwrap().read_directory(".")?.flatten() {
+             println!("{:?}", ent);
+         }
+         */
+-        assert_eq!(store.blob_dir.read_directory(".")?.count(), 0);
++        assert_eq!(store.blob_dir.as_ref().unwrap().read_directory(".")?.count(), 0);
+ 
+         let now = now_utc();
+         let one_week = 1.weeks();
+@@ -1877,26 +1967,26 @@
+             &hex!("2149c2a7dbf5be2bb36fb3c5080d0fb14cb3355c"),
+             now + one_week,
+         )?;
+-        assert_eq!(store.blob_dir.read_directory(".")?.count(), 1);
++        assert_eq!(store.blob_dir.as_ref().unwrap().read_directory(".")?.count(), 1);
+ 
+         // Now, create a two orphaned blobs: one with a recent timestamp, and one with an older
+         // timestamp.
+         store
+-            .blob_dir
++            .blob_dir.as_ref().unwrap()
+             .write_and_replace("fairly_new", b"new contents will stay")?;
+         store
+-            .blob_dir
++            .blob_dir.as_ref().unwrap()
+             .write_and_replace("fairly_old", b"old contents will be removed")?;
+         filetime::set_file_mtime(
+-            store.blob_dir.join("fairly_old")?,
++            store.blob_dir.as_ref().unwrap().join("fairly_old")?,
+             SystemTime::from(now - one_week).into(),
+         )
+         .expect("Can't adjust mtime");
+ 
+-        assert_eq!(store.blob_dir.read_directory(".")?.count(), 3);
++        assert_eq!(store.blob_dir.as_ref().unwrap().read_directory(".")?.count(), 3);
+ 
+         store.remove_unreferenced_blobs(now, &EXPIRATION_DEFAULTS)?;
+-        assert_eq!(store.blob_dir.read_directory(".")?.count(), 2);
++        assert_eq!(store.blob_dir.as_ref().unwrap().read_directory(".")?.count(), 2);
+ 
+         Ok(())
+     }
+@@ -1918,9 +2008,9 @@
+             now + one_week,
+         )?;
+ 
+-        assert_eq!(store.blob_dir.read_directory(".")?.count(), 1);
++        assert_eq!(store.blob_dir.as_ref().unwrap().read_directory(".")?.count(), 1);
+         assert_eq!(
+-            &std::fs::read(store.blob_dir.join(&fname)?).unwrap()[..],
++            &std::fs::read(store.blob_dir.as_ref().unwrap().join(&fname)?).unwrap()[..],
+             b"pretend this is a consensus"
+         );
+         let n: u32 = store
+@@ -1929,7 +2019,7 @@
+         assert_eq!(n, 1);
+ 
+         store.expire_all(&EXPIRATION_DEFAULTS)?;
+-        assert_eq!(store.blob_dir.read_directory(".")?.count(), 0);
++        assert_eq!(store.blob_dir.as_ref().unwrap().read_directory(".")?.count(), 0);
+ 
+         let n: u32 = store
+             .conn
+@@ -1962,14 +2052,14 @@
+         }
+ 
+         // Delete the odd-numbered blobs.
+-        store.blob_dir.remove_file(&fnames[1])?;
+-        store.blob_dir.remove_file(&fnames[3])?;
+-        store.blob_dir.remove_file(&fnames[5])?;
+-        store.blob_dir.remove_file(&fnames[7])?;
++        store.blob_dir.as_ref().unwrap().remove_file(&fnames[1])?;
++        store.blob_dir.as_ref().unwrap().remove_file(&fnames[3])?;
++        store.blob_dir.as_ref().unwrap().remove_file(&fnames[5])?;
++        store.blob_dir.as_ref().unwrap().remove_file(&fnames[7])?;
+ 
+         let n_removed = {
+             let tx = store.conn.transaction()?;
+-            let n = SqliteStore::remove_entries_for_vanished_blobs(&store.blob_dir, &tx)?;
++            let n = SqliteStore::remove_entries_for_vanished_blobs(store.blob_dir.as_ref().unwrap(), &tx)?;
+             tx.commit()?;
+             n
+         };
+--- a/p4-deps/libsqlite3-sys-0.39.1/build.rs
++++ b/p4-deps/libsqlite3-sys-0.39.1/build.rs
+@@ -350,6 +350,18 @@
+         }
+         println!("cargo:rerun-if-env-changed=LIBSQLITE3_FLAGS");
+ 
++        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("espidf") {
++            let idf = std::path::PathBuf::from(std::env::var_os("IDF_PATH").expect("IDF_PATH"));
++            cfg.file("sqlite3/memory_vfs.c")
++                .include(idf.join("components/esp_hw_support/include"))
++                .include(idf.join("components/bootloader_support/include"))
++                .define("SQLITE_OS_OTHER", "1")
++                .define("SIMPLEGO_LAB_PTHREAD_MUTEX", "1")
++                .define("SQLITE_TEMP_STORE", "3")
++                .define("SQLITE_OMIT_DESERIALIZE", "1");
++            println!("cargo:rerun-if-changed=sqlite3/memory_vfs.c");
++            println!("cargo:rerun-if-env-changed=IDF_PATH");
++        }
+         cfg.compile(lib_name);
+ 
+         println!("cargo:lib_dir={out_dir}");
+--- a/p4-deps/libsqlite3-sys-0.39.1/sqlite3/sqlite3.c
++++ b/p4-deps/libsqlite3-sys-0.39.1/sqlite3/sqlite3.c
+@@ -18603,7 +18603,7 @@
+ # define SQLITE_MUTEX_OMIT
+ #endif
+ #if SQLITE_THREADSAFE && !defined(SQLITE_MUTEX_NOOP)
+-#  if SQLITE_OS_UNIX || defined(__CYGWIN__)
++#  if SQLITE_OS_UNIX || defined(__CYGWIN__) || defined(SIMPLEGO_LAB_PTHREAD_MUTEX)
+ #    define SQLITE_MUTEX_PTHREADS
+ #  elif SQLITE_OS_WIN
+ #    define SQLITE_MUTEX_W32

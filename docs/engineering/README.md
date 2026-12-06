@@ -17,3 +17,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 019 | [Rust standard-library control and implications for Arti](outgoing/019-sg-tor-004c-rust-platform.md) |
 | 020 | [Active Arti porting assignment](incoming/020-active-arti-porting.md) |
 | 021 | [P4 runtime image, client constructor archive and remaining link errors](outgoing/021-active-arti-porting.md) |
+| 022 | [Arti storage and client ELF assignment](incoming/022-arti-storage-and-link.md) |
+| 023 | [Private SQLite cache, offline constructor test and P4 linker results](outgoing/023-arti-storage-and-link.md) |

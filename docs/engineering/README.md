@@ -15,3 +15,5 @@ Incoming assignments and outgoing status reports share the **SimpleGo Engineerin
 | 017 | [C-Tor experiment, candidate recommendations and hardware budgets](outgoing/017-sg-tor-004b-feasibility.md) |
 | 018 | [Bounded esp-rs platform investigation assignment](incoming/018-sg-tor-004c-assignment.md) |
 | 019 | [Rust standard-library control and implications for Arti](outgoing/019-sg-tor-004c-rust-platform.md) |
+| 020 | [Active Arti porting assignment](incoming/020-active-arti-porting.md) |
+| 021 | [P4 runtime image, client constructor archive and remaining link errors](outgoing/021-active-arti-porting.md) |

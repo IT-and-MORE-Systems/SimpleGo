@@ -1,0 +1,539 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index ea2f3f6..ba82094 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -868,8 +868,6 @@ dependencies = [
+ [[package]]
+ name = "async_executors"
+ version = "0.7.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a982d2f86de6137cc05c9db9a915a19886c97911f9790d04f174cede74be01a5"
+ dependencies = [
+  "async-std",
+  "blanket",
+@@ -1416,10 +1414,9 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+ [[package]]
+ name = "coarsetime"
+ version = "0.1.38"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "eae63702c5627c75addbfb1ea9d1b3842205a6ffd43e4cce884a2a9eb1828fd7"
+ dependencies = [
+  "libc",
++ "portable-atomic",
+  "wasix",
+  "wasm-bindgen",
+ ]
+@@ -2622,8 +2619,6 @@ dependencies = [
+ [[package]]
+ name = "filetime"
+ version = "0.2.29"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
+ dependencies = [
+  "cfg-if",
+  "libc",
+@@ -4707,6 +4702,14 @@ dependencies = [
+  "sha2 0.10.9",
+ ]
+ 
++[[package]]
++name = "p4-runtime-probe"
++version = "0.1.0"
++dependencies = [
++ "arti-client",
++ "tor-rtcompat",
++]
++
+ [[package]]
+ name = "p521"
+ version = "0.13.3"
+@@ -5234,8 +5237,6 @@ dependencies = [
+ [[package]]
+ name = "pwd-grp"
+ version = "1.0.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0e2023f41b5fcb7c30eb5300a5733edfaa9e0e0d502d51b586f65633fd39e40c"
+ dependencies = [
+  "derive-deftly",
+  "libc",
+@@ -5310,8 +5311,6 @@ dependencies = [
+ [[package]]
+ name = "radium"
+ version = "0.7.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
+ 
+ [[package]]
+ name = "rand"
+@@ -7193,6 +7192,7 @@ dependencies = [
+  "futures-await-test",
+  "oneshot-fused-workaround",
+  "pin-project",
++ "portable-atomic",
+  "postage",
+  "slotmap-careful",
+  "sync_wrapper",
+@@ -7351,6 +7351,7 @@ dependencies = [
+  "metrics",
+  "oneshot-fused-workaround",
+  "percent-encoding",
++ "portable-atomic",
+  "postage",
+  "rand 0.10.3",
+  "safelog",
+@@ -7412,6 +7413,7 @@ dependencies = [
+  "once_cell",
+  "oneshot-fused-workaround",
+  "pin-project",
++ "portable-atomic",
+  "rand 0.10.3",
+  "retry-error",
+  "safelog",
+@@ -7827,6 +7829,7 @@ dependencies = [
+  "num_enum",
+  "oneshot-fused-workaround",
+  "pin-project",
++ "portable-atomic",
+  "postage",
+  "rand 0.10.3",
+  "safelog",
+@@ -8412,6 +8415,7 @@ dependencies = [
+  "oneshot-fused-workaround",
+  "pin-project",
+  "polyval",
++ "portable-atomic",
+  "postage",
+  "rand 0.10.3",
+  "rand 0.9.5",
+diff --git a/Cargo.toml b/Cargo.toml
+index 06c80af..668bea3 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,6 +10,7 @@
+ # see
+ # https://blog.iany.me/2020/10/gotchas-to-publish-rust-crates-in-a-workspace/#cyclic-dependencies
+ members = [
++    "p4-runtime-probe",
+     "crates/oneshot-fused-workaround",
+     "crates/otlp-file-exporter",
+     "crates/web-time-compat",
+@@ -170,3 +171,9 @@ opt-level = 1
+ debug = 2
+ strip = "none"
+ 
++[patch.crates-io]
++async_executors = { path = "p4-deps/async_executors-0.7.0" }
++coarsetime = { path = "p4-deps/coarsetime-0.1.38" }
++radium = { path = "p4-deps/radium-0.7.0" }
++filetime = { path = "p4-deps/filetime-0.2.29" }
++pwd-grp = { path = "p4-deps/pwd-grp-1.0.2" }
+diff --git a/crates/arti-client/Cargo.toml b/crates/arti-client/Cargo.toml
+index 4935607..4165727 100644
+--- a/crates/arti-client/Cargo.toml
++++ b/crates/arti-client/Cargo.toml
+@@ -191,7 +191,7 @@ tor-circmgr = { path = "../tor-circmgr", version = "0.49.0" }
+ tor-config = { path = "../tor-config", version = "0.49.0" }
+ tor-config-path = { path = "../tor-config-path", version = "0.49.0", features = ["arti-client"] }
+ tor-dircommon = { path = "../tor-dircommon", version = "0.49.0" }
+-tor-dirmgr = { path = "../tor-dirmgr", version = "0.49.0", default-features = false, features = ["mmap"] }
++tor-dirmgr = { path = "../tor-dirmgr", version = "0.49.0", default-features = false }
+ tor-error = { path = "../tor-error", version = "0.49.0", features = ["tracing"] }
+ tor-geoip = { path = "../tor-geoip", version = "0.49.0", optional = true }
+ tor-guardmgr = { path = "../tor-guardmgr", version = "0.49.0" }
+diff --git a/crates/fs-mistrust/src/file_access.rs b/crates/fs-mistrust/src/file_access.rs
+index e14bd05..8cad70a 100644
+--- a/crates/fs-mistrust/src/file_access.rs
++++ b/crates/fs-mistrust/src/file_access.rs
+@@ -184,6 +184,13 @@ impl<'a> FileAccess<'a> {
+             options.mode(create_mode);
+             // Don't follow symlinks out of a secure directory.
+             if !follow_links {
++                #[cfg(target_os = "espidf")]
++                return Err(Error::io(
++                    std::io::ErrorKind::Unsupported.into(),
++                    path.as_ref(),
++                    "open without following symlinks",
++                ));
++                #[cfg(not(target_os = "espidf"))]
+                 options.custom_flags(libc::O_NOFOLLOW);
+             }
+         }
+diff --git a/crates/fs-mistrust/src/user.rs b/crates/fs-mistrust/src/user.rs
+index b8761f1..3ca1b61 100644
+--- a/crates/fs-mistrust/src/user.rs
++++ b/crates/fs-mistrust/src/user.rs
+@@ -57,8 +57,8 @@ fn get_self_named_gid_impl<U: PwdGrpProvider>(userdb: &U) -> io::Result<Option<u
+     // _only_ the current users.  That's kinda tricky to do, though, without
+     // walking the entire user db.
+ 
+-    Ok(if cur_groups()?.contains(&group.gid) {
+-        Some(group.gid)
++    Ok(if cur_groups()?.contains(&u32::from(group.gid)) {
++        Some(group.gid.into())
+     } else {
+         None
+     })
+@@ -96,7 +96,7 @@ fn get_own_username<U: PwdGrpProvider>(userdb: &U) -> io::Result<Option<Vec<u8>>
+ 
+ /// Return a vector of the group ID values for every group to which we belong.
+ fn cur_groups() -> io::Result<Vec<u32>> {
+-    PwdGrp.getgroups()
++    PwdGrp.getgroups().map(|ids| ids.into_iter().map(u32::from).collect())
+ }
+ 
+ /// A user that we can be configured to trust.
+@@ -187,12 +187,12 @@ impl TrustedUser {
+ 
+         match self {
+             TrustedUser::None => Ok(None),
+-            TrustedUser::Current => Ok(Some(userdb.getuid())),
++            TrustedUser::Current => Ok(Some(userdb.getuid().into())),
+             TrustedUser::Id(id) => Ok(Some(*id)),
+             TrustedUser::Name(name) => userdb
+                 .getpwnam(name.as_bytes())
+                 .map_err(handle_pwd_error)?
+-                .map(|u: pwd_grp::Passwd<Vec<u8>>| Some(u.uid))
++                .map(|u: pwd_grp::Passwd<Vec<u8>>| Some(u.uid.into()))
+                 .ok_or_else(|| Error::NoSuchUser(name.to_string_lossy().into_owned())),
+         }
+     }
+@@ -278,7 +278,7 @@ impl TrustedGroup {
+             TrustedGroup::Name(name) => userdb
+                 .getgrnam(name.as_bytes())
+                 .map_err(handle_pwd_error)?
+-                .map(|g: pwd_grp::Group<Vec<u8>>| Some(g.gid))
++                .map(|g: pwd_grp::Group<Vec<u8>>| Some(g.gid.into()))
+                 .ok_or_else(|| Error::NoSuchGroup(name.to_string_lossy().into_owned())),
+         }
+     }
+diff --git a/crates/tor-async-utils/Cargo.toml b/crates/tor-async-utils/Cargo.toml
+index 8ddeea3..fecd123 100644
+--- a/crates/tor-async-utils/Cargo.toml
++++ b/crates/tor-async-utils/Cargo.toml
+@@ -68,3 +68,6 @@ harness = false
+ name = "bw_pool_slow"
+ harness = false
+ required-features = ["bench"]
++
++[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
++portable-atomic = "=1.15.0"
+diff --git a/crates/tor-async-utils/src/bw_pool/bucket.rs b/crates/tor-async-utils/src/bw_pool/bucket.rs
+index 5faf88a..734d843 100644
+--- a/crates/tor-async-utils/src/bw_pool/bucket.rs
++++ b/crates/tor-async-utils/src/bw_pool/bucket.rs
+@@ -13,11 +13,14 @@
+ // TODO MSRV 1.95: Remove this, and use try_update instead of fetch_update.
+ #![allow(deprecated)]
+ 
++#[cfg(not(target_has_atomic = "64"))]
++use portable_atomic::{AtomicU64, Ordering};
++#[cfg(target_has_atomic = "64")]
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ /// The atomic token bucket minus the clock component.
+ ///
+-/// This is lock-free and the owner needs to refill it with a specific number of tokens it wants to
++/// The owner needs to refill it with a specific number of tokens it wants to
+ /// be distributed across many actors.
+ #[derive(Debug)]
+ pub(super) struct AtomicTokenBucket {
+diff --git a/crates/tor-chanmgr/Cargo.toml b/crates/tor-chanmgr/Cargo.toml
+index 7a98117..17b0aae 100644
+--- a/crates/tor-chanmgr/Cargo.toml
++++ b/crates/tor-chanmgr/Cargo.toml
+@@ -44,6 +44,7 @@ testing = ["__is_experimental"]
+ __is_experimental = []
+ 
+ [dependencies]
++portable-atomic = "=1.15.0"
+ async-trait = "0.1.92"
+ base64ct = "1.8"
+ caret = { path = "../caret", version = "0.11.0" }
+diff --git a/crates/tor-chanmgr/src/mgr/state.rs b/crates/tor-chanmgr/src/mgr/state.rs
+index 3390216..486ef9f 100644
+--- a/crates/tor-chanmgr/src/mgr/state.rs
++++ b/crates/tor-chanmgr/src/mgr/state.rs
+@@ -9,7 +9,7 @@ use crate::{ChannelConfig, Dormancy, Error, Result};
+ use futures::FutureExt;
+ use std::result::Result as StdResult;
+ use std::sync::Arc;
+-use std::sync::atomic::{AtomicU64, Ordering};
++use portable_atomic::{AtomicU64, Ordering};
+ use tor_async_utils::oneshot;
+ use tor_basic_utils::RngExt as _;
+ use tor_cell::chancell::msg::PaddingNegotiate;
+diff --git a/crates/tor-circmgr/Cargo.toml b/crates/tor-circmgr/Cargo.toml
+index 1ba056b..14c6bde 100644
+--- a/crates/tor-circmgr/Cargo.toml
++++ b/crates/tor-circmgr/Cargo.toml
+@@ -71,6 +71,7 @@ hs-common = []
+ __is_experimental = []
+ 
+ [dependencies]
++portable-atomic = "=1.15.0"
+ amplify = { version = "4", default-features = false, features = ["derive"] }
+ async-trait = "0.1.92"
+ cfg-if = "1.0.5"
+diff --git a/crates/tor-circmgr/src/isolation.rs b/crates/tor-circmgr/src/isolation.rs
+index e7154d6..1126911 100644
+--- a/crates/tor-circmgr/src/isolation.rs
++++ b/crates/tor-circmgr/src/isolation.rs
+@@ -1,7 +1,7 @@
+ //! Types related to stream isolation
+ use downcast_rs::{Downcast, impl_downcast};
+ use dyn_clone::{DynClone, clone_trait_object};
+-use std::sync::atomic::{AtomicU64, Ordering};
++use portable_atomic::{AtomicU64, Ordering};
+ 
+ /// A type that can make isolation decisions about streams it is attached to.
+ ///
+diff --git a/crates/tor-guardmgr/Cargo.toml b/crates/tor-guardmgr/Cargo.toml
+index 9f2e10e..67808fe 100644
+--- a/crates/tor-guardmgr/Cargo.toml
++++ b/crates/tor-guardmgr/Cargo.toml
+@@ -61,6 +61,7 @@ testing = [
+ __is_experimental = []
+ 
+ [dependencies]
++portable-atomic = "=1.15.0"
+ amplify = { version = "4", default-features = false, features = ["derive"] }
+ base64ct = "1.8.3"
+ derive-deftly = { version = "~1.14.0", features = ["full", "beta"] }
+diff --git a/crates/tor-guardmgr/src/pending.rs b/crates/tor-guardmgr/src/pending.rs
+index f9bef85..bef014b 100644
+--- a/crates/tor-guardmgr/src/pending.rs
++++ b/crates/tor-guardmgr/src/pending.rs
+@@ -15,7 +15,7 @@ use oneshot_fused_workaround as oneshot;
+ use pin_project::pin_project;
+ use std::fmt::Debug;
+ use std::pin::Pin;
+-use std::sync::atomic::{AtomicU64, Ordering};
++use portable_atomic::{AtomicU64, Ordering};
+ use std::task::{Context, Poll};
+ use tor_proto::ClockSkew;
+ use web_time_compat::Instant;
+diff --git a/crates/tor-proto/Cargo.toml b/crates/tor-proto/Cargo.toml
+index 42caf21..ddde454 100644
+--- a/crates/tor-proto/Cargo.toml
++++ b/crates/tor-proto/Cargo.toml
+@@ -88,6 +88,7 @@ bench = ["__is_experimental"]
+ __is_experimental = []
+ 
+ [dependencies]
++portable-atomic = "=1.15.0"
+ aes = { version = "0.9" }
+ amplify = { version = "4", default-features = false, features = ["derive"] }
+ async-trait = "0.1.92"
+diff --git a/crates/tor-proto/src/client/reactor/conflux.rs b/crates/tor-proto/src/client/reactor/conflux.rs
+index e412172..ebcaa64 100644
+--- a/crates/tor-proto/src/client/reactor/conflux.rs
++++ b/crates/tor-proto/src/client/reactor/conflux.rs
+@@ -9,7 +9,8 @@
+ pub(crate) mod msghandler;
+ 
+ use std::pin::Pin;
+-use std::sync::atomic::{self, AtomicU64};
++use portable_atomic::AtomicU64;
++use std::sync::atomic;
+ use std::sync::{Arc, Mutex};
+ 
+ use futures::{FutureExt as _, StreamExt, select_biased};
+diff --git a/crates/tor-proto/src/client/reactor/conflux/msghandler.rs b/crates/tor-proto/src/client/reactor/conflux/msghandler.rs
+index 543a68f..cddab43 100644
+--- a/crates/tor-proto/src/client/reactor/conflux/msghandler.rs
++++ b/crates/tor-proto/src/client/reactor/conflux/msghandler.rs
+@@ -1,7 +1,8 @@
+ //! Client-side conflux message handling.
+ 
+ use std::sync::Arc;
+-use std::sync::atomic::{self, AtomicU64};
++use portable_atomic::AtomicU64;
++use std::sync::atomic;
+ use std::time::{Duration, SystemTime};
+ 
+ use tor_cell::relaycell::conflux::V1Nonce;
+diff --git a/crates/tor-proto/src/conflux/msghandler.rs b/crates/tor-proto/src/conflux/msghandler.rs
+index 5d5394d..c429971 100644
+--- a/crates/tor-proto/src/conflux/msghandler.rs
++++ b/crates/tor-proto/src/conflux/msghandler.rs
+@@ -2,7 +2,8 @@
+ 
+ use std::cmp::Ordering;
+ use std::sync::Arc;
+-use std::sync::atomic::{self, AtomicU64};
++use portable_atomic::AtomicU64;
++use std::sync::atomic;
+ use std::time::{Duration, SystemTime};
+ 
+ use tor_cell::relaycell::{AnyRelayMsgOuter, RelayCmd, StreamId, UnparsedRelayMsg};
+diff --git a/crates/tor-proto/src/stream/flow_ctrl/xon_xoff/reader.rs b/crates/tor-proto/src/stream/flow_ctrl/xon_xoff/reader.rs
+index 1eb8768..e58ac53 100644
+--- a/crates/tor-proto/src/stream/flow_ctrl/xon_xoff/reader.rs
++++ b/crates/tor-proto/src/stream/flow_ctrl/xon_xoff/reader.rs
+@@ -198,7 +198,7 @@ mod test {
+     use super::*;
+ 
+     use std::sync::Arc;
+-    use std::sync::atomic::{AtomicU64, Ordering};
++    use portable_atomic::{AtomicU64, Ordering};
+ 
+     use crate::stream::flow_ctrl::params::FlowCtrlParameters;
+     use crate::stream::flow_ctrl::state::{
+diff --git a/crates/tor-proto/src/tunnel.rs b/crates/tor-proto/src/tunnel.rs
+index 1f1088d..c9fcecc 100644
+--- a/crates/tor-proto/src/tunnel.rs
++++ b/crates/tor-proto/src/tunnel.rs
+@@ -1,6 +1,6 @@
+ //! Module exposing tunnel-related types shared by clients and relays.
+ 
+-use std::sync::atomic::{AtomicU64, Ordering};
++use portable_atomic::{AtomicU64, Ordering};
+ 
+ use crate::circuit::UniqId;
+ use derive_more::Display;
+diff --git a/crates/tor-proto/src/util/ts.rs b/crates/tor-proto/src/util/ts.rs
+index bc3f06f..81d51a2 100644
+--- a/crates/tor-proto/src/util/ts.rs
++++ b/crates/tor-proto/src/util/ts.rs
+@@ -1,7 +1,7 @@
+ //! Implement a fast 'timestamp' for determining when an event last
+ //! happened.
+ 
+-use std::sync::atomic::{AtomicU64, Ordering};
++use portable_atomic::{AtomicU64, Ordering};
+ 
+ /// An object for determining whether an event happened,
+ /// and if yes, when it happened.
+--- a/p4-deps/async_executors-0.7.0/Cargo.toml
++++ b/p4-deps/async_executors-0.7.0/Cargo.toml
+@@ -233,7 +233,6 @@
+ tokio_ct = ["tokio/rt"]
+ tokio_io = [
+     "tokio/net",
+-    "tokio/process",
+ ]
+ tokio_timer = ["tokio/time"]
+ tokio_tp = ["tokio/rt-multi-thread"]
+--- a/p4-deps/coarsetime-0.1.38/Cargo.toml
++++ b/p4-deps/coarsetime-0.1.38/Cargo.toml
+@@ -79,3 +79,6 @@
+ codegen-units = 1
+ panic = "abort"
+ incremental = false
++
++[target.'cfg(not(target_has_atomic = "64"))'.dependencies.portable-atomic]
++version = "=1.15.0"
+--- a/p4-deps/coarsetime-0.1.38/src/clock.rs
++++ b/p4-deps/coarsetime-0.1.38/src/clock.rs
+@@ -4,6 +4,9 @@
+ )))]
+ use std::time;
+ 
++#[cfg(not(target_has_atomic = "64"))]
++use portable_atomic::{AtomicU64, Ordering};
++#[cfg(target_has_atomic = "64")]
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ use super::Duration;
+--- a/p4-deps/coarsetime-0.1.38/src/instant.rs
++++ b/p4-deps/coarsetime-0.1.38/src/instant.rs
+@@ -3,6 +3,9 @@
+ use std::ops::*;
+ #[allow(unused_imports)]
+ use std::ptr::*;
++#[cfg(not(target_has_atomic = "64"))]
++use portable_atomic::{AtomicU64, Ordering};
++#[cfg(target_has_atomic = "64")]
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ use super::duration::*;
+@@ -210,9 +213,22 @@
+         _timespec_to_u64(tp.tv_sec as u64, tp.tv_nsec as u32)
+     }
+ 
++    #[cfg(target_os = "espidf")]
++    fn _now() -> u64 {
++        // Keep elapsed time independent of SNTP or other wall-clock adjustments.
++        let mut tp = MaybeUninit::<libc::timespec>::uninit();
++        // SAFETY: clock_gettime initializes tp on success.
++        let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, tp.as_mut_ptr()) };
++        assert_eq!(rc, 0, "CLOCK_MONOTONIC unavailable");
++        let tp = unsafe { tp.assume_init() };
++        // Zero is reserved for an uninitialized RECENT sample.
++        _timespec_to_u64(tp.tv_sec as u64, tp.tv_nsec as u32).max(1)
++    }
++
+     #[cfg(all(
+         unix,
+         not(any(
++            target_os = "espidf",
+             target_os = "macos",
+             target_os = "linux",
+             target_os = "android",
+--- a/p4-deps/filetime-0.2.29/src/unix/mod.rs
++++ b/p4-deps/filetime-0.2.29/src/unix/mod.rs
+@@ -1,4 +1,5 @@
+ use crate::FileTime;
++#[cfg(not(target_os = "espidf"))]
+ use libc::{time_t, timespec, UTIME_OMIT};
+ use std::fs;
+ use std::io;
+@@ -28,12 +29,17 @@
+                         target_os = "haiku"))] {
+         mod utimensat;
+         pub use self::utimensat::*;
++    } else if #[cfg(target_os = "espidf")] {
++        pub fn set_symlink_file_times(_: &Path, _: FileTime, _: FileTime) -> io::Result<()> {
++            Err(io::ErrorKind::Unsupported.into())
++        }
+     } else {
+         mod utimes;
+         pub use self::utimes::*;
+     }
+ }
+ 
++#[cfg(not(target_os = "espidf"))]
+ #[allow(dead_code)]
+ fn to_timespec(ft: &Option<FileTime>) -> timespec {
+     let mut ts: timespec = unsafe { std::mem::zeroed() };
+--- a/p4-deps/pwd-grp-1.0.2/src/conditional.rs
++++ b/p4-deps/pwd-grp-1.0.2/src/conditional.rs
+@@ -4,5 +4,5 @@
+ macro_rules! if_cfg_getresuid { { $($y:tt)* } => { $($y)* } }
+ 
+ // Sadly we can't use this in struct MockableLibcFunctions in lmockable.rs
+-#[cfg(any(target_os = "macos", target_os = "netbsd"))]
++#[cfg(any(target_os = "macos", target_os = "netbsd", target_os = "espidf"))]
+ macro_rules! if_cfg_getresuid { { $($y:tt)* } => { } }
+--- a/p4-deps/pwd-grp-1.0.2/src/lmockable.rs
++++ b/p4-deps/pwd-grp-1.0.2/src/lmockable.rs
+@@ -83,14 +83,16 @@
+     #[cfg(not(any(
+         target_os = "macos",
+         target_os = "tvos",
+-        target_os = "netbsd"
++        target_os = "netbsd",
++        target_os = "espidf"
+     )))]
+     pub(crate) getresuid: LibcFn_getresid<uid_t>,
+     // ought to be if_cfg_getresuid
+     #[cfg(not(any(
+         target_os = "macos",
+         target_os = "tvos",
+-        target_os = "netbsd"
++        target_os = "netbsd",
++        target_os = "espidf"
+     )))]
+     pub(crate) getresgid: LibcFn_getresid<gid_t>,
+     pub(crate) getgroups: LibcFn_getgroups,
+--- a/p4-deps/radium-0.7.0/build.rs
++++ b/p4-deps/radium-0.7.0/build.rs
+@@ -81,7 +81,7 @@
+     // Add new architecture sections here with their atomic availability.
+     #[allow(clippy::match_single_binding, clippy::single_match)]
+     match tgt_arch {
+-        "armv5te" | "mips" | "mipsel" | "powerpc" | "riscv32imac" | "thumbv7em" | "thumbv7m"
++        "armv5te" | "mips" | "mipsel" | "powerpc" | "riscv32imac" | "riscv32imafc" | "thumbv7em" | "thumbv7m"
+         | "thumbv8m.base" | "thumbv8m.main" | "armebv7r" | "armv7r" => atomics.has_64 = false,
+         // These ARMv7 targets have 32-bit pointers and 64-bit atomics.
+         "armv7" | "armv7a" | "armv7s" => atomics.has_64 = true,

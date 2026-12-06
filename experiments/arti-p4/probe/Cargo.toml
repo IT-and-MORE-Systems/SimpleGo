@@ -1,0 +1,17 @@
+[package]
+name = "p4-runtime-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+runtime = ["tor-rtcompat/tokio", "tor-rtcompat/rustls"]
+
+client = ["runtime", "dep:arti-client"]
+
+[dependencies]
+arti-client = { path = "../crates/arti-client", optional = true, default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
+tor-rtcompat = { path = "../crates/tor-rtcompat", default-features = false }

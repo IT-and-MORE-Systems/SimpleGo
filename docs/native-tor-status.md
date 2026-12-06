@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## SimpleGo Engineering Communication #021 · Aktive Arti-Portierung
+
+6. Dezember 2026. Das isolierte ESP32-P4-Image mit Arti-Laufzeit, Tokio, Rustls und monotoner Uhr ist gelinkt und umfasst 522.576 Byte. Der echte Client-Konstruktor mit manuellem Bootstrap, Onion-Service-Unterstützung, Kompression und SQLite wurde in ein P4-Archiv von 14.092.108 Byte übersetzt. Beim ELF-Link fehlen zehn Unix-Funktionen zur Identitäts- und Pfadprüfung. Der FatFS-Treiber erzwingt die von SQLite benötigten Dateisperren nicht. Hardwarelauf, TLS-Provider, Tor-Verbindung und Speicherbudgets bleiben offen. [Auftrag #020](engineering/incoming/020-active-arti-porting.md) · [Messergebnisse und Einschränkungen #021](engineering/outgoing/021-active-arti-porting.md)
+
 ## SimpleGo Engineering Communication #019 · SG-TOR-004C
 
 6. Dezember 2026. Mit dem esp-rs-Template und dessen Rust-Nightly vom 19. Oktober ließ sich ein unmodifizierter Rust-`std`-Kontrollbuild mit Dateisystemaufruf für ESP32-P4 und ESP-IDF 6.1.1 linken. Das App-Image hat 432.944 Byte. Es gab keinen Hardwarelauf. Die sechs in #015 beobachteten Arti-Abhängigkeitsfehler bleiben offen. [Bericht und Empfehlung zur Portierungspause](engineering/outgoing/019-sg-tor-004c-rust-platform.md)

@@ -1,0 +1,2 @@
+# Unified diffs require LF and a leading space even for empty context lines.
+platform.patch text eol=lf whitespace=-blank-at-eol

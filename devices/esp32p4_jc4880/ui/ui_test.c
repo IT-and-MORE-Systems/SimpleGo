@@ -803,7 +803,6 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "last transition: %lu frames in %lu ms (%lu fps)", (unsigned long)f, (unsigned long)ms,
                  (unsigned long)(ms ? f * 1000 / ms : 0));
     } else if (strcmp(line, "panel") == 0) {
-        p4_display_log_formats();
         panel_toggle();
     } else if (strcmp(line, "bench") == 0) {
         bench_ppa();

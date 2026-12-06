@@ -11,4 +11,8 @@
 /** Queue, task and the core's event handler; before simplego_core_run. */
 void p4_events_start(void);
 
+/** The lock (Phone 15b): no more events, the task ends (its free stack
+ *  wiped), events still queued are dropped. Again with p4_events_start. */
+void p4_events_stop(void);
+
 #endif /* P4_EVENTS_H */

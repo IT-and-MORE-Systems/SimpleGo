@@ -10,6 +10,7 @@
 #include "ui_strings.h"
 
 #include <stdint.h>
+#include <string.h>
 
 #define C_FN        0x2A2A2D
 #define C_FN_P      0x3C3C40
@@ -23,7 +24,11 @@ typedef struct {
     void *user;
 } pad_t;
 
-static lv_obj_t *s_last;                /* the newest pad (tests) */
+/* the pads alive, newest last (tests: the newest one on the screen; the
+ * calculator lock's pad lives on under the pages) */
+#define PADS_MAX 6
+static lv_obj_t *s_pads[PADS_MAX];
+static int s_npads;
 
 static const calc_key_t KEYS[20] = {
     CALC_CLEAR, CALC_PAREN, CALC_PCT, CALC_DIV,
@@ -46,7 +51,12 @@ static void pad_delete_cb(lv_event_t *e)
 {
     lv_obj_t *pad = lv_event_get_target(e);
     pad_t *p = lv_obj_get_user_data(pad);
-    if (s_last == pad) s_last = NULL;
+    for (int i = 0; i < s_npads; i++) {
+        if (s_pads[i] != pad) continue;
+        memmove(&s_pads[i], &s_pads[i + 1], sizeof(s_pads[0]) * (size_t)(s_npads - i - 1));
+        s_npads--;
+        break;
+    }
     lv_free(p);
 }
 
@@ -123,14 +133,22 @@ lv_obj_t *ui_calc_pad(lv_obj_t *parent, int w, int key_h, int gap, ui_calc_pad_c
             lv_obj_center(im);
         }
     }
-    s_last = pad;
+    if (s_npads == PADS_MAX) {
+        memmove(&s_pads[0], &s_pads[1], sizeof(s_pads[0]) * (PADS_MAX - 1));
+        s_npads--;
+    }
+    s_pads[s_npads++] = pad;
     return pad;
 }
 
 bool ui_calc_pad_test(const char *keys)
 {
-    if (!s_last) return false;
-    pad_t *p = lv_obj_get_user_data(s_last);
+    lv_obj_t *pad = NULL;
+    for (int i = s_npads - 1; i >= 0 && !pad; i--) {
+        if (lv_obj_is_visible(s_pads[i])) pad = s_pads[i];
+    }
+    if (!pad) return false;
+    pad_t *p = lv_obj_get_user_data(pad);
     if (!p || !p->cb) return false;
     for (; *keys; keys++) {
         calc_key_t k;

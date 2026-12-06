@@ -64,6 +64,14 @@ void p4_backlight_set(int percent);
  *  panel. Under the LVGL lock, after the screen is built. */
 void p4_board_reveal(void);
 
+/** The newest complete frame (RGB888, 480 x 800): the one on the panel,
+ *  or the one waiting for the next frame start. LVGL task. */
+const uint8_t *p4_board_fb_shown(void);
+
+/** Tests: a hash (FNV-1a) of each of the three frame buffers; returns the
+ *  one on the panel. Equal hashes: the buffers show the same picture. */
+int p4_board_fb_hash(uint32_t out[3]);
+
 /** Called by the board once the revealed frame is on the panel */
 void p4_backlight_reveal(void);
 

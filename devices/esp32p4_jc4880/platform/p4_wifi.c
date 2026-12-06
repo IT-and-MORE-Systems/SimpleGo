@@ -62,10 +62,12 @@ static const char *TAG = "P4_WIFI";
 #define SCAN_MAX_RAW    40
 
 ESP_EVENT_DEFINE_BASE(P4_WIFI_EVENT);
-enum { EV_JOIN, EV_RETRY, EV_JOIN_TIMEOUT };
+enum { EV_JOIN, EV_RETRY, EV_JOIN_TIMEOUT, EV_STOP, EV_RESUME };
 
 static volatile bool s_up;
 static volatile bool s_started;
+static bool s_inited;                   /* esp_wifi_init done (once per boot) */
+static SemaphoreHandle_t s_stopped;     /* EV_STOP handled */
 static volatile bool s_scanning;
 static bool s_have;                     /* a network is set on the C6 */
 static unsigned s_fail_streak;
@@ -353,6 +355,35 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             if (s_started && !s_up && s_have && !s_join_active) connect_now();
         } else if (id == EV_JOIN_TIMEOUT) {
             if (s_join_active) join_finish(s_join_last);
+        } else if (id == EV_STOP) {
+            /* the lock: no traffic until the next unlock. A join of a
+             * page that is gone ends without its callback. */
+            s_started = false;
+            esp_timer_stop(s_retry_timer);
+            esp_timer_stop(s_join_timer);
+            if (s_join_active || s_join_busy) {
+                s_join_active = false;
+                s_join_cb = NULL;
+                join_wipe();
+                s_join_busy = false;
+            }
+            esp_wifi_disconnect();
+            s_up = false;
+            if (s_sntp_mu) {
+                xSemaphoreTake(s_sntp_mu, portMAX_DELAY);
+                if (s_sntp_started) {
+                    esp_netif_sntp_deinit();
+                    s_sntp_started = false;
+                }
+                xSemaphoreGive(s_sntp_mu);
+            }
+            ESP_LOGI(TAG, "stopped (locked)");
+            xSemaphoreGive(s_stopped);
+        } else if (id == EV_RESUME) {
+            s_started = true;
+            s_fail_streak = 0;
+            ESP_LOGI(TAG, "resumed, stored network: %s", s_have ? "yes" : "none");
+            if (s_have) connect_now();
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         if (s_have) connect_now();
@@ -544,6 +575,10 @@ esp_err_t p4_wifi_link_init(void)
 
 esp_err_t p4_wifi_start(void)
 {
+    if (s_inited) {
+        /* after an unlock: the station is set up, it connects again */
+        return esp_event_post(P4_WIFI_EVENT, EV_RESUME, NULL, 0, pdMS_TO_TICKS(1000));
+    }
     const esp_timer_create_args_t ta = { .callback = retry_cb, .name = "wifi_retry" };
     esp_err_t err = esp_timer_create(&ta, &s_retry_timer);
     if (err != ESP_OK) return err;
@@ -551,7 +586,8 @@ esp_err_t p4_wifi_start(void)
     err = esp_timer_create(&tj, &s_join_timer);
     if (err != ESP_OK) return err;
     s_scan_done = xSemaphoreCreateBinary();
-    if (!s_scan_done) return ESP_ERR_NO_MEM;
+    s_stopped = xSemaphoreCreateBinary();
+    if (!s_scan_done || !s_stopped) return ESP_ERR_NO_MEM;
 
     esp_netif_create_default_wifi_sta();
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
@@ -579,7 +615,18 @@ esp_err_t p4_wifi_start(void)
     s_started = true;
     err = esp_wifi_start();
     ESP_LOGI(TAG, "Wi-Fi start: %s", esp_err_to_name(err));
+    if (err == ESP_OK) s_inited = true;
     return err;
+}
+
+void p4_wifi_stop(void)
+{
+    if (!s_inited) return;
+    xSemaphoreTake(s_stopped, 0);
+    if (esp_event_post(P4_WIFI_EVENT, EV_STOP, NULL, 0, pdMS_TO_TICKS(1000)) != ESP_OK ||
+        xSemaphoreTake(s_stopped, pdMS_TO_TICKS(3000)) != pdTRUE) {
+        ESP_LOGE(TAG, "stop: not confirmed");
+    }
 }
 
 void p4_wifi_force_disconnect(void)

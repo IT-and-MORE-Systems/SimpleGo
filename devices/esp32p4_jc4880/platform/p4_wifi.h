@@ -31,6 +31,11 @@ bool p4_wifi_cp_version(uint32_t *major, uint32_t *minor, uint32_t *patch);
  *  if there is one. Scanning and joining work from then on. */
 esp_err_t p4_wifi_start(void);
 
+/** The lock (Phone 15b): disconnect, no reconnects, SNTP off, a join in
+ *  progress dropped; until p4_wifi_start connects again. Blocks until the
+ *  Wi-Fi event task did it (at most about 3 s). */
+void p4_wifi_stop(void);
+
 /** True while the station has an IP address (the core's network_up). */
 bool p4_wifi_is_up(void);
 

@@ -60,6 +60,7 @@
 #include "widgets/ui_go.h"
 #include "widgets/ui_fx.h"
 #include "p4_memwatch.h"
+#include "p4_board.h"
 #include "sodium.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -755,6 +756,16 @@ bool ui_test_line(const char *line)
         swipe(a, b, c, d, e ? e : 250);
     } else if (strcmp(line, "go tap") == 0) {
         tap(GO_CX, GO_CY);
+    } else if (strcmp(line, "go double") == 0) {
+        tap(GO_CX, GO_CY);
+        tap(GO_CX, GO_CY);
+    } else if (strcmp(line, "fbhash") == 0) {
+        uint32_t h[3];
+        lvgl_port_lock(0);
+        int shown = p4_board_fb_hash(h);
+        lvgl_port_unlock();
+        ESP_LOGI(TAG, "frame buffers: %08lx %08lx %08lx, buffer %d on the panel", (unsigned long)h[0],
+                 (unsigned long)h[1], (unsigned long)h[2], shown);
     } else if (strncmp(line, "go down", 7) == 0) {
         if (sscanf(line, "go down %d", &a) != 1) a = 50;
         swipe(GO_CX, GO_CY - 6, GO_CX, GO_CY - 6 + a, 200);

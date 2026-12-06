@@ -36,6 +36,9 @@ static sd_pwr_ctrl_handle_t s_pwr;
 
 static int p4_sd_mount(void)
 {
+    /* the core mounts again after a lock without a restart (Phone 15b):
+     * the card stays mounted, it holds only sealed files */
+    if (s_card) return 0;
     if (!s_pwr) {
         const sd_pwr_ctrl_ldo_config_t ldo = { .ldo_chan_id = P4_LDO_SD_CHAN };
         esp_err_t err = sd_pwr_ctrl_new_on_chip_ldo(&ldo, &s_pwr);

@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -35,6 +36,9 @@ static const char *TAG = "P4_EVT";
 #define MSG_STATE_US    (3LL * 1000 * 1000)    /* "message": this long after one */
 
 static int64_t s_msg_until;
+static volatile bool s_run;
+static TaskHandle_t s_task;
+static SemaphoreHandle_t s_gone;        /* the task has left its loop */
 static p4_mem_state_t s_mem_state = P4_MEM_START;
 
 /* what the device does, for the lowest RAM per state (test builds) */
@@ -197,8 +201,9 @@ static void event_task(void *arg)
     (void)arg;
     static sg_event_t e;
     int64_t next_mem = esp_timer_get_time() + MEM_PERIOD_US;
-    for (;;) {
+    while (s_run) {
         if (xQueueReceive(s_queue, &e, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            if (!s_run) break;          /* p4_events_stop's wake-up */
             handle(&e);
             ui_core_event(&e);
             sodium_memzero(&e, sizeof(e));
@@ -215,6 +220,12 @@ static void event_task(void *arg)
             mem_log(relay ? relay : (p4_wifi_is_up() ? "relay online" : "no network"));
         }
     }
+    /* the lock (p4_events_stop): the pages this task built leave text on
+     * its stack */
+    sodium_memzero(&e, sizeof(e));
+    ui_stack_wipe();
+    xSemaphoreGive(s_gone);
+    vTaskDelete(NULL);
 }
 
 /* Called on the core's tasks: copy and go. */
@@ -239,15 +250,40 @@ static void on_core_event(const sg_event_t *evt, void *ctx)
     bool link = evt->type == SG_EVT_LINK_PREVIEW || evt->type == SG_EVT_LINK_ERROR ||
                 evt->type == SG_EVT_LINK_DONE || evt->type == SG_EVT_LINK_PASTE ||
                 evt->type == SG_EVT_LINK_CONFIRM;
-    if (xQueueSend(s_queue, evt, link ? pdMS_TO_TICKS(100) : 0) != pdTRUE)
+    QueueHandle_t q = s_queue;
+    if (!q || !s_run) return;
+    if (xQueueSend(q, evt, link ? pdMS_TO_TICKS(100) : 0) != pdTRUE)
         ESP_LOGW(TAG, "event %d dropped (queue full)", evt->type);
 }
 
 void p4_events_start(void)
 {
+    if (!s_gone) s_gone = xSemaphoreCreateBinary();
     s_queue = xQueueCreate(QUEUE_LEN, sizeof(sg_event_t));
+    s_run = true;
     /* the UI builds pages in this task (a conversation's history): a
      * larger stack, in internal RAM */
-    xTaskCreatePinnedToCore(event_task, "p4_events", 12288, NULL, 3, NULL, 1);
+    xTaskCreatePinnedToCore(event_task, "p4_events", 12288, NULL, 3, &s_task, 1);
     simplego_core_set_event_handler(on_core_event, NULL);
+}
+
+void p4_events_stop(void)
+{
+    if (!s_task) return;
+    simplego_core_set_event_handler(NULL, NULL);
+    s_run = false;
+    /* an empty event wakes the loop (else it wakes within a second) */
+    static const sg_event_t wake;
+    xQueueSendToFront(s_queue, &wake, 0);
+    if (xSemaphoreTake(s_gone, pdMS_TO_TICKS(5000)) != pdTRUE) ESP_LOGE(TAG, "the event task did not stop");
+    s_task = NULL;
+    /* events not handled: their text zeroed with the queue */
+    QueueHandle_t q = s_queue;
+    s_queue = NULL;
+    static sg_event_t e;
+    int n = 0;
+    while (xQueueReceive(q, &e, 0) == pdTRUE) n++;
+    sodium_memzero(&e, sizeof(e));
+    vQueueDelete(q);
+    ESP_LOGI(TAG, "events stopped (%d not handled)", n);
 }

@@ -17,6 +17,7 @@
 #include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -58,6 +59,7 @@ void ui_prefs_load(void)
 
 void ui_start(void)
 {
+    static bool built;
     ui_work_start();
     lvgl_port_lock(0);
     ui_prefs_load();
@@ -68,12 +70,17 @@ void ui_start(void)
     sg_history_set_live(true);
 
     lv_obj_t *scr = lv_screen_active();
-    lv_obj_clean(scr);                  /* the boot screen */
-    lv_obj_set_style_bg_color(scr, UI_COL(UI_C_BACKGROUND), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_set_scrollable(scr, false);
-    ui_nav_init(scr);
-    ui_go_init(scr, ui_go_gesture);
+    if (!built) {
+        /* after an unlock (Phone 15b) the screen, the page stack and the
+         * dock are there already, the pages gone */
+        built = true;
+        lv_obj_clean(scr);              /* the boot screen */
+        lv_obj_set_style_bg_color(scr, UI_COL(UI_C_BACKGROUND), 0);
+        lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+        lv_obj_set_scrollable(scr, false);
+        ui_nav_init(scr);
+        ui_go_init(scr, ui_go_gesture);
+    }
     const ui_page_def_t *first = ui_setup_first();
     ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
              ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());
@@ -134,6 +141,35 @@ void ui_work_start(void)
     if (s_work) return;
     s_work = xQueueCreate(WORK_QUEUE_LEN, sizeof(work_t));
     xTaskCreatePinnedToCore(work_task, "ui_work", WORK_STACK, NULL, 3, NULL, 0);
+}
+
+static void quiesce_run(void *arg)
+{
+    ui_stack_wipe();
+    xSemaphoreGive((SemaphoreHandle_t)arg);
+}
+
+void ui_work_quiesce(void)
+{
+    if (!s_work) return;
+    SemaphoreHandle_t sem = xSemaphoreCreateBinary();
+    if (!sem) return;
+    work_t w = { quiesce_run, NULL, sem };
+    if (xQueueSend(s_work, &w, portMAX_DELAY) == pdTRUE) xSemaphoreTake(sem, portMAX_DELAY);
+    vSemaphoreDelete(sem);
+}
+
+__attribute__((noinline)) void ui_stack_wipe(void)
+{
+    volatile uint8_t here = 0;
+    uint8_t *lo = (uint8_t *)xTaskGetStackStart(NULL);
+    /* memset's own frame lies below the caller's: kept clear of it */
+    uint8_t *hi = (uint8_t *)((uintptr_t)&here - 512);
+    /* the lowest bytes hold the overflow canary (also the fill byte) */
+    lo += 32;
+    if (lo && hi > lo) memset(lo, 0xa5, (size_t)(hi - lo));
+    __asm__ __volatile__("" : : "r"(lo) : "memory");
+    (void)here;
 }
 
 bool ui_work(ui_work_fn_t fn, ui_work_fn_t done, void *arg)

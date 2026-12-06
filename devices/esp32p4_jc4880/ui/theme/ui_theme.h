@@ -124,5 +124,7 @@ void ui_style_pressable(lv_obj_t *obj, uint32_t pressed_bg);
 
 /** Toast: a short line over the page for 2.5 s */
 void ui_toast(const char *text);
+/** The toast gone at once (the lock) */
+void ui_toast_clear(void);
 
 #endif /* UI_THEME_H */

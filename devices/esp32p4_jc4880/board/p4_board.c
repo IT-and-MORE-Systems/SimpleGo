@@ -121,6 +121,25 @@ static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px)
     lv_display_flush_ready(d);
 }
 
+const uint8_t *p4_board_fb_shown(void)
+{
+    /* a frame handed over and waiting for the next frame start is newer */
+    int i = s_pend >= 0 ? s_pend : s_scan;
+    return s_fb[i];
+}
+
+int p4_board_fb_hash(uint32_t out[3])
+{
+    const size_t words = (size_t)P4_LCD_H_RES * P4_LCD_V_RES * 3 / 4;
+    for (int i = 0; i < 3; i++) {
+        uint32_t h = 2166136261u;
+        const uint32_t *w = (const uint32_t *)s_fb[i];
+        for (size_t k = 0; w && k < words; k++) h = (h ^ w[k]) * 16777619u;
+        out[i] = h;
+    }
+    return s_scan;
+}
+
 /* after lvgl_port_add_disp_dsi (LVGL locked): the third buffer and the
  * flush above instead of the port's */
 static esp_err_t triple_init(lv_display_t *d, esp_lcd_panel_handle_t panel)

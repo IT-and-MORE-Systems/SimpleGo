@@ -20,6 +20,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_partition.h"
+#include "esp_system.h"
 #include "nvs_flash.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
@@ -138,13 +139,13 @@ static void list_partitions(void)
 }
 #endif
 
-/* The calculator lock is a restart (ui_lock_now): RAM keeps its contents
- * through a software reset, so before anything else the free heap of the
- * last run (ratchet keys, messages, the pages' text) is zeroed: every
- * free block is allocated, cleared and given back. A constructor after
- * the cache workaround (101) and before every default one (esp_hosted
- * starts its link in one): nothing else allocates yet, and no lock is
- * held while the memory is cleared. */
+/* RAM keeps its contents through a software reset (a crash, the restart
+ * after a C6 update, a lock that failed: lock_in_place), so before
+ * anything else the free heap of the last run (ratchet keys, messages,
+ * the pages' text) is zeroed: every free block is allocated, cleared and
+ * given back. A constructor after the cache workaround (101) and before
+ * every default one (esp_hosted starts its link in one): nothing else
+ * allocates yet, and no lock is held while the memory is cleared. */
 static size_t s_scrub_bytes;
 static int64_t s_scrub_us;
 
@@ -177,6 +178,67 @@ static void p4_scrub_free_ram(void)
     s_scrub_us = esp_timer_get_time() - t0;
 }
 
+/* The lock without a restart (Phone 15b): the free heap zeroed while the
+ * other tasks run (the calculator, Wi-Fi, the LVGL task), so no block can
+ * be taken from them. Each free block is cleared in place, the heap's own
+ * fields kept: TLSF keeps two list links at the start of a free block's
+ * data and the next block's back link in its last word. The walk holds
+ * the heap's lock, so a pass clears at most SCRUB_CHUNK bytes and the
+ * next pass goes on after the last block it cleared. */
+#define SCRUB_CHUNK     (64 * 1024)
+#define TLSF_FREE_HEAD  (2 * sizeof(void *))
+#define TLSF_FREE_TAIL  sizeof(void *)
+
+typedef struct {
+    int heap;                   /* the heap (1, 2, ... in walk order) this pass works in */
+    uintptr_t after;            /* and its blocks from here on */
+    int cur;                    /* the heap the walk is in */
+    intptr_t cur_start;
+    size_t budget, bytes;
+    bool full;                  /* the pass's budget is used up */
+} scrub_t;
+
+/* heap_caps_walk: false ends the walk of the current heap only */
+static bool scrub_block(walker_heap_into_t h, walker_block_info_t b, void *user)
+{
+    scrub_t *s = user;
+    if (h.start != s->cur_start) {
+        s->cur_start = h.start;
+        s->cur++;
+    }
+    if (s->full || s->cur < s->heap) return false;
+    if (s->cur > s->heap) {
+        /* the heap before is done: this pass goes on here */
+        s->heap = s->cur;
+        s->after = 0;
+    }
+    uintptr_t p = (uintptr_t)b.ptr;
+    if (p < s->after) return true;
+    s->after = p + 1;
+    if (b.used || b.size <= TLSF_FREE_HEAD + TLSF_FREE_TAIL) return true;
+    size_t n = b.size - TLSF_FREE_HEAD - TLSF_FREE_TAIL;
+    memset((uint8_t *)b.ptr + TLSF_FREE_HEAD, 0, n);
+    s->bytes += n;
+    if (n >= s->budget) s->full = true;
+    else s->budget -= n;
+    return !s->full;
+}
+
+static size_t scrub_free_heap(void)
+{
+    scrub_t s = { .heap = 1 };
+    for (unsigned pass = 1;; pass++) {
+        s.cur = 0;
+        s.cur_start = 0;
+        s.full = false;
+        s.budget = SCRUB_CHUNK;
+        heap_caps_walk(MALLOC_CAP_8BIT, scrub_block, &s);
+        if (!s.full) break;     /* the walk reached the end of the last heap */
+        if ((pass & 15) == 0) vTaskDelay(1);
+    }
+    return s.bytes;
+}
+
 /* Plain NVS: the core keeps its state in namespace "simplego". Encrypted
  * NVS needs the P4's own eFuse key setup (a later step). */
 static esp_err_t nvs_init(void)
@@ -192,6 +254,36 @@ static esp_err_t nvs_init(void)
     ESP_LOGI(TAG, "NVS (plain): %s, %u of %u entries used", esp_err_to_name(err),
              (unsigned)st.used_entries, (unsigned)st.total_entries);
     return err;
+}
+
+/* Phone 15b: the lock without a restart. The calculator shows, the core
+ * stopped its loops (ui_lock.c). Everything that held the profile goes,
+ * in this order: the events and the pages (they use the core's memory),
+ * the network, the core with every key and heap block of it, the free
+ * stack of this task, all free RAM. Then the core starts again as at
+ * boot, the profile locked. False: something did not stop. */
+static bool lock_in_place(void)
+{
+    int64_t t0 = esp_timer_get_time();
+    p4_events_stop();
+    ui_lock_teardown();
+    p4_wifi_stop();
+    if (simplego_core_reset() != 0) return false;
+    int64_t t1 = esp_timer_get_time();
+    ui_stack_wipe();
+    size_t z = scrub_free_heap();
+    int64_t t2 = esp_timer_get_time();
+    p4_platform_register();
+    if (simplego_core_init() != 0) return false;
+    if (sg_profile_boot() != SG_PROFILE_LOCKED) return false;
+    simplego_core_mount_storage();
+    ui_lock_rearm();
+    int64_t t3 = esp_timer_get_time();
+    ESP_LOGI(TAG, "locked in place in %lld ms: taken down %lld ms, %u KB free RAM zeroed in %lld ms, "
+             "the core again %lld ms", (long long)((t3 - t0) / 1000), (long long)((t1 - t0) / 1000),
+             (unsigned)(z / 1024), (long long)((t2 - t1) / 1000), (long long)((t3 - t2) / 1000));
+    mem_report("locked");
+    return true;
 }
 
 void app_main(void)
@@ -268,32 +360,44 @@ void app_main(void)
 #endif
     mem_report("storage");
 
-    if (pb == SG_PROFILE_LOCKED) {
-        ui_lock_wait();
-        mem_report("unlocked");
+    for (;;) {
+        if (pb == SG_PROFILE_LOCKED) {
+            ui_lock_wait();
+            mem_report("unlocked");
+        }
+
+        /* contacts, ratchets and settings from NVS; arrays in PSRAM */
+        if (simplego_core_load() != 0) {
+            ESP_LOGE(TAG, "simplego_core_load failed");
+            return;
+        }
+        p4_events_start();
+
+        /* the chat list's last messages (SD), then the UI: setup or chats,
+         * coming in over the calculator */
+        sg_chat_summaries_load();
+        ui_start();
+        ui_lock_opened();
+        mem_report("UI");
+
+        /* joins the stored network (again after an unlock); without one
+         * the setup chooses it */
+        if (p4_wifi_start() != ESP_OK) {
+            ESP_LOGE(TAG, "Wi-Fi did not start");
+            return;
+        }
+        mem_report("Wi-Fi started");
+
+        /* connects to the home relay, subscribes and runs the app loop on
+         * this task: returns when a lock stops the core */
+        simplego_core_run();
+        ui_lock_wait_closed();
+        if (!lock_in_place()) {
+            /* a part did not stop: the keys may still be in RAM. The
+             * restart and the scrub at boot take everything (fail closed). */
+            ESP_LOGE(TAG, "lock without a restart failed: restarting");
+            esp_restart();
+        }
+        pb = SG_PROFILE_LOCKED;
     }
-
-    /* contacts, ratchets and settings from NVS; arrays in PSRAM */
-    if (simplego_core_load() != 0) {
-        ESP_LOGE(TAG, "simplego_core_load failed");
-        return;
-    }
-    p4_events_start();
-
-    /* the chat list's last messages (SD), then the UI: setup or chats */
-    sg_chat_summaries_load();
-    ui_start();
-    mem_report("UI");
-
-    /* joins the stored network; without one the setup chooses it */
-    if (p4_wifi_start() != ESP_OK) {
-        ESP_LOGE(TAG, "Wi-Fi did not start");
-        return;
-    }
-    mem_report("Wi-Fi started");
-
-    /* waits for the network, connects to the home relay, subscribes and
-     * runs the app loop on this task: does not return while it runs */
-    simplego_core_run();
-    ESP_LOGE(TAG, "simplego_core_run returned");
 }

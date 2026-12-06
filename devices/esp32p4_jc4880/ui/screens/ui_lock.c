@@ -7,9 +7,14 @@
  * (digits, sign, digits) hands it to the unlock task, which checks only
  * the latest one; a match opens the profile and app_main goes on.
  *
- * Locking is a restart: the keys are wiped (sg_profile_wipe), the P4
- * restarts, and the next boot zeroes the free RAM before anything else
- * (p4_main.c) and shows the calculator again.
+ * Phone 15b: locking is not a restart. The calculator is one object tree
+ * on the top layer, built once and hidden while a profile is open. Lock:
+ * the open page leaves to the right over the calculator's image (the
+ * Phone 13 push backwards, ui_nav_lock_push), then the calculator shows,
+ * the core is told to stop, and app_main takes the rest down in place:
+ * the UI here (ui_lock_teardown), the core with its keys (simplego_core_reset),
+ * all free RAM zeroed; then the core starts again, locked (ui_lock_rearm).
+ * Unlock: the chats come in from the right over the calculator.
  *
  * Auto-lock: after 15 s, 1, 5 or 15 minutes without a touch (the P4 has no
  * screen-off state, so "Now" is the shortest wait that still lets a page
@@ -21,7 +26,11 @@
 #include "ui_screens.h"
 #include "widgets/ui_calc_pad.h"
 #include "sg_profile.h"
+#include "simplego_core.h"
 #include "p4_board.h"
+#include "ui_nav.h"
+#include "misc/cache/instance/lv_image_cache.h"
+#include "misc/cache/instance/lv_image_header_cache.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -30,6 +39,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_lvgl_port.h"
 #include "nvs.h"
 #include "sodium.h"
@@ -52,10 +62,24 @@ static const char *TAG = "UI_LOCK";
 #define TEXT_X          (PAD_X + 8)
 #define TEXT_W          (UI_W - 2 * TEXT_X)
 
-static calc_t s_calc;
-static lv_obj_t *s_expr, *s_result;
+/* where the lock is */
+typedef enum {
+    LK_OFF,         /* no calculator: nothing locks */
+    LK_LOCKED,      /* the calculator, the unlock task checks */
+    LK_OPENING,     /* a calculation opened the profile, the chats come */
+    LK_OPEN,
+    LK_CLOSING,     /* the lock push */
+    LK_CLOSED,      /* the calculator; app_main takes the profile down */
+} lk_t;
 
-static SemaphoreHandle_t s_unlocked;
+static calc_t s_calc;
+static lv_obj_t *s_root;                /* the calculator, on the top layer */
+static lv_obj_t *s_expr, *s_result;
+static lv_draw_buf_t *s_rest;           /* its image at rest, for the lock push */
+static volatile lk_t s_state = LK_OFF;
+static int64_t s_t0;                    /* the unlock's or the lock's start */
+
+static SemaphoreHandle_t s_unlocked, s_closed;
 static TaskHandle_t s_task;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_cand[SG_CALC_MAX + 1];    /* the latest candidate, if any */
@@ -109,23 +133,40 @@ static void unlock_task(void *arg)
 {
     (void)arg;
     char c[SG_CALC_MAX + 1];
+    /* a calculation typed while the core started again is checked at once */
+    TickType_t wait = 0;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ulTaskNotifyTake(pdTRUE, wait);
+        wait = portMAX_DELAY;
         portENTER_CRITICAL(&s_mux);
         memcpy(c, s_cand, sizeof(c));
         sodium_memzero(s_cand, sizeof(s_cand));
         portEXIT_CRITICAL(&s_mux);
         if (!c[0]) continue;
+        int64_t t = esp_timer_get_time();
         int rc = sg_profile_unlock(c);
         sodium_memzero(c, sizeof(c));
         if (rc == 1) {
-            ESP_LOGI(TAG, "unlocked");
-            xSemaphoreGive(s_unlocked);
+            s_t0 = t;
+            ESP_LOGI(TAG, "unlocked: %lld ms for the check", (long long)((esp_timer_get_time() - t) / 1000));
+            s_state = LK_OPENING;
             s_task = NULL;
+            xSemaphoreGive(s_unlocked);
+            ui_stack_wipe();
             vTaskDelete(NULL);
         }
         if (rc < 0) ESP_LOGE(TAG, "unlock check failed");
     }
+}
+
+static void task_start(void)
+{
+    /* the derivation writes flash (an erase): internal RAM stack; below
+     * the LVGL task, on the other core */
+    TaskHandle_t t = NULL;
+    xTaskCreatePinnedToCore(unlock_task, "ui_unlock", UNLOCK_STACK, NULL, 3, &t, 0);
+    s_task = t;
+    xTaskNotifyGive(t);
 }
 
 static void key_cb(calc_key_t k, void *user)
@@ -137,13 +178,15 @@ static void key_cb(calc_key_t k, void *user)
     }
     paint();
     char c[SG_CALC_MAX + 1];
-    if (calc_candidate(&s_calc, c, sizeof(c)) && sg_profile_candidate(c) && s_task) {
+    bool locked = s_state == LK_LOCKED || s_state == LK_CLOSED;
+    if (locked && calc_candidate(&s_calc, c, sizeof(c)) && sg_profile_candidate(c)) {
         /* only the latest calculation is checked: a newer one replaces
-         * one that waits */
+         * one that waits (or one typed before the task started again) */
         portENTER_CRITICAL(&s_mux);
         memcpy(s_cand, c, sizeof(s_cand));
+        TaskHandle_t t = s_task;
         portEXIT_CRITICAL(&s_mux);
-        xTaskNotifyGive(s_task);
+        if (t) xTaskNotifyGive(t);
     }
     sodium_memzero(c, sizeof(c));
 }
@@ -152,49 +195,71 @@ static void screen_delete_cb(lv_event_t *e)
 {
     (void)e;
     sodium_memzero(&s_calc, sizeof(s_calc));
-    s_expr = s_result = NULL;
+    s_root = s_expr = s_result = NULL;
 }
 
-void ui_lock_show(void)
+/* the calculator at "0": what it last showed is gone */
+static void calc_rest(void)
 {
-    s_unlocked = xSemaphoreCreateBinary();
-    lvgl_port_lock(0);
-    ui_prefs_load();
     calc_reset(&s_calc);
-    lv_obj_t *scr = lv_screen_active();
-    lv_obj_clean(scr);
-    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_set_scrollable(scr, false);
+    if (s_root) paint();
+}
 
-    lv_obj_t *root = ui_box(scr);
-    lv_obj_set_size(root, UI_W, UI_H);
-    lv_obj_add_event_cb(root, screen_delete_cb, LV_EVENT_DELETE, NULL);
+/* the calculator on the top layer, above the pages, the GO dock and toasts */
+static void calc_build(void)
+{
+    if (s_root) return;
+    calc_reset(&s_calc);
+    s_root = ui_box(lv_layer_top());
+    lv_obj_set_size(s_root, UI_W, UI_H);
+    lv_obj_set_style_bg_color(s_root, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(s_root, false);
+    /* every touch: none goes through to the pages or the dock below */
+    lv_obj_set_clickable(s_root, true);
+    lv_obj_add_event_cb(s_root, screen_delete_cb, LV_EVENT_DELETE, NULL);
 
     int pad_h = ui_calc_pad_h(KEY_H, KEY_GAP);
     int pad_y = UI_H - PAD_BOTTOM - pad_h;
-    lv_obj_t *pad = ui_calc_pad(root, UI_W - 2 * PAD_X, KEY_H, KEY_GAP, key_cb, NULL);
+    lv_obj_t *pad = ui_calc_pad(s_root, UI_W - 2 * PAD_X, KEY_H, KEY_GAP, key_cb, NULL);
     lv_obj_set_pos(pad, PAD_X, pad_y);
 
     int res_y = pad_y - 18 - 6 - 18 - 72;
-    s_result = ui_label(root, &ui_font_sg_400_64, UI_C_TEXT, 72, "0");
+    s_result = ui_label(s_root, &ui_font_sg_400_64, UI_C_TEXT, 72, "0");
     lv_obj_set_width(s_result, TEXT_W);
     lv_obj_set_style_text_align(s_result, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(s_result, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_pos(s_result, TEXT_X, res_y);
-    s_expr = ui_label(root, &ui_font_sg_400_34, UI_C_TEXT_SECONDARY, 42, "");
+    s_expr = ui_label(s_root, &ui_font_sg_400_34, UI_C_TEXT_SECONDARY, 42, "");
     lv_obj_set_width(s_expr, TEXT_W);
     lv_obj_set_style_text_align(s_expr, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(s_expr, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_pos(s_expr, TEXT_X, res_y - 6 - 42);
     paint();
+}
+
+static void sems(void)
+{
+    if (!s_unlocked) s_unlocked = xSemaphoreCreateBinary();
+    if (!s_closed) s_closed = xSemaphoreCreateBinary();
+}
+
+void ui_lock_show(void)
+{
+    sems();
+    lvgl_port_lock(0);
+    ui_prefs_load();
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_clean(scr);                  /* the boot screen, if any */
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(scr, false);
+    calc_build();
     /* the calculator is the first thing the panel shows */
     p4_board_reveal();
     lvgl_port_unlock();
-
-    /* the derivation writes flash (an erase): internal RAM stack; below
-     * the LVGL task, on the other core */
-    xTaskCreatePinnedToCore(unlock_task, "ui_unlock", UNLOCK_STACK, NULL, 3, &s_task, 0);
+    s_state = LK_LOCKED;
+    task_start();
     ESP_LOGI(TAG, "calculator shown");
 }
 
@@ -203,22 +268,119 @@ void ui_lock_wait(void)
     xSemaphoreTake(s_unlocked, portMAX_DELAY);
 }
 
+static void opened_done(void)
+{
+    s_state = LK_OPEN;
+    /* the calculator at rest, for the next lock: taken now, after the
+     * push, in the language now in use */
+    ui_nav_snap_free(&s_rest);
+    if (s_root) s_rest = ui_nav_snap_obj(s_root);
+    lv_display_trigger_activity(NULL);  /* the auto-lock wait starts now */
+    if (s_t0) {
+        ESP_LOGI(TAG, "unlock: the chats are in, %lld ms after the calculation was typed",
+                 (long long)((esp_timer_get_time() - s_t0) / 1000));
+    }
+    s_t0 = 0;
+}
+
+void ui_lock_opened(void)
+{
+    sems();
+    lvgl_port_lock(0);
+    if (s_root) {
+        /* the calculator as it is, below the incoming chats; then at
+         * rest and hidden */
+        lv_draw_buf_t *img = ui_nav_snap_obj(s_root);
+        lv_obj_set_hidden(s_root, true);
+        calc_rest();
+        if (img) {
+            ESP_LOGI(TAG, "unlock push after %lld ms", (long long)((esp_timer_get_time() - s_t0) / 1000));
+            ui_nav_unlock_push(img, opened_done);
+        } else {
+            opened_done();
+        }
+    } else {
+        opened_done();
+    }
+    lvgl_port_unlock();
+}
+
+void ui_lock_rearm(void)
+{
+    s_state = LK_LOCKED;
+    task_start();
+}
+
+void ui_lock_wait_closed(void)
+{
+    sems();
+    xSemaphoreTake(s_closed, portMAX_DELAY);
+}
+
 /* ======================================================================
  * locking
  * ====================================================================*/
 
+/* the lock push is over (or did not start): the calculator shows, the
+ * core is told to stop; app_main goes on from ui_lock_wait_closed */
+static void closed_done(void)
+{
+    calc_rest();
+    lv_obj_set_hidden(s_root, false);
+    lv_obj_move_foreground(s_root);
+    s_state = LK_CLOSED;
+    ESP_LOGI(TAG, "lock: the calculator is in, %lld ms after the lock", (long long)((esp_timer_get_time() - s_t0) / 1000));
+    simplego_core_request_stop();
+    xSemaphoreGive(s_closed);
+}
+
 void ui_lock_now(void)
 {
+    if (s_state != LK_OPEN || !sg_profile_calc_enabled()) return;
+    s_t0 = esp_timer_get_time();
     ESP_LOGI(TAG, "lock now");
-    /* the chats go first: a black frame, then the keys, then the restart */
-    lv_obj_t *veil = lv_obj_create(lv_layer_sys());
-    lv_obj_remove_style_all(veil);
-    lv_obj_set_size(veil, UI_W, UI_H);
-    lv_obj_set_style_bg_color(veil, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(veil, LV_OPA_COVER, 0);
-    lv_refr_now(NULL);
-    sg_profile_wipe();
-    esp_restart();
+    s_state = LK_CLOSING;
+    if (!s_root) {
+        /* the calculator was switched on while the profile was open */
+        calc_build();
+        lv_obj_set_hidden(s_root, true);
+    }
+    if (!s_rest) s_rest = ui_nav_snap_obj(s_root);
+    if (!s_rest || !ui_nav_lock_push(s_rest, closed_done)) closed_done();
+}
+
+/* the LVGL task's part of the teardown (app_main waits) */
+static void wipe_async(void *arg)
+{
+    int64_t t = esp_timer_get_time();
+    ui_nav_wipe();
+    ui_toast_clear();
+    ui_calc_pages_wipe();
+    ui_settings_wipe();
+    lv_image_cache_drop(NULL);
+    lv_image_header_cache_drop(NULL);
+    /* each of the three frame buffers drawn whole once more: none keeps
+     * a page */
+    for (int i = 0; i < 3; i++) {
+        lv_obj_invalidate(lv_screen_active());
+        lv_obj_invalidate(lv_layer_top());
+        lv_refr_now(NULL);
+    }
+    ui_stack_wipe();
+    ESP_LOGI(TAG, "UI wiped in %lld ms", (long long)((esp_timer_get_time() - t) / 1000));
+    xSemaphoreGive((SemaphoreHandle_t)arg);
+}
+
+void ui_lock_teardown(void)
+{
+    /* every job queued for a page ends first (its done step needs the pages) */
+    ui_work_quiesce();
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    lvgl_port_lock(0);
+    lv_async_call(wipe_async, done);
+    lvgl_port_unlock();
+    xSemaphoreTake(done, portMAX_DELAY);
+    vSemaphoreDelete(done);
 }
 
 static const uint32_t AUTOLOCK_S[UI_AUTOLOCK_COUNT] = { 15, 60, 300, 900 };
@@ -262,7 +424,7 @@ const char *ui_autolock_text(int i)
 static void autolock_tick(lv_timer_t *t)
 {
     (void)t;
-    if (!sg_profile_calc_enabled() || !sg_profile_is_open()) return;
+    if (s_state != LK_OPEN || !sg_profile_calc_enabled() || !sg_profile_is_open()) return;
     if (lv_display_get_inactive_time(NULL) < AUTOLOCK_S[s_autolock] * 1000u) return;
     ESP_LOGI(TAG, "auto-lock after %u s", (unsigned)AUTOLOCK_S[s_autolock]);
     ui_lock_now();

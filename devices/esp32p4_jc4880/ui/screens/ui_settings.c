@@ -187,6 +187,15 @@ typedef struct {
 static storage_t s_store;
 static bool s_store_busy;
 
+/* the lock: the next profile checks and counts again */
+void ui_settings_wipe(void)
+{
+    memset(s_relay, 0, sizeof(s_relay));
+    s_relay_when = 0;
+    memset(&s_store, 0, sizeof(s_store));
+    s_store_busy = false;
+}
+
 static uint64_t dir_size(const char *path, int depth)
 {
     uint64_t sum = 0;

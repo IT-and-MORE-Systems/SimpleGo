@@ -136,5 +136,12 @@ typedef void (*ui_work_fn_t)(void *arg);
 bool ui_work(ui_work_fn_t fn, ui_work_fn_t done, void *arg);
 
 void ui_work_start(void);
+/** Block until every job queued so far has run (done steps included);
+ *  the worker's free stack is wiped. Not on the LVGL task. */
+void ui_work_quiesce(void);
+/** The lock: state kept outside the pages (the emergency calculation
+ *  between two pages, relay and storage results) zeroed. LVGL task. */
+void ui_calc_pages_wipe(void);
+void ui_settings_wipe(void);
 
 #endif /* UI_SCREENS_H */

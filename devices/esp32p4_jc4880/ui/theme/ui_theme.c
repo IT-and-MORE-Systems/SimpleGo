@@ -532,6 +532,11 @@ static void toast_gone(lv_timer_t *t)
     s_toast = NULL;
 }
 
+void ui_toast_clear(void)
+{
+    toast_gone(NULL);
+}
+
 void ui_toast(const char *text)
 {
     static lv_timer_t *timer;

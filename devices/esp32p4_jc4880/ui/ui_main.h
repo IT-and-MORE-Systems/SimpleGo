@@ -59,9 +59,32 @@ void ui_lock_show(void);
 /** Block until a calculation opened a profile (app_main) */
 void ui_lock_wait(void);
 
-/** Lock now: the screen goes black, the keys are wiped, the P4 restarts
- *  into the calculator. Does not return. */
+/** app_main after ui_start: the chats come in from the right over the
+ *  calculator (if there is one); then the profile counts as open. */
+void ui_lock_opened(void);
+
+/** Lock now (LVGL task; nothing without the calculator or while no
+ *  profile is open): the open page leaves to the right over the
+ *  calculator, which then stays; the core is told to stop. app_main takes
+ *  the rest down without a restart (ui_lock_wait_closed). */
 void ui_lock_now(void);
+
+/** app_main, after simplego_core_run returned: blocks until a lock. */
+void ui_lock_wait_closed(void);
+
+/** app_main, the core stopped: the UI's part of the lock. Jobs of the
+ *  worker end, every page and image cache goes, the buffers that held
+ *  pages and the free stack of the LVGL task and the worker are zeroed,
+ *  and all three frame buffers are drawn again with the calculator. */
+void ui_lock_teardown(void);
+
+/** app_main, the core started again with the profile locked: the unlock
+ *  task checks calculations again (one typed meanwhile at once). */
+void ui_lock_rearm(void);
+
+/** Overwrite the calling task's unused stack below the caller (with the
+ *  FreeRTOS fill byte; the overflow canary at its end is kept). */
+void ui_stack_wipe(void);
 
 /** Auto-lock: 0 "Now" (15 s untouched), 1, 5 or 15 minutes */
 #define UI_AUTOLOCK_COUNT 4

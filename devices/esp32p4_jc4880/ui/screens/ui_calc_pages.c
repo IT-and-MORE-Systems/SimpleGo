@@ -53,6 +53,11 @@ static char s_emg_calc[SG_CALC_MAX + 1];
 
 static uint32_t s_serial;
 
+void ui_calc_pages_wipe(void)
+{
+    sodium_memzero(s_emg_calc, sizeof(s_emg_calc));
+}
+
 /* ======================================================================
  * shared
  * ====================================================================*/

@@ -258,10 +258,11 @@ static const struct {
     const char *e;
     const lv_image_dsc_t *img;
 } s_react[] = {
-    { "ð", &ui_img_r_up },     { "ð", &ui_img_r_down },
-    { "ð", &ui_img_r_smile },  { "ð", &ui_img_r_laugh },
-    { "ð¢", &ui_img_r_sad },    { "â¤", &ui_img_r_heart },
-    { "ð", &ui_img_r_launch }, { "â", &ui_img_r_check },
+    /* as bytes: the UTF-8 of the reactions (smp_chat.c's table) */
+    { "\xF0\x9F\x91\x8D", &ui_img_r_up },     { "\xF0\x9F\x91\x8E", &ui_img_r_down },
+    { "\xF0\x9F\x98\x80", &ui_img_r_smile },  { "\xF0\x9F\x98\x82", &ui_img_r_laugh },
+    { "\xF0\x9F\x98\xA2", &ui_img_r_sad },    { "\xE2\x9D\xA4", &ui_img_r_heart },
+    { "\xF0\x9F\x9A\x80", &ui_img_r_launch }, { "\xE2\x9C\x85", &ui_img_r_check },
 };
 
 static uint32_t react_hash(const char *r)

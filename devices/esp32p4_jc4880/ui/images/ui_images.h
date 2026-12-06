@@ -21,6 +21,7 @@ LV_IMAGE_DECLARE(ui_img_lr_relays_44);   /* 72x72, Settings: relays */
 LV_IMAGE_DECLARE(ui_img_lr_display_44);   /* 72x72, Settings: display and language */
 LV_IMAGE_DECLARE(ui_img_lr_storage_44);   /* 72x72, Settings: storage */
 LV_IMAGE_DECLARE(ui_img_lr_about_44);   /* 72x72, Settings: about */
+LV_IMAGE_DECLARE(ui_img_lr_clock_44);   /* 72x72, Display and language: time zone */
 LV_IMAGE_DECLARE(ui_img_lr_send_56);   /* 84x84, Conversation: send button */
 LV_IMAGE_DECLARE(ui_img_lr_trash_56);   /* 84x84, Delete-contact sheet (built from the tokens) */
 LV_IMAGE_DECLARE(ui_img_lr_link_56);   /* 84x84, Join-link sheet (built from the tokens) */

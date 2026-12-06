@@ -62,6 +62,9 @@ ICONS = {
     'display': '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     'storage': '<path d="M7 3h8l4 4v14H7z"/><path d="M10 6v3M13 6v3M16 8v1"/>',
     'about': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    # not drawn in the artboards: a clock for the time zone (the about
+    # icon's circle and stroke)
+    'clock': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2.5"/>',
     'send': '<path d="M5 12h13M13 6l6 6-6 6"/>',
     'back': '<path d="M15 5l-7 7 7 7"/>',
     'chevron_right': '<path d="M9 6l6 6-6 6"/>',
@@ -836,6 +839,7 @@ def main() -> int:
         ('ui_img_lr_display_44', leuchtring(44, 2, 'display', 20), 'Settings: display and language'),
         ('ui_img_lr_storage_44', leuchtring(44, 2, 'storage', 20), 'Settings: storage'),
         ('ui_img_lr_about_44', leuchtring(44, 2, 'about', 20), 'Settings: about'),
+        ('ui_img_lr_clock_44', leuchtring(44, 2, 'clock', 20), 'Display and language: time zone'),
         ('ui_img_lr_send_56', leuchtring(56, 2.5, 'send', 22, 2.0), 'Conversation: send button'),
         ('ui_img_lr_trash_56', leuchtring(56, 2.5, 'trash', 24), 'Delete-contact sheet (built from the tokens)'),
         ('ui_img_lr_link_56', leuchtring(56, 2.5, 'link', 24), 'Join-link sheet (built from the tokens)'),

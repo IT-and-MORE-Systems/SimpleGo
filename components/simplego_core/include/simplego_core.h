@@ -281,6 +281,13 @@ esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread
  *  smp_request_load_history. */
 void sg_history_set_display_marks(bool on);
 
+/** The chat open on the UI (smp_set_active_contact) gets its history as a
+ *  batch as soon as a message or a change to one (a reaction, an edit) is
+ *  stored for it, before the delivery receipt goes out (default off: a UI
+ *  asks for it when it is told of the message, and gets it once the
+ *  receipt is sent). Such a batch does not mark the messages read. */
+void sg_history_set_live(bool on);
+
 /*============================================================================
  * INFO RECORDS
  *

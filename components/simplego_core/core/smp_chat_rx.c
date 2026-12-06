@@ -261,6 +261,7 @@ static void store_received(int idx, const char *text, const char *msg_id, uint8_
         smp_notify_ui_message(m->text, false, 0, idx);
     }
     smp_history_append((uint8_t)idx, m);
+    smp_history_show_new(idx);
     sodium_memzero(m, sizeof(*m));
     heap_caps_free(m);
 }
@@ -331,7 +332,7 @@ static void change_stored(int idx, const char *ref_id, history_update_fn fn,
     }
     ESP_LOGI(TAG, "%s applied for contact [%d]", what, idx);
     /* The open chat shows it: reload it from the history */
-    if (smp_get_active_contact() == idx) {
+    if (smp_get_active_contact() == idx && !smp_history_show_new(idx)) {
         smp_request_load_history(idx);
     }
 }

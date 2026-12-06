@@ -219,6 +219,15 @@ void sg_history_set_display_marks(bool on)
     s_display_marks = on;
 }
 
+/* sg_history_set_live: the open chat's history at once when one of its
+ * messages is stored */
+static volatile bool s_history_live;
+
+void sg_history_set_live(bool on)
+{
+    s_history_live = on;
+}
+
 history_message_t *smp_history_batch      = NULL;
 int                smp_history_batch_count = 0;
 int                smp_history_batch_slot  = -1;
@@ -1082,6 +1091,54 @@ void smp_request_load_history(int slot)
         ESP_LOGD("HISTORY", "Load requested for slot %d", slot);
         app_wake();
     }
+}
+
+/* The recent history of slot into the shared batch, SG_EVT_HISTORY_BATCH
+ * to the UI. read: the UI shows it (its request), its messages are read */
+static void history_load(int slot, bool read)
+{
+    if (!smp_history_batch) {
+        smp_history_batch = heap_caps_malloc(
+            HISTORY_MAX_LOAD * sizeof(history_message_t), MALLOC_CAP_SPIRAM);
+    }
+
+    if (smp_history_batch) {
+        int loaded = 0;
+        esp_err_t err = smp_history_load_recent(
+            (uint8_t)slot, smp_history_batch, HISTORY_MAX_LOAD, &loaded);
+        for (int i = 0; err == ESP_OK && s_display_marks && i < loaded; i++) {
+            chat_rx_display_text(&smp_history_batch[i]);
+        }
+
+        sg_event_t evt = {0};
+        evt.type = SG_EVT_HISTORY_BATCH;
+        evt.contact_idx = slot;
+
+        if (err == ESP_OK && loaded > 0) {
+            smp_history_batch_count = loaded;
+            smp_history_batch_slot = slot;
+            if (read) smp_history_mark_read((uint8_t)slot);
+            ESP_LOGI(TAG_APP, "History: %d messages loaded for slot %d", loaded, slot);
+        } else {
+            smp_history_batch_count = 0;
+            smp_history_batch_slot = -1;
+            ESP_LOGD(TAG_APP, "History: no messages for slot %d", slot);
+        }
+        core_emit(&evt);
+    } else {
+        ESP_LOGE(TAG_APP, "History: PSRAM alloc failed for batch buffer");
+    }
+}
+
+bool smp_history_show_new(int slot)
+{
+    /* the open chat shows what came in at once, before the receipt goes
+     * out (that may take a reconnection to the contact's relay). Not
+     * marked read here: the chat asks for its history itself, as it was
+     * told of the message */
+    if (!s_history_live || slot < 0 || slot != smp_get_active_contact()) return false;
+    history_load(slot, false);
+    return true;
 }
 
 // App logic runs on Main Task (64KB Internal SRAM stack)
@@ -2102,38 +2159,7 @@ static void app_process_deferred_work(void)
     if (s_history_load_pending >= 0) {
         int slot = s_history_load_pending;
         s_history_load_pending = -1;
-
-        if (!smp_history_batch) {
-            smp_history_batch = heap_caps_malloc(
-                HISTORY_MAX_LOAD * sizeof(history_message_t), MALLOC_CAP_SPIRAM);
-        }
-
-        if (smp_history_batch) {
-            int loaded = 0;
-            esp_err_t err = smp_history_load_recent(
-                (uint8_t)slot, smp_history_batch, HISTORY_MAX_LOAD, &loaded);
-            for (int i = 0; err == ESP_OK && s_display_marks && i < loaded; i++) {
-                chat_rx_display_text(&smp_history_batch[i]);
-            }
-
-            sg_event_t evt = {0};
-            evt.type = SG_EVT_HISTORY_BATCH;
-            evt.contact_idx = slot;
-
-            if (err == ESP_OK && loaded > 0) {
-                smp_history_batch_count = loaded;
-                smp_history_batch_slot = slot;
-                smp_history_mark_read((uint8_t)slot);
-                ESP_LOGI(TAG_APP, "History: %d messages loaded for slot %d", loaded, slot);
-            } else {
-                smp_history_batch_count = 0;
-                smp_history_batch_slot = -1;
-                ESP_LOGD(TAG_APP, "History: no messages for slot %d", slot);
-            }
-            core_emit(&evt);
-        } else {
-            ESP_LOGE(TAG_APP, "History: PSRAM alloc failed for batch buffer");
-        }
+        history_load(slot, true);
     }
 
     /* Session 49: Queue Rotation processing */

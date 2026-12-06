@@ -170,6 +170,11 @@ void smp_tasks_reset_rotation_guard(void);
 /* The shared batch smp_history_batch/_count/_slot and
  * smp_request_load_history (sets a volatile flag polled by the App Task):
  * simplego_core.h */
+
+/* App Task: a message or a change to one was stored for slot. With
+ * sg_history_set_live on and slot the chat open on the UI, its history
+ * goes to the UI at once (not marked read): true */
+bool smp_history_show_new(int slot);
 #include "smp_history.h"
 
 #endif // SMP_TASKS_H

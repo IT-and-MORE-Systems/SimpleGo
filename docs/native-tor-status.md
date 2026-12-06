@@ -1,5 +1,9 @@
 # SimpleGo Native Tor · Entwicklungsstand
 
+## Standalone repository publication
+
+SimpleGo Native Tor is public. The [verified publication commit](https://github.com/IT-and-MORE-Systems/arti-esp32p4/tree/3ffa11722fceb11e5749759a5e17517c84fee76b) retains baseline #029 and its build instructions. The [experiment index](../experiments/README.md) points to the standalone development source. The existing SimpleGo transport stub remains in place. Device execution and Tor networking are pending.
+
 ## SimpleGo Engineering Communication #029 · Eigenständiger ESP32-P4-Port
 
 6. Dezember 2026. SimpleGo Native Tor ist als eigenständiges lokales Repository vorbereitet. Zwei Offline-Links für Profil C sowie die Host- und Replay-Prüfungen waren erfolgreich. Beide Builds ergeben 115.492 Byte statisches internes RAM. Die Entscheidung über das Standalone-Remote steht aus. Das Guition-Board auf COM14 ist für Phone 15b reserviert. Hardwarestatus **WAITING_FOR_SASCHA_GO**. [Auftrag #028](engineering/incoming/028-standalone-arti-repository.md) · [Übergabe und Ergebnisse #029](engineering/outgoing/029-standalone-arti-repository.md)

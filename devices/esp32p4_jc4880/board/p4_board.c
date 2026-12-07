@@ -74,8 +74,10 @@ static volatile bool s_reveal;          /* the next frame is the first screen */
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /* Tests: the DPI DMA sends one frame and is started again for the next
  * from its interrupt. Started late, the DSI bridge has no pixels for the
- * panel and sends its fill colour (blue) until it is: every frame that
- * came later than 18 ms after the one before, with its time. */
+ * panel and sends its fill colour until it is: every frame that came
+ * later than GAP_US after the one before (a frame takes 16.54 ms), with
+ * its time. */
+#define GAP_US  16900
 #define GAP_MAX 32
 static volatile uint32_t s_gap_n;
 static int64_t s_gap_t[GAP_MAX];
@@ -96,7 +98,7 @@ void p4_board_frame_mark(int64_t t0)
 static IRAM_ATTR void gap_note(void)
 {
     int64_t now = esp_timer_get_time();
-    if (s_frame_last && now - s_frame_last > 18000) {
+    if (s_frame_last && now - s_frame_last > GAP_US) {
         uint32_t n = s_gap_n;
         if (n < GAP_MAX) {
             s_gap_t[n] = s_frame_last;
@@ -113,14 +115,14 @@ void p4_board_stream_log(const char *label, int64_t t0)
     s_gap_n = 0;
     char line[240];
     int k = snprintf(line, sizeof(line), "DSI frames started late %s: %lu", label, (unsigned long)n);
-    if (s_mark_t) {
-        k += snprintf(line + k, sizeof(line) - k, ", the marked frame on the panel %lld us after the trigger",
-                      (long long)(s_mark_t - s_mark_t0));
-        s_mark_t = 0;
+    for (uint32_t i = 0; i < n && i < GAP_MAX && k < (int)sizeof(line) - 80; i++) {
+        k += snprintf(line + k, sizeof(line) - k, "%s%+lld (%lu us)", i ? ", " : " at ms ",
+                      (long long)((s_gap_t[i] - t0) / 1000), (unsigned long)s_gap_us[i]);
     }
-    for (uint32_t i = 0; i < n && i < GAP_MAX && k < (int)sizeof(line) - 24; i++) {
-        k += snprintf(line + k, sizeof(line) - k, "%s%+lld (%lu ms)", i ? ", " : " at ms ",
-                      (long long)((s_gap_t[i] - t0) / 1000), (unsigned long)(s_gap_us[i] / 1000));
+    if (s_mark_t) {
+        snprintf(line + k, sizeof(line) - k, "; the marked frame on the panel %lld us after the trigger",
+                 (long long)(s_mark_t - s_mark_t0));
+        s_mark_t = 0;
     }
     ESP_LOGI(TAG, "%s", line);
 }

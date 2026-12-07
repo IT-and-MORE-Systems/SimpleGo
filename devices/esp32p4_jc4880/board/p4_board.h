@@ -78,6 +78,11 @@ int p4_board_fb_hash(uint32_t out[3]);
  *  t0 (esp_timer); other builds: nothing. */
 void p4_board_stream_log(const char *label, int64_t t0);
 
+/** Tests: the next frame that goes on the panel is noted; its time after
+ *  t0 (esp_timer) shows in the next p4_board_stream_log. Other builds:
+ *  nothing. */
+void p4_board_frame_mark(int64_t t0);
+
 /** Called by the board once the revealed frame is on the panel */
 void p4_backlight_reveal(void);
 

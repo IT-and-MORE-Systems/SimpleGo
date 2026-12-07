@@ -81,6 +81,17 @@ static volatile uint32_t s_gap_n;
 static int64_t s_gap_t[GAP_MAX];
 static uint32_t s_gap_us[GAP_MAX];
 static int64_t s_frame_last;
+static volatile bool s_mark;            /* note the next frame handed over */
+static volatile int s_mark_fb = -1;     /* and the time it goes on the panel */
+static volatile int64_t s_mark_t0, s_mark_t;
+
+void p4_board_frame_mark(int64_t t0)
+{
+    s_mark_t = 0;
+    s_mark_fb = -1;
+    s_mark_t0 = t0;
+    s_mark = true;
+}
 
 static IRAM_ATTR void gap_note(void)
 {
@@ -102,6 +113,11 @@ void p4_board_stream_log(const char *label, int64_t t0)
     s_gap_n = 0;
     char line[240];
     int k = snprintf(line, sizeof(line), "DSI frames started late %s: %lu", label, (unsigned long)n);
+    if (s_mark_t) {
+        k += snprintf(line + k, sizeof(line) - k, ", the marked frame on the panel %lld us after the trigger",
+                      (long long)(s_mark_t - s_mark_t0));
+        s_mark_t = 0;
+    }
     for (uint32_t i = 0; i < n && i < GAP_MAX && k < (int)sizeof(line) - 24; i++) {
         k += snprintf(line + k, sizeof(line) - k, "%s%+lld (%lu ms)", i ? ", " : " at ms ",
                       (long long)((s_gap_t[i] - t0) / 1000), (unsigned long)(s_gap_us[i] / 1000));
@@ -111,6 +127,11 @@ void p4_board_stream_log(const char *label, int64_t t0)
 #else
 static inline void gap_note(void)
 {
+}
+
+void p4_board_frame_mark(int64_t t0)
+{
+    (void)t0;
 }
 
 void p4_board_stream_log(const char *label, int64_t t0)
@@ -128,6 +149,12 @@ static IRAM_ATTR bool fb_latched(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel
     gap_note();
     BaseType_t woken = pdFALSE;
     if (s_pend >= 0) {
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        if (s_mark_fb >= 0 && s_pend == s_mark_fb) {
+            s_mark_fb = -1;
+            s_mark_t = esp_timer_get_time();
+        }
+#endif
         s_scan = s_pend;
         s_pend = -1;
         xSemaphoreGiveFromISR(s_latch, &woken);
@@ -157,6 +184,12 @@ static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px)
     /* if the frame start came between the two lines, the panel shows px
      * already and the next one sets s_scan: only waits a frame longer */
     s_pend = fb_index(px);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (s_mark) {
+        s_mark = false;
+        s_mark_fb = s_pend;
+    }
+#endif
     if (s_reveal) {
         /* the first screen: light once its frame is on the panel */
         while (s_pend >= 0) xSemaphoreTake(s_latch, portMAX_DELAY);

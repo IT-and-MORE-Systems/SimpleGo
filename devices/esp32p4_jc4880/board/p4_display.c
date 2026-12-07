@@ -7,11 +7,12 @@
  * The backlight stays off until the first complete frame of the first
  * screen is on the panel (p4_backlight_reveal, from the flush). A software
  * reset keeps the backlight pin high and the panel out of reset while the
- * DSI link goes down under it, and the ST7701 then shows a blue field
- * (Phone 15b): before every restart the backlight is switched off and its
- * pin held low through the reset; the bootloader drives it low as well
- * (bootloader_components/p4_boot_hooks), for the resets that skip the
- * shutdown handlers (a panic, a watchdog).
+ * DSI link goes down under it, and the panel shows a blue field (Phone
+ * 15b; most likely the DSI bridge's fill colour, which is blue after a
+ * reset, see p4_display_init): before every restart the backlight is
+ * switched off and its pin held low through the reset; the bootloader
+ * drives it low as well (bootloader_components/p4_boot_hooks), for the
+ * resets that skip the shutdown handlers (a panic, a watchdog).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -30,6 +31,7 @@
 #include "esp_lcd_st7701.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "soc/mipi_dsi_bridge_struct.h"
 
 static const char *TAG = "P4_LCD";
 
@@ -215,6 +217,12 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7701(*io, &dev_cfg, panel), TAG, "ST7701");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(*panel), TAG, "panel reset");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(*panel), TAG, "panel init");
+    /* A frame the DPI DMA starts late (it is started again for every frame
+     * from an interrupt) has no pixels for the DSI bridge, which then sends
+     * its fill colour: 0x3FFF after a reset, blue (Phone 15c). Black on
+     * this dark interface instead. */
+    MIPI_DSI_BRIDGE.dpi_rsv_dpi_data.dpi_rsv_data = 0;
+    MIPI_DSI_BRIDGE.dpi_config_update.dpi_config_update = 1;
 
     int refresh_x10 = (int)((int64_t)P4_DPI_CLK_MHZ * 10000000 /
         ((P4_LCD_H_RES + HSYNC_PULSE + HSYNC_BACK + HSYNC_FRONT) *

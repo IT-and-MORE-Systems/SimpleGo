@@ -374,9 +374,10 @@ void sg_info_format_en(const sg_info_t *info, char *out, size_t cap);
  *
  * The last message and the counts of every contact, kept in RAM for a chat
  * list, so it needs no SD access per row. A device that wants them calls
- * sg_chat_summaries_load() once after simplego_core_mount_storage(). The
- * core reads the last record of every contact's history as soon as its
- * history engine has started (inside simplego_core_run) and then sends
+ * sg_chat_summaries_load() once after simplego_core_load(): it starts the
+ * history engine and reads the last record of every contact's history. If
+ * the engine cannot start yet (no SD card), the core reads them once it
+ * has started (inside simplego_core_run) and then sends
  * SG_EVT_CHATS_CHANGED; from then on it keeps them current as messages are
  * stored, read, changed and deleted.
  *==========================================================================*/
@@ -394,9 +395,9 @@ typedef struct {
                                      * character ("" if deleted) */
 } sg_chat_summary_t;
 
-/** Read the summaries of all contacts (SD). Once, on a task with an
- *  internal RAM stack, after simplego_core_mount_storage() and before
- *  simplego_core_run(). */
+/** Read the summaries of all contacts (SD). Once, on the task that calls
+ *  simplego_core_run() (internal RAM stack), after simplego_core_load()
+ *  and simplego_core_mount_storage(), before simplego_core_run(). */
 void sg_chat_summaries_load(void);
 
 /** Copy the summary of contact idx (any task). False if there is none

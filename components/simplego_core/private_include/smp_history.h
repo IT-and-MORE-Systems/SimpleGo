@@ -119,6 +119,10 @@ esp_err_t smp_history_init(void);
  *  asked for them and the history engine is ready. True if read. */
 bool smp_history_summaries_reload(void);
 
+/** The summaries were read since the history engine started (by
+ *  sg_chat_summaries_load before the UI, or by a reload). */
+bool smp_history_summaries_read(void);
+
 /** Append one message to the history file for the given slot. */
 esp_err_t smp_history_append(uint8_t slot, const history_message_t *msg);
 

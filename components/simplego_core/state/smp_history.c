@@ -45,6 +45,7 @@
 #include "freertos/semphr.h"
 #include "core_platform.h"      // storage bus lock (T-Deck: the LVGL mutex, Session 37b)
 #include "esp_heap_caps.h"     // Session 40a: PSRAM allocation for raw record buffer
+#include "esp_timer.h"
 #include "esp_mac.h"           // SEC-05: Device-bound HKDF via chip MAC
 #include "sodium.h"            // sodium_memzero
 #include <stddef.h>
@@ -1310,6 +1311,7 @@ static esp_err_t history_delete(uint8_t slot)
  * ============================================================ */
 
 static sg_chat_summary_t *s_sum;
+static bool s_sum_read;         /* read since the history engine started */
 static SemaphoreHandle_t s_sum_lock;
 static StaticSemaphore_t s_sum_lock_buf;
 
@@ -1375,21 +1377,33 @@ void sg_chat_summaries_load(void)
         ESP_LOGE(TAG, "chat summaries: no memory");
         return;
     }
-    smp_history_summaries_reload();
+    /* Phone 15c: the history engine starts here, on the task that later
+     * runs the App Task's loop, so the summaries are there before the
+     * device builds its chat list; without it (no card, no key) the App
+     * Task tries again (smp_tasks.c app_init_run) */
+    if (smp_storage_sd_available() && smp_history_init() == ESP_OK) {
+        smp_history_summaries_reload();
+    }
 }
 
-/* The history engine starts in the App Task, after the UI asked for the
- * summaries: they are read once it is ready (smp_tasks.c app_init_run) */
+bool smp_history_summaries_read(void)
+{
+    return s_sum_read;
+}
+
 bool smp_history_summaries_reload(void)
 {
     if (!s_sum || !s_initialized || !smp_storage_sd_available()) return false;
+    int64_t t0 = esp_timer_get_time();
     int n = 0;
     for (int i = 0; i < HISTORY_MAX_SLOTS && i < SG_MAX_CONTACTS; i++) {
         if (!sg_contact_is_active(i)) continue;
         sum_refresh((uint8_t)i);
         n++;
     }
-    ESP_LOGI(TAG, "chat summaries of %d contact(s) loaded", n);
+    s_sum_read = true;
+    ESP_LOGI(TAG, "chat summaries of %d contact(s) loaded in %lld ms", n,
+             (long long)((esp_timer_get_time() - t0) / 1000));
     return true;
 }
 

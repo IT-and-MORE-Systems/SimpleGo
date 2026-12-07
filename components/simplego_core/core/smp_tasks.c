@@ -1209,7 +1209,10 @@ static void app_init_run(uint8_t **local_block_out)
     esp_err_t hist_ret = smp_history_init();
     if (hist_ret != ESP_OK)
         ESP_LOGW(TAG_APP, "History init failed -- SD not available?");
-    if (hist_ret == ESP_OK && smp_history_summaries_reload() && core_events_on()) {
+    /* read before the UI was built (sg_chat_summaries_load): no second
+     * read, no event that would rebuild the chat list */
+    if (hist_ret == ESP_OK && !smp_history_summaries_read() &&
+        smp_history_summaries_reload() && core_events_on()) {
         sg_event_t evt = {0};
         evt.type = SG_EVT_CHATS_CHANGED;
         core_emit(&evt);

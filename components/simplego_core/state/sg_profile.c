@@ -613,6 +613,15 @@ void sg_profile_migrate_history_files(void)
     int moved = 0;
     mkdir("/sdcard/simplego", 0755);
     mkdir(SG_PROFILE_DATA_DIR, 0755);
+    /* one look at the old directory first: each of the 384 names below
+     * costs an SD read, about 570 ms on every unlock (Phone 15c) */
+    DIR *d = opendir("/sdcard/simplego/msgs");
+    if (!d) return;
+    bool any = false;
+    struct dirent *de;
+    while (!any && (de = readdir(d)) != NULL) any = strncasecmp(de->d_name, "chat_", 5) == 0;
+    closedir(d);
+    if (!any) return;
     for (int slot = 0; slot < 128; slot++) {
         for (int k = 0; k < 3; k++) {
             char from[64], to[64], logical[16], n83[13];

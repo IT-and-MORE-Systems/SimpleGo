@@ -206,6 +206,7 @@ typedef struct {
     int mode;                   /* 0 all, 1 contacts */
     ui_net_t net;
     bool refresh_due;
+    bool shown;                 /* shown once: the list was built for it */
     lv_timer_t *refresh;
 } chats_ctx_t;
 
@@ -316,14 +317,25 @@ static void scroll_ev(lv_event_t *e)
     }
 }
 
+/* A new list ends its rows' entrance at once (Phone 15c: the rows jumped
+ * after an unlock): while they still come in, the refresh waits for the
+ * timer's next turn */
 static void refresh_cb(lv_timer_t *t)
 {
     ui_page_t *p = lv_timer_get_user_data(t);
     chats_ctx_t *c = p->ctx;
+    if (ui_nav_rows_running(p)) return;
     lv_timer_pause(t);
     if (!c->refresh_due) return;
     c->refresh_due = false;
     list_fill(p);
+}
+
+static void refresh_soon(chats_ctx_t *c)
+{
+    c->refresh_due = true;
+    lv_timer_reset(c->refresh);
+    lv_timer_resume(c->refresh);
 }
 
 static void chats_build(ui_page_t *p)
@@ -391,8 +403,16 @@ static void chats_shown(ui_page_t *p)
         s_sheen_done = true;
         ui_go_sheen();
     }
-    /* back from a conversation: counts and order may have changed */
-    list_fill(p);
+    /* the first time the list was just built; back from a conversation
+     * counts and order may have changed */
+    chats_ctx_t *c = p->ctx;
+    if (!c->shown) {
+        c->shown = true;
+    } else if (ui_nav_rows_running(p)) {
+        refresh_soon(c);
+    } else {
+        list_fill(p);
+    }
 }
 
 static void chats_tick(ui_page_t *p)
@@ -415,9 +435,7 @@ static void chats_event(ui_page_t *p, const sg_event_t *e)
     case SG_EVT_UPDATE_STATUS:
     case SG_EVT_CHATS_CHANGED:
         /* many events come in bursts: one refresh after them */
-        c->refresh_due = true;
-        lv_timer_reset(c->refresh);
-        lv_timer_resume(c->refresh);
+        refresh_soon(c);
         break;
     default:
         break;

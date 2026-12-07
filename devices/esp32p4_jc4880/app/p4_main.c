@@ -183,15 +183,19 @@ static void p4_scrub_free_ram(void)
  * be taken from them. Each free block is cleared in place, the heap's own
  * fields kept: TLSF keeps two list links at the start of a free block's
  * data and the next block's back link in its last word. The walk holds
- * the heap's lock, so a pass clears at most SCRUB_CHUNK bytes and the
- * next pass goes on after the last block it cleared. */
+ * the heap's lock, with the interrupts of this core off, so a pass clears
+ * at most SCRUB_CHUNK bytes, a large block in parts too, and the next pass
+ * goes on where the last one stopped. Phone 15c: a pass that cleared a
+ * whole 20 MB block took 85 ms; the panel's DMA, started again for every
+ * frame from an interrupt, stopped meanwhile and the DSI bridge sent its
+ * fill colour, blue, for five frames. 64 KB take about 0.3 ms. */
 #define SCRUB_CHUNK     (64 * 1024)
 #define TLSF_FREE_HEAD  (2 * sizeof(void *))
 #define TLSF_FREE_TAIL  sizeof(void *)
 
 typedef struct {
     int heap;                   /* the heap (1, 2, ... in walk order) this pass works in */
-    uintptr_t after;            /* and its blocks from here on */
+    uintptr_t after;            /* and its free bytes from here on */
     int cur;                    /* the heap the walk is in */
     intptr_t cur_start;
     size_t budget, bytes;
@@ -212,15 +216,18 @@ static bool scrub_block(walker_heap_into_t h, walker_block_info_t b, void *user)
         s->heap = s->cur;
         s->after = 0;
     }
-    uintptr_t p = (uintptr_t)b.ptr;
-    if (p < s->after) return true;
-    s->after = p + 1;
     if (b.used || b.size <= TLSF_FREE_HEAD + TLSF_FREE_TAIL) return true;
-    size_t n = b.size - TLSF_FREE_HEAD - TLSF_FREE_TAIL;
-    memset((uint8_t *)b.ptr + TLSF_FREE_HEAD, 0, n);
+    uintptr_t lo = (uintptr_t)b.ptr + TLSF_FREE_HEAD;
+    uintptr_t hi = (uintptr_t)b.ptr + b.size - TLSF_FREE_TAIL;
+    if (hi <= s->after) return true;
+    if (lo < s->after) lo = s->after;
+    size_t n = hi - lo;
+    if (n > s->budget) n = s->budget;
+    memset((void *)lo, 0, n);
+    s->after = lo + n;
     s->bytes += n;
-    if (n >= s->budget) s->full = true;
-    else s->budget -= n;
+    s->budget -= n;
+    s->full = s->budget == 0;
     return !s->full;
 }
 

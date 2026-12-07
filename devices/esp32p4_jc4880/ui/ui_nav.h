@@ -124,6 +124,10 @@ void ui_nav_rows(ui_page_t *p, lv_obj_t *box);
  *  Only for the top page, and not while a transition runs. */
 void ui_nav_rows_play(ui_page_t *p, lv_obj_t *box);
 
+/** p's rows are still coming in (in a transition or after it): its list
+ *  is shown from images until they are in */
+bool ui_nav_rows_running(const ui_page_t *p);
+
 /** Open a page on top */
 ui_page_t *ui_nav_push(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr);
 

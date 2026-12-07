@@ -105,6 +105,8 @@ static struct {
     int32_t v;                  /* where it is: ms since the start */
     int64_t exec_us, draw_us, draw_t0, wait_us, flush_t0, comp_us;
     uint32_t exec_n, draw_n, exec_max, draw_max, comp_n, comp_max;
+    int64_t frame_last;         /* the last frame handed to the panel (us) */
+    uint32_t gap_max, late;     /* the longest time between two frames; frames later than 20 ms */
     int64_t pre_us, sync_us, post_us, comp_end, flush_q_us;
     bool composed;              /* this frame's composition is done */
     bool flushed;               /* this frame's wave is drawn */
@@ -324,6 +326,15 @@ static void frame_cb(lv_event_t *e)
     ui_fps_frame();
     if (s_tr.on && s_tr.trig && !s_tr.first_us && s_tr.comp_n)
         s_tr.first_us = (uint32_t)(esp_timer_get_time() - s_tr.trig);
+    if (s_tr.on) {
+        int64_t now = esp_timer_get_time();
+        if (s_tr.frame_last) {
+            uint32_t gap = (uint32_t)(now - s_tr.frame_last);
+            if (gap > s_tr.gap_max) s_tr.gap_max = gap;
+            if (gap > 20000) s_tr.late++;
+        }
+        s_tr.frame_last = now;
+    }
     /* the touch read (and the throw's next step) before the next frame */
     if (s_scroll_indev) lv_timer_ready(lv_indev_get_read_timer(s_scroll_indev));
     /* the next frame starts at once: the port's task would sleep until
@@ -2423,10 +2434,12 @@ static void rows_done(lv_anim_t *a)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
-    ESP_LOGI(TAG, "rows: %d in (images %lu us), %lu frames in %lu ms (%lu fps), composing %lu us per frame (max %lu)",
+    ESP_LOGI(TAG, "rows: %d in (images %lu us), %lu frames in %lu ms (%lu fps), composing %lu us per frame (max %lu), "
+             "longest gap between frames %lu us, %lu later than 20 ms",
              s_lr.n, (unsigned long)s_lr.snap_us,
              (unsigned long)s_last_frames, (unsigned long)ms, (unsigned long)(ms ? s_last_frames * 1000 / ms : 0),
-             (unsigned long)(s_tr.comp_n ? s_tr.comp_us / s_tr.comp_n : 0), (unsigned long)s_tr.comp_max);
+             (unsigned long)(s_tr.comp_n ? s_tr.comp_us / s_tr.comp_n : 0), (unsigned long)s_tr.comp_max,
+             (unsigned long)s_tr.gap_max, (unsigned long)s_tr.late);
     rows_stop();
 }
 
@@ -2473,6 +2486,11 @@ static void rows_frame(void)
 {
     ppa_page(s_tr.buf_under, 0, 0, 0, 0, UI_W, UI_H, 0);
     rows_draw(0, 0, 255);
+}
+
+bool ui_nav_rows_running(const ui_page_t *p)
+{
+    return p && s_lr.on && s_lr.page == p;
 }
 
 void ui_nav_rows(ui_page_t *p, lv_obj_t *box)
@@ -2564,7 +2582,8 @@ static void tr_done(lv_anim_t *a)
              (unsigned long)(s_tr.comp_n ? s_tr.comp_us / s_tr.comp_n : 0), (unsigned long)s_tr.comp_max,
              (unsigned long)(s_tr.draw_n ? s_tr.draw_us / s_tr.draw_n : 0), (unsigned long)s_tr.draw_max,
              (unsigned long)(s_tr.draw_n ? s_tr.wait_us / s_tr.draw_n : 0));
-    ESP_LOGI(TAG, "  first frame on the panel %lu us after the trigger", (unsigned long)s_tr.first_us);
+    ESP_LOGI(TAG, "  first frame on the panel %lu us after the trigger, longest gap between frames %lu us, "
+             "%lu later than 20 ms", (unsigned long)s_tr.first_us, (unsigned long)s_tr.gap_max, (unsigned long)s_tr.late);
     if (s_tr.comp_n) {
         ESP_LOGI(TAG, "  before composing %lu us, cache sync %lu us, after composing until the flush %lu us "
                  "(of which %lu us waiting for the PPA), %lu PPA operations",

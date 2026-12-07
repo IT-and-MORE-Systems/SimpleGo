@@ -14,6 +14,7 @@
 #define P4_BOARD_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 #include "driver/i2c_master.h"
 
@@ -71,6 +72,11 @@ const uint8_t *p4_board_fb_shown(void);
 /** Tests: a hash (FNV-1a) of each of the three frame buffers; returns the
  *  one on the panel. Equal hashes: the buffers show the same picture. */
 int p4_board_fb_hash(uint32_t out[3]);
+
+/** Tests: logs the frames the panel got late since the last call (the
+ *  DSI bridge showed its fill colour meanwhile), their times in ms after
+ *  t0 (esp_timer); other builds: nothing. */
+void p4_board_stream_log(const char *label, int64_t t0);
 
 /** Called by the board once the revealed frame is on the panel */
 void p4_backlight_reveal(void);

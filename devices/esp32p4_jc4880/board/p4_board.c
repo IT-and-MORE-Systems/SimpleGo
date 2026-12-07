@@ -9,6 +9,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "p4_board.h"
+
+#include <stdio.h>
 #include "p4_display.h"
 #include "p4_boot_screen.h"
 
@@ -69,11 +71,61 @@ static volatile int s_pend = -1;        /* the buffer that waits for the next fr
 static SemaphoreHandle_t s_latch;       /* given when the waiting buffer went on the panel */
 static volatile bool s_reveal;          /* the next frame is the first screen */
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Tests: the DPI DMA sends one frame and is started again for the next
+ * from its interrupt. Started late, the DSI bridge has no pixels for the
+ * panel and sends its fill colour (blue) until it is: every frame that
+ * came later than 18 ms after the one before, with its time. */
+#define GAP_MAX 32
+static volatile uint32_t s_gap_n;
+static int64_t s_gap_t[GAP_MAX];
+static uint32_t s_gap_us[GAP_MAX];
+static int64_t s_frame_last;
+
+static IRAM_ATTR void gap_note(void)
+{
+    int64_t now = esp_timer_get_time();
+    if (s_frame_last && now - s_frame_last > 18000) {
+        uint32_t n = s_gap_n;
+        if (n < GAP_MAX) {
+            s_gap_t[n] = s_frame_last;
+            s_gap_us[n] = (uint32_t)(now - s_frame_last);
+        }
+        s_gap_n = n + 1;
+    }
+    s_frame_last = now;
+}
+
+void p4_board_stream_log(const char *label, int64_t t0)
+{
+    uint32_t n = s_gap_n;
+    s_gap_n = 0;
+    char line[240];
+    int k = snprintf(line, sizeof(line), "DSI frames started late %s: %lu", label, (unsigned long)n);
+    for (uint32_t i = 0; i < n && i < GAP_MAX && k < (int)sizeof(line) - 24; i++) {
+        k += snprintf(line + k, sizeof(line) - k, "%s%+lld (%lu ms)", i ? ", " : " at ms ",
+                      (long long)((s_gap_t[i] - t0) / 1000), (unsigned long)(s_gap_us[i] / 1000));
+    }
+    ESP_LOGI(TAG, "%s", line);
+}
+#else
+static inline void gap_note(void)
+{
+}
+
+void p4_board_stream_log(const char *label, int64_t t0)
+{
+    (void)label;
+    (void)t0;
+}
+#endif
+
 static IRAM_ATTR bool fb_latched(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *e, void *ctx)
 {
     (void)panel;
     (void)e;
     (void)ctx;
+    gap_note();
     BaseType_t woken = pdFALSE;
     if (s_pend >= 0) {
         s_scan = s_pend;

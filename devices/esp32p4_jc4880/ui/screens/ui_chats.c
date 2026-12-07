@@ -289,7 +289,8 @@ static void list_fill(ui_page_t *p)
     if (c->mode == 0) vault_row(c->list);
     lv_obj_update_layout(c->list);
     lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
-    ESP_LOGI(TAG, "list: %d contact(s) in %lld ms", n, (esp_timer_get_time() - t0) / 1000);
+    ESP_LOGI(TAG, "list: %d contact(s) in %lld ms%s", n, (esp_timer_get_time() - t0) / 1000,
+             ui_nav_rows_running(p) ? " (its rows were still coming in)" : "");
 }
 
 static void seg_changed(lv_event_t *e)

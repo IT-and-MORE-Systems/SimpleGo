@@ -7,6 +7,11 @@
  *   swipe X1 Y1 X2 Y2 [ms]   a finger moving from X1,Y1 to X2,Y2
  *   go tap|down|left|right [px]   the GO gestures on the GO button
  *   go drag DX DY            a finger on GO moved by DX,DY and held there
+ *   go double [A B C]        a double tap on GO; with A B C: held A ms,
+ *                            lifted B ms, held C ms (a finger's timing)
+ *   dsi                      the frames the panel got late since the last report
+ *   dsi color RGB            the colour sent while the DSI FIFO is empty
+ *   starve MS                load PSRAM from both cores for MS ms
  *   down X Y / move X Y [ms] / up   a finger held, moved, lifted
  *   slow K                   every UI motion K times slower (1: normal)
  *   series N MS [fb]         from now on, N screenshots MS apart (in memory);
@@ -595,6 +600,52 @@ out:
 
 /* the GO dock drawn on its own (a snapshot), as LVGL draws it per frame
  * while it stays over a transition */
+/* ---- the panel's stream under load (Phone 15c) ----
+ * starve MS: both cores write 4 MB of PSRAM each, over and over, and the
+ * AXI GDMA copies 1 MB blocks, for MS ms: the DSI bridge's FIFO may run
+ * empty (an underrun). dsi color RGB: the colour the bridge sends while
+ * its FIFO is empty (30 bit, 10 per channel; reset: 0x3FFF, blue). */
+#include "soc/mipi_dsi_bridge_struct.h"
+
+static volatile bool s_starve_on;
+
+static void starve_task(void *arg)
+{
+    uint8_t *b = arg;
+    while (s_starve_on) memset(b, 0x5A, 4 * 1024 * 1024);
+    vTaskDelete(NULL);
+}
+
+static void starve(int ms)
+{
+    uint8_t *b0 = heap_caps_malloc(4 * 1024 * 1024, MALLOC_CAP_SPIRAM);
+    uint8_t *b1 = heap_caps_malloc(4 * 1024 * 1024, MALLOC_CAP_SPIRAM);
+    if (!b0 || !b1) {
+        ESP_LOGW(TAG, "starve: no memory");
+        heap_caps_free(b0);
+        heap_caps_free(b1);
+        return;
+    }
+    int64_t t0 = esp_timer_get_time();
+    p4_board_stream_log("before the load", t0);
+    s_starve_on = true;
+    xTaskCreatePinnedToCore(starve_task, "starve0", 3072, b0, 1, NULL, 0);
+    xTaskCreatePinnedToCore(starve_task, "starve1", 3072, b1, 1, NULL, 1);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    s_starve_on = false;
+    vTaskDelay(pdMS_TO_TICKS(100));
+    p4_board_stream_log("under the load", t0);
+    heap_caps_free(b0);
+    heap_caps_free(b1);
+}
+
+static void dsi_color(uint32_t v)
+{
+    MIPI_DSI_BRIDGE.dpi_rsv_dpi_data.dpi_rsv_data = v & 0x3FFFFFFF;
+    MIPI_DSI_BRIDGE.dpi_config_update.dpi_config_update = 1;
+    ESP_LOGI(TAG, "DSI underrun colour 0x%08lx", (unsigned long)(v & 0x3FFFFFFF));
+}
+
 static void bench_dock(void)
 {
     lv_obj_t *dock = ui_go_dock();
@@ -759,6 +810,23 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "go double") == 0) {
         tap(GO_CX, GO_CY);
         tap(GO_CX, GO_CY);
+    } else if (sscanf(line, "go double %d %d %d", &a, &b, &c) == 3) {
+        /* a finger's double tap: held a ms, lifted b ms, held c ms */
+        vp_init();
+        finger(GO_CX, GO_CY, true);
+        vTaskDelay(pdMS_TO_TICKS(a));
+        finger(GO_CX, GO_CY, false);
+        vTaskDelay(pdMS_TO_TICKS(b));
+        finger(GO_CX, GO_CY, true);
+        vTaskDelay(pdMS_TO_TICKS(c));
+        finger(GO_CX, GO_CY, false);
+        vTaskDelay(pdMS_TO_TICKS(60));
+    } else if (sscanf(line, "starve %d", &a) == 1) {
+        starve(a);
+    } else if (sscanf(line, "dsi color %x", (unsigned *)&a) == 1) {
+        dsi_color((uint32_t)a);
+    } else if (strcmp(line, "dsi") == 0) {
+        p4_board_stream_log("since the last report", esp_timer_get_time());
     } else if (strcmp(line, "fbhash") == 0) {
         uint32_t h[3];
         lvgl_port_lock(0);

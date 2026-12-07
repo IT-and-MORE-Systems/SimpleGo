@@ -266,13 +266,19 @@ static bool lock_in_place(void)
 {
     int64_t t0 = esp_timer_get_time();
     p4_events_stop();
+    int64_t te = esp_timer_get_time();
     ui_lock_teardown();
+    int64_t tu = esp_timer_get_time();
     p4_wifi_stop();
+    int64_t tw = esp_timer_get_time();
     if (simplego_core_reset() != 0) return false;
     int64_t t1 = esp_timer_get_time();
     ui_stack_wipe();
     size_t z = scrub_free_heap();
     int64_t t2 = esp_timer_get_time();
+    ESP_LOGI(TAG, "lock steps (ms after the start): events %lld, UI %lld, Wi-Fi %lld, core %lld, RAM %lld",
+             (long long)((te - t0) / 1000), (long long)((tu - t0) / 1000), (long long)((tw - t0) / 1000),
+             (long long)((t1 - t0) / 1000), (long long)((t2 - t0) / 1000));
     p4_platform_register();
     if (simplego_core_init() != 0) return false;
     if (sg_profile_boot() != SG_PROFILE_LOCKED) return false;
@@ -283,6 +289,7 @@ static bool lock_in_place(void)
              "the core again %lld ms", (long long)((t3 - t0) / 1000), (long long)((t1 - t0) / 1000),
              (unsigned)(z / 1024), (long long)((t2 - t1) / 1000), (long long)((t3 - t2) / 1000));
     mem_report("locked");
+    p4_board_stream_log("while the profile was taken apart", t0);
     return true;
 }
 

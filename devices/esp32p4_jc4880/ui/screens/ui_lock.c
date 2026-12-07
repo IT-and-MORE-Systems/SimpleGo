@@ -279,6 +279,7 @@ static void opened_done(void)
     if (s_t0) {
         ESP_LOGI(TAG, "unlock: the chats are in, %lld ms after the calculation was typed",
                  (long long)((esp_timer_get_time() - s_t0) / 1000));
+        p4_board_stream_log("during the unlock", s_t0);
     }
     s_t0 = 0;
 }
@@ -330,6 +331,7 @@ static void closed_done(void)
     lv_obj_move_foreground(s_root);
     s_state = LK_CLOSED;
     ESP_LOGI(TAG, "lock: the calculator is in, %lld ms after the lock", (long long)((esp_timer_get_time() - s_t0) / 1000));
+    p4_board_stream_log("during the lock push", s_t0);
     simplego_core_request_stop();
     xSemaphoreGive(s_closed);
 }
@@ -339,6 +341,7 @@ void ui_lock_now(void)
     if (s_state != LK_OPEN || !sg_profile_calc_enabled()) return;
     s_t0 = esp_timer_get_time();
     ESP_LOGI(TAG, "lock now");
+    p4_board_stream_log("before the lock", s_t0);
     s_state = LK_CLOSING;
     if (!s_root) {
         /* the calculator was switched on while the profile was open */

@@ -25,6 +25,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_calc_pad.h"
+#include "widgets/ui_go.h"
 #include "sg_profile.h"
 #include "simplego_core.h"
 #include "p4_board.h"
@@ -329,6 +330,7 @@ void ui_lock_now(void)
     p4_board_stream_log("before the lock", s_t0);
     s_state = LK_CLOSING;
     if (!s_root) calc_build();      /* the calculator was switched on while the profile was open */
+    ui_go_rest();                   /* a GO tap waiting for a second one is dropped */
     ui_nav_lock_cut();
     calc_rest();
     lv_obj_set_hidden(s_root, false);

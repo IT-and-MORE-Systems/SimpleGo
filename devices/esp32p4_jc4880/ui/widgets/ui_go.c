@@ -73,6 +73,7 @@ typedef struct {
     int32_t open_t;             /* its look: 0 at rest .. 255 open */
     int glow_k;                 /* the glow step drawn */
     int64_t last_tap;
+    lv_timer_t *tap_wait;       /* a tap waits DOUBLE_MS for a second one */
 } go_t;
 
 static go_t s_go;
@@ -439,6 +440,9 @@ void ui_go_rest(void)
     lv_anim_delete(&g->ext, ext_exec);
     lv_anim_delete(&g->fx, fx_exec);
     lv_anim_delete(&g->scale, scale_exec);
+    /* a tap still waiting for a second one is dropped */
+    g->last_tap = 0;
+    lv_timer_pause(g->tap_wait);
     g->pressed = g->dragging = false;
     g->axis = g->axis_r = 0;
     g->ext = 0;
@@ -526,16 +530,29 @@ static void btn_event(lv_event_t *e)
             else if (axis == 'x' && dx < -SIDE_FIRE) fire(UI_GO_LEFT, UI_GO_CX - UI_GO_SIDE, UI_GO_CY);
             return;
         }
-        /* a tap: at once; a second one within 280 ms is the double tap */
+        /* a second tap within 280 ms is the double tap: it locks at once.
+         * A tap waits those 280 ms first (Phone 15c, Sascha: the first tap
+         * of a double tap opened the menu, which moved before the lock) */
         int64_t now = esp_timer_get_time();
         if (g->last_tap && now - g->last_tap < (int64_t)ui_ms(DOUBLE_MS) * 1000) {
             g->last_tap = 0;
+            lv_timer_pause(g->tap_wait);
             fire(UI_GO_DOUBLE, UI_GO_CX, UI_GO_CY);
             return;
         }
         g->last_tap = now;
-        fire(UI_GO_TAP, UI_GO_CX, UI_GO_CY);
+        lv_timer_set_period(g->tap_wait, ui_ms(DOUBLE_MS));
+        lv_timer_reset(g->tap_wait);
+        lv_timer_resume(g->tap_wait);
     }
+}
+
+static void tap_wait_cb(lv_timer_t *t)
+{
+    lv_timer_pause(t);
+    if (!s_go.last_tap) return;
+    s_go.last_tap = 0;
+    fire(UI_GO_TAP, UI_GO_CX, UI_GO_CY);
 }
 
 /* ---- the sheen ---- */
@@ -623,6 +640,8 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     if (g->dock) return;
     g->cb = cb;
     g->scale = 256;
+    g->tap_wait = lv_timer_create(tap_wait_cb, DOUBLE_MS, NULL);
+    lv_timer_pause(g->tap_wait);
 
     lv_obj_t *dock = ui_box(screen);
     lv_obj_set_clickable(dock, true);      /* touches on the dock stay there */

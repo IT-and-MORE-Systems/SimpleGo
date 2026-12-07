@@ -15,9 +15,10 @@
  *    search icon appears.
  *  - release: down past 32 px opens search, sideways past 70 px scan or
  *    the one-time link; else the pill snaps back with the go spring.
- *  - tap: the GO menu (or closes the open GO page). A second tap within
- *    280 ms is the double tap (the calculator lock: lock now); a 2 s hold
- *    is reserved for a later step and does nothing.
+ *  - tap: the GO menu (or closes the open GO page), 280 ms after the tap
+ *    if no second tap came. A second tap within 280 ms is the double tap
+ *    (the calculator lock: lock now), at once and with nothing moved
+ *    before it; a 2 s hold is reserved for a later step and does nothing.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

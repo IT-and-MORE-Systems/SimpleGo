@@ -8,10 +8,10 @@
  * the latest one; a match opens the profile and app_main goes on.
  *
  * Phone 15b: locking is not a restart. The calculator is one object tree
- * on the top layer, built once and hidden while a profile is open. Lock:
- * the open page leaves to the right over the calculator's image (the
- * Phone 13 push backwards, ui_nav_lock_push), then the calculator shows,
- * the core is told to stop, and app_main takes the rest down in place:
+ * on the top layer, built once and hidden while a profile is open. Lock
+ * (Phone 15c: at once, no motion): a running transition ends, the pages
+ * hide, the calculator shows and is drawn on the spot, the core is told
+ * to stop, and app_main takes the rest down in place:
  * the UI here (ui_lock_teardown), the core with its keys (simplego_core_reset),
  * all free RAM zeroed; then the core starts again, locked (ui_lock_rearm).
  * Unlock: the chats come in from the right over the calculator.
@@ -68,14 +68,13 @@ typedef enum {
     LK_LOCKED,      /* the calculator, the unlock task checks */
     LK_OPENING,     /* a calculation opened the profile, the chats come */
     LK_OPEN,
-    LK_CLOSING,     /* the lock push */
+    LK_CLOSING,     /* the calculator is being drawn */
     LK_CLOSED,      /* the calculator; app_main takes the profile down */
 } lk_t;
 
 static calc_t s_calc;
 static lv_obj_t *s_root;                /* the calculator, on the top layer */
 static lv_obj_t *s_expr, *s_result;
-static lv_draw_buf_t *s_rest;           /* its image at rest, for the lock push */
 static volatile lk_t s_state = LK_OFF;
 static int64_t s_t0;                    /* the unlock's or the lock's start */
 
@@ -271,10 +270,6 @@ void ui_lock_wait(void)
 static void opened_done(void)
 {
     s_state = LK_OPEN;
-    /* the calculator at rest, for the next lock: taken now, after the
-     * push, in the language now in use */
-    ui_nav_snap_free(&s_rest);
-    if (s_root) s_rest = ui_nav_snap_obj(s_root);
     lv_display_trigger_activity(NULL);  /* the auto-lock wait starts now */
     if (s_t0) {
         ESP_LOGI(TAG, "unlock: the chats are in, %lld ms after the calculation was typed",
@@ -322,20 +317,10 @@ void ui_lock_wait_closed(void)
  * locking
  * ====================================================================*/
 
-/* the lock push is over (or did not start): the calculator shows, the
- * core is told to stop; app_main goes on from ui_lock_wait_closed */
-static void closed_done(void)
-{
-    calc_rest();
-    lv_obj_set_hidden(s_root, false);
-    lv_obj_move_foreground(s_root);
-    s_state = LK_CLOSED;
-    ESP_LOGI(TAG, "lock: the calculator is in, %lld ms after the lock", (long long)((esp_timer_get_time() - s_t0) / 1000));
-    p4_board_stream_log("during the lock push", s_t0);
-    simplego_core_request_stop();
-    xSemaphoreGive(s_closed);
-}
-
+/* Phone 15c: the calculator at once, without any motion. Whatever runs
+ * (a page push, the menu's stage, rows) ends where it is, the pages hide,
+ * and the calculator is drawn now instead of at the next refresh; the
+ * core is told to stop, app_main goes on from ui_lock_wait_closed. */
 void ui_lock_now(void)
 {
     if (s_state != LK_OPEN || !sg_profile_calc_enabled()) return;
@@ -343,13 +328,18 @@ void ui_lock_now(void)
     ESP_LOGI(TAG, "lock now");
     p4_board_stream_log("before the lock", s_t0);
     s_state = LK_CLOSING;
-    if (!s_root) {
-        /* the calculator was switched on while the profile was open */
-        calc_build();
-        lv_obj_set_hidden(s_root, true);
-    }
-    if (!s_rest) s_rest = ui_nav_snap_obj(s_root);
-    if (!s_rest || !ui_nav_lock_push(s_rest, closed_done)) closed_done();
+    if (!s_root) calc_build();      /* the calculator was switched on while the profile was open */
+    ui_nav_lock_cut();
+    calc_rest();
+    lv_obj_set_hidden(s_root, false);
+    lv_obj_move_foreground(s_root);
+    p4_board_frame_mark(s_t0);
+    lv_refr_now(NULL);
+    s_state = LK_CLOSED;
+    ESP_LOGI(TAG, "lock: the calculator handed to the panel %lld us after the lock",
+             (long long)(esp_timer_get_time() - s_t0));
+    simplego_core_request_stop();
+    xSemaphoreGive(s_closed);
 }
 
 /* the LVGL task's part of the teardown (app_main waits) */

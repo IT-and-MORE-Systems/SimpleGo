@@ -83,9 +83,8 @@ static struct {
     bool reverse;               /* closing */
     bool dock_live;             /* the GO dock stays above the moving pages */
     lv_draw_buf_t *buf_under, *buf_over;
-    bool keep_under;            /* buf_under belongs to the caller (the lock) */
     bool wipe;                  /* the lock and unlock: buffers zeroed when freed */
-    void (*done)(void);         /* the lock and unlock pushes: after the end */
+    void (*done)(void);         /* the unlock push: after the end */
     lv_obj_t *layer;
     el_t el[UI_RISE_MAX];
     int n_el;
@@ -2535,7 +2534,6 @@ static void tr_free(void)
 {
     if (s_tr.layer) lv_obj_delete(s_tr.layer);
     s_tr.layer = NULL;
-    if (s_tr.keep_under) s_tr.buf_under = NULL;
     if (s_tr.wipe) {
         wipe_buf(s_tr.buf_under);
         wipe_buf(s_tr.buf_over);
@@ -2911,46 +2909,7 @@ lv_draw_buf_t *ui_nav_snap_obj(lv_obj_t *obj)
     return b;
 }
 
-lv_draw_buf_t *ui_nav_snap_screen(void)
-{
-    lv_draw_buf_t *b = lv_draw_buf_create(UI_W, UI_H, FB_CF, LV_STRIDE_AUTO);
-    if (!b) return NULL;
-    const uint8_t *fb = p4_board_fb_shown();
-    size_t row = (size_t)UI_W * FB_PX;
-    if (!ppa_ready()) {
-        for (int32_t y = 0; y < UI_H; y++) memcpy(b->data + (size_t)y * b->header.stride, fb + (size_t)y * row, row);
-        cache_out(b, 0, UI_H - 1);
-        return b;
-    }
-    /* the PPA copies from PSRAM (the panel's view; the flush wrote the
-     * CPU's lines back) about three times faster than the CPU. The new
-     * buffer's lines out of the cache first: none may be written back
-     * over what the PPA writes. */
-    esp_cache_msync(b->data, b->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE |
-                    ESP_CACHE_MSYNC_FLAG_UNALIGNED);
-    lv_draw_buf_t src = { 0 };
-    src.header.w = UI_W;
-    src.header.h = UI_H;
-    src.header.stride = (uint32_t)row;
-    src.header.cf = FB_CF;
-    src.data = (uint8_t *)fb;
-    src.data_size = (uint32_t)(row * UI_H);
-    typeof(s_dst) keep = s_dst;
-    s_dst.buf = b->data;
-    s_dst.size = b->data_size;
-    s_dst.stride = b->header.stride;
-    s_dst.w = UI_W;
-    s_dst.h = UI_H;
-    s_dst.ox = s_dst.oy = 0;
-    bool q = s_q_on;
-    s_q_on = false;
-    ppa_page(&src, 0, 0, 0, 0, UI_W, UI_H, 0);
-    s_q_on = q;
-    s_dst = keep;
-    return b;
-}
-
-/* a running transition ends where it is (the lock takes the screen as it is) */
+/* a running transition ends where it is (the lock) */
 static void tr_abort(void)
 {
     if (s_tr.on && s_tr.tr == UI_TR_ROWS) {
@@ -2976,59 +2935,50 @@ void ui_nav_snap_free(lv_draw_buf_t **b)
     drop_buf(b);
 }
 
-/* Both: the push between the open page (with its dock) and the
- * calculator's image, which is not a page */
-static bool lock_push(bool lock, lv_draw_buf_t *calc, void (*done)(void))
-{
-    ui_page_t *top = s_wait.page ? s_wait.old : ui_nav_top();
-    if ((s_tr.on && !lock) || !top || !calc) return false;
-    int64_t t = esp_timer_get_time();
-    /* the lock: the screen as it is, a transition in its middle too;
-     * the unlock: the page, which is not on the screen yet */
-    lv_draw_buf_t *over = lock ? ui_nav_snap_screen() : NULL;
-    if (lock && !over) return false;
-    tr_abort();
-    wait_cancel();
-    if (!lock) {
-        /* the unlock: the chats come in with their rows */
-        if (top->rows_box) rows_snap(top, top->rows_box);
-        over = snap(top, has_dock(top), false, false);
-        rows_bare_snap(top, has_dock(top));
-        rows_unbare();
-    }
-    memset(&s_tr, 0, sizeof(s_tr));
-    s_tr.trig = t;
-    s_tr.tr = UI_TR_PUSH;
-    s_tr.reverse = lock;
-    s_tr.show = lock ? NULL : top;
-    s_tr.wipe = true;
-    s_tr.buf_under = calc;
-    s_tr.keep_under = lock;     /* the lock's calculator at rest is kept */
-    s_tr.done = done;
-    s_tr.buf_over = over;
-    for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
-    if (!s_tr.buf_over) {
-        ESP_LOGW(TAG, "snapshot failed: no transition");
-        tr_free();
-        return false;
-    }
-    return tr_go(NULL, NULL, s_tr.show, 0, 0, (int)((esp_timer_get_time() - t) / 1000));
-}
-
-bool ui_nav_lock_push(lv_draw_buf_t *calc, void (*done)(void))
-{
-    return lock_push(true, calc, done);
-}
-
+/* Unlock: the push between the calculator's image, which is not a
+ * page, and the chats with their rows */
 bool ui_nav_unlock_push(lv_draw_buf_t *calc, void (*done)(void))
 {
-    bool ok = lock_push(false, calc, done);
+    ui_page_t *top = s_wait.page ? s_wait.old : ui_nav_top();
+    bool ok = false;
+    if (!s_tr.on && top && calc) {
+        int64_t t = esp_timer_get_time();
+        wait_cancel();
+        if (top->rows_box) rows_snap(top, top->rows_box);
+        lv_draw_buf_t *over = snap(top, has_dock(top), false, false);
+        rows_bare_snap(top, has_dock(top));
+        rows_unbare();
+        memset(&s_tr, 0, sizeof(s_tr));
+        s_tr.trig = t;
+        s_tr.tr = UI_TR_PUSH;
+        s_tr.show = top;
+        s_tr.wipe = true;
+        s_tr.buf_under = calc;
+        s_tr.done = done;
+        s_tr.buf_over = over;
+        for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
+        if (!over) {
+            ESP_LOGW(TAG, "snapshot failed: no transition");
+            s_tr.buf_under = NULL;      /* the caller's: freed below */
+            tr_free();
+        } else {
+            ok = tr_go(NULL, NULL, top, 0, 0, (int)((esp_timer_get_time() - t) / 1000));
+            calc = NULL;                /* the transition's now */
+        }
+    }
     if (!ok) {
         /* not started: the image goes now, the page shows as it is */
         ui_nav_snap_free(&calc);
         show_page(ui_nav_top());
     }
     return ok;
+}
+
+void ui_nav_lock_cut(void)
+{
+    wait_cancel();
+    tr_abort();
+    for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
 }
 
 void ui_nav_wipe(void)

@@ -187,21 +187,15 @@ void ui_nav_last_fps(uint32_t *frames, uint32_t *ms);
 /* ---- the calculator lock (ui_lock.c) ---- */
 
 /** An object (the calculator) as an RGB888 image of the screen, for the
- *  pushes below; hidden objects too. NULL if out of memory. */
+ *  unlock push; hidden objects too. NULL if out of memory. */
 lv_draw_buf_t *ui_nav_snap_obj(lv_obj_t *obj);
 
-/** The newest frame on the panel as an image (the lock's leaving page). */
-lv_draw_buf_t *ui_nav_snap_screen(void);
-
-/** Zero and free an image of ui_nav_snap_obj or ui_nav_snap_screen. */
+/** Zero and free an image of ui_nav_snap_obj. */
 void ui_nav_snap_free(lv_draw_buf_t **b);
 
-/** Lock: the Phone 13 push backwards. The screen as it is (the open page
- *  with its dock; a running transition ends where it is) leaves to the
- *  right while calc (kept, the caller's) comes in from -30 % with its veil
- *  clearing; done() runs after its last frame, the pages hidden. False if
- *  it did not start (no page, no memory). */
-bool ui_nav_lock_push(lv_draw_buf_t *calc, void (*done)(void));
+/** Lock (Phone 15c): no motion. A running transition or rows end where
+ *  they are and every page is hidden, for the calculator above them. */
+void ui_nav_lock_cut(void);
 
 /** Unlock: the push forwards. The top page comes in from the right over
  *  calc (taken: zeroed and freed when done); done() after its last frame.

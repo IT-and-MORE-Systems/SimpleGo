@@ -74,16 +74,11 @@ static smp_server_t *s_active_server = NULL;
  * without a connection; a message waits in the send queue until there is
  * one. */
 static void smp_start_offline(void) {
-    // ========== Contacts from NVS (no relay needed) ==========
+    /* the contacts were loaded by simplego_core_load. Phone 02a: contacts
+     * are never deleted here. A failed session restore used to call
+     * clear_all_contacts(), a leftover test path that erased every contact
+     * on the device when, for example, the network was down at boot. */
     boot_status("Loading contacts...", 75);
-    ESP_LOGI(TAG, "Loading contacts...");
-
-    /* Phone 02a: contacts are never deleted here. A failed session restore
-     * used to call clear_all_contacts(), a leftover test path that erased
-     * every contact on the device when, for example, the network was down
-     * at boot. */
-    load_contacts_from_nvs();
-
     if (contacts_db.num_contacts == 0) {
         if (session_restored) {
             ESP_LOGE(TAG, "      Session restored but no contacts! Falling back to fresh start...");
@@ -275,6 +270,12 @@ int simplego_core_load(void)
     if (!reply_queues_init()) {
         ESP_LOGE(TAG, "Reply queues PSRAM init failed!");
     }
+
+    /* Phone 15c: the contacts from NVS (no relay needed) before the device
+     * builds its UI, so a chat list is complete on its first frame */
+    int64_t t0 = esp_timer_get_time();
+    load_contacts_from_nvs();
+    ESP_LOGI(TAG, "contacts loaded in %lld ms", (long long)((esp_timer_get_time() - t0) / 1000));
 
     /* transport mode and contact slot generations from NVS; tells the
      * device the stored mode (sg_platform_t.transport_mode_changed) */

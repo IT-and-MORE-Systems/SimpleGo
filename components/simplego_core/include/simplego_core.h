@@ -125,7 +125,8 @@ int simplego_core_init(void);
 bool simplego_core_entropy_safe_state(void);
 
 /** After NVS: the core's storage, the time zone, contact, ratchet,
- *  handshake and reply queue arrays in PSRAM. Returns 0 or -1. */
+ *  handshake and reply queue arrays in PSRAM, and the contacts. Returns 0
+ *  or -1. */
 int simplego_core_load(void);
 
 /** Mount the SD card (sg_platform_sd_mount) under the storage bus lock. */

@@ -104,6 +104,40 @@ void ui_appear_set_accent(int accent)
     appear_save();
 }
 
+/* the accent being prepared (-1: none) */
+static int s_pick = -1;
+
+static void pick_commit(void)
+{
+    ui_accent_commit();
+    ui_go_accent();
+    ui_appear_set_accent(ui_accent());
+}
+
+static void pick_ready(void *user)
+{
+    (void)user;
+    s_pick = -1;
+    ui_nav_fade(pick_commit);
+}
+
+bool ui_appear_pick(int accent)
+{
+    if (s_pick >= 0 || accent < 0 || accent >= UI_ACCENT_COUNT || accent == ui_accent()) return false;
+    s_pick = accent;
+    ESP_LOGI(TAG, "accent %d chosen", accent);
+    if (!ui_accent_prepare(accent, pick_ready, NULL)) {
+        s_pick = -1;
+        return false;
+    }
+    return true;
+}
+
+bool ui_appear_busy(void)
+{
+    return s_pick >= 0;
+}
+
 bool ui_go_in_field(void)
 {
     return s_appear.go_field != 0;

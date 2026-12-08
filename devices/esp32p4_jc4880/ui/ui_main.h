@@ -58,6 +58,12 @@ void ui_appear_load(void);
 /** The accent stored for the open profile; the caller applies it */
 void ui_appear_set_accent(int accent);
 
+/** A swatch was tapped: the accent's images are made on the worker, then
+ *  the screen fades to it (ui_nav_fade) and the profile keeps it. false:
+ *  nothing to do (the accent in use, or one still being made). */
+bool ui_appear_pick(int accent);
+bool ui_appear_busy(void);
+
 /** GO in the field of a conversation (false: GO in the dock) */
 bool ui_go_in_field(void);
 void ui_go_in_field_set(bool on);

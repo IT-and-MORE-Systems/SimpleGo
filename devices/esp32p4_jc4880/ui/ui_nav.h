@@ -44,6 +44,7 @@ typedef enum {
     UI_TR_STAGE,
     UI_TR_REVEAL,
     UI_TR_ROWS,                 /* internal: a list's rows come in (ui_nav_rows) */
+    UI_TR_FADE,                 /* internal: the accent colour changes (ui_nav_fade) */
 } ui_tr_t;
 
 typedef struct ui_page ui_page_t;
@@ -171,6 +172,14 @@ void ui_nav_rebuild_all(void);
 /** Rebuild every page below the top one when it shows again (the time
  *  zone changed: the times they show) */
 void ui_nav_rebuild_below(void);
+
+/** The accent colour changes (Phone 17): the screen as it is now (the top
+ *  page and the dock) is kept, change() runs (it puts the new colours in
+ *  place), every page is rebuilt (the top one now), and the old picture
+ *  fades out over the new one (400 ms, CSS ease) in the composer. A press
+ *  ends the fade at once. Without a page or a PPA: change() and the
+ *  rebuild only. LVGL task. */
+void ui_nav_fade(void (*change)(void));
 
 /** Rebuild one page now (its data changed) */
 void ui_nav_rebuild(ui_page_t *p);

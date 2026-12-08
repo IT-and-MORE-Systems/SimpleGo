@@ -854,6 +854,7 @@ static void ppa_shadow(int32_t x, uint32_t opa)
 }
 
 static void tr_compose(int32_t v);
+static void fade_apply(int32_t v);
 
 /* The layer's drawing: the frame composed straight into the buffer LVGL
  * draws (in full render mode the frame buffer itself), before anything
@@ -2526,6 +2527,9 @@ static void tr_compose(int32_t v)
     case UI_TR_ROWS:
         rows_frame();
         break;
+    case UI_TR_FADE:
+        fade_apply(v);
+        break;
     default:
         break;
     }
@@ -2571,7 +2575,7 @@ static void tr_done(lv_anim_t *a)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
-    static const char *const name[] = { "none", "push", "stage", "reveal" };
+    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade" };
     ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",  // log-ok: fixed transition name, no user data
              (unsigned long)s_last_frames, (unsigned long)ms,
              (unsigned long)(ms ? s_last_frames * 1000 / ms : 0));
@@ -2667,6 +2671,78 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     return tr_go(under, over, show, ox, oy, snap_ms);
 }
 
+/* ======================================================================
+ * FADE (Phone 17): the accent colour changes. buf_under is the screen in
+ * the new colours, buf_over the old one, which fades out above it.
+ * ====================================================================*/
+
+#define FADE_MS     400
+
+/* the new picture with the old one over it at opacity opa, in one blend
+ * (both RGB888 screen images; the old one at a fixed alpha) */
+static void fade_blend(const lv_draw_buf_t *now, const lv_draw_buf_t *old, uint32_t opa)
+{
+    int32_t x = 0, y = 0, sx = 0, sy = 0, w = UI_W, h = UI_H;
+    if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
+    ppa_blend_oper_config_t c = {
+        .in_bg = {
+            .buffer = now->data,
+            .pic_w = now->header.stride / FB_PX,
+            .pic_h = now->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = FB_PPA,
+        },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .bg_alpha_fix_val = 255,
+        .in_fg = {
+            .buffer = old->data,
+            .pic_w = old->header.stride / FB_PX,
+            .pic_h = old->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = FB_PPA,
+        },
+        .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .fg_alpha_fix_val = LV_MIN(opa, 255u),
+        .out = ppa_out(x, y),
+    };
+    blend_go(&c);
+}
+
+static void fade_apply(int32_t v)
+{
+    int32_t k = EASE(prog(v, 0, FADE_MS));
+    uint32_t opa = (uint32_t)LV_CLAMP(0, 255 - (k * 255 + 512) / 1024, 255);
+    if (opa) fade_blend(s_tr.buf_under, s_tr.buf_over, opa);
+    else ppa_page(s_tr.buf_under, 0, 0, 0, 0, UI_W, UI_H, 0);
+}
+
+static void fade_end(void *u)
+{
+    (void)u;
+    if (s_tr.on && s_tr.tr == UI_TR_FADE) tr_done(NULL);
+}
+
+static void fade_press(lv_event_t *e)
+{
+    (void)e;
+    /* a press ends the fade at once (tr_done deletes the layer that has
+     * the press: after this event) */
+    if (s_tr.on && s_tr.tr == UI_TR_FADE && lv_anim_delete(&s_tr, NULL)) lv_async_call(fade_end, NULL);
+}
+
+static bool fade_setup(void)
+{
+    s_tr.total = ui_ms(FADE_MS);
+    lv_obj_add_event_cb(s_tr.layer, fade_press, LV_EVENT_PRESSED, NULL);
+    return canvas_setup();
+}
+
 /* the transition set up in s_tr (kind, direction, buffers) starts */
 static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox, int32_t oy, int snap_ms)
 {
@@ -2684,6 +2760,8 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
         ok = push_setup(under, over);
     } else if (tr == UI_TR_STAGE) {
         ok = stage_setup();
+    } else if (tr == UI_TR_FADE) {
+        ok = fade_setup();
     } else {
         s_tr.cx = ox;
         s_tr.cy = oy;
@@ -2997,6 +3075,35 @@ void ui_nav_wipe(void)
     wipe_buf(s_work);
     if (s_sc_row[0]) memset(s_sc_row[0], 0, SC_W * (2 + 2 + 8));
     if (s_screen) lv_obj_invalidate(s_screen);
+}
+
+void ui_nav_fade(void (*change)(void))
+{
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    ui_page_t *top = ui_nav_top();
+    lv_draw_buf_t *old = NULL;
+    int64_t t = esp_timer_get_time();
+    if (top && !s_tr.on && !s_wait.page) old = snap(top, has_dock(top), false, false);
+    if (change) change();
+    for (int i = 0; i < s_depth; i++) s_stack[i]->dirty = true;
+    if (top) {
+        show_dirty(top);
+        ui_go_set_mode(top->def->go);
+    }
+    lv_draw_buf_t *now = old ? snap(top, has_dock(top), false, false) : NULL;
+    if (!now) {
+        drop_buf(&old);
+        show_page(top);
+        return;
+    }
+    memset(&s_tr, 0, sizeof(s_tr));
+    s_tr.trig = t;
+    s_tr.tr = UI_TR_FADE;
+    s_tr.show = top;
+    s_tr.buf_under = now;
+    s_tr.buf_over = old;
+    for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
+    if (!tr_go(NULL, NULL, top, 0, 0, (int)((esp_timer_get_time() - t) / 1000))) show_page(top);
 }
 
 void ui_nav_rebuild(ui_page_t *p)

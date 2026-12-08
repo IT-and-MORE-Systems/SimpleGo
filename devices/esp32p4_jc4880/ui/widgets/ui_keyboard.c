@@ -11,6 +11,7 @@
 #include <string.h>
 
 #define KEY_H       52
+#define KEY_H_CHAT  48          /* Phone 17: a conversation's keyboard */
 #define KEY_GAP     6
 #define KEY_RADIUS  10
 #define KEY_PRESSED 0x3A3A40
@@ -18,7 +19,7 @@
 typedef enum { LAYER_LETTERS, LAYER_NUMBERS, LAYER_SYMBOLS } layer_t;
 
 typedef enum {
-    K_CHAR = 0, K_SHIFT, K_BKSP, K_NUM, K_ABC, K_SYM, K_UMLAUT, K_SPACE, K_ACTION,
+    K_CHAR = 0, K_SHIFT, K_BKSP, K_NUM, K_ABC, K_SYM, K_UMLAUT, K_SPACE, K_ACTION, K_RETURN,
 } key_kind_t;
 
 typedef struct {
@@ -34,6 +35,7 @@ typedef struct {
     bool auto_cap;
     bool long_done;         /* a long press typed already: skip the click */
     bool action_on;
+    bool chat;              /* a conversation's layout: return, no action key */
     uint32_t shift_tap_ms;
 } kb_t;
 
@@ -188,22 +190,31 @@ static void key_event(lv_event_t *e)
     case K_ACTION:
         if (k->action_on && k->cb) k->cb(k->user);
         break;
+    case K_RETURN:
+        type_str(k, "\n");
+        break;
     }
 }
 
-static lv_obj_t *row_new(lv_obj_t *rows)
+static int32_t key_h(lv_obj_t *kb)
+{
+    kb_t *k = lv_obj_get_user_data(kb);
+    return k->chat ? KEY_H_CHAT : KEY_H;
+}
+
+static lv_obj_t *row_new(lv_obj_t *kb, lv_obj_t *rows)
 {
     lv_obj_t *r = ui_box(rows);
-    lv_obj_set_size(r, lv_pct(100), KEY_H);
+    lv_obj_set_size(r, lv_pct(100), key_h(kb));
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(r, KEY_GAP, 0);
     return r;
 }
 
-static void spacer(lv_obj_t *row, int grow)
+static void spacer(lv_obj_t *kb, lv_obj_t *row, int grow)
 {
     lv_obj_t *s = ui_box(row);
-    lv_obj_set_height(s, KEY_H);
+    lv_obj_set_height(s, key_h(kb));
     lv_obj_set_flex_grow(s, (uint8_t)grow);
 }
 
@@ -212,7 +223,7 @@ static lv_obj_t *key_new(lv_obj_t *kb, lv_obj_t *row, key_kind_t kind, int grow,
 {
     lv_obj_t *key = ui_box(row);
     lv_obj_set_clickable(key, true);
-    lv_obj_set_height(key, KEY_H);
+    lv_obj_set_height(key, key_h(kb));
     lv_obj_set_flex_grow(key, (uint8_t)grow);
     lv_obj_set_style_radius(key, KEY_RADIUS, 0);
     lv_obj_set_style_bg_opa(key, LV_OPA_COVER, 0);
@@ -264,15 +275,15 @@ static void build_rows(lv_obj_t *kb)
     kb_t *k = lv_obj_get_user_data(kb);
     lv_obj_clean(k->rows);
     const char *const *rows = ui_lang() == UI_LANG_DE ? DE_ROWS : EN_ROWS;
-    lv_obj_t *r1 = row_new(k->rows);
-    lv_obj_t *r2 = row_new(k->rows);
-    lv_obj_t *r3 = row_new(k->rows);
-    lv_obj_t *r4 = row_new(k->rows);
+    lv_obj_t *r1 = row_new(kb, k->rows);
+    lv_obj_t *r2 = row_new(kb, k->rows);
+    lv_obj_t *r3 = row_new(kb, k->rows);
+    lv_obj_t *r4 = row_new(kb, k->rows);
     if (k->layer == LAYER_LETTERS) {
         letter_keys(kb, k, r1, rows[0]);
-        spacer(r2, 5);
+        spacer(kb, r2, 5);
         letter_keys(kb, k, r2, rows[1]);
-        spacer(r2, 5);
+        spacer(kb, r2, 5);
         lv_obj_t *sh = key_new(kb, r3, K_SHIFT, 15, k->shift ? UI_C_KEY : UI_C_KEY_SPECIAL);
         key_icon(sh, k->shift ? &ui_img_key_shift_on : &ui_img_key_shift);
         if (k->shift == 2) {
@@ -292,6 +303,17 @@ static void build_rows(lv_obj_t *kb)
 
     lv_obj_t *n = key_new(kb, r4, k->layer == LAYER_LETTERS ? K_NUM : K_ABC, 15, UI_C_KEY_SPECIAL);
     key_text(n, k->layer == LAYER_LETTERS ? "123" : "ABC", false, UI_C_TEXT);
+    if (k->chat) {
+        /* Phone 17 (ChatScreen): 123 , space . return; umlauts by a long
+         * press on a, o, u, s */
+        key_text(key_new(kb, r4, K_CHAR, 10, UI_C_KEY), ",", true, UI_C_TEXT);
+        lv_obj_t *sp = key_new(kb, r4, K_SPACE, 40, UI_C_KEY);
+        key_text(sp, ui_str(S_KEY_SPACE), false, UI_C_TEXT);
+        key_text(key_new(kb, r4, K_CHAR, 10, UI_C_KEY), ".", true, UI_C_TEXT);
+        key_icon(key_new(kb, r4, K_RETURN, 15, UI_C_KEY_SPECIAL), &ui_img_key_return);
+        k->action_key = NULL;
+        return;
+    }
     lv_obj_t *um = key_new(kb, r4, K_UMLAUT, 15, k->umlaut ? UI_C_KEY : UI_C_KEY_SPECIAL);
     key_text(um, "ä ö ü", false, k->umlaut ? UI_C_ACC : UI_C_TEXT);
     if (k->layer != LAYER_LETTERS) {
@@ -315,8 +337,8 @@ static void kb_deleted(lv_event_t *e)
     lv_free(k);
 }
 
-lv_obj_t *ui_kb_create(lv_obj_t *parent, lv_obj_t *ta, ui_str_t action, bool auto_cap,
-                       ui_kb_action_cb_t cb, void *user)
+static lv_obj_t *kb_new(lv_obj_t *parent, lv_obj_t *ta, ui_str_t action, bool auto_cap,
+                        ui_kb_action_cb_t cb, void *user, bool chat)
 {
     kb_t *k = lv_malloc_zeroed(sizeof(*k));
     k->ta = ta;
@@ -326,30 +348,43 @@ lv_obj_t *ui_kb_create(lv_obj_t *parent, lv_obj_t *ta, ui_str_t action, bool aut
     k->auto_cap = auto_cap;
     k->action_on = true;
     k->shift = auto_cap ? 1 : 0;
+    k->chat = chat;
 
     lv_obj_t *kb = ui_box(parent);
     lv_obj_set_clickable(kb, true);
     lv_obj_set_ignore_layout(kb, true);
-    lv_obj_set_size(kb, UI_W, UI_KB_H);
+    lv_obj_set_size(kb, UI_W, chat ? UI_KB_CHAT_H : UI_KB_H);
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_color(kb, UI_COL(UI_C_KEYBOARD), 0);
     lv_obj_set_style_bg_opa(kb, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(kb, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(kb, 1, 0);
     lv_obj_set_style_border_color(kb, UI_COL(UI_C_LINE), 0);
-    /* padding 12px 6px 20px, rows 10 px apart */
+    /* padding 12px 6px 20px, rows 10 px apart (a conversation's: 12px
+     * 6px 14px, rows 8 px apart) */
     lv_obj_set_style_pad_top(kb, 12, 0);
-    lv_obj_set_style_pad_bottom(kb, 20, 0);
+    lv_obj_set_style_pad_bottom(kb, chat ? 14 : 20, 0);
     lv_obj_set_style_pad_hor(kb, 6, 0);
     lv_obj_set_user_data(kb, k);
     k->rows = ui_box(kb);
     lv_obj_set_size(k->rows, lv_pct(100), lv_pct(100));
     lv_obj_set_flex_flow(k->rows, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(k->rows, 10, 0);
+    lv_obj_set_style_pad_row(k->rows, chat ? 8 : 10, 0);
     lv_obj_add_event_cb(kb, kb_deleted, LV_EVENT_DELETE, NULL);
     build_rows(kb);
     s_last = kb;
     return kb;
+}
+
+lv_obj_t *ui_kb_create(lv_obj_t *parent, lv_obj_t *ta, ui_str_t action, bool auto_cap,
+                       ui_kb_action_cb_t cb, void *user)
+{
+    return kb_new(parent, ta, action, auto_cap, cb, user, false);
+}
+
+lv_obj_t *ui_kb_create_chat(lv_obj_t *parent, lv_obj_t *ta)
+{
+    return kb_new(parent, ta, S_KEY_SPACE, false, NULL, NULL, true);
 }
 
 void ui_kb_set_target(lv_obj_t *kb, lv_obj_t *ta)

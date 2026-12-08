@@ -25,6 +25,11 @@ typedef void (*ui_kb_action_cb_t)(void *user);
 lv_obj_t *ui_kb_create(lv_obj_t *parent, lv_obj_t *ta, ui_str_t action, bool auto_cap,
                        ui_kb_action_cb_t cb, void *user);
 
+/** Phone 17: a conversation's keyboard (ChatScreen), UI_KB_CHAT_H high
+ *  with 48 px keys; its bottom row is 123 , space . return (a new line).
+ *  The caller places it. */
+lv_obj_t *ui_kb_create_chat(lv_obj_t *parent, lv_obj_t *ta);
+
 /** Point the keyboard at another textarea */
 void ui_kb_set_target(lv_obj_t *kb, lv_obj_t *ta);
 

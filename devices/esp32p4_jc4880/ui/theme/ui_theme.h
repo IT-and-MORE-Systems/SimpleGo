@@ -26,6 +26,7 @@
 #define UI_TOPBAR_H     88      /* .top */
 #define UI_DOCK_H       104     /* GO dock */
 #define UI_KB_H         300     /* keyboard panel */
+#define UI_KB_CHAT_H    248     /* a conversation's keyboard (Phone 17) */
 
 #define UI_COL(c)       lv_color_hex(c)
 

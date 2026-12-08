@@ -2,3 +2,9 @@
 	path = components/wolfssl/wolfssl
 	url = https://github.com/wolfSSL/wolfssl.git
 	shallow = true
+[submodule "components/sg_image/libjpeg-turbo"]
+	path = components/sg_image/libjpeg-turbo
+	url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
+[submodule "components/sg_image/lodepng"]
+	path = components/sg_image/lodepng
+	url = https://github.com/lvandeve/lodepng.git

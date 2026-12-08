@@ -31,6 +31,8 @@ SimpleGo implements the SimpleX Messaging Protocol and the SimpleX agent protoco
 | libsodium (component `espressif/libsodium`) | 1.0.22 | Ed25519, X25519, NaCl boxes, hashes, random | ISC | Frank Denis | https://github.com/jedisct1/libsodium |
 | zstd | 1.5.7 (single file, in `components/zstd`) | Decompression of compressed messages | BSD-3-Clause or GPL-2.0 | Meta Platforms, Inc. and affiliates | https://github.com/facebook/zstd |
 | sntrup761 | PQClean implementation, in `components/sntrup761` | Post-quantum key exchange | Public domain | PQClean and the authors of Streamlined NTRU Prime | https://github.com/PQClean/PQClean |
+| libjpeg-turbo | 3.2.1 (git submodule, the decoder only, in `components/sg_image`) | Received JPEG pictures | IJG License (the libjpeg API library, the only part built); BSD-3-Clause and zlib for the parts not built (TurboJPEG API, SIMD) | The libjpeg-turbo Project and the Independent JPEG Group (Thomas G. Lane, Guido Vollbeding) | https://github.com/libjpeg-turbo/libjpeg-turbo |
+| LodePNG | 20261207 (git submodule, the decoder only, in `components/sg_image`) | Received PNG pictures | zlib | Lode Vandevenne | https://github.com/lvandeve/lodepng |
 | LVGL | 9.6.0 | User interface | MIT | LVGL Kft | https://github.com/lvgl/lvgl |
 | QR Code generator (inside LVGL) | with LVGL 9.6.0 | Invitation QR codes | MIT | Project Nayuki | https://www.nayuki.io/page/qr-code-generator-library |
 | TLSF allocator (inside LVGL) | with LVGL 9.6.0 | LVGL memory pool | BSD-3-Clause | Matthew Conte | https://github.com/mattconte/tlsf |
@@ -38,6 +40,10 @@ SimpleGo implements the SimpleX Messaging Protocol and the SimpleX agent protoco
 | cJSON (from ESP-IDF) | 1.7.19 | Chat message JSON | MIT | Dave Gamble and cJSON contributors | https://github.com/DaveGamble/cJSON |
 | Montserrat font (LVGL fonts and `main/ui/fonts`) | | Text on screen | SIL Open Font License 1.1 | The Montserrat Project Authors | https://github.com/JulietaUla/Montserrat |
 | Font Awesome Free symbols (inside LVGL fonts) | | Icons on screen | SIL Open Font License 1.1 (font) | Fonticons, Inc. | https://fontawesome.com |
+
+This software is based in part on the work of the Independent JPEG Group.
+
+The libjpeg-turbo sources are used unchanged. SimpleGo adds its own configuration headers (`components/sg_image/port`), a memory back end in place of `jmemnobs.c` (`sg_jmem.c`) and stubs for the parts it leaves out (`sg_jstubs.c`). LodePNG is compiled unchanged through `sg_lodepng.c`.
 
 ## ESP-IDF
 
@@ -65,7 +71,7 @@ Under AGPL-3.0, you have the right to:
 - Distribute the software
 - If you modify and provide network access, you must share source
 
-The source code of every release is available at https://github.com/IT-and-MORE-Systems/SimpleGo under the release tag. The wolfSSL submodule is pinned to the tag `v5.9.4-stable`.
+The source code of every release is available at https://github.com/IT-and-MORE-Systems/SimpleGo under the release tag. The wolfSSL submodule is pinned to the tag `v5.9.4-stable`, libjpeg-turbo to the tag `3.2.1`, LodePNG to the commit `1810534` (version 20261207).
 
 ---
 

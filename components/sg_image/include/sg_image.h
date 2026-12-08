@@ -1,0 +1,128 @@
+/**
+ * SimpleGo - sg_image.h
+ * Decodes a received picture (JPEG or PNG) into a box of the screen.
+ *
+ * One call takes the file as it came (an XFTP download or the preview of
+ * a chat message) and gives the pixels the screen shows: scaled into the
+ * box, turned as the EXIF orientation says, in the screen's pixel format.
+ *
+ *   SG_IMAGE_COVER  the box is filled; what sticks out is cut off evenly
+ *                   (a chat bubble, 300x200)
+ *   SG_IMAGE_FIT    the whole picture inside the box, its sides in
+ *                   proportion; one side equals the box (the viewer,
+ *                   480x800; the preview, 405x304)
+ *
+ * JPEG (libjpeg-turbo): baseline and progressive, 8 bits, grey or colour.
+ * Big pictures are decoded at 1/2, 1/4 or 1/8 straight from the DCT, then
+ * area-averaged into the box. Refused: 12 and 16 bits, lossless, arithmetic
+ * coding, CMYK and YCCK, damaged and cut-off files.
+ * PNG (LodePNG): every colour type and depth; transparency is laid on the
+ * background colour. Sizes are checked before anything is decoded.
+ *
+ * Fail closed: anything not understood is refused, and nothing of a
+ * refused picture is handed out. All memory comes from PSRAM (through the
+ * tracked allocator sg_mem on the P4, so a profile lock frees and zeroes
+ * it) and is zeroed when freed; a decode stays inside a memory budget.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+
+#ifndef SG_IMAGE_H
+#define SG_IMAGE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    SG_IMAGE_OK = 0,
+    SG_IMAGE_ERR_ARG = -1,         /* a NULL pointer, an empty box */
+    SG_IMAGE_ERR_FORMAT = -2,      /* neither JPEG nor PNG */
+    SG_IMAGE_ERR_CORRUPT = -3,     /* damaged or cut off */
+    SG_IMAGE_ERR_UNSUPPORTED = -4, /* 12/16-bit, lossless, arithmetic, CMYK */
+    SG_IMAGE_ERR_DIMENSIONS = -5,  /* too many pixels or too narrow */
+    SG_IMAGE_ERR_NOMEM = -6,       /* over the memory budget or out of memory */
+    SG_IMAGE_ERR_CANCELLED = -7,   /* sg_image_cancel_all() */
+} sg_image_err_t;
+
+typedef enum {
+    SG_IMAGE_COVER = 0,
+    SG_IMAGE_FIT = 1,
+} sg_image_fit_t;
+
+typedef enum {
+    SG_IMAGE_RGB888 = 0, /* bytes R, G, B */
+    SG_IMAGE_BGR888 = 1, /* bytes B, G, R: LVGL 9's LV_COLOR_FORMAT_RGB888 (the P4) */
+    SG_IMAGE_RGB565 = 2, /* uint16_t in the CPU's byte order: LV_COLOR_FORMAT_RGB565 */
+} sg_image_pixfmt_t;
+
+typedef enum {
+    SG_IMAGE_SRC_JPEG = 1,
+    SG_IMAGE_SRC_PNG = 2,
+} sg_image_src_t;
+
+typedef struct {
+    uint8_t *pixels;     /* width x height, rows `stride` bytes apart */
+    size_t len;          /* bytes at pixels */
+    uint16_t width, height;
+    uint32_t stride;
+    sg_image_pixfmt_t pixfmt;
+    /* what was decoded */
+    uint16_t src_width, src_height; /* as stored, before the orientation */
+    sg_image_src_t format;
+    bool progressive;     /* JPEG */
+    uint8_t scale_denom;  /* JPEG decoded at 1/1, 1/2, 1/4 or 1/8 */
+    uint8_t orientation;  /* EXIF 1..8 (1: as stored) */
+    size_t peak;          /* most bytes the decode held at once */
+    size_t coef_bytes;    /* JPEG with several scans: its coefficient buffer */
+} sg_image_t;
+
+typedef struct {
+    uint32_t max_pixels; /* stored width x height; 0: SG_IMAGE_MAX_PIXELS */
+    size_t mem_budget;   /* bytes one decode may hold; 0: SG_IMAGE_MEM_BUDGET */
+    uint32_t bg_rgb;     /* 0xRRGGBB under transparent PNG pixels */
+} sg_image_limits_t;
+
+#define SG_IMAGE_MAX_PIXELS (64u * 1024u * 1024u)
+#define SG_IMAGE_MEM_BUDGET (16u * 1024u * 1024u)
+#define SG_IMAGE_MAX_ASPECT 64 /* the long side at most 64 times the short one */
+
+/* Decode into a box_w x box_h box with the default limits (white
+ * background). On success *out holds the pixels: free them with
+ * sg_image_free(). On failure *out is empty. */
+int sg_image_decode(const uint8_t *data, size_t len, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
+                    sg_image_pixfmt_t pixfmt, sg_image_t *out);
+int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
+                       sg_image_pixfmt_t pixfmt, const sg_image_limits_t *limits, sg_image_t *out);
+
+/* Zeroes and frees the pixels; *img is empty afterwards. */
+void sg_image_free(sg_image_t *img);
+
+/* The header only: format, stored size, progressive, orientation. Checks
+ * the same limits as a decode (default ones), decodes no pixel. */
+typedef struct {
+    sg_image_src_t format;
+    uint16_t width, height; /* as shown: after the orientation */
+    bool progressive;
+    uint8_t orientation;
+} sg_image_info_t;
+int sg_image_probe(const uint8_t *data, size_t len, sg_image_info_t *info);
+
+/* Every decode that is running stops with SG_IMAGE_ERR_CANCELLED and frees
+ * what it held (a profile lock). sg_image_busy() counts the decodes still
+ * running: the lock waits for 0 before it releases the tracked memory. */
+void sg_image_cancel_all(void);
+int sg_image_busy(void);
+
+const char *sg_image_strerror(int err);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SG_IMAGE_H */

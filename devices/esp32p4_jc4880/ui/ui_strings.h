@@ -290,6 +290,25 @@ typedef enum {
     S_VAULT_SD_TITLE,
     S_VAULT_SD_TEXT,
     S_GESTURE_HINT_CALC,
+    /* Phone 17: accent colours and appearance (the colours in ui_accent order) */
+    S_COL_GOLD,
+    S_COL_AMBER,
+    S_COL_CORAL,
+    S_COL_ROSE,
+    S_COL_VIOLET,
+    S_COL_BLUE,
+    S_COL_TEAL,
+    S_COL_GREEN,
+    S_COL_SILVER,
+    S_COLOUR_TITLE,
+    S_COLOUR_TEXT,
+    S_APPEARANCE,
+    S_APPEARANCE_SUB,
+    S_CAP_ACCENT,
+    S_ACCENT_NOTE,
+    S_CAP_IN_CONV,
+    S_GO_IN_DOCK,
+    S_GO_IN_FIELD,
     S_COUNT
 } ui_str_t;
 

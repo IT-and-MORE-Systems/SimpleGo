@@ -37,7 +37,7 @@ static const char *TAG = "UI_CALC";
 
 #define NVS_NS          "p4ui"
 #define NVS_LOCKSET     "lockset"       /* setup step 4 was answered */
-#define SETUP_STEPS     5
+#define SETUP_STEPS     6       /* Phone 17: the colour after the name */
 #define STRONG_DIGITS   6               /* below: the short-code warning */
 #define FLASH_MS        900
 
@@ -313,7 +313,7 @@ static void lockchoice_build(ui_page_t *p)
                              UI_C_WARNING, lockchoice_pick, p);
     choice_paint(c->card[0], c->sel == 0);
     choice_paint(c->card[1], c->sel == 1);
-    ui_step_dots(p->root, SETUP_STEPS, 3);
+    ui_step_dots(p->root, SETUP_STEPS, 4);
     lv_obj_t *plate = ui_plate(p->root, ui_str(S_CONTINUE), lockchoice_next, p);
     ui_plate_arrow(plate);
     ui_nav_plate(p, plate);
@@ -621,7 +621,7 @@ static void code_build(ui_page_t *p)
     lv_obj_t *pad = ui_calc_pad(p->root, UI_W - 48, 58, 10, code_key, p);
     lv_obj_set_pos(pad, 24, pad_y);
     if (setup) {
-        lv_obj_t *dots = ui_step_dots(p->root, SETUP_STEPS, 4);
+        lv_obj_t *dots = ui_step_dots(p->root, SETUP_STEPS, 5);
         lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -100);
         c->plate = ui_plate(p->root, ui_str(S_CONTINUE), code_plate, p);
         ui_plate_arrow(c->plate);

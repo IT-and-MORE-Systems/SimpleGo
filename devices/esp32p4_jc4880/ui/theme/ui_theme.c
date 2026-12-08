@@ -8,6 +8,7 @@
 #include "ui_theme.h"
 #include "ui_spring.h"
 #include "ui_nav.h"
+#include "ui_strings.h"
 #include "misc/lv_area_private.h"
 
 #include <string.h>
@@ -562,4 +563,96 @@ void ui_toast(const char *text)
     lv_timer_reset(timer);
     lv_timer_resume(timer);
     lv_timer_set_auto_delete(timer, false);
+}
+
+/* ======================================================================
+ * accent swatches (Phone 17: Setup2bColour, SettingsAppearance)
+ * ====================================================================*/
+
+static const lv_image_dsc_t *const SWATCH_64[UI_ACCENT_COUNT] = {
+    &ui_img_swatch_0_64, &ui_img_swatch_1_64, &ui_img_swatch_2_64, &ui_img_swatch_3_64, &ui_img_swatch_4_64,
+    &ui_img_swatch_5_64, &ui_img_swatch_6_64, &ui_img_swatch_7_64, &ui_img_swatch_8_64,
+};
+static const lv_image_dsc_t *const SWATCH_56[UI_ACCENT_COUNT] = {
+    &ui_img_swatch_0_56, &ui_img_swatch_1_56, &ui_img_swatch_2_56, &ui_img_swatch_3_56, &ui_img_swatch_4_56,
+    &ui_img_swatch_5_56, &ui_img_swatch_6_56, &ui_img_swatch_7_56, &ui_img_swatch_8_56,
+};
+
+/* one swatch's look: chosen (box-shadow 0 0 0 3px #0A0A0B, 0 0 0 6px
+ * accent, 0 0 22px accent .45; check; label 600 #F2F2F2) or not */
+static void swatch_paint(lv_obj_t *cell, bool on)
+{
+    lv_obj_t *ring = lv_obj_get_child(cell, 0);
+    lv_obj_t *check = lv_obj_get_child(ring, 1);
+    lv_obj_t *lbl = lv_obj_get_child(cell, 1);
+    lv_obj_set_style_bg_opa(ring, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(ring, on ? 3 : 0, 0);
+    lv_obj_set_style_border_color(ring, UI_COL(UI_C_ACC), 0);
+    lv_obj_set_style_shadow_width(ring, on ? 22 : 0, 0);
+    lv_obj_set_style_shadow_color(ring, UI_COL(UI_C_ACC), 0);
+    lv_obj_set_style_shadow_opa(ring, on ? 115 : LV_OPA_TRANSP, 0);
+    lv_obj_set_hidden(check, !on);
+    lv_obj_set_style_text_font(lbl, on ? &ui_font_inter_600_14 : &ui_font_inter_400_14, 0);
+    lv_obj_set_style_text_color(lbl, UI_COL(on ? UI_C_TEXT : UI_C_TEXT_SECONDARY), 0);
+}
+
+lv_obj_t *ui_accent_grid(lv_obj_t *parent, int px, int row_gap, int sel, lv_event_cb_t cb, void *user)
+{
+    static const ui_str_t names[UI_ACCENT_COUNT] = {
+        S_COL_GOLD, S_COL_AMBER, S_COL_CORAL, S_COL_ROSE, S_COL_VIOLET, S_COL_BLUE, S_COL_TEAL, S_COL_GREEN,
+        S_COL_SILVER,
+    };
+    lv_obj_t *g = ui_box(parent);
+    lv_obj_set_size(g, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(g, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(g, row_gap, 0);
+    ui_overflow(g, 30);
+    for (int i = 0; i < UI_ACCENT_COUNT; i++) {
+        lv_obj_t *cell = ui_box(g);
+        lv_obj_set_size(cell, lv_pct(33), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        /* gap 10 from the swatch; the ring box is 6 px larger on each side */
+        lv_obj_set_style_pad_row(cell, 4, 0);
+        ui_overflow(cell, 30);
+        lv_obj_t *ring = ui_box(cell);
+        lv_obj_set_size(ring, px + 12, px + 12);
+        lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(ring, UI_COL(UI_C_BACKGROUND), 0);
+        lv_obj_set_clickable(ring, true);
+        lv_obj_set_ext_click_area(ring, 8);
+        lv_obj_set_user_data(ring, (void *)(intptr_t)i);
+        if (cb) lv_obj_add_event_cb(ring, cb, LV_EVENT_CLICKED, user);
+        lv_obj_t *sw = lv_image_create(ring);
+        lv_image_set_src(sw, px >= 64 ? SWATCH_64[i] : SWATCH_56[i]);
+        lv_obj_set_clickable(sw, false);
+        lv_obj_center(sw);
+        lv_obj_t *ck = lv_image_create(ring);
+        lv_image_set_src(ck, &ui_img_check_dark_26);
+        lv_obj_set_clickable(ck, false);
+        lv_obj_center(ck);
+        ui_label(cell, &ui_font_inter_400_14, UI_C_TEXT_SECONDARY, 18, ui_str(names[i]));
+        swatch_paint(cell, i == sel);
+    }
+    return g;
+}
+
+int ui_accent_grid_index(lv_event_t *e)
+{
+    return (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
+}
+
+void ui_accent_grid_set(lv_obj_t *grid, int sel)
+{
+    for (int i = 0; i < UI_ACCENT_COUNT && grid; i++) swatch_paint(lv_obj_get_child(grid, i), i == sel);
+}
+
+const char *ui_accent_name(int i)
+{
+    static const ui_str_t names[UI_ACCENT_COUNT] = {
+        S_COL_GOLD, S_COL_AMBER, S_COL_CORAL, S_COL_ROSE, S_COL_VIOLET, S_COL_BLUE, S_COL_TEAL, S_COL_GREEN,
+        S_COL_SILVER,
+    };
+    return ui_str(names[i >= 0 && i < UI_ACCENT_COUNT ? i : 0]);
 }

@@ -38,6 +38,8 @@ extern const ui_page_def_t ui_pg_set_display;
 extern const ui_page_def_t ui_pg_set_tz;
 extern const ui_page_def_t ui_pg_set_storage;
 extern const ui_page_def_t ui_pg_set_about;
+extern const ui_page_def_t ui_pg_set_appear;   /* Phone 17: Appearance */
+extern const ui_page_def_t ui_pg_colour;       /* Phone 17: setup step 2b */
 
 /* The calculator lock (ui_calc_pages.c): Setup4Lock (setup step 4), the
  * code entry (arg: ui_code_mode_t), the change flow (intro, then the

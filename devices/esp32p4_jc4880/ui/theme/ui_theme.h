@@ -128,4 +128,15 @@ void ui_toast(const char *text);
 /** The toast gone at once (the lock) */
 void ui_toast_clear(void);
 
+/** The nine accent swatches in three columns (Setup2bColour: px 64, row
+ *  gap 22; SettingsAppearance: px 56, row gap 18), sel ringed with a
+ *  check. A tap calls cb (user as its user data); ui_accent_grid_index
+ *  gives the swatch's accent. */
+lv_obj_t *ui_accent_grid(lv_obj_t *parent, int px, int row_gap, int sel, lv_event_cb_t cb, void *user);
+int ui_accent_grid_index(lv_event_t *e);
+void ui_accent_grid_set(lv_obj_t *grid, int sel);
+
+/** An accent's name in the current language */
+const char *ui_accent_name(int i);
+
 #endif /* UI_THEME_H */

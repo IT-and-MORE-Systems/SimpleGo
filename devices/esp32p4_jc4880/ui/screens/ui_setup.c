@@ -15,6 +15,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "widgets/ui_go.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -23,7 +24,7 @@
 
 static const char *TAG = "UI_SETUP";
 
-#define SETUP_STEPS     5
+#define SETUP_STEPS     6       /* Phone 17: the colour after the name */
 #define SCAN_MAX        24
 
 /* ======================================================================
@@ -170,10 +171,8 @@ static void name_save_and_go(ui_page_t *p)
     ESP_LOGI(TAG, "profile name stored (%u bytes)", (unsigned)n);
     if (p->arg == 1) {
         ui_nav_pop();
-    } else if (!p4_wifi_has_network()) {
-        ui_nav_push(&ui_pg_wifi, 0, UI_TR_PUSH);
     } else {
-        ui_setup_done();
+        ui_nav_push(&ui_pg_colour, 0, UI_TR_PUSH);
     }
 }
 
@@ -285,6 +284,50 @@ const ui_page_def_t ui_pg_name = {
     .name = "name",
     .build = name_build,
     .ctx_size = sizeof(name_ctx_t),
+};
+
+/* ======================================================================
+ * Setup2bColour (Phone 17): the accent colour, gold first
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *grid;
+} colour_ctx_t;
+
+static void colour_pick(lv_event_t *e)
+{
+    ui_appear_pick(ui_accent_grid_index(e));
+}
+
+static void colour_next(lv_event_t *e)
+{
+    (void)e;
+    if (ui_appear_busy()) return;
+    if (!p4_wifi_has_network()) ui_nav_push(&ui_pg_wifi, 0, UI_TR_PUSH);
+    else ui_setup_done();
+}
+
+static void colour_build(ui_page_t *p)
+{
+    colour_ctx_t *c = p->ctx;
+    lv_obj_t *col = flow_column(p->root, 32, 22, true);
+    ui_nav_rows(p, col);
+    ui_icon(col, &ui_img_lr_palette_72, 72);
+    title(col, ui_str(S_COLOUR_TITLE));
+    body(col, ui_str(S_COLOUR_TEXT));
+    lv_obj_t *gap = ui_box(col);
+    lv_obj_set_size(gap, 1, 4);
+    c->grid = ui_accent_grid(col, 64, 22, ui_accent(), colour_pick, p);
+    ui_step_dots(p->root, SETUP_STEPS, 2);
+    lv_obj_t *plate = ui_plate(p->root, ui_str(S_CONTINUE), colour_next, p);
+    ui_plate_arrow(plate);
+    ui_nav_plate(p, plate);
+}
+
+const ui_page_def_t ui_pg_colour = {
+    .name = "colour",
+    .build = colour_build,
+    .ctx_size = sizeof(colour_ctx_t),
 };
 
 /* ======================================================================
@@ -478,7 +521,7 @@ static void wifi_build(ui_page_t *p)
     if (settings) {
         ui_topbar(p->root, ui_str(S_WIFI), wifi_back, NULL);
     } else {
-        ui_step_dots(p->root, SETUP_STEPS, 2);
+        ui_step_dots(p->root, SETUP_STEPS, 3);
     }
     c->plate = ui_plate(p->root, ui_str(S_CONNECT), wifi_connect, p);
     if (!settings) ui_plate_arrow(c->plate);

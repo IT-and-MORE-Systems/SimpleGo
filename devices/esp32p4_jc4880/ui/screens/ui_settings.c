@@ -20,6 +20,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "ui_main.h"
+#include "widgets/ui_go.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -260,7 +262,7 @@ static void storage_check(void)
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub;
+    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub, *appear_sub;
 } settings_ctx_t;
 
 static void open_wifi(lv_event_t *e)
@@ -301,6 +303,9 @@ static void settings_paint(ui_page_t *p)
     lv_label_set_text(c->display_sub, t);
     ui_calc_privacy_sub(t, sizeof(t));
     lv_label_set_text(c->calc_sub, t);
+    snprintf(t, sizeof(t), ui_str(S_APPEARANCE_SUB), ui_accent_name(ui_accent()),
+             ui_str(ui_go_in_field() ? S_GO_IN_FIELD : S_GO_IN_DOCK));
+    lv_label_set_text(c->appear_sub, t);
     if (!s_store.valid) {
         lv_label_set_text(c->storage_sub, "");
     } else if (!s_store.has_sd) {
@@ -326,6 +331,7 @@ static void settings_build(ui_page_t *p)
     nav_row(card, &ui_img_lr_lock_44, S_CALCULATOR, "", open_page, (void *)&ui_pg_set_lock, &c->calc_sub);
     cap_gap(col, ui_str(S_CAP_DEVICE), false);
     card = ui_card(col);
+    nav_row(card, &ui_img_lr_palette_44, S_APPEARANCE, "", open_page, (void *)&ui_pg_set_appear, &c->appear_sub);
     nav_row(card, &ui_img_lr_display_44, S_DISPLAY_LANG, "", open_page, (void *)&ui_pg_set_display,
             &c->display_sub);
     nav_row(card, &ui_img_lr_storage_44, S_STORAGE, "", open_page, (void *)&ui_pg_set_storage, &c->storage_sub);
@@ -352,6 +358,138 @@ const ui_page_def_t ui_pg_settings = {
     .shown = settings_shown,
     .tick = settings_tick,
     .ctx_size = sizeof(settings_ctx_t),
+};
+
+/* ======================================================================
+ * Appearance (Phone 17, SettingsAppearance): the accent colour and where
+ * GO sits in a conversation
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *grid;
+    lv_obj_t *pos[2];
+} appear_ctx_t;
+
+static void appear_pick(lv_event_t *e)
+{
+    ui_appear_pick(ui_accent_grid_index(e));
+}
+
+/* a picture card's look: chosen (selected ground, 2 px accent border,
+ * label 600 #F2F2F2) or not (#161618, 2 px #2A2A2E, 500 secondary) */
+static void pos_paint(lv_obj_t *card, bool on)
+{
+    lv_obj_set_style_bg_color(card, UI_COL(on ? UI_C_ACC_SELECTED : UI_C_SURFACE), 0);
+    lv_obj_set_style_border_color(card, UI_COL(on ? UI_C_ACC : UI_C_KEY), 0);
+    lv_obj_t *l = lv_obj_get_child(card, 1);
+    lv_obj_set_style_text_font(l, on ? &ui_font_inter_600_14 : &ui_font_inter_400_14, 0);
+    lv_obj_set_style_text_color(l, UI_COL(on ? UI_C_TEXT : UI_C_TEXT_SECONDARY), 0);
+}
+
+static void appear_pos(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    appear_ctx_t *c = p->ctx;
+    bool field = lv_event_get_current_target(e) == c->pos[1];
+    ui_go_in_field_set(field);
+    pos_paint(c->pos[0], !field);
+    pos_paint(c->pos[1], field);
+}
+
+/* a block of the miniature screen */
+static lv_obj_t *mini_rect(lv_obj_t *parent, int x, int y, int w, int h, int r, uint32_t bg, int border)
+{
+    lv_obj_t *o = ui_box(parent);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, r, 0);
+    if (border) {
+        lv_obj_set_style_border_width(o, border, 0);
+        lv_obj_set_style_border_color(o, UI_COL(UI_C_ACC), 0);
+    } else {
+        lv_obj_set_style_bg_color(o, UI_COL(bg), 0);
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    }
+    return o;
+}
+
+static lv_obj_t *pos_card(ui_page_t *p, lv_obj_t *row, bool field)
+{
+    lv_obj_t *card = ui_box(row);
+    lv_obj_set_flex_grow(card, 1);
+    lv_obj_set_height(card, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_top(card, 14, 0);
+    lv_obj_set_style_pad_hor(card, 10, 0);
+    lv_obj_set_style_pad_bottom(card, 12, 0);
+    lv_obj_set_style_radius(card, 18, 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(card, 10, 0);
+    lv_obj_set_clickable(card, true);
+    lv_obj_add_event_cb(card, appear_pos, LV_EVENT_CLICKED, p);
+    /* the miniature: 96 x 72, radius 12, 2 px #2A2A2E border, clipped */
+    lv_obj_t *m = ui_box(card);
+    lv_obj_set_size(m, 96, 72);
+    lv_obj_set_style_radius(m, 12, 0);
+    lv_obj_set_style_bg_color(m, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(m, 2, 0);
+    lv_obj_set_style_border_color(m, UI_COL(UI_C_KEY), 0);
+    lv_obj_set_style_clip_corner(m, true, 0);
+    lv_obj_set_scrollable(m, false);
+    /* inside the 2 px border: 92 x 68 */
+    if (!field) {
+        mini_rect(m, 0, 68 - 20 - 12, 92, 12, 0, 0x1C1C1F, 0);
+        mini_rect(m, 38, 68 - 3 - 16, 16, 16, LV_RADIUS_CIRCLE, 0, 2);
+    } else {
+        mini_rect(m, 6, 68 - 6 - 16, 80, 16, 8, 0x1C1C1F, 0);
+        mini_rect(m, 92 - 8 - 12, 68 - 8 - 12, 12, 12, LV_RADIUS_CIRCLE, 0, 2);
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(m); i++) lv_obj_set_clickable(lv_obj_get_child(m, i), false);
+    lv_obj_set_clickable(m, false);
+    lv_obj_t *l = ui_label(card, &ui_font_inter_400_14, UI_C_TEXT_SECONDARY, 0,
+                           ui_str(field ? S_GO_IN_FIELD : S_GO_IN_DOCK));
+    lv_obj_set_clickable(l, false);
+    return card;
+}
+
+static void appear_build(ui_page_t *p)
+{
+    appear_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_APPEARANCE));
+    /* SettingsAppearance: padding 18px 24px 24px, gap 14 */
+    lv_obj_set_style_pad_top(col, 18, 0);
+    lv_obj_set_style_pad_bottom(col, 24, 0);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    cap_gap(col, ui_str(S_CAP_ACCENT), true);
+    lv_obj_t *card = ui_card(col);
+    lv_obj_set_style_pad_top(card, 22, 0);
+    lv_obj_set_style_pad_hor(card, 8, 0);
+    lv_obj_set_style_pad_bottom(card, 20, 0);
+    ui_overflow(card, 30);
+    c->grid = ui_accent_grid(card, 56, 18, ui_accent(), appear_pick, p);
+    lv_obj_t *note = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, ui_str(S_ACCENT_NOTE));
+    lv_obj_set_width(note, lv_pct(100));
+    lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *gap = ui_box(col);
+    lv_obj_set_size(gap, 1, 4);
+    cap_gap(col, ui_str(S_CAP_IN_CONV), true);
+    lv_obj_t *row = ui_box(col);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    c->pos[0] = pos_card(p, row, false);
+    c->pos[1] = pos_card(p, row, true);
+    pos_paint(c->pos[0], !ui_go_in_field());
+    pos_paint(c->pos[1], ui_go_in_field());
+}
+
+const ui_page_def_t ui_pg_set_appear = {
+    .name = "appearance",
+    .build = appear_build,
+    .ctx_size = sizeof(appear_ctx_t),
 };
 
 /* ======================================================================

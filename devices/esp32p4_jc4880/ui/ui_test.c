@@ -733,6 +733,38 @@ static bool do_type(const char *s)
     return ui_kb_type_test(s);
 }
 
+/* "bigblocks": every used PSRAM block of 256 KB or more (size, place):
+ * what holds the PSRAM between two moments. Collected first, logged
+ * after the walk (the walk holds the heap's lock). */
+typedef struct {
+    uint32_t kb[48], at_kb[48];
+    int n;
+} big_t;
+
+static bool big_cb(walker_heap_into_t h, walker_block_info_t b, void *user)
+{
+    big_t *g = user;
+    if (b.used && b.size >= 256 * 1024 && g->n < 48) {
+        g->kb[g->n] = (uint32_t)(b.size / 1024);
+        g->at_kb[g->n] = (uint32_t)(((intptr_t)b.ptr - h.start) / 1024);
+        g->n++;
+    }
+    return true;
+}
+
+static void big_blocks(void)
+{
+    static big_t g;
+    g.n = 0;
+    heap_caps_walk(MALLOC_CAP_SPIRAM, big_cb, &g);
+    uint32_t sum = 0;
+    for (int i = 0; i < g.n; i++) {
+        ESP_LOGI(TAG, "bigblock %u KB at +%u KB", (unsigned)g.kb[i], (unsigned)g.at_kb[i]);
+        sum += g.kb[i];
+    }
+    ESP_LOGI(TAG, "bigblocks: %d, %u KB in all", g.n, (unsigned)sum);
+}
+
 static bool do_msg_in(const char *s)
 {
     return ui_conv_test_in(s, false);
@@ -1023,6 +1055,8 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();
+    } else if (strcmp(line, "bigblocks") == 0) {
+        big_blocks();
     } else if (sscanf(line, "htrace %d", &a) == 1) {
         p4_mem_trace(a);
     } else if (strcmp(line, "wifi-drop") == 0) {

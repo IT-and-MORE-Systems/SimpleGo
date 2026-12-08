@@ -435,10 +435,10 @@ static int blobs_now(const bg_view_t *v, blob_t *b)
  * (no PSRAM to PSRAM copy). The clouds are smooth over hundreds of
  * pixels: they are worked out at every 4th pixel and the pixels between
  * are interpolated. */
-#define SUB 4            /* the shifts below take it as 4 */
+#define SUB 4
 static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
 {
-    static int16_t acc[(480 / SUB + 2) * 3];
+    static int32_t acc[(480 / SUB + 2) * 3];    /* 8.8: the steps stay off the 4 px grid */
     static uint8_t line[480 * 3];
     uint8_t g[3];
     bgr(v->ground, g);
@@ -462,7 +462,7 @@ static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
             if (i0 < 0) i0 = 0;
             if (i1 > ns - 1) i1 = ns - 1;
             if (i0 > i1) continue;
-            if (!any) memset(acc, 0, sizeof(int16_t) * 3 * ns);
+            if (!any) memset(acc, 0, sizeof(int32_t) * 3 * ns);
             any = true;
             /* d^2 in 1024ths of 0.49 */
             float sx = 1024.0f / 0.49f / (b[k].rx * b[k].rx);
@@ -470,40 +470,41 @@ static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
             int amp = (int)(b[k].a * v->strength + 0.5f);          /* of 256 */
             int dc0 = b[k].col[0] - g[0], dc1 = b[k].col[1] - g[1], dc2 = b[k].col[2] - g[2];
             float dx = i0 * SUB + 0.5f - b[k].cx;
-            int16_t *p = &acc[i0 * 3];
+            int32_t *p = &acc[i0 * 3];
             for (int i = i0; i <= i1; i++, dx += SUB, p += 3) {
                 int q = iqy + (int)(dx * dx * sx);
                 if (q >= 1024) continue;
                 int f = s_lut[q] * amp;                             /* of 65536 */
-                p[0] += (int16_t)((dc0 * f) >> 16);
-                p[1] += (int16_t)((dc1 * f) >> 16);
-                p[2] += (int16_t)((dc2 * f) >> 16);
+                p[0] += (dc0 * f) >> 8;
+                p[1] += (dc1 * f) >> 8;
+                p[2] += (dc2 * f) >> 8;
             }
         }
         if (any) {
-            /* span by span: the ends in 8.8, then additions only; a span
-             * whose ends are in 0..255 needs no clamping */
+            /* span by span, in 8.8: additions only; a span whose ends
+             * are in 0..255 needs no clamping */
             uint8_t *o = line;
+            const int G0 = g[0] << 8, G1 = g[1] << 8, G2 = g[2] << 8, TOP = 255 << 8;
             for (int x = 0; x < w; x += SUB) {
-                const int16_t *p = &acc[(x / SUB) * 3];
+                const int32_t *p = &acc[(x / SUB) * 3];
                 int m = w - x < SUB ? w - x : SUB;
-                int e0 = g[0] + p[0], e1 = g[1] + p[1], e2 = g[2] + p[2];
-                int f0 = g[0] + p[3], f1 = g[1] + p[4], f2 = g[2] + p[5];
-                if ((unsigned)e0 < 256 && (unsigned)e1 < 256 && (unsigned)e2 < 256 && (unsigned)f0 < 256 &&
-                    (unsigned)f1 < 256 && (unsigned)f2 < 256) {
-                    int v0 = e0 << 8, v1 = e1 << 8, v2 = e2 << 8;
-                    int d0 = (f0 - e0) * 64, d1 = (f1 - e1) * 64, d2 = (f2 - e2) * 64;  /* / 4 in 8.8 */
+                int e0 = G0 + p[0], e1 = G1 + p[1], e2 = G2 + p[2];
+                int f0 = G0 + p[3], f1 = G1 + p[4], f2 = G2 + p[5];
+                if (e0 >= 0 && e1 >= 0 && e2 >= 0 && f0 >= 0 && f1 >= 0 && f2 >= 0 && e0 <= TOP && e1 <= TOP &&
+                    e2 <= TOP && f0 <= TOP && f1 <= TOP && f2 <= TOP) {
+                    int d0 = (f0 - e0) / SUB, d1 = (f1 - e1) / SUB, d2 = (f2 - e2) / SUB;
                     for (int k = 0; k < m; k++, o += 3) {
-                        o[0] = (uint8_t)(v0 >> 8);
-                        o[1] = (uint8_t)(v1 >> 8);
-                        o[2] = (uint8_t)(v2 >> 8);
-                        v0 += d0;
-                        v1 += d1;
-                        v2 += d2;
+                        o[0] = (uint8_t)(e0 >> 8);
+                        o[1] = (uint8_t)(e1 >> 8);
+                        o[2] = (uint8_t)(e2 >> 8);
+                        e0 += d0;
+                        e1 += d1;
+                        e2 += d2;
                     }
                 } else {
                     for (int k = 0; k < m; k++, o += 3) {
-                        int c0 = e0 + (f0 - e0) * k / SUB, c1 = e1 + (f1 - e1) * k / SUB, c2 = e2 + (f2 - e2) * k / SUB;
+                        int c0 = (e0 + (f0 - e0) * k / SUB) >> 8, c1 = (e1 + (f1 - e1) * k / SUB) >> 8,
+                            c2 = (e2 + (f2 - e2) * k / SUB) >> 8;
                         o[0] = (uint8_t)(c0 < 0 ? 0 : c0 > 255 ? 255 : c0);
                         o[1] = (uint8_t)(c1 < 0 ? 0 : c1 > 255 ? 255 : c1);
                         o[2] = (uint8_t)(c2 < 0 ? 0 : c2 > 255 ? 255 : c2);

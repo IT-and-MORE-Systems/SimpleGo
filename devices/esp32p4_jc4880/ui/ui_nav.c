@@ -763,8 +763,18 @@ static bool ppa_clip(int32_t *x, int32_t *y, int32_t *sx, int32_t *sy, int32_t *
  * darkened towards the background by veil (0..255). A plain copy (veil 0)
  * goes through the blend engine too, its foreground at alpha 0: the SRM
  * engine copies about three times slower. */
+static void ppa_page_c(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx, int32_t sy, int32_t w,
+                       int32_t h, uint32_t veil, uint32_t veil_rgb);
+
 static void ppa_page(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx, int32_t sy, int32_t w,
                      int32_t h, uint32_t veil)
+{
+    ppa_page_c(src, x, y, sx, sy, w, h, veil, UI_C_BACKGROUND);
+}
+
+/* the same, darkened towards veil_rgb */
+static void ppa_page_c(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx, int32_t sy, int32_t w,
+                       int32_t h, uint32_t veil, uint32_t veil_rgb)
 {
     w = LV_MIN(w, (int32_t)src->header.w - sx);
     h = LV_MIN(h, (int32_t)src->header.h - sy);
@@ -779,7 +789,7 @@ static void ppa_page(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t sx,
         .block_offset_y = (uint32_t)sy,
     };
     in.blend_cm = FB_PPA;
-    lv_color_t bg = UI_COL(UI_C_BACKGROUND);
+    lv_color_t bg = UI_COL(veil_rgb);
     /* the foreground: a fixed colour; its A8 "buffer" is only read, the
      * alpha is fixed (LVGL's PPA image draw does the same) */
     ppa_blend_oper_config_t c = {
@@ -857,6 +867,8 @@ static void ppa_shadow(int32_t x, uint32_t opa)
 
 static void tr_compose(int32_t v);
 static void fade_apply(int32_t v);
+static void slide_apply(int32_t v);
+static void slide_release(void);
 
 /* The layer's drawing: the frame composed straight into the buffer LVGL
  * draws (in full render mode the frame buffer itself), before anything
@@ -2532,6 +2544,9 @@ static void tr_compose(int32_t v)
     case UI_TR_FADE:
         fade_apply(v);
         break;
+    case UI_TR_SLIDE:
+        slide_apply(v);
+        break;
     default:
         break;
     }
@@ -2539,6 +2554,7 @@ static void tr_compose(int32_t v)
 
 static void tr_free(void)
 {
+    if (s_tr.tr == UI_TR_SLIDE) slide_release();
     if (s_tr.layer) lv_obj_delete(s_tr.layer);
     s_tr.layer = NULL;
     if (s_tr.wipe) {
@@ -2578,7 +2594,7 @@ static void tr_done(lv_anim_t *a)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
-    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade" };
+    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide" };
     ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",  // log-ok: fixed transition name, no user data
              (unsigned long)s_last_frames, (unsigned long)ms,
              (unsigned long)(ms ? s_last_frames * 1000 / ms : 0));
@@ -2746,6 +2762,174 @@ static bool fade_setup(void)
     return canvas_setup();
 }
 
+/* ======================================================================
+ * SLIDE (Phone 17): bands of a page's two pictures move, its new
+ * elements rise in. The page itself is live under the composition, laid
+ * out in its new state and transparent (as under the rows): a press ends
+ * the slide at once and reaches what it hit.
+ * ====================================================================*/
+
+#define SLIDE_E(t)  ui_bezier((t), 0.22f, 0.72f, 0.25f, 1.0f)
+#define TILE_DY     9
+#define TILE_MS     400
+
+static struct {
+    ui_band_t band[UI_BAND_MAX];
+    int n;
+    uint32_t ms;
+    ui_page_t *page;
+    bool hooked;
+} s_sl;
+
+static void slide_stop(void);
+
+static void slide_press(lv_event_t *e)
+{
+    (void)e;
+    slide_stop();
+}
+
+static void slide_hook(bool on)
+{
+    if (on == s_sl.hooked) return;
+    s_sl.hooked = on;
+    for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) {
+        if (on) lv_indev_add_event_cb(i, slide_press, LV_EVENT_PRESSED, NULL);
+        else lv_indev_remove_event_cb_with_user_data(i, slide_press, NULL);
+    }
+}
+
+/* the page as it is again (tr_free) */
+static void slide_release(void)
+{
+    slide_hook(false);
+    if (s_sl.page) {
+        lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
+        lv_obj_invalidate(s_sl.page->root);
+    }
+    s_sl.page = NULL;
+}
+
+/* at once, not later: what the press does comes after it */
+static void slide_stop(void)
+{
+    if (!s_tr.on || s_tr.tr != UI_TR_SLIDE) return;
+    lv_anim_delete(&s_tr, NULL);
+    tr_free();
+    s_tr.on = false;
+    render_full(false);
+}
+
+static void slide_apply(int32_t v)
+{
+    int32_t k = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
+    int32_t r0 = s_row0, r1 = s_row1;
+    for (int i = 0; i < s_sl.n; i++) {
+        const ui_band_t *b = &s_sl.band[i];
+        const lv_draw_buf_t *src = b->from_new ? s_tr.buf_over : s_tr.buf_under;
+        int32_t dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
+        int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
+        s_row0 = LV_MAX(r0, b->clip0);
+        s_row1 = LV_MIN(r1, b->clip1);
+        if (s_row1 > s_row0 && b->y1 > b->y0)
+            ppa_page_c(src, 0, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0, (uint32_t)LV_CLAMP(0, veil, 255), UI_C_DIM);
+    }
+    s_row0 = r0;
+    s_row1 = r1;
+    for (int i = 0; i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        int32_t q = SLIDE_E(prog(v, el->delay, TILE_MS));
+        if (q <= 0) continue;
+        int32_t dy = TILE_DY * (1024 - q) / 1024;
+        ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->y + dy, (uint32_t)(255 * LV_MIN(q, 1024) / 1024));
+    }
+}
+
+/* the top page as it shows now, without the dock (it stays live) */
+static lv_draw_buf_t *snap_live(ui_page_t *p)
+{
+    lv_obj_update_layout(p->root);
+    lv_draw_buf_t *b = lv_snapshot_take(p->root, FB_CF);
+    if (b) cache_out(b, 0, b->header.h - 1);
+    return b;
+}
+
+static void live_stop(void);
+static bool wait_pending(void);
+
+bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
+                  lv_obj_t *const *els, const uint16_t *delays, int n_els, uint32_t ms)
+{
+    live_stop();
+    bool can = p && p == ui_nav_top() && !s_tr.on && !wait_pending() && n > 0 && n <= UI_BAND_MAX &&
+               n_els <= UI_SLIDE_EL_MAX && !lv_obj_is_hidden(p->root) && ppa_ready();
+    int64_t t = esp_timer_get_time();
+    lv_draw_buf_t *old = can ? snap_live(p) : NULL;
+    if (change) change(p);
+    if (!old) return false;
+    memset(&s_tr, 0, sizeof(s_tr));
+    s_tr.trig = t;
+    s_tr.tr = UI_TR_SLIDE;
+    s_tr.show = p;
+    s_tr.dock_live = true;
+    s_tr.buf_under = old;
+    /* the new picture without its rising elements, then their images */
+    for (int i = 0; i < n_els; i++) lv_obj_set_style_opa(els[i], LV_OPA_TRANSP, 0);
+    s_tr.buf_over = snap_live(p);
+    for (int i = 0; i < n_els; i++) lv_obj_remove_local_style_prop(els[i], LV_STYLE_OPA, 0);
+    if (!s_tr.buf_over) {
+        tr_free();
+        return false;
+    }
+    if (n_els) lv_obj_update_layout(p->root);
+    uint32_t total = ms;
+    for (int i = 0; i < n_els; i++) {
+        el_t *el = &s_tr.el[s_tr.n_el];
+        memset(el, 0, sizeof(*el));
+        if (lv_obj_is_hidden(els[i]) || !snap_el(els[i], el)) continue;
+        el->delay = delays ? delays[i] : 0;
+        total = LV_MAX(total, (uint32_t)el->delay + TILE_MS);
+        s_tr.n_el++;
+    }
+    memcpy(s_sl.band, bands, sizeof(ui_band_t) * (size_t)n);
+    s_sl.n = n;
+    s_sl.ms = ms;
+    s_sl.page = p;
+    s_tr.total = ui_ms(total);
+    /* the layer draws the frame; the page under it takes the touches */
+    s_tr.layer = ui_box(s_screen);
+    lv_obj_set_size(s_tr.layer, UI_W, UI_H);
+    lv_obj_set_clickable(s_tr.layer, false);
+    canvas_setup();
+    lv_obj_set_style_opa(p->root, LV_OPA_TRANSP, 0);
+    ui_go_front();
+    slide_hook(true);
+    s_tr.on = true;
+    render_full(true);
+    tr_exec(NULL, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_tr);
+    lv_anim_set_values(&a, 0, (int32_t)s_tr.total);
+    lv_anim_set_duration(&a, s_tr.total);
+    lv_anim_set_custom_exec_cb(&a, tr_exec);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_set_completed_cb(&a, tr_done);
+    s_tr.frames0 = ui_fps_frames();
+    s_tr.t0 = esp_timer_get_time();
+    lv_anim_start(&a);
+    ESP_LOGI(TAG, "transition slide: snapshots %d ms, %d element(s)",
+             (int)((s_tr.t0 - t) / 1000), s_tr.n_el);
+    return true;
+}
+
+/* a slide or the rows end where they are (the stack changes) */
+static void live_stop(void)
+{
+    slide_stop();
+    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+}
+
 /* the transition set up in s_tr (kind, direction, buffers) starts */
 static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox, int32_t oy, int snap_ms)
 {
@@ -2817,6 +3001,12 @@ static struct {
     int64_t t0;
 } s_wait;
 
+/* a push waits for its page */
+static bool wait_pending(void)
+{
+    return s_wait.page != NULL;
+}
+
 static void wait_go(bool ready)
 {
     ui_page_t *p = s_wait.page, *old = s_wait.old;
@@ -2843,7 +3033,7 @@ void ui_nav_ready(ui_page_t *p)
 
 ui_page_t *ui_nav_push(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     if (s_tr.on || s_wait.page) return NULL;
     ui_page_t *old = ui_nav_top();
     ui_page_t *p = page_new(def, arg, tr);
@@ -2879,7 +3069,7 @@ static void wait_cancel(void)
 
 void ui_nav_pop(void)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     if (s_tr.on || s_wait.page || s_depth < 2) return;
     ui_page_t *top = s_stack[s_depth - 1];
     ui_page_t *below = s_stack[s_depth - 2];
@@ -2894,7 +3084,7 @@ void ui_nav_pop(void)
 
 void ui_nav_pop_to(const ui_page_def_t *def)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     if (s_tr.on || s_wait.page) return;
     int target = -1;
     for (int i = s_depth - 1; i >= 0; i--) {
@@ -2919,7 +3109,7 @@ void ui_nav_pop_to(const ui_page_def_t *def)
 
 void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     if (s_tr.on) return;
     wait_cancel();
     ui_page_t *old = ui_nav_top();
@@ -2949,7 +3139,7 @@ void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 
 void ui_nav_replace(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     if (s_tr.on) return;
     wait_cancel();
     ui_page_t *old = ui_nav_top();
@@ -3083,7 +3273,7 @@ void ui_nav_wipe(void)
 
 void ui_nav_fade(void (*change)(void))
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     ui_page_t *top = ui_nav_top();
     lv_draw_buf_t *old = NULL;
     int64_t t = esp_timer_get_time();
@@ -3113,7 +3303,7 @@ void ui_nav_fade(void (*change)(void))
 
 void ui_nav_rebuild(ui_page_t *p)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     if (!p) return;
     page_clean(p);
     page_build(p);
@@ -3122,6 +3312,13 @@ void ui_nav_rebuild(ui_page_t *p)
 void ui_nav_rebuild_below(void)
 {
     for (int i = 0; i < s_depth - 1; i++) s_stack[i]->dirty = true;
+}
+
+void ui_nav_rebuild_kind(const ui_page_def_t *def)
+{
+    for (int i = 0; i < s_depth - 1; i++) {
+        if (s_stack[i]->def == def) s_stack[i]->dirty = true;
+    }
 }
 
 void ui_nav_rebuild_all(void)
@@ -3157,7 +3354,7 @@ void ui_nav_event(const sg_event_t *e)
 
 void ui_nav_back(void)
 {
-    if (s_tr.tr == UI_TR_ROWS || s_lr.on) rows_stop();
+    live_stop();
     ui_page_t *top = ui_nav_top();
     if (!top || s_tr.on || s_wait.page) return;
     if (top->def->back && top->def->back(top)) return;

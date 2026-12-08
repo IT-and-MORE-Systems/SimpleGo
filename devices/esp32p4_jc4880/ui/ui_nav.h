@@ -45,6 +45,7 @@ typedef enum {
     UI_TR_REVEAL,
     UI_TR_ROWS,                 /* internal: a list's rows come in (ui_nav_rows) */
     UI_TR_FADE,                 /* internal: the accent colour changes (ui_nav_fade) */
+    UI_TR_SLIDE,                /* internal: part of a page moves (ui_nav_slide) */
 } ui_tr_t;
 
 typedef struct ui_page ui_page_t;
@@ -174,6 +175,10 @@ bool ui_nav_busy(void);
  *  (language change). */
 void ui_nav_rebuild_all(void);
 
+/** Every page below the top made from def is rebuilt when it shows
+ *  again (a setting that changes its layout) */
+void ui_nav_rebuild_kind(const ui_page_def_t *def);
+
 /** Rebuild every page below the top one when it shows again (the time
  *  zone changed: the times they show) */
 void ui_nav_rebuild_below(void);
@@ -185,6 +190,37 @@ void ui_nav_rebuild_below(void);
  *  ends the fade at once. Without a page or a PPA: change() and the
  *  rebuild only. LVGL task. */
 void ui_nav_fade(void (*change)(void));
+
+/* ---- Phone 17: part of the top page moves (a conversation's field) ---- */
+
+#define UI_BAND_MAX     8
+#define UI_SLIDE_EL_MAX 4
+
+/** A band of rows that moves: rows [y0, y1) of the page as it was (old)
+ *  or as change() laid it out (new), drawn at row + dy with dy going from
+ *  dy0 to dy1, only into the screen rows [clip0, clip1), darkened towards
+ *  UI_C_DIM by veil (0..255, veil0 to veil1). Bands are drawn in order;
+ *  together they cover every row the dock does not. */
+typedef struct {
+    int16_t y0, y1;
+    int16_t dy0, dy1;
+    int16_t clip0, clip1;
+    uint8_t veil0, veil1;
+    bool from_new;
+} ui_band_t;
+
+/** Part of the top page p moves (the keyboard, the emoji palette and the
+ *  attachment tiles of a conversation): the page as it is now is kept,
+ *  change(p) lays it out anew, and the frames are composed from bands of
+ *  the two pictures over ms (cubic-bezier(.22,.72,.25,1)), the dock live
+ *  above them. els (transparent in the new picture) come in after it,
+ *  each delays[i] ms from the start: translateY(9px) and opacity 0 to
+ *  none in 400 ms, the same curve. The page stays live under the
+ *  composition: a press ends it at once and goes through. False when it
+ *  does not move (another transition runs, p is not on top, no memory):
+ *  change() has run all the same. LVGL task. */
+bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
+                  lv_obj_t *const *els, const uint16_t *delays, int n_els, uint32_t ms);
 
 /** Rebuild one page now (its data changed) */
 void ui_nav_rebuild(ui_page_t *p);

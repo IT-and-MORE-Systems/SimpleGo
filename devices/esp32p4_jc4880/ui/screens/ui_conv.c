@@ -1765,6 +1765,10 @@ static void conv_build(ui_page_t *p)
     ui_scroll_ver(c->list);
     lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
     clear_list(c);
+    /* Phone 17b: the chat background behind the messages, as tall as the
+     * list can grow; redrawn only where the list shows it (the field, the
+     * keyboard and the header are opaque above it) */
+    ui_bg_chat(p->root, HEAD_H, (c->alt ? UI_H : UI_H - DOCK_H) - HEAD_H, c->list);
 
     /* header (Phone 17b, ConvSky): 76 px, gap 14, 16 right (the menu's
      * button); the addendum: Back at the left (its chevron where the old

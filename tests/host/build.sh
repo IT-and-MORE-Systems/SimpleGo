@@ -29,6 +29,7 @@
 # test_xftp       the XFTP client: HPACK (RFC 7541), HTTP/2 against a
 #                 scripted peer, XFTP blocks, descriptions, received files,
 #                 server policy
+# xftp_lab        lab only: the same XFTP sources against real XFTP servers
 # test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
 #                 X25519, TLS random) draw only from the installed source
 #
@@ -211,4 +212,10 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
     -o "$OUT/test_xftp" -lws2_32 -lcrypt32 -ladvapi32
 
 
-echo "built: $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+# the lab program: the same sources against a real XFTP server
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zstd.o" "$OUT/cJSON.o" "$OUT/host_port.o" \
+    "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" \
+    -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
+
+echo "built: $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

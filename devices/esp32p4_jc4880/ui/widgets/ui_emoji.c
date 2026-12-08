@@ -931,6 +931,10 @@ static bool pressed(void)
     return false;
 }
 
+/* the time deriving took ahead of time, per size (the report) */
+static int64_t s_warm_us[SZ_N];
+static int s_warm_n[SZ_N];
+
 static void warm_tick(lv_timer_t *t)
 {
     uint32_t f = ui_fps_frames();
@@ -947,16 +951,29 @@ static void warm_tick(lv_timer_t *t)
             ESP_LOGI(TAG, "emoji images ready: %d + %d + %d, %u KB", s_img_count[SZ_TEXT], s_img_count[SZ_TAB],
                      s_img_count[SZ_PAL],
                      (unsigned)((s_img_bytes[SZ_TEXT] + s_img_bytes[SZ_TAB] + s_img_bytes[SZ_PAL]) / 1024));
+            ESP_LOGI(TAG, "  derived ahead of time in %d / %d / %d us each (%d / %d / %d px)",
+                     s_warm_n[SZ_TEXT] ? (int)(s_warm_us[SZ_TEXT] / s_warm_n[SZ_TEXT]) : 0,
+                     s_warm_n[SZ_TAB] ? (int)(s_warm_us[SZ_TAB] / s_warm_n[SZ_TAB]) : 0,
+                     s_warm_n[SZ_PAL] ? (int)(s_warm_us[SZ_PAL] / s_warm_n[SZ_PAL]) : 0,
+                     UI_EMOJI_PX_TEXT, UI_EMOJI_PX_TAB, UI_EMOJI_PX_PAL);
             break;
         }
         if (ui_emoji_img_ready(idx, px)) continue;
-        if (derive(idx, sz_of(px))) any = true;
+        int sz = sz_of(px);
+        int64_t td = esp_timer_get_time();
+        if (derive(idx, sz)) {
+            any = true;
+            s_warm_us[sz] += esp_timer_get_time() - td;
+            s_warm_n[sz]++;
+        }
     }
     if (any && s_watch) lv_obj_invalidate(s_watch);
 }
 
 static void warm_restart(void)
 {
+    memset(s_warm_us, 0, sizeof(s_warm_us));
+    memset(s_warm_n, 0, sizeof(s_warm_n));
     s_phase = 0;
     s_pos = 0;
     s_sec_at = 0;

@@ -8,7 +8,7 @@
  *    address,
  *  - the leaf certificate is signed by that CA,
  *  - the server proves possession of the leaf key (TLS 1.3 CertificateVerify),
- *  - ALPN "smp/1" was selected.
+ *  - ALPN "smp/1" was selected (smp_tls_open_ex: the ALPN given).
  * Any failure closes the connection.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
@@ -77,6 +77,18 @@ void smp_tls_global_cleanup(void);
 int smp_tls_open(const sg_transport_t *tr, sg_stream_t *stream, const char *host,
                  const uint8_t key_hash[SMP_TLS_KEY_HASH_LEN], uint32_t io_timeout_ms,
                  smp_tls_t **out, smp_tls_reason_t *reason);
+
+/* Per-connection options of smp_tls_open_ex(). */
+typedef struct {
+    const char *alpn;   /* the only protocol offered and accepted, 1..15 chars */
+    bool sni;           /* send host as SNI (SMP: yes; XFTP: no) */
+} smp_tls_opts_t;
+
+/* smp_tls_open() with other options: XFTP uses ALPN "xftp/1" and no SNI.
+ * smp_tls_open() is this with ALPN "smp/1" and SNI on. */
+int smp_tls_open_ex(const sg_transport_t *tr, sg_stream_t *stream, const char *host,
+                    const uint8_t key_hash[SMP_TLS_KEY_HASH_LEN], uint32_t io_timeout_ms,
+                    const smp_tls_opts_t *opts, smp_tls_t **out, smp_tls_reason_t *reason);
 
 /* The wolfSSL custom I/O mapping of a stream result (sg_transport.h):
  * > 0 count, SG_STREAM_TIMEOUT -> WANT_READ / WANT_WRITE, SG_STREAM_CLOSED

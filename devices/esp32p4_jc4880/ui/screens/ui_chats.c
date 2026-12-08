@@ -43,12 +43,18 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
         if (sg_profile_calc_enabled()) ui_lock_now();
         return;
     }
+    if (top->go == UI_GO_CHAT && (gesture == UI_GO_TAP || gesture == UI_GO_HOLD)) {
+        /* a conversation: GO works its field (Phone 17) */
+        ui_conv_go(top, gesture);
+        return;
+    }
+    if (gesture == UI_GO_HOLD) return;
     if (gesture == UI_GO_TAP) {
         if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
         else ui_nav_pop();
         return;
     }
-    if (top->def->go != UI_GO_HOME) return;
+    if (top->go != UI_GO_HOME && top->go != UI_GO_CHAT) return;
     const ui_page_def_t *def = gesture == UI_GO_DOWN ? &ui_pg_search
                              : gesture == UI_GO_LEFT ? &ui_pg_link : &ui_pg_scan;
     ui_nav_origin(x, y);

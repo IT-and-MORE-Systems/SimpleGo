@@ -26,6 +26,7 @@
 #include "ui_nav.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -42,6 +43,9 @@ static const char *TAG = "UI_GO";
 #define DOWN_FIRE   32
 #define SIDE_FIRE   70
 #define DOUBLE_MS   280
+#define HOLD_MS     420                             /* Phone 17: the hold in a conversation */
+#define FILL_PAD    3                               /* the gold body's ring outside the disc */
+#define SCALE_LIT   271                             /* the lit look: scale(1.06) */
 #define CHEV_Y      (UI_DOCK_H - 41 - 18)
 #define CHEV_M      6                               /* glow margin of the chevron images */
 
@@ -74,6 +78,10 @@ typedef struct {
     int glow_k;                 /* the glow step drawn */
     int64_t last_tap;
     lv_timer_t *tap_wait;       /* a tap waits DOUBLE_MS for a second one */
+    lv_timer_t *hold_wait;      /* a press in a conversation: the hold */
+    bool held;                  /* this press was a hold: its release is no tap */
+    ui_go_look_t look;
+    const lv_image_dsc_t *glow_src[3];  /* the glow drawn */
 } go_t;
 
 static go_t s_go;
@@ -99,17 +107,59 @@ static const lv_image_dsc_t *const s_glow[GLOW_STEPS][3] = {
     GLOW_STEP(5), GLOW_STEP(6), GLOW_STEP(7), GLOW_STEP(8),
 };
 
+/* Phone 17: the glows of the conversation's looks (0 0 22px .4 gold,
+ * 0 0 30px .5 lit) */
+static const lv_image_dsc_t *const s_glow_gold[3] = {
+    &ui_img_go_glow_gold_l, &ui_img_go_glow_gold_mid, &ui_img_go_glow_gold_r,
+};
+static const lv_image_dsc_t *const s_glow_lit[3] = {
+    &ui_img_go_glow_lit_l, &ui_img_go_glow_lit_mid, &ui_img_go_glow_lit_r,
+};
+
 static void glow_paint(void)
 {
     go_t *g = &s_go;
     int k = (int)((g->open_t * (GLOW_STEPS - 1) + 127) / 255);
     k = LV_CLAMP(0, k, GLOW_STEPS - 1);
-    if (k == g->glow_k) return;
     g->glow_k = k;
+    const lv_image_dsc_t *const *set = g->look == UI_GO_LOOK_LIT ? s_glow_lit
+                                     : g->look != UI_GO_LOOK_REST ? s_glow_gold : s_glow[k];
+    if (set[0] == g->glow_src[0] && set[1] == g->glow_src[1]) return;
+    memcpy(g->glow_src, set, sizeof(g->glow_src));
     press_mark();
-    lv_image_set_src(g->glow_l, s_glow[k][0]);
-    lv_image_set_src(g->glow_mid, s_glow[k][1]);
-    lv_image_set_src(g->glow_r, s_glow[k][2]);
+    lv_image_set_src(g->glow_l, set[0]);
+    lv_image_set_src(g->glow_mid, set[1]);
+    lv_image_set_src(g->glow_r, set[2]);
+}
+
+/* the body's parts of the look; the gold body is FILL_PAD larger all round */
+static int32_t body_pad(void)
+{
+    return s_go.look == UI_GO_LOOK_GOLD || s_go.look == UI_GO_LOOK_SMILEY ? FILL_PAD : 0;
+}
+
+static void body_paint(void)
+{
+    go_t *g = &s_go;
+    const lv_image_dsc_t *l = &ui_img_go_cap_l, *m = &ui_img_go_mid, *r = &ui_img_go_cap_r;
+    if (g->look == UI_GO_LOOK_LIT) {
+        l = &ui_img_go_lit_cap_l;
+        m = &ui_img_go_lit_mid;
+        r = &ui_img_go_lit_cap_r;
+    } else if (body_pad()) {
+        l = &ui_img_go_fill_cap_l;
+        m = &ui_img_go_fill_mid;
+        r = &ui_img_go_fill_cap_r;
+    }
+    lv_image_set_src(g->cap_l, l);
+    lv_image_set_src(g->mid, m);
+    lv_image_set_src(g->cap_r, r);
+}
+
+/* the scale at rest: 1, or 1.06 lit */
+static int32_t rest_scale(void)
+{
+    return s_go.look == UI_GO_LOOK_LIT ? SCALE_LIT : 256;
 }
 
 static void pill_geometry(int32_t ext, int32_t dir)
@@ -128,14 +178,15 @@ static void pill_geometry(int32_t ext, int32_t dir)
     lv_obj_set_size(g->lbox, BODY_M + half, GO_D + 2 * BODY_M);
     lv_obj_set_pos(g->rbox, half, -BODY_M);
     lv_obj_set_size(g->rbox, w - half + BODY_M, GO_D + 2 * BODY_M);
-    lv_obj_set_pos(g->cap_l, BODY_M, BODY_M);
-    lv_obj_set_pos(g->cap_r, w - GO_D / 2 - half, BODY_M);
+    int32_t pad = body_pad();
+    lv_obj_set_pos(g->cap_l, BODY_M - pad, BODY_M - pad);
+    lv_obj_set_pos(g->cap_r, w - GO_D / 2 - half, BODY_M - pad);
     lv_obj_set_pos(g->glow_l, 0, 0);
     lv_obj_set_pos(g->glow_r, w - GO_D / 2 - half, 0);
     if (w > GO_D) {
         lv_obj_set_hidden(g->mid, false);
-        lv_obj_set_pos(g->mid, GO_D / 2, 0);
-        lv_obj_set_size(g->mid, w - GO_D, GO_D);
+        lv_obj_set_pos(g->mid, GO_D / 2, -pad);
+        lv_obj_set_size(g->mid, w - GO_D, GO_D + 2 * pad);
         lv_obj_set_hidden(g->glow_mid, false);
         lv_obj_set_pos(g->glow_mid, GO_D / 2, -BODY_M);
         lv_obj_set_size(g->glow_mid, w - GO_D, GO_D + 2 * BODY_M);
@@ -178,7 +229,10 @@ static void go_apply(void)
     if (axis == 'y') gy = out * 18 / 1024;
     else if (axis == 'x') gx = -g->dir * out * 34 / 1024;
     int blur = g->dragging ? (int)((out * 3 + 512) / 1024) : 0;     /* blur has no transition */
-    lv_image_set_src(g->label, s_label_img[blur]);
+    static const lv_image_dsc_t *const look_label[] = {
+        NULL, &ui_img_go_label_dark, &ui_img_go_smiley, &ui_img_go_label_lit,
+    };
+    lv_image_set_src(g->label, g->look == UI_GO_LOOK_REST ? s_label_img[blur] : look_label[g->look]);
     lv_obj_set_pos(g->label, w / 2 - 40 + gx, GO_D / 2 - 32 + gy);
     lv_image_set_scale(g->label, (uint32_t)(256 - (256 * 45 / 100) * out / 1024));
     lv_obj_set_style_image_opa(g->label, (lv_opa_t)(255 - 255 * out / 1024), 0);
@@ -255,7 +309,7 @@ static void chev_fade(bool on)
 
 static bool chev_wanted(void)
 {
-    return s_go.mode == UI_GO_HOME && !s_go.dragging;
+    return (s_go.mode == UI_GO_HOME || s_go.mode == UI_GO_CHAT) && !s_go.dragging;
 }
 
 /* ---- the menu open: GO's glow goes to its open look with the stage
@@ -443,17 +497,46 @@ void ui_go_rest(void)
     /* a tap still waiting for a second one is dropped */
     g->last_tap = 0;
     lv_timer_pause(g->tap_wait);
+    lv_timer_pause(g->hold_wait);
+    g->held = false;
     g->pressed = g->dragging = false;
     g->axis = g->axis_r = 0;
     g->ext = 0;
     g->fx = 0;
     g->out_r = g->inn_r = g->raw_r = 0;
-    scale_exec(NULL, 256);
+    scale_exec(NULL, rest_scale());
     go_apply();
 }
 
-void ui_go_pose(ui_go_mode_t m)
+static void look_apply(ui_go_look_t look, bool anim)
 {
+    go_t *g = &s_go;
+    if (look == g->look) return;
+    g->look = look;
+    body_paint();
+    glow_paint();
+    go_apply();
+    if (anim && !g->pressed) scale_to(rest_scale());
+    else if (!g->pressed) {
+        lv_anim_delete(&g->scale, scale_exec);
+        scale_exec(NULL, rest_scale());
+    }
+}
+
+void ui_go_set_look(ui_go_look_t look)
+{
+    if (!s_go.dock) return;
+    look_apply(look, !lv_obj_is_hidden(s_go.dock));
+}
+
+ui_go_look_t ui_go_look(void)
+{
+    return s_go.look;
+}
+
+void ui_go_pose(ui_go_mode_t m, ui_go_look_t look)
+{
+    look_apply(look, false);
     ui_go_rest();
     lv_anim_delete(&s_go.chev_opa, chev_exec);
     s_go.chev_opa = m == UI_GO_HOME ? 255 : 0;
@@ -464,7 +547,7 @@ void ui_go_pose(ui_go_mode_t m)
 
 static void fire(ui_go_gesture_t gesture, int x, int y)
 {
-    static const char *const name[] = { "tap", "down", "left", "right", "double tap" };
+    static const char *const name[] = { "tap", "down", "left", "right", "double tap", "hold" };
     ESP_LOGI(TAG, "GO %s", name[gesture]);  // log-ok: fixed gesture name, no user data
     /* the double tap follows a tap whose transition still runs */
     if (s_go.cb && (gesture == UI_GO_DOUBLE || !ui_nav_busy())) s_go.cb(gesture, x, y);
@@ -487,16 +570,23 @@ static void btn_event(lv_event_t *e)
         g->axis = 0;
         g->ext = 0;
         g->dx = g->dy = 0;
+        g->held = false;
         go_apply();
-        scale_to(241);                  /* 0.94 */
+        scale_to(rest_scale() * 94 / 100);      /* 0.94 */
+        if (g->mode == UI_GO_CHAT) {
+            lv_timer_set_period(g->hold_wait, ui_ms(HOLD_MS));
+            lv_timer_reset(g->hold_wait);
+            lv_timer_resume(g->hold_wait);
+        }
     } else if (code == LV_EVENT_PRESSING) {
-        if (!g->pressed || g->mode != UI_GO_HOME) return;
+        if (!g->pressed || g->held || (g->mode != UI_GO_HOME && g->mode != UI_GO_CHAT)) return;
         int32_t dx = p.x - g->start.x, dy = p.y - g->start.y;
         if (!g->axis) {
             if (LV_MAX(abs(dx), abs(dy)) < DRAG_MIN) return;
             g->axis = abs(dx) > abs(dy) ? 'x' : 'y';
             g->dragging = true;
-            scale_to(256);
+            lv_timer_pause(g->hold_wait);
+            scale_to(rest_scale());
             chev_fade(false);
         }
         if (g->axis == 'y') {
@@ -516,14 +606,17 @@ static void btn_event(lv_event_t *e)
         bool was_drag = g->dragging;
         char axis = g->axis;
         int32_t dx = g->dx, dy = g->dy;
+        bool held = g->held;
         g->pressed = false;
-        scale_to(256);
+        g->held = false;
+        lv_timer_pause(g->hold_wait);
+        scale_to(rest_scale());
         if (was_drag) {
             snap_back();
             g->dragging = false;
             if (chev_wanted()) chev_fade(true);
         }
-        if (code == LV_EVENT_PRESS_LOST) return;
+        if (code == LV_EVENT_PRESS_LOST || held) return;
         if (was_drag) {
             if (axis == 'y' && dy > DOWN_FIRE) fire(UI_GO_DOWN, UI_GO_CX, UI_GO_CY);
             else if (axis == 'x' && dx > SIDE_FIRE) fire(UI_GO_RIGHT, UI_GO_CX + UI_GO_SIDE, UI_GO_CY);
@@ -545,6 +638,19 @@ static void btn_event(lv_event_t *e)
         lv_timer_reset(g->tap_wait);
         lv_timer_resume(g->tap_wait);
     }
+}
+
+static void hold_wait_cb(lv_timer_t *t)
+{
+    go_t *g = &s_go;
+    lv_timer_pause(t);
+    if (!g->pressed || g->dragging || g->mode != UI_GO_CHAT) return;
+    g->held = true;
+    /* a tap before this press is not the first of a double tap */
+    g->last_tap = 0;
+    lv_timer_pause(g->tap_wait);
+    scale_to(rest_scale());
+    fire(UI_GO_HOLD, UI_GO_CX, UI_GO_CY);
 }
 
 static void tap_wait_cb(lv_timer_t *t)
@@ -642,6 +748,8 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     g->scale = 256;
     g->tap_wait = lv_timer_create(tap_wait_cb, DOUBLE_MS, NULL);
     lv_timer_pause(g->tap_wait);
+    g->hold_wait = lv_timer_create(hold_wait_cb, HOLD_MS, NULL);
+    lv_timer_pause(g->hold_wait);
 
     lv_obj_t *dock = ui_box(screen);
     lv_obj_set_clickable(dock, true);      /* touches on the dock stay there */
@@ -680,6 +788,7 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     g->glow_r = glow_img(g->rbox, s_glow[0][2]);
     g->glow_mid = glow_img(pill, s_glow[0][1]);
     lv_image_set_inner_align(g->glow_mid, LV_IMAGE_ALIGN_TILE);
+    memcpy(g->glow_src, s_glow[0], sizeof(g->glow_src));
     g->cap_l = img(g->lbox, &ui_img_go_cap_l);
     g->cap_r = img(g->rbox, &ui_img_go_cap_r);
     g->mid = img(pill, &ui_img_go_mid);

@@ -108,6 +108,11 @@ struct ui_page {
     ui_rise_t rise[UI_RISE_MAX];
     uint8_t n_rise;
     lv_obj_t *rows_box;         /* its list (ui_nav_rows), if it has one */
+    /* Phone 17: the dock with this page (def->go, unless its build sets
+     * another: a conversation in the alternative layout has none) and
+     * GO's look with it (a conversation's field) */
+    ui_go_mode_t go;
+    ui_go_look_t go_look;
 };
 
 void ui_nav_init(lv_obj_t *screen);

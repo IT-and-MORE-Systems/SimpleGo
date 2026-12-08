@@ -18,7 +18,14 @@
  *  - tap: the GO menu (or closes the open GO page), 280 ms after the tap
  *    if no second tap came. A second tap within 280 ms is the double tap
  *    (the calculator lock: lock now), at once and with nothing moved
- *    before it; a 2 s hold is reserved for a later step and does nothing.
+ *    before it.
+ *  - hold (Phone 17, a conversation only): 420 ms pressed without a drag
+ *    is UI_GO_HOLD at once; the release after it is no tap.
+ *
+ * In a conversation (Phone 17) GO has four looks: at rest, gold with
+ * "GO" dark while the field has text (ConvMainTyping), gold with the
+ * smiley while the emoji palette is open (ConvMainEmoji), and lit and
+ * scaled to 1.06 while the attachment tiles are open (ConvMainTray).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -35,13 +42,22 @@ typedef enum {
     UI_GO_LEFT,
     UI_GO_RIGHT,
     UI_GO_DOUBLE,       /* a second tap within 280 ms */
+    UI_GO_HOLD,         /* held 420 ms without a drag (UI_GO_CHAT) */
 } ui_go_gesture_t;
 
 typedef enum {
     UI_GO_OFF = 0,      /* no dock (every page without GO) */
     UI_GO_HOME,         /* chats and menu: every gesture, chevrons */
     UI_GO_CLOSE,        /* a GO page (scan): a tap closes it */
+    UI_GO_CHAT,         /* a conversation: every gesture, chevrons, the hold */
 } ui_go_mode_t;
+
+typedef enum {
+    UI_GO_LOOK_REST = 0,
+    UI_GO_LOOK_GOLD,    /* text in the field */
+    UI_GO_LOOK_SMILEY,  /* the emoji palette open */
+    UI_GO_LOOK_LIT,     /* the attachment tiles open */
+} ui_go_look_t;
 
 /** A gesture; x, y: where its wave and circle start (screen) */
 typedef void (*ui_go_cb_t)(ui_go_gesture_t g, int x, int y);
@@ -68,9 +84,15 @@ void ui_go_accent(void);
 /** The pill back at rest at once, nothing pressed */
 void ui_go_rest(void);
 
-/** At rest, with the chevrons of a page of kind m at once (for a page
- *  snapshot that shows the dock); the dock's own kind is not changed */
-void ui_go_pose(ui_go_mode_t m);
+/** GO's look (a conversation); the scale of the lit look follows with
+ *  the press spring while the dock shows, else at once */
+void ui_go_set_look(ui_go_look_t look);
+ui_go_look_t ui_go_look(void);
+
+/** At rest, with the chevrons of a page of kind m and its look at once
+ *  (for a page snapshot that shows the dock); the dock's own kind is not
+ *  changed */
+void ui_go_pose(ui_go_mode_t m, ui_go_look_t look);
 
 /** The sheen around the rim: once, 0.9 s from now, for 2.4 s */
 void ui_go_sheen(void);

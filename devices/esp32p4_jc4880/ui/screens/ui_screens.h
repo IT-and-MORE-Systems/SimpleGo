@@ -31,6 +31,10 @@ extern const ui_page_def_t ui_pg_search;
 extern const ui_page_def_t ui_pg_scan;
 extern const ui_page_def_t ui_pg_conv;
 
+/** Phone 17: GO tapped or held on a conversation (its field: attachments,
+ *  send, the emoji palette, the voice note) */
+void ui_conv_go(ui_page_t *p, ui_go_gesture_t g);
+
 /* Settings and its pages */
 extern const ui_page_def_t ui_pg_settings;
 extern const ui_page_def_t ui_pg_set_relays;

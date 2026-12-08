@@ -1228,6 +1228,13 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
     }
 }
 
+void ui_conv_go(ui_page_t *p, ui_go_gesture_t g)
+{
+    /* no conversation has GO in its dock yet */
+    (void)p;
+    (void)g;
+}
+
 static void conv_tick(ui_page_t *p)
 {
     enc_paint(p->ctx);

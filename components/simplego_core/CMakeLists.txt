@@ -24,6 +24,7 @@ idf_component_register(
         "protocol"
         "state"
         "util"
+        "xftp"
     INCLUDE_DIRS
         "include"
     PRIV_INCLUDE_DIRS

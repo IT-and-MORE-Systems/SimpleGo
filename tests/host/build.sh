@@ -26,6 +26,8 @@
 # test_short_link  short links: link strings (upstream vectors), preset
 #                 servers, link data decryption and verification, the
 #                 device's own invitation link data, tampering, owners
+# test_xftp       the XFTP client: HPACK (RFC 7541), HTTP/2 against a
+#                 scripted peer
 # test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
 #                 X25519, TLS random) draw only from the installed source
 #
@@ -181,4 +183,13 @@ P4W="$R/devices/esp32p4_jc4880/ui/widgets"
 gcc -O1 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -I "$P4W" "$P4W/ui_calc_engine.c" "$HERE/test_calc.c" -o "$OUT/test_calc" -lm
 python "$HERE/calc_ref.py" "$OUT/calc_cases.txt"
 
-echo "built: $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+# The XFTP client (components/simplego_core/xftp): HPACK and HTTP/2; every
+# heap block counted
+SC="$R/components/simplego_core"
+XFTP_SRC="$SC/xftp/xftp_hpack.c $SC/xftp/xftp_h2.c"
+XFTP_INC="-DSODIUM_STATIC -DXFTP_HOST_MEM_HOOK $SI -I $SC/include -I $SC/private_include"
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" \
+    -o "$OUT/test_xftp" -ladvapi32
+
+echo "built: $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

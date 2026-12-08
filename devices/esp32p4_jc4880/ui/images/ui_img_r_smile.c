@@ -37,7 +37,7 @@ static const uint8_t ui_img_r_smile_map[] = {
     0x37, 0xaf, 0xd4, 0x00, 0x37, 0xaf, 0xd4, 0x00, 0x37, 0xaf, 0xd4, 0x00, 0x37, 0xaf, 0xd4, 0x00,
 };
 
-const lv_image_dsc_t ui_img_r_smile = {
+lv_image_dsc_t ui_img_r_smile = {
     .header = {
         .magic = LV_IMAGE_HEADER_MAGIC,
         .cf = LV_COLOR_FORMAT_ARGB8888,

@@ -103,7 +103,7 @@ lv_obj_t *ui_setup_glow(lv_obj_t *parent, bool short_box)
 {
     lv_obj_t *i = lv_image_create(parent);
     lv_image_set_src(i, short_box ? &ui_img_setup_glow_420 : &ui_img_setup_glow);
-    lv_obj_set_style_image_recolor(i, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_image_recolor(i, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_image_recolor_opa(i, LV_OPA_COVER, 0);
     lv_obj_set_pos(i, 0, 0);
     lv_obj_set_ignore_layout(i, true);
@@ -210,7 +210,7 @@ lv_obj_t *ui_plate(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *u
     lv_obj_set_style_border_color(p, UI_COL(UI_C_BORDER_DISABLED), 0);
     lv_obj_set_style_border_opa(p, LV_OPA_TRANSP, 0);
     /* 0 8px 24px rgba(212,175,55,.22) */
-    lv_obj_set_style_shadow_color(p, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_shadow_color(p, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_shadow_opa(p, 56, 0);
     lv_obj_set_style_shadow_width(p, 24, 0);
     lv_obj_set_style_shadow_offset_y(p, 8, 0);
@@ -258,11 +258,11 @@ lv_obj_t *ui_plate_outline(lv_obj_t *parent, const char *text, lv_event_cb_t cb,
 {
     lv_obj_t *p = plate_base(parent, text, cb, user);
     lv_obj_set_style_border_width(p, 2, 0);
-    lv_obj_set_style_border_color(p, UI_COL(UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_border_color(p, UI_COL(UI_C_ACC_BORDER), 0);
     lv_obj_set_style_bg_color(p, UI_COL(UI_C_SURFACE), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(p, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_opa(p, LV_OPA_40, LV_STATE_DISABLED);
-    lv_obj_set_style_text_color(p, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_text_color(p, UI_COL(UI_C_ACC), 0);
     return p;
 }
 
@@ -279,7 +279,7 @@ lv_obj_t *ui_step_dots(lv_obj_t *parent, int n, int active)
         lv_obj_set_size(d, i == active ? 24 : 8, 8);
         lv_obj_set_style_radius(d, 4, 0);
         lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(d, UI_COL(i == active ? UI_C_GOLD : UI_C_DISC), 0);
+        lv_obj_set_style_bg_color(d, UI_COL(i == active ? UI_C_ACC : UI_C_ACC_SURFACE), 0);
     }
     return row;
 }
@@ -363,7 +363,7 @@ lv_obj_t *ui_segment(lv_obj_t *parent, const char *const *labels, int n, int sel
         lv_obj_set_height(b, 44);
         lv_obj_set_flex_grow(b, 1);
         lv_obj_set_style_radius(b, UI_RADIUS_PILL, 0);
-        lv_obj_set_style_bg_color(b, UI_COL(UI_C_GOLD), 0);
+        lv_obj_set_style_bg_color(b, UI_COL(UI_C_ACC), 0);
         lv_obj_t *l = ui_label(b, UI_F_LABEL, UI_C_TEXT_SECONDARY_STRONG, 0, labels[i]);
         lv_obj_center(l);
         lv_obj_add_event_cb(b, seg_clicked, LV_EVENT_CLICKED, NULL);
@@ -503,11 +503,11 @@ lv_obj_t *ui_initial(lv_obj_t *parent, const char *name, int size, const lv_font
     lv_obj_t *c = ui_box(parent);
     lv_obj_set_size(c, size, size);
     lv_obj_set_style_radius(c, UI_RADIUS_PILL, 0);
-    lv_obj_set_style_bg_color(c, UI_COL(UI_C_DISC), 0);
+    lv_obj_set_style_bg_color(c, UI_COL(UI_C_ACC_SURFACE), 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
     char ini[8];
     ui_initial_of(name, ini, sizeof(ini));
-    lv_obj_t *l = ui_label(c, font, UI_C_GOLD, 0, ini);
+    lv_obj_t *l = ui_label(c, font, UI_C_ACC, 0, ini);
     lv_obj_center(l);
     return c;
 }
@@ -551,7 +551,7 @@ void ui_toast(const char *text)
     lv_obj_set_style_bg_color(s_toast, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_toast, 2, 0);
-    lv_obj_set_style_border_color(s_toast, UI_COL(UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_border_color(s_toast, UI_COL(UI_C_ACC_BORDER), 0);
     lv_obj_t *l = ui_label(s_toast, UI_F_SUB, UI_C_TEXT, 19, text);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_toast, LV_ALIGN_TOP_MID, 0, UI_TOPBAR_H + UI_SPACE_3);

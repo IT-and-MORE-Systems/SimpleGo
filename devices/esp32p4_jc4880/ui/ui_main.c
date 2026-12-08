@@ -11,6 +11,8 @@
 #include "p4_board.h"
 #include "p4_wifi.h"
 #include "sg_profile.h"
+#include "simplego_core.h"
+#include "widgets/ui_go.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -58,6 +60,62 @@ void ui_prefs_load(void)
     ui_brightness_set(b, false);
 }
 
+/* ======================================================================
+ * appearance: a record of the open profile (sealed, wiped with it)
+ * ====================================================================*/
+
+#define APPEAR_KEY      "ui_appear"
+#define APPEAR_VERSION  1
+
+typedef struct {
+    uint8_t version;
+    uint8_t accent;             /* 0 gold .. UI_ACCENT_COUNT-1 */
+    uint8_t go_field;           /* 1: GO in the conversation's field */
+    uint8_t reserved;
+} appear_t;
+
+static appear_t s_appear = { APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0 };
+
+static void appear_save(void)
+{
+    if (smp_storage_save_blob(APPEAR_KEY, &s_appear, sizeof(s_appear)) != ESP_OK) {
+        ESP_LOGW(TAG, "appearance not stored");
+    }
+}
+
+void ui_appear_load(void)
+{
+    appear_t a;
+    size_t n = 0;
+    s_appear = (appear_t){ APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0 };
+    if (smp_storage_load_blob(APPEAR_KEY, &a, sizeof(a), &n) == ESP_OK && n == sizeof(a) &&
+        a.version == APPEAR_VERSION && a.accent < UI_ACCENT_COUNT) {
+        s_appear = a;
+        s_appear.go_field = a.go_field ? 1 : 0;
+    }
+    ui_accent_apply_now(s_appear.accent);
+    ui_go_accent();
+}
+
+void ui_appear_set_accent(int accent)
+{
+    if (accent < 0 || accent >= UI_ACCENT_COUNT || s_appear.accent == accent) return;
+    s_appear.accent = (uint8_t)accent;
+    appear_save();
+}
+
+bool ui_go_in_field(void)
+{
+    return s_appear.go_field != 0;
+}
+
+void ui_go_in_field_set(bool on)
+{
+    if ((s_appear.go_field != 0) == on) return;
+    s_appear.go_field = on ? 1 : 0;
+    appear_save();
+}
+
 void ui_start(void)
 {
     static bool built;
@@ -82,6 +140,7 @@ void ui_start(void)
         ui_nav_init(scr);
         ui_go_init(scr, ui_go_gesture);
     }
+    ui_appear_load();
     const ui_page_def_t *first = ui_setup_first();
     ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
              ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());

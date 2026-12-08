@@ -1444,7 +1444,8 @@ static void q_op(const lv_draw_buf_t *src, int32_t x, int32_t y, int32_t w, int3
             .block_offset_y = (uint32_t)sy,
             .blend_cm = PPA_BLEND_COLOR_MODE_A8,
         };
-        c.fg_fix_rgb_val = (color_pixel_rgb888_data_t){ .r = 0xD4, .g = 0xAF, .b = 0x37 };
+        c.fg_fix_rgb_val = (color_pixel_rgb888_data_t){
+            .r = (UI_C_ACC >> 16) & 0xFF, .g = (UI_C_ACC >> 8) & 0xFF, .b = UI_C_ACC & 0xFF };
         c.fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE;
     } else {
         c.in_fg = ppa_dummy_a8(x, y, w, h);
@@ -2106,7 +2107,7 @@ static void wave_draw(lv_draw_buf_t *fb)
                 .block_offset_y = (uint32_t)ya,
                 .blend_cm = PPA_BLEND_COLOR_MODE_A8,
             },
-            .fg_fix_rgb_val = { .r = 0xD4, .g = 0xAF, .b = 0x37 },
+            .fg_fix_rgb_val = { .r = (UI_C_ACC >> 16) & 0xFF, .g = (UI_C_ACC >> 8) & 0xFF, .b = UI_C_ACC & 0xFF },
             .fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE,
             .out = ppa_out(xa, ya),
             .user_data = (void *)(intptr_t)yb,

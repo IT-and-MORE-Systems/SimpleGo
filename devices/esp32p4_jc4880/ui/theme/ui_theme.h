@@ -19,6 +19,7 @@
 #include "ui_tokens.h"
 #include "ui_fonts.h"
 #include "ui_images.h"
+#include "ui_accent.h"
 
 #define UI_W            480
 #define UI_H            800

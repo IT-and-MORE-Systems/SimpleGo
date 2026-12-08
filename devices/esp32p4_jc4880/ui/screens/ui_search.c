@@ -145,7 +145,7 @@ static void search_build(ui_page_t *p)
     lv_obj_set_style_bg_color(f, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(f, 2, 0);
-    lv_obj_set_style_border_color(f, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_border_color(f, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_pad_hor(f, 18, 0);
     lv_obj_set_flex_flow(f, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(f, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -164,7 +164,7 @@ static void search_build(ui_page_t *p)
     lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT), 0);
     lv_obj_set_style_border_side(c->ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
     lv_obj_set_style_border_width(c->ta, 2, LV_PART_CURSOR);
-    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_GOLD), LV_PART_CURSOR);
+    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_ACC), LV_PART_CURSOR);
     lv_obj_set_style_anim_duration(c->ta, 500, LV_PART_CURSOR);
     lv_obj_add_state(c->ta, LV_STATE_FOCUSED);
     lv_obj_add_event_cb(c->ta, changed, LV_EVENT_VALUE_CHANGED, p);

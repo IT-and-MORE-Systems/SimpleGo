@@ -858,7 +858,7 @@ static const uint8_t ui_img_go_label_2_map[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-const lv_image_dsc_t ui_img_go_label_2 = {
+lv_image_dsc_t ui_img_go_label_2 = {
     .header = {
         .magic = LV_IMAGE_HEADER_MAGIC,
         .cf = LV_COLOR_FORMAT_ARGB8888,

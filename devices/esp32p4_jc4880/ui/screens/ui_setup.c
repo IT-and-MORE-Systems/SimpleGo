@@ -72,7 +72,7 @@ static lv_obj_t *pill_field(lv_obj_t *parent, lv_obj_t **ta_out, const lv_font_t
     lv_obj_set_style_bg_color(f, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(f, 2, 0);
-    lv_obj_set_style_border_color(f, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_border_color(f, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_pad_left(f, pad_l, 0);
     lv_obj_set_style_pad_right(f, pad_r, 0);
     lv_obj_set_flex_flow(f, LV_FLEX_FLOW_ROW);
@@ -90,7 +90,7 @@ static lv_obj_t *pill_field(lv_obj_t *parent, lv_obj_t **ta_out, const lv_font_t
     /* the caret: 2 px gold bar */
     lv_obj_set_style_border_side(ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
     lv_obj_set_style_border_width(ta, 2, LV_PART_CURSOR);
-    lv_obj_set_style_border_color(ta, UI_COL(UI_C_GOLD), LV_PART_CURSOR);
+    lv_obj_set_style_border_color(ta, UI_COL(UI_C_ACC), LV_PART_CURSOR);
     lv_obj_set_style_anim_duration(ta, 500, LV_PART_CURSOR);
     lv_obj_add_state(ta, LV_STATE_FOCUSED);
     lv_obj_set_scroll_on_focus(ta, false);
@@ -254,7 +254,7 @@ static void name_build(ui_page_t *p)
     c->initial = ui_icon(c->col, &ui_img_profile_104, 104);
     char ini[8];
     ui_initial_of(start, ini, sizeof(ini));
-    lv_obj_t *l = ui_label(c->initial, &ui_font_sg_600_44, UI_C_GOLD_LIGHT, 0, start[0] ? ini : "");
+    lv_obj_t *l = ui_label(c->initial, &ui_font_sg_600_44, UI_C_ACC_LIGHT, 0, start[0] ? ini : "");
     lv_obj_center(l);
     title(c->col, ui_str(S_NAME_TITLE));
     c->text = body(c->col, ui_str(S_NAME_TEXT));
@@ -367,10 +367,10 @@ static void text_row(lv_obj_t *card, const char *text, lv_event_cb_t cb, void *u
 {
     lv_obj_t *r = ui_card_row(card, NULL, text, NULL, false, NULL);
     lv_obj_t *t = lv_obj_get_child(lv_obj_get_child(r, 0), 0);
-    lv_obj_set_style_text_color(t, UI_COL(cb ? UI_C_GOLD : UI_C_TEXT_SECONDARY), 0);
+    lv_obj_set_style_text_color(t, UI_COL(cb ? UI_C_ACC : UI_C_TEXT_SECONDARY), 0);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
     if (cb) {
-        ui_style_pressable(r, UI_C_ROW_SELECTED);
+        ui_style_pressable(r, UI_C_ACC_SELECTED);
         lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, user);
     }
 }
@@ -405,10 +405,10 @@ static void wifi_render(ui_page_t *p)
         }
         lv_obj_t *r = ui_card_row(c->card, &ui_img_lr_wifi_44, ap->ssid, sub, false, NULL);
         lv_obj_set_user_data(r, (void *)(intptr_t)i);
-        ui_style_pressable(r, UI_C_ROW_SELECTED);
+        ui_style_pressable(r, UI_C_ACC_SELECTED);
         lv_obj_add_event_cb(r, row_tapped, LV_EVENT_CLICKED, p);
         if (chosen) {
-            lv_obj_set_style_bg_color(r, UI_COL(UI_C_ROW_SELECTED), 0);
+            lv_obj_set_style_bg_color(r, UI_COL(UI_C_ACC_SELECTED), 0);
             lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
         }
         if (chosen || (c->sel < 0 && current)) ui_icon(r, &ui_img_lr_check_28, 28);
@@ -526,7 +526,7 @@ static void pw_set_msg(pw_ctx_t *c, const char *text, bool error)
 {
     lv_label_set_text(c->msg, text ? text : "");
     lv_obj_set_style_text_color(c->msg, UI_COL(error ? UI_C_WARNING : UI_C_TEXT_SECONDARY), 0);
-    lv_obj_set_style_border_color(c->field, UI_COL(error ? UI_C_WARNING : UI_C_GOLD), 0);
+    lv_obj_set_style_border_color(c->field, UI_COL(error ? UI_C_WARNING : UI_C_ACC), 0);
 }
 
 static void pw_join(void *user)

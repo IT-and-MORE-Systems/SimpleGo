@@ -49,6 +49,19 @@ const ui_page_def_t *ui_setup_first(void);
  *  (the lock screen needs them before ui_start). Under the LVGL lock. */
 void ui_prefs_load(void);
 
+/* ---- appearance (Phone 17): a record of the open profile ---- */
+
+/** The profile's accent and GO position, read and applied (the accent's
+ *  images recoloured): ui_start, before the first page. LVGL task. */
+void ui_appear_load(void);
+
+/** The accent stored for the open profile; the caller applies it */
+void ui_appear_set_accent(int accent);
+
+/** GO in the field of a conversation (false: GO in the dock) */
+bool ui_go_in_field(void);
+void ui_go_in_field_set(bool on);
+
 /* ---- the calculator lock (ui_lock.c) ---- */
 
 /** The calculator on the screen (the key store says it is on): from

@@ -197,7 +197,7 @@ static const uint8_t ui_img_go_search_map[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-const lv_image_dsc_t ui_img_go_search = {
+lv_image_dsc_t ui_img_go_search = {
     .header = {
         .magic = LV_IMAGE_HEADER_MAGIC,
         .cf = LV_COLOR_FORMAT_ARGB8888,

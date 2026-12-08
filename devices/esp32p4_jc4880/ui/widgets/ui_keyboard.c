@@ -217,7 +217,7 @@ static lv_obj_t *key_new(lv_obj_t *kb, lv_obj_t *row, key_kind_t kind, int grow,
     lv_obj_set_style_radius(key, KEY_RADIUS, 0);
     lv_obj_set_style_bg_opa(key, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(key, UI_COL(bg), 0);
-    lv_obj_set_style_bg_color(key, UI_COL(bg == UI_C_GOLD ? UI_C_GOLD_BOTTOM : KEY_PRESSED), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(key, UI_COL(bg == UI_C_ACC ? UI_C_ACC_BOTTOM : KEY_PRESSED), LV_STATE_PRESSED);
     lv_obj_set_user_data(key, (void *)(intptr_t)kind);
     lv_obj_add_event_cb(key, key_event, LV_EVENT_CLICKED, kb);
     lv_obj_add_event_cb(key, key_event, LV_EVENT_LONG_PRESSED, kb);
@@ -255,7 +255,7 @@ static void letter_keys(lv_obj_t *kb, kb_t *k, lv_obj_t *row, const char *letter
         char s[4] = { upper ? (char)(*c - 0x20) : *c, 0 };
         const char *u = k->umlaut ? umlaut_of(*c, upper) : NULL;
         lv_obj_t *key = key_new(kb, row, K_CHAR, 10, UI_C_KEY);
-        key_text(key, u ? u : s, true, u ? UI_C_GOLD : UI_C_TEXT);
+        key_text(key, u ? u : s, true, u ? UI_C_ACC : UI_C_TEXT);
     }
 }
 
@@ -277,7 +277,7 @@ static void build_rows(lv_obj_t *kb)
         key_icon(sh, k->shift ? &ui_img_key_shift_on : &ui_img_key_shift);
         if (k->shift == 2) {
             lv_obj_set_style_border_width(sh, 2, 0);
-            lv_obj_set_style_border_color(sh, UI_COL(UI_C_GOLD), 0);
+            lv_obj_set_style_border_color(sh, UI_COL(UI_C_ACC), 0);
         }
         letter_keys(kb, k, r3, rows[2]);
     } else {
@@ -293,14 +293,14 @@ static void build_rows(lv_obj_t *kb)
     lv_obj_t *n = key_new(kb, r4, k->layer == LAYER_LETTERS ? K_NUM : K_ABC, 15, UI_C_KEY_SPECIAL);
     key_text(n, k->layer == LAYER_LETTERS ? "123" : "ABC", false, UI_C_TEXT);
     lv_obj_t *um = key_new(kb, r4, K_UMLAUT, 15, k->umlaut ? UI_C_KEY : UI_C_KEY_SPECIAL);
-    key_text(um, "ä ö ü", false, k->umlaut ? UI_C_GOLD : UI_C_TEXT);
+    key_text(um, "ä ö ü", false, k->umlaut ? UI_C_ACC : UI_C_TEXT);
     if (k->layer != LAYER_LETTERS) {
         /* umlauts belong to the letters: the key takes you back there */
         lv_obj_set_user_data(um, (void *)(intptr_t)K_UMLAUT);
     }
     lv_obj_t *sp = key_new(kb, r4, K_SPACE, 40, UI_C_KEY);
     key_text(sp, ui_str(S_KEY_SPACE), false, UI_C_TEXT);
-    lv_obj_t *act = key_new(kb, r4, K_ACTION, 20, UI_C_GOLD);
+    lv_obj_t *act = key_new(kb, r4, K_ACTION, 20, UI_C_ACC);
     key_text(act, ui_str(k->action), false, UI_C_ON_GOLD);
     lv_obj_set_style_opa(act, k->action_on ? LV_OPA_COVER : LV_OPA_40, 0);
     k->action_key = act;

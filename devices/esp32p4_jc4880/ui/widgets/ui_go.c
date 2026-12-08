@@ -622,7 +622,7 @@ static lv_obj_t *img(lv_obj_t *parent, const lv_image_dsc_t *src)
 static lv_obj_t *glow_img(lv_obj_t *parent, const lv_image_dsc_t *src)
 {
     lv_obj_t *i = img(parent, src);
-    lv_obj_set_style_image_recolor(i, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_image_recolor(i, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_image_recolor_opa(i, LV_OPA_COVER, 0);
     return i;
 }
@@ -743,4 +743,15 @@ lv_obj_t *ui_go_dock(void)
 void ui_go_front(void)
 {
     if (s_go.dock) lv_obj_move_foreground(s_go.dock);
+}
+
+void ui_go_accent(void)
+{
+    go_t *g = &s_go;
+    if (!g->dock) return;
+    lv_obj_t *glows[] = { g->glow_l, g->glow_r, g->glow_mid };
+    for (size_t i = 0; i < sizeof(glows) / sizeof(glows[0]); i++) {
+        if (glows[i]) lv_obj_set_style_image_recolor(glows[i], UI_COL(UI_C_ACC), 0);
+    }
+    lv_obj_invalidate(g->dock);
 }

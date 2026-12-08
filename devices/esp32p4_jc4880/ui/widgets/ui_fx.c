@@ -30,6 +30,7 @@
 #include "widgets/ui_fx.h"
 #include "ui_spring.h"
 #include "ui_images.h"
+#include "ui_accent.h"
 #include "ui_nav.h"
 #include "misc/lv_area_private.h"               /* lv_area_intersect, lv_area_join */
 #include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
@@ -119,8 +120,22 @@ static const float E_LAUGH[4] = { 0.15f, 0.7f, 0.3f, 1.0f };
 static const float E_RING[4] = { 0.2f, 0.7f, 0.3f, 1.0f };
 static const float E_ROCKET[4] = { 0.5f, 0.0f, 0.3f, 1.0f };
 
-static const uint32_t GOLD[] = { 0xD4AF37, 0xE2C25A, 0xF7E7A6, 0xBE9A2C };
-static const uint32_t CONFETTI[] = { 0xD4AF37, 0xE2C25A, 0xF7E7A6, 0xBE9A2C, 0xF2F2F2, 0x9C9CA3 };
+/* the effects' gold, or the accent's colours in the same places: base,
+ * top, between top and light, bottom; the confetti adds two greys */
+static uint32_t GOLD[4];
+static uint32_t CONFETTI[6] = { 0, 0, 0, 0, 0xF2F2F2, 0x9C9CA3 };
+
+static void acc_colours(void)
+{
+    if (ui_accent() == UI_ACCENT_GOLD) {
+        GOLD[0] = 0xD4AF37; GOLD[1] = 0xE2C25A; GOLD[2] = 0xF7E7A6; GOLD[3] = 0xBE9A2C;
+    } else {
+        uint32_t t = UI_C_ACC_TOP, l = UI_C_ACC_LIGHT, m = 0;
+        for (int s = 0; s <= 16; s += 8) m |= ((((t >> s) & 0xFF) + ((l >> s) & 0xFF) + 1) / 2) << s;
+        GOLD[0] = UI_C_ACC; GOLD[1] = t; GOLD[2] = m; GOLD[3] = UI_C_ACC_BOTTOM;
+    }
+    memcpy(CONFETTI, GOLD, sizeof(GOLD));
+}
 static const uint32_t RAIN[] = { 0x9C9CA3, 0xB4B4BA, 0x5C5C62 };
 static const uint32_t DRIZZLE[] = { 0x5C5C62, 0x9C9CA3 };
 
@@ -781,6 +796,7 @@ static void layer_deleted(lv_event_t *e)
 void ui_fx_play(lv_obj_t *parent, ui_fx_t fx, bool out)
 {
     if (!parent || fx >= UI_FX_COUNT) return;
+    acc_colours();
     if (s_fx) end(s_fx);
     fx_ctx_t *f = lv_malloc_zeroed(sizeof(*f));
     if (!f) return;

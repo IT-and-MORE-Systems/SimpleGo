@@ -182,7 +182,7 @@ static void vault_build(ui_page_t *p)
     lv_obj_set_style_pad_all(h, 18, 0);
     lv_obj_set_style_radius(h, UI_RADIUS_CARD, 0);
     lv_obj_set_style_border_width(h, 2, 0);
-    lv_obj_set_style_border_color(h, UI_COL(UI_C_DISC), 0);
+    lv_obj_set_style_border_color(h, UI_COL(UI_C_ACC_SURFACE), 0);
     lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(h, UI_COL(0x1D190E), 0);
     lv_obj_set_style_bg_grad_color(h, UI_COL(0x111113), 0);
@@ -444,8 +444,8 @@ typedef struct {
 
 static void field_focus(edit_ctx_t *c, bool text)
 {
-    lv_obj_set_style_border_color(c->title_f, UI_COL(text ? UI_C_ROUTE_LINE : UI_C_GOLD), 0);
-    lv_obj_set_style_border_color(c->text_f, UI_COL(text ? UI_C_GOLD : UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_border_color(c->title_f, UI_COL(text ? UI_C_ACC_BORDER : UI_C_ACC), 0);
+    lv_obj_set_style_border_color(c->text_f, UI_COL(text ? UI_C_ACC : UI_C_ACC_BORDER), 0);
     if (text) {
         lv_obj_remove_state(c->title, LV_STATE_FOCUSED);
         lv_obj_add_state(c->text, LV_STATE_FOCUSED);
@@ -563,7 +563,7 @@ static lv_obj_t *edit_field(lv_obj_t *parent, lv_obj_t **ta, const lv_font_t *fo
     lv_obj_set_style_bg_color(f, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(f, 2, 0);
-    lv_obj_set_style_border_color(f, UI_COL(UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_border_color(f, UI_COL(UI_C_ACC_BORDER), 0);
     lv_obj_set_style_pad_hor(f, 18, 0);
     lv_obj_set_style_pad_ver(f, one_line ? 0 : 14, 0);
     lv_obj_set_clickable(f, true);
@@ -577,7 +577,7 @@ static lv_obj_t *edit_field(lv_obj_t *parent, lv_obj_t **ta, const lv_font_t *fo
     lv_obj_set_style_text_color(t, UI_COL(UI_C_TEXT_SECONDARY), LV_PART_TEXTAREA_PLACEHOLDER);
     lv_obj_set_style_border_side(t, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
     lv_obj_set_style_border_width(t, 2, LV_PART_CURSOR);
-    lv_obj_set_style_border_color(t, UI_COL(UI_C_GOLD), LV_PART_CURSOR);
+    lv_obj_set_style_border_color(t, UI_COL(UI_C_ACC), LV_PART_CURSOR);
     lv_obj_set_style_anim_duration(t, 500, LV_PART_CURSOR);
     lv_obj_set_scroll_on_focus(t, false);
     if (one_line) {
@@ -600,7 +600,7 @@ static void edit_build(ui_page_t *p)
     lv_obj_set_style_pad_hor(sv, 6, 0);
     lv_obj_align(sv, LV_ALIGN_RIGHT_MID, -UI_SPACE_4, 0);
     lv_obj_set_clickable(sv, true);
-    lv_obj_t *sl = ui_label(sv, UI_F_HEAD, UI_C_GOLD, 0, ui_str(S_SAVE));
+    lv_obj_t *sl = ui_label(sv, UI_F_HEAD, UI_C_ACC, 0, ui_str(S_SAVE));
     lv_obj_center(sl);
     lv_obj_add_event_cb(sv, edit_save, LV_EVENT_CLICKED, p);
 

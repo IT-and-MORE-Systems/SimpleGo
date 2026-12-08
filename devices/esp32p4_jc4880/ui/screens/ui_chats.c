@@ -186,7 +186,7 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
             lv_obj_set_style_min_width(b, 22, 0);
             lv_obj_set_style_pad_hor(b, 6, 0);
             lv_obj_set_style_radius(b, 11, 0);
-            lv_obj_set_style_bg_color(b, UI_COL(UI_C_GOLD), 0);
+            lv_obj_set_style_bg_color(b, UI_COL(UI_C_ACC), 0);
             lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
             char u[8];
             snprintf(u, sizeof(u), "%u", s.unread > 999 ? 999 : s.unread);
@@ -219,7 +219,7 @@ static void status_paint(chats_ctx_t *c)
     static const ui_str_t txt[4] = { S_ST_OFFLINE, S_ST_CONNECTING, S_ST_CONNECTED, S_ST_TOR_WAIT };
     lv_label_set_text(c->status, ui_str(txt[c->net]));
     /* gold dot with its glow when connected, warning colour when offline */
-    uint32_t col = c->net == UI_NET_CONNECTED ? UI_C_GOLD
+    uint32_t col = c->net == UI_NET_CONNECTED ? UI_C_ACC
                  : c->net == UI_NET_OFFLINE ? UI_C_WARNING : UI_C_TEXT_SECONDARY;
     lv_obj_set_style_bg_color(c->dot, UI_COL(col), 0);
     lv_obj_set_style_shadow_width(c->dot, c->net == UI_NET_CONNECTED ? 6 : 0, 0);
@@ -367,7 +367,7 @@ static void chats_build(ui_page_t *p)
     lv_obj_set_size(c->dot, 7, 7);
     lv_obj_set_style_radius(c->dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(c->dot, LV_OPA_COVER, 0);
-    lv_obj_set_style_shadow_color(c->dot, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_shadow_color(c->dot, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_shadow_opa(c->dot, 204, 0);
     c->status = ui_label(st, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, "");
     status_paint(c);
@@ -541,7 +541,7 @@ static void menu_build(ui_page_t *p)
     lv_obj_t *circle = ui_icon(prof, &ui_img_profile_92, 92);
     char ini[8];
     ui_initial_of(name, ini, sizeof(ini));
-    lv_obj_t *il = ui_label(circle, &ui_font_sg_600_38, UI_C_GOLD_LIGHT, 0, ini);
+    lv_obj_t *il = ui_label(circle, &ui_font_sg_600_38, UI_C_ACC_LIGHT, 0, ini);
     lv_obj_center(il);
     lv_obj_t *names = ui_box(prof);
     lv_obj_set_size(names, lv_pct(100), LV_SIZE_CONTENT);
@@ -556,7 +556,7 @@ static void menu_build(ui_page_t *p)
     lv_obj_set_flex_flow(yp, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(yp, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(yp, 4, 0);
-    ui_label(yp, UI_F_LABEL_S, UI_C_GOLD, 0, ui_str(S_YOUR_PROFILE));
+    ui_label(yp, UI_F_LABEL_S, UI_C_ACC, 0, ui_str(S_YOUR_PROFILE));
     lv_obj_t *ch = lv_image_create(yp);
     lv_image_set_src(ch, &ui_img_chevron_gold);
     ui_nav_rise(p, prof, 60, UI_RISE_ITEM);

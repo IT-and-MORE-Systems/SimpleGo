@@ -185,10 +185,10 @@ static void link_build(ui_page_t *p)
     lv_obj_set_style_bg_color(c->card, UI_COL(UI_C_TEXT), 0);
     lv_obj_set_style_bg_opa(c->card, LV_OPA_COVER, 0);
     lv_obj_set_style_outline_width(c->card, 2, 0);
-    lv_obj_set_style_outline_color(c->card, UI_COL(UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_outline_color(c->card, UI_COL(UI_C_ACC_BORDER), 0);
     lv_obj_set_style_shadow_width(c->card, 48, 0);
     lv_obj_set_style_shadow_offset_y(c->card, 18, 0);
-    lv_obj_set_style_shadow_color(c->card, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_shadow_color(c->card, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_shadow_opa(c->card, 46, 0);
     c->qr = lv_image_create(c->card);
     lv_obj_center(c->qr);

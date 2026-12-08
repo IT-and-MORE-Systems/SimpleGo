@@ -898,7 +898,7 @@ static const uint8_t ui_img_go_act_link_en_map[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-const lv_image_dsc_t ui_img_go_act_link_en = {
+lv_image_dsc_t ui_img_go_act_link_en = {
     .header = {
         .magic = LV_IMAGE_HEADER_MAGIC,
         .cf = LV_COLOR_FORMAT_ARGB8888,

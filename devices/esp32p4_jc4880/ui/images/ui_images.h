@@ -11,38 +11,38 @@
 
 #include "lvgl.h"
 
-LV_IMAGE_DECLARE(ui_img_lr_wifi_72);   /* 100x100, Setup3Wifi: header icon */
-LV_IMAGE_DECLARE(ui_img_lr_wifi_44);   /* 72x72, Setup3Wifi, Settings: rows */
-LV_IMAGE_DECLARE(ui_img_lr_check_28);   /* 56x56, Setup3Wifi: chosen network */
-LV_IMAGE_DECLARE(ui_img_lr_lock_56);   /* 84x84, Setup3bPassword: header icon */
-LV_IMAGE_DECLARE(ui_img_lr_link_54);   /* 82x82, Menu: one-time link tile */
-LV_IMAGE_DECLARE(ui_img_lr_settings_54);   /* 82x82, Menu: settings tile */
-LV_IMAGE_DECLARE(ui_img_lr_relays_44);   /* 72x72, Settings: relays */
-LV_IMAGE_DECLARE(ui_img_lr_display_44);   /* 72x72, Settings: display and language */
-LV_IMAGE_DECLARE(ui_img_lr_storage_44);   /* 72x72, Settings: storage */
-LV_IMAGE_DECLARE(ui_img_lr_about_44);   /* 72x72, Settings: about */
-LV_IMAGE_DECLARE(ui_img_lr_clock_44);   /* 72x72, Display and language: time zone */
-LV_IMAGE_DECLARE(ui_img_lr_send_56);   /* 84x84, Conversation: send button */
-LV_IMAGE_DECLARE(ui_img_lr_trash_56);   /* 84x84, Delete-contact sheet (built from the tokens) */
-LV_IMAGE_DECLARE(ui_img_lr_link_56);   /* 84x84, Join-link sheet (built from the tokens) */
-LV_IMAGE_DECLARE(ui_img_profile_104);   /* 156x156, Setup2Name: initial circle */
-LV_IMAGE_DECLARE(ui_img_profile_92);   /* 152x152, Menu: profile circle */
-LV_IMAGE_DECLARE(ui_img_mark_glow);   /* 248x248, Setup1Welcome: the mark with its glow */
-LV_IMAGE_DECLARE(ui_img_mark_qr);   /* 64x64, Link: the mark in the QR code */
-LV_IMAGE_DECLARE(ui_img_back);   /* 22x22, back button */
+extern lv_image_dsc_t ui_img_lr_wifi_72;   /* 100x100, Setup3Wifi: header icon (accent) */
+extern lv_image_dsc_t ui_img_lr_wifi_44;   /* 72x72, Setup3Wifi, Settings: rows (accent) */
+extern lv_image_dsc_t ui_img_lr_check_28;   /* 56x56, Setup3Wifi: chosen network (accent) */
+extern lv_image_dsc_t ui_img_lr_lock_56;   /* 84x84, Setup3bPassword: header icon (accent) */
+extern lv_image_dsc_t ui_img_lr_link_54;   /* 82x82, Menu: one-time link tile (accent) */
+extern lv_image_dsc_t ui_img_lr_settings_54;   /* 82x82, Menu: settings tile (accent) */
+extern lv_image_dsc_t ui_img_lr_relays_44;   /* 72x72, Settings: relays (accent) */
+extern lv_image_dsc_t ui_img_lr_display_44;   /* 72x72, Settings: display and language (accent) */
+extern lv_image_dsc_t ui_img_lr_storage_44;   /* 72x72, Settings: storage (accent) */
+extern lv_image_dsc_t ui_img_lr_about_44;   /* 72x72, Settings: about (accent) */
+extern lv_image_dsc_t ui_img_lr_clock_44;   /* 72x72, Display and language: time zone (accent) */
+extern lv_image_dsc_t ui_img_lr_send_56;   /* 84x84, Conversation: send button (accent) */
+extern lv_image_dsc_t ui_img_lr_trash_56;   /* 84x84, Delete-contact sheet (built from the tokens) (accent) */
+extern lv_image_dsc_t ui_img_lr_link_56;   /* 84x84, Join-link sheet (built from the tokens) (accent) */
+extern lv_image_dsc_t ui_img_profile_104;   /* 156x156, Setup2Name: initial circle (accent) */
+extern lv_image_dsc_t ui_img_profile_92;   /* 152x152, Menu: profile circle (accent) */
+extern lv_image_dsc_t ui_img_mark_glow;   /* 248x248, Setup1Welcome: the mark with its glow (accent) */
+extern lv_image_dsc_t ui_img_mark_qr;   /* 64x64, Link: the mark in the QR code (accent) */
+extern lv_image_dsc_t ui_img_back;   /* 22x22, back button (accent) */
 LV_IMAGE_DECLARE(ui_img_chevron_row);   /* 18x18, Settings: row chevron */
-LV_IMAGE_DECLARE(ui_img_chevron_gold);   /* 14x14, Menu: "Your profile" */
+extern lv_image_dsc_t ui_img_chevron_gold;   /* 14x14, Menu: "Your profile" (accent) */
 LV_IMAGE_DECLARE(ui_img_eye);   /* 22x22, Setup3bPassword: show password */
 LV_IMAGE_DECLARE(ui_img_eye_off);   /* 22x22, Setup3bPassword: hide password */
 LV_IMAGE_DECLARE(ui_img_dots);   /* 22x22, Conversation: menu */
-LV_IMAGE_DECLARE(ui_img_lock_small);   /* 12x12, Conversation: encryption line */
-LV_IMAGE_DECLARE(ui_img_search);   /* 22x22, Search: field */
+extern lv_image_dsc_t ui_img_lock_small;   /* 12x12, Conversation: encryption line (accent) */
+extern lv_image_dsc_t ui_img_search;   /* 22x22, Search: field (accent) */
 LV_IMAGE_DECLARE(ui_img_key_shift);   /* 22x22, keyboard: shift */
 LV_IMAGE_DECLARE(ui_img_key_shift_on);   /* 22x22, keyboard: shift on */
 LV_IMAGE_DECLARE(ui_img_key_backspace);   /* 24x24, keyboard: delete */
-LV_IMAGE_DECLARE(ui_img_go_cap_l);   /* 36x72, GO: left half of the body (pill cap) */
-LV_IMAGE_DECLARE(ui_img_go_mid);   /* 1x72, GO: centre column of the body (pill middle, tiled) */
-LV_IMAGE_DECLARE(ui_img_go_cap_r);   /* 36x72, GO: right half of the body (pill cap) */
+extern lv_image_dsc_t ui_img_go_cap_l;   /* 36x72, GO: left half of the body (pill cap) (accent) */
+extern lv_image_dsc_t ui_img_go_mid;   /* 1x72, GO: centre column of the body (pill middle, tiled) (accent) */
+extern lv_image_dsc_t ui_img_go_cap_r;   /* 36x72, GO: right half of the body (pill cap) (accent) */
 LV_IMAGE_DECLARE(ui_img_go_glow_0_l);   /* 80x160, GO: left half of the glow, step 0 of 8 */
 LV_IMAGE_DECLARE(ui_img_go_glow_0_mid);   /* 1x160, GO: centre column of the glow, step 0 of 8 */
 LV_IMAGE_DECLARE(ui_img_go_glow_0_r);   /* 80x160, GO: right half of the glow, step 0 of 8 */
@@ -70,59 +70,80 @@ LV_IMAGE_DECLARE(ui_img_go_glow_7_r);   /* 80x160, GO: right half of the glow, s
 LV_IMAGE_DECLARE(ui_img_go_glow_8_l);   /* 80x160, GO: left half of the glow, step 8 of 8 */
 LV_IMAGE_DECLARE(ui_img_go_glow_8_mid);   /* 1x160, GO: centre column of the glow, step 8 of 8 */
 LV_IMAGE_DECLARE(ui_img_go_glow_8_r);   /* 80x160, GO: right half of the glow, step 8 of 8 */
-LV_IMAGE_DECLARE(ui_img_go_label_0);   /* 80x64, GO: label */
-LV_IMAGE_DECLARE(ui_img_plate_l);   /* 29x58, Setup: left cap of the gold plate */
-LV_IMAGE_DECLARE(ui_img_plate_mid);   /* 4x58, Setup: centre tile of the gold plate (repeated) */
-LV_IMAGE_DECLARE(ui_img_plate_r);   /* 29x58, Setup: right cap of the gold plate */
-LV_IMAGE_DECLARE(ui_img_plate_p_l);   /* 28x56, Setup: left cap of the pressed gold plate */
-LV_IMAGE_DECLARE(ui_img_plate_p_mid);   /* 4x56, Setup: centre tile of the pressed gold plate */
-LV_IMAGE_DECLARE(ui_img_plate_p_r);   /* 28x56, Setup: right cap of the pressed gold plate */
+extern lv_image_dsc_t ui_img_go_label_0;   /* 80x64, GO: label (accent) */
+extern lv_image_dsc_t ui_img_plate_l;   /* 29x58, Setup: left cap of the gold plate (accent) */
+extern lv_image_dsc_t ui_img_plate_mid;   /* 4x58, Setup: centre tile of the gold plate (repeated) (accent) */
+extern lv_image_dsc_t ui_img_plate_r;   /* 29x58, Setup: right cap of the gold plate (accent) */
+extern lv_image_dsc_t ui_img_plate_p_l;   /* 28x56, Setup: left cap of the pressed gold plate (accent) */
+extern lv_image_dsc_t ui_img_plate_p_mid;   /* 4x56, Setup: centre tile of the pressed gold plate (accent) */
+extern lv_image_dsc_t ui_img_plate_p_r;   /* 28x56, Setup: right cap of the pressed gold plate (accent) */
 LV_IMAGE_DECLARE(ui_img_plate_arrow);   /* 18x18, Setup: the plate arrow */
 LV_IMAGE_DECLARE(ui_img_plate_arrow_off);   /* 18x18, Setup: the plate arrow, disabled */
-LV_IMAGE_DECLARE(ui_img_go_label_1);   /* 80x64, GO: label, blur 1 px */
-LV_IMAGE_DECLARE(ui_img_go_label_2);   /* 80x64, GO: label, blur 2 px */
-LV_IMAGE_DECLARE(ui_img_go_label_3);   /* 80x64, GO: label, blur 3 px */
-LV_IMAGE_DECLARE(ui_img_go_search);   /* 34x34, GO dragged down: search icon */
-LV_IMAGE_DECLARE(ui_img_go_chev_l);   /* 22x30, GO dock: chevron left */
-LV_IMAGE_DECLARE(ui_img_go_chev_r);   /* 22x30, GO dock: chevron right */
-LV_IMAGE_DECLARE(ui_img_go_act_scan_en);   /* 132x40, GO right: "Scan code" */
-LV_IMAGE_DECLARE(ui_img_go_act_scan_de);   /* 162x40, GO right: "Code scannen" */
-LV_IMAGE_DECLARE(ui_img_go_act_link_en);   /* 134x40, GO left: "Create link" */
-LV_IMAGE_DECLARE(ui_img_go_act_link_de);   /* 155x40, GO left: "Link erstellen" */
-LV_IMAGE_DECLARE(ui_img_lr_scan_54);   /* 82x82, Menu: scan tile */
-LV_IMAGE_DECLARE(ui_img_lr_camera_64);   /* 92x92, Scan: camera not connected */
+extern lv_image_dsc_t ui_img_go_label_1;   /* 80x64, GO: label, blur 1 px (accent) */
+extern lv_image_dsc_t ui_img_go_label_2;   /* 80x64, GO: label, blur 2 px (accent) */
+extern lv_image_dsc_t ui_img_go_label_3;   /* 80x64, GO: label, blur 3 px (accent) */
+extern lv_image_dsc_t ui_img_go_search;   /* 34x34, GO dragged down: search icon (accent) */
+extern lv_image_dsc_t ui_img_go_chev_l;   /* 22x30, GO dock: chevron left (accent) */
+extern lv_image_dsc_t ui_img_go_chev_r;   /* 22x30, GO dock: chevron right (accent) */
+extern lv_image_dsc_t ui_img_go_act_scan_en;   /* 132x40, GO right: "Scan code" (accent) */
+extern lv_image_dsc_t ui_img_go_act_scan_de;   /* 162x40, GO right: "Code scannen" (accent) */
+extern lv_image_dsc_t ui_img_go_act_link_en;   /* 134x40, GO left: "Create link" (accent) */
+extern lv_image_dsc_t ui_img_go_act_link_de;   /* 155x40, GO left: "Link erstellen" (accent) */
+extern lv_image_dsc_t ui_img_lr_scan_54;   /* 82x82, Menu: scan tile (accent) */
+extern lv_image_dsc_t ui_img_lr_camera_64;   /* 92x92, Scan: camera not connected (accent) */
 LV_IMAGE_DECLARE(ui_img_lr_warning_72);   /* 100x100, Safe state: entropy source failed (built from the tokens) */
-LV_IMAGE_DECLARE(ui_img_lr_calc_72);   /* 100x100, Setup4Lock: header icon */
-LV_IMAGE_DECLARE(ui_img_lr_calc_46);   /* 74x74, Setup4Lock: "As a calculator" */
-LV_IMAGE_DECLARE(ui_img_lr_lock_open_46);   /* 74x74, Setup4Lock: "Without protection" */
-LV_IMAGE_DECLARE(ui_img_lr_calc_44);   /* 72x72, SettingsLock: the switch row */
-LV_IMAGE_DECLARE(ui_img_lr_lock_44);   /* 72x72, Settings: Privacy row; EmergencyIntro */
-LV_IMAGE_DECLARE(ui_img_lr_key_44);   /* 72x72, SettingsLock: change calculation; EmergencyIntro */
-LV_IMAGE_DECLARE(ui_img_lr_shield_44);   /* 72x72, SettingsLock: emergency calculation */
-LV_IMAGE_DECLARE(ui_img_lr_people_44);   /* 72x72, EmergencyIntro: a second profile */
-LV_IMAGE_DECLARE(ui_img_lr_shield_72);   /* 100x100, EmergencyIntro: header icon */
-LV_IMAGE_DECLARE(ui_img_lr_lock_46);   /* 74x74, EmergencyMode: keep it closed */
-LV_IMAGE_DECLARE(ui_img_lr_erase_46);   /* 74x74, EmergencyMode: erase it */
-LV_IMAGE_DECLARE(ui_img_lr_key_72);   /* 100x100, ChangeCalculationReference: intro icon */
-LV_IMAGE_DECLARE(ui_img_lr_check_96);   /* 124x124, ChangeCalculationReference: done icon */
-LV_IMAGE_DECLARE(ui_img_lr_blank_40);   /* 68x68, ChangeCalculationReference: step numbers */
-LV_IMAGE_DECLARE(ui_img_lr_vault_56);   /* 84x84, Vault: header card */
-LV_IMAGE_DECLARE(ui_img_lr_vault_52);   /* 80x80, Main: the vault row */
-LV_IMAGE_DECLARE(ui_img_lr_vault_54);   /* 82x82, Menu: vault tile */
-LV_IMAGE_DECLARE(ui_img_lr_note_44);   /* 72x72, Vault: note rows */
-LV_IMAGE_DECLARE(ui_img_edit);   /* 22x22, NoteView: edit */
+extern lv_image_dsc_t ui_img_lr_calc_72;   /* 100x100, Setup4Lock: header icon (accent) */
+extern lv_image_dsc_t ui_img_lr_calc_46;   /* 74x74, Setup4Lock: "As a calculator" (accent) */
+extern lv_image_dsc_t ui_img_lr_lock_open_46;   /* 74x74, Setup4Lock: "Without protection" (accent) */
+extern lv_image_dsc_t ui_img_lr_calc_44;   /* 72x72, SettingsLock: the switch row (accent) */
+extern lv_image_dsc_t ui_img_lr_lock_44;   /* 72x72, Settings: Privacy row; EmergencyIntro (accent) */
+extern lv_image_dsc_t ui_img_lr_key_44;   /* 72x72, SettingsLock: change calculation; EmergencyIntro (accent) */
+extern lv_image_dsc_t ui_img_lr_shield_44;   /* 72x72, SettingsLock: emergency calculation (accent) */
+extern lv_image_dsc_t ui_img_lr_people_44;   /* 72x72, EmergencyIntro: a second profile (accent) */
+extern lv_image_dsc_t ui_img_lr_shield_72;   /* 100x100, EmergencyIntro: header icon (accent) */
+extern lv_image_dsc_t ui_img_lr_lock_46;   /* 74x74, EmergencyMode: keep it closed (accent) */
+extern lv_image_dsc_t ui_img_lr_erase_46;   /* 74x74, EmergencyMode: erase it (accent) */
+extern lv_image_dsc_t ui_img_lr_key_72;   /* 100x100, ChangeCalculationReference: intro icon (accent) */
+extern lv_image_dsc_t ui_img_lr_check_96;   /* 124x124, ChangeCalculationReference: done icon (accent) */
+extern lv_image_dsc_t ui_img_lr_blank_40;   /* 68x68, ChangeCalculationReference: step numbers (accent) */
+extern lv_image_dsc_t ui_img_lr_vault_56;   /* 84x84, Vault: header card (accent) */
+extern lv_image_dsc_t ui_img_lr_vault_52;   /* 80x80, Main: the vault row (accent) */
+extern lv_image_dsc_t ui_img_lr_vault_54;   /* 82x82, Menu: vault tile (accent) */
+extern lv_image_dsc_t ui_img_lr_note_44;   /* 72x72, Vault: note rows (accent) */
+extern lv_image_dsc_t ui_img_edit;   /* 22x22, NoteView: edit (accent) */
 LV_IMAGE_DECLARE(ui_img_plus_dark);   /* 20x20, Vault: "New note" plate */
-LV_IMAGE_DECLARE(ui_img_lock_gold);   /* 20x20, SettingsLock, Vault: "Lock now" */
+extern lv_image_dsc_t ui_img_lock_gold;   /* 20x20, SettingsLock, Vault: "Lock now" (accent) */
 LV_IMAGE_DECLARE(ui_img_calc_del);   /* 30x30, Lock: the delete key */
-LV_IMAGE_DECLARE(ui_img_check_gold_14);   /* 14x14, ChangeCalculationReference: the flash chip */
-LV_IMAGE_DECLARE(ui_img_r_up);   /* 14x14, reaction: thumbs up */
-LV_IMAGE_DECLARE(ui_img_r_down);   /* 14x14, reaction: thumbs down */
-LV_IMAGE_DECLARE(ui_img_r_smile);   /* 14x14, reaction: smile */
-LV_IMAGE_DECLARE(ui_img_r_laugh);   /* 14x14, reaction: laugh */
-LV_IMAGE_DECLARE(ui_img_r_sad);   /* 14x14, reaction: sad */
-LV_IMAGE_DECLARE(ui_img_r_heart);   /* 14x14, reaction: heart */
-LV_IMAGE_DECLARE(ui_img_r_launch);   /* 14x14, reaction: launch */
-LV_IMAGE_DECLARE(ui_img_r_check);   /* 14x14, reaction: check */
+extern lv_image_dsc_t ui_img_check_gold_14;   /* 14x14, ChangeCalculationReference: the flash chip (accent) */
+extern lv_image_dsc_t ui_img_r_up;   /* 14x14, reaction: thumbs up (accent) */
+extern lv_image_dsc_t ui_img_r_down;   /* 14x14, reaction: thumbs down (accent) */
+extern lv_image_dsc_t ui_img_r_smile;   /* 14x14, reaction: smile (accent) */
+extern lv_image_dsc_t ui_img_r_laugh;   /* 14x14, reaction: laugh (accent) */
+extern lv_image_dsc_t ui_img_r_sad;   /* 14x14, reaction: sad (accent) */
+extern lv_image_dsc_t ui_img_r_heart;   /* 14x14, reaction: heart (accent) */
+extern lv_image_dsc_t ui_img_r_launch;   /* 14x14, reaction: launch (accent) */
+extern lv_image_dsc_t ui_img_r_check;   /* 14x14, reaction: check (accent) */
+extern lv_image_dsc_t ui_img_lr_palette_72;   /* 100x100, Setup2bColour: header icon (accent) */
+extern lv_image_dsc_t ui_img_lr_palette_44;   /* 72x72, Settings: Appearance row (accent) */
+LV_IMAGE_DECLARE(ui_img_check_dark_26);   /* 26x26, accent swatch: the chosen one */
+LV_IMAGE_DECLARE(ui_img_swatch_0_64);   /* 64x64, accent swatch 0, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_1_64);   /* 64x64, accent swatch 1, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_2_64);   /* 64x64, accent swatch 2, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_3_64);   /* 64x64, accent swatch 3, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_4_64);   /* 64x64, accent swatch 4, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_5_64);   /* 64x64, accent swatch 5, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_6_64);   /* 64x64, accent swatch 6, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_7_64);   /* 64x64, accent swatch 7, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_8_64);   /* 64x64, accent swatch 8, 64 px */
+LV_IMAGE_DECLARE(ui_img_swatch_0_56);   /* 56x56, accent swatch 0, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_1_56);   /* 56x56, accent swatch 1, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_2_56);   /* 56x56, accent swatch 2, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_3_56);   /* 56x56, accent swatch 3, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_4_56);   /* 56x56, accent swatch 4, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_5_56);   /* 56x56, accent swatch 5, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_6_56);   /* 56x56, accent swatch 6, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_7_56);   /* 56x56, accent swatch 7, 56 px */
+LV_IMAGE_DECLARE(ui_img_swatch_8_56);   /* 56x56, accent swatch 8, 56 px */
 LV_IMAGE_DECLARE(ui_img_fx_heart_14);   /* 14x14, reaction effect: heart, 14 px */
 LV_IMAGE_DECLARE(ui_img_fx_heart_16);   /* 16x16, reaction effect: heart, 16 px */
 LV_IMAGE_DECLARE(ui_img_fx_heart_18);   /* 18x18, reaction effect: heart, 18 px */
@@ -153,6 +174,10 @@ LV_IMAGE_DECLARE(ui_img_fx_chip);   /* 10x14, reaction effect: confetti chip (sc
 LV_IMAGE_DECLARE(ui_img_fx_rocket);   /* 80x80, reaction effect: the rocket, turned by 35 degrees */
 LV_IMAGE_DECLARE(ui_img_setup_glow);   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 LV_IMAGE_DECLARE(ui_img_setup_glow_420);   /* 480x166 A8 (gold), Setup3bPassword: background glow */
-LV_IMAGE_DECLARE(ui_img_sheen);   /* the GO sheen ring at angle 0 (ARGB8888, rotated) */
+extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
+
+/* the images drawn in gold, recoloured for the accent (ui_accent.c) */
+#define UI_IMG_ACCENT_N 76
+extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

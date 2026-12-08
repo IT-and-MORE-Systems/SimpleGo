@@ -285,7 +285,7 @@ static const uint8_t ui_img_plate_r_map[] = {
     0x2c, 0x9a, 0xbe, 0x00, 0x2c, 0x9a, 0xbe, 0x00,
 };
 
-const lv_image_dsc_t ui_img_plate_r = {
+lv_image_dsc_t ui_img_plate_r = {
     .header = {
         .magic = LV_IMAGE_HEADER_MAGIC,
         .cf = LV_COLOR_FORMAT_ARGB8888,

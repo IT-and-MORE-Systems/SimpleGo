@@ -62,6 +62,9 @@ lv_obj_t *ui_go_dock(void);
 /** The dock above everything else on the screen */
 void ui_go_front(void);
 
+/** The glow in the accent in use (it changed) */
+void ui_go_accent(void);
+
 /** The pill back at rest at once, nothing pressed */
 void ui_go_rest(void);
 

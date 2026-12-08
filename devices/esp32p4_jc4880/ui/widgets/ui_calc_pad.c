@@ -16,8 +16,8 @@
 #define C_FN_P      0x3C3C40
 #define C_DIGIT     0x1C1C1F
 #define C_DIGIT_P   0x313136
-#define C_OP        UI_C_DISC           /* #2A2416 */
-#define C_OP_P      UI_C_ROUTE_LINE     /* #3A321C */
+#define C_OP        UI_C_ACC_SURFACE           /* #2A2416 */
+#define C_OP_P      UI_C_ACC_BORDER     /* #3A321C */
 
 typedef struct {
     ui_calc_pad_cb_t cb;
@@ -105,13 +105,13 @@ lv_obj_t *ui_calc_pad(lv_obj_t *parent, int w, int key_h, int gap, ui_calc_pad_c
         lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
         uint32_t bg, bg_p, fg = UI_C_TEXT;
         if (k == CALC_EQ) {
-            bg = UI_C_GOLD;
-            bg_p = UI_C_GOLD_TOP;
+            bg = UI_C_ACC;
+            bg_p = UI_C_ACC_TOP;
             fg = UI_C_ON_GOLD;
         } else if (k == CALC_ADD || k == CALC_SUB || k == CALC_MUL || k == CALC_DIV) {
             bg = C_OP;
             bg_p = C_OP_P;
-            fg = UI_C_GOLD;
+            fg = UI_C_ACC;
         } else if (k == CALC_CLEAR || k == CALC_PAREN || k == CALC_PCT) {
             bg = C_FN;
             bg_p = C_FN_P;

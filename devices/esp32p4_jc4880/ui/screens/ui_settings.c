@@ -74,7 +74,7 @@ static lv_obj_t *cap_gap(lv_obj_t *col, const char *text, bool first)
 /* A row's value on the right (.val: 15 px, 600, gold) */
 static lv_obj_t *row_value(lv_obj_t *row, const char *text)
 {
-    return ui_label(row, UI_F_LABEL, UI_C_GOLD, 0, text);
+    return ui_label(row, UI_F_LABEL, UI_C_ACC, 0, text);
 }
 
 /* ======================================================================
@@ -372,7 +372,7 @@ static void relays_paint(ui_page_t *p)
                    : st == RS_NOT_READY ? S_RELAY_NOT_CHECKABLE : S_RELAY_CHECKING;
         if (!p4_wifi_is_up() && st != RS_OK) s = S_RELAY_UNREACHABLE;
         lv_label_set_text(c->val[i], ui_str(s));
-        lv_obj_set_style_text_color(c->val[i], UI_COL(st == RS_OK ? UI_C_GOLD : UI_C_TEXT_SECONDARY), 0);
+        lv_obj_set_style_text_color(c->val[i], UI_COL(st == RS_OK ? UI_C_ACC : UI_C_TEXT_SECONDARY), 0);
     }
 }
 
@@ -501,13 +501,13 @@ static void display_build(ui_page_t *p)
     lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_KEY), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(c->slider, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(c->slider, 4, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_GOLD), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_ACC), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(c->slider, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(c->slider, 4, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(c->slider, UI_COL(UI_C_ON_GOLD), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(c->slider, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_border_width(c->slider, 3, LV_PART_KNOB);
-    lv_obj_set_style_border_color(c->slider, UI_COL(UI_C_GOLD), LV_PART_KNOB);
+    lv_obj_set_style_border_color(c->slider, UI_COL(UI_C_ACC), LV_PART_KNOB);
     lv_obj_set_style_radius(c->slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
     lv_obj_set_style_pad_all(c->slider, 10, LV_PART_KNOB);
     lv_obj_set_ext_click_area(c->slider, 20);
@@ -559,7 +559,7 @@ static void tz_render(ui_page_t *p)
     for (int i = 0; i < ui_tz_count(); i++) {
         lv_obj_t *r = lv_obj_get_child(c->card, i);
         bool on = i == ui_tz_current();
-        lv_obj_set_style_bg_color(r, UI_COL(UI_C_ROW_SELECTED), 0);
+        lv_obj_set_style_bg_color(r, UI_COL(UI_C_ACC_SELECTED), 0);
         lv_obj_set_style_bg_opa(r, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_hidden(lv_obj_get_child(r, -1), !on);
     }
@@ -575,7 +575,7 @@ static void tz_build(ui_page_t *p)
         ui_tz_offset_text(i, off, sizeof(off));
         lv_obj_t *r = ui_card_row(c->card, NULL, ui_tz_city(i), off, false, NULL);
         lv_obj_set_user_data(r, (void *)(intptr_t)i);
-        ui_style_pressable(r, UI_C_ROW_SELECTED);
+        ui_style_pressable(r, UI_C_ACC_SELECTED);
         lv_obj_add_event_cb(r, tz_tapped, LV_EVENT_CLICKED, p);
         ui_icon(r, &ui_img_lr_check_28, 28);
     }

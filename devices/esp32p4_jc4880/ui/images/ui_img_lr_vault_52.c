@@ -1071,7 +1071,7 @@ static const uint8_t ui_img_lr_vault_52_map[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-const lv_image_dsc_t ui_img_lr_vault_52 = {
+lv_image_dsc_t ui_img_lr_vault_52 = {
     .header = {
         .magic = LV_IMAGE_HEADER_MAGIC,
         .cf = LV_COLOR_FORMAT_ARGB8888,

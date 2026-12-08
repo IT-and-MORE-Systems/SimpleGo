@@ -25,7 +25,7 @@ static lv_obj_t *corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t side
     lv_obj_set_size(c, CORNER, CORNER);
     lv_obj_align(c, align, 0, 0);
     lv_obj_set_style_border_width(c, CORNER_W, 0);
-    lv_obj_set_style_border_color(c, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_border_color(c, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_border_opa(c, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(c, sides, 0);
     lv_obj_set_style_radius(c, CORNER_R, 0);

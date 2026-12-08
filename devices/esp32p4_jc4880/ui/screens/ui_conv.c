@@ -588,7 +588,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         if (words) lv_free(words);
         return NULL;
     }
-    uint32_t bg = out ? UI_C_GOLD : UI_C_RECEIVED_BUBBLE;
+    uint32_t bg = out ? UI_C_ACC : UI_C_RECEIVED_BUBBLE;
     uint32_t fg = out ? UI_C_ON_GOLD : UI_C_TEXT;
 
     lv_obj_t *row = ui_box(c->list);
@@ -650,7 +650,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         lv_obj_set_grid_cell(t, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
     }
     if (ud && ud->link) {
-        lv_obj_t *j = ui_label(b, UI_F_LABEL, out ? UI_C_ON_GOLD : UI_C_GOLD, 22, ui_str(S_TAP_TO_JOIN));
+        lv_obj_t *j = ui_label(b, UI_F_LABEL, out ? UI_C_ON_GOLD : UI_C_ACC, 22, ui_str(S_TAP_TO_JOIN));
         lv_obj_set_style_text_decor(j, LV_TEXT_DECOR_UNDERLINE, 0);
         lv_obj_set_grid_cell(j, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
         lv_obj_set_clickable(b, true);
@@ -685,7 +685,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
         lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(pill, 2, 0);
-        lv_obj_set_style_border_color(pill, UI_COL(UI_C_ROUTE_LINE), 0);
+        lv_obj_set_style_border_color(pill, UI_COL(UI_C_ACC_BORDER), 0);
         /* the pill overlaps the bubble by 6 px (LVGL has no negative
          * margin: the row's gap goes, the pill moves up), 10 px in from
          * the bubble's side */
@@ -1127,7 +1127,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_bg_color(f, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(f, 2, 0);
-    lv_obj_set_style_border_color(f, UI_COL(UI_C_ROUTE_LINE), 0);
+    lv_obj_set_style_border_color(f, UI_COL(UI_C_ACC_BORDER), 0);
     lv_obj_set_style_pad_hor(f, 18, 0);
     lv_obj_set_clickable(f, true);
     lv_obj_add_event_cb(f, compose_tapped, LV_EVENT_CLICKED, p);
@@ -1143,7 +1143,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT_SECONDARY), LV_PART_TEXTAREA_PLACEHOLDER);
     lv_obj_set_style_border_side(c->ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
     lv_obj_set_style_border_width(c->ta, 2, LV_PART_CURSOR);
-    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_GOLD), LV_PART_CURSOR);
+    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_ACC), LV_PART_CURSOR);
     lv_obj_set_style_anim_duration(c->ta, 500, LV_PART_CURSOR);
     lv_obj_add_state(c->ta, LV_STATE_FOCUSED);
     lv_obj_add_event_cb(c->ta, compose_tapped, LV_EVENT_CLICKED, p);

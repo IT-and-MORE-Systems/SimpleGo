@@ -42,7 +42,7 @@ static const char *TAG = "UI_CALC";
 #define FLASH_MS        900
 
 #define C_WEAK          UI_C_WARNING
-#define C_MID           UI_C_GOLD_TOP
+#define C_MID           UI_C_ACC_TOP
 #define C_OFF_BAR       0x2A2A2D
 #define C_EMPTY         0x5C5C62
 #define C_CHIP          0x1A160C
@@ -200,7 +200,7 @@ static lv_obj_t *choice_card(lv_obj_t *parent, const lv_image_dsc_t *icon, const
     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(r, 2, 0);
     lv_obj_set_style_border_color(r, UI_COL(UI_C_KEY), 0);
-    lv_obj_set_style_outline_color(r, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_outline_color(r, UI_COL(UI_C_ACC), 0);
     lv_obj_set_style_outline_opa(r, 31, 0);       /* rgba(212,175,55,.12) */
     lv_obj_set_style_outline_width(r, 0, 0);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
@@ -225,7 +225,7 @@ static lv_obj_t *choice_card(lv_obj_t *parent, const lv_image_dsc_t *icon, const
 
 static void choice_paint(lv_obj_t *card, bool on)
 {
-    lv_obj_set_style_border_color(card, UI_COL(on ? UI_C_GOLD : UI_C_KEY), 0);
+    lv_obj_set_style_border_color(card, UI_COL(on ? UI_C_ACC : UI_C_KEY), 0);
     lv_obj_set_style_outline_width(card, on ? 4 : 0, 0);
 }
 
@@ -380,7 +380,7 @@ static void code_texts(ui_page_t *p)
     }
     lv_label_set_text(c->title, ui_str(t));
     lv_label_set_text(c->text, ui_str(x));
-    lv_obj_set_style_text_color(c->text, UI_COL(c->phase == PH_CONFIRMED ? UI_C_GOLD : UI_C_TEXT_SECONDARY), 0);
+    lv_obj_set_style_text_color(c->text, UI_COL(c->phase == PH_CONFIRMED ? UI_C_ACC : UI_C_TEXT_SECONDARY), 0);
     c->msg = false;
 }
 
@@ -727,7 +727,7 @@ static void step_row(lv_obj_t *card, int n, ui_str_t title, ui_str_t sub)
     lv_obj_t *ic = ui_icon(r, &ui_img_lr_blank_40, 40);
     char num[4];
     snprintf(num, sizeof(num), "%d", n);
-    lv_obj_t *nl = ui_label(ic, &ui_font_sg_600_18, UI_C_GOLD_LIGHT, 0, num);
+    lv_obj_t *nl = ui_label(ic, &ui_font_sg_600_18, UI_C_ACC_LIGHT, 0, num);
     lv_obj_center(nl);
     lv_obj_t *col = ui_box(r);
     lv_obj_set_flex_grow(col, 1);
@@ -796,7 +796,7 @@ static void cc_meter(ui_page_t *p)
     lv_obj_set_hidden(c->meter, false);
     int d = typed_digits(&c->c);
     int st = d == 0 ? 0 : d >= STRONG_DIGITS ? 3 : d >= 4 ? 2 : 1;
-    static const uint32_t col[] = { C_EMPTY, C_WEAK, C_MID, UI_C_GOLD };
+    const uint32_t col[] = { C_EMPTY, C_WEAK, C_MID, UI_C_ACC };
     static const ui_str_t txt[] = { S_CC_WEAK, S_CC_WEAK, S_CC_MID, S_CC_STRONG };
     for (int i = 0; i < 3; i++) {
         lv_obj_set_style_bg_color(c->bar[i], UI_COL(st > i ? col[st] : C_OFF_BAR), 0);
@@ -829,7 +829,7 @@ static void cc_texts(ui_page_t *p)
     lv_label_set_text(c->step_lbl, t);
     for (int i = 0; i < 3; i++) {
         bool on = i < s;
-        lv_obj_set_style_bg_color(c->seg[i], UI_COL(on ? UI_C_GOLD : C_OFF_BAR), 0);
+        lv_obj_set_style_bg_color(c->seg[i], UI_COL(on ? UI_C_ACC : C_OFF_BAR), 0);
         lv_obj_set_style_shadow_opa(c->seg[i], on ? 153 : 0, 0);
     }
     lv_label_set_text(c->title, ui_str(titles[s - 1]));
@@ -1036,7 +1036,7 @@ static void cc_build(ui_page_t *p)
     lv_obj_set_size(c->calc, UI_W, UI_H);
     lv_obj_t *b = ui_back_button(c->calc, cc_cancel, p);
     lv_obj_set_pos(b, 16, 44);
-    c->step_lbl = ui_label(c->calc, UI_F_CAP, UI_C_GOLD, 18, "");
+    c->step_lbl = ui_label(c->calc, UI_F_CAP, UI_C_ACC, 18, "");
     lv_obj_set_style_text_letter_space(c->step_lbl, 2, 0);
     lv_obj_set_width(c->step_lbl, UI_W);
     lv_obj_set_style_text_align(c->step_lbl, LV_TEXT_ALIGN_CENTER, 0);
@@ -1051,7 +1051,7 @@ static void cc_build(ui_page_t *p)
         lv_obj_set_pos(c->seg[i], i * 52, 0);
         lv_obj_set_style_radius(c->seg[i], 3, 0);
         lv_obj_set_style_bg_opa(c->seg[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_shadow_color(c->seg[i], UI_COL(UI_C_GOLD), 0);
+        lv_obj_set_style_shadow_color(c->seg[i], UI_COL(UI_C_ACC), 0);
         lv_obj_set_style_shadow_width(c->seg[i], 10, 0);
     }
     c->title = ui_label(c->calc, UI_F_DISPLAY, UI_C_TEXT, 40, "");
@@ -1074,7 +1074,7 @@ static void cc_build(ui_page_t *p)
     lv_obj_set_style_bg_color(c->chip, UI_COL(C_CHIP), 0);
     lv_obj_set_style_bg_opa(c->chip, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(c->chip, 2, 0);
-    lv_obj_set_style_border_color(c->chip, UI_COL(UI_C_GOLD), 0);
+    lv_obj_set_style_border_color(c->chip, UI_COL(UI_C_ACC), 0);
     lv_obj_set_flex_flow(c->chip, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(c->chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(c->chip, 8, 0);
@@ -1161,7 +1161,7 @@ static lv_obj_t *switch_make(lv_obj_t *parent, bool on)
     lv_obj_set_size(sw, 52, 32);
     lv_obj_set_style_radius(sw, 16, 0);
     lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(sw, UI_COL(on ? UI_C_GOLD : UI_C_KEY), 0);
+    lv_obj_set_style_bg_color(sw, UI_COL(on ? UI_C_ACC : UI_C_KEY), 0);
     lv_obj_t *k = ui_box(sw);
     lv_obj_set_size(k, 26, 26);
     lv_obj_set_style_radius(k, 13, 0);

@@ -329,6 +329,10 @@ void ui_lock_now(void)
     ESP_LOGI(TAG, "lock now");
     p4_board_stream_log("before the lock", s_t0);
     s_state = LK_CLOSING;
+    /* gold again before the calculator is drawn (the pages are hidden;
+     * their recoloured images go with them in the teardown) */
+    ui_accent_gold();
+    ui_go_accent();
     if (!s_root) calc_build();      /* the calculator was switched on while the profile was open */
     ui_go_rest();                   /* a GO tap waiting for a second one is dropped */
     ui_nav_lock_cut();
@@ -352,6 +356,7 @@ static void wipe_async(void *arg)
     ui_toast_clear();
     ui_calc_pages_wipe();
     ui_settings_wipe();
+    ui_accent_release();
     lv_image_cache_drop(NULL);
     lv_image_header_cache_drop(NULL);
     /* each of the three frame buffers drawn whole once more: none keeps

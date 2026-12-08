@@ -61,10 +61,12 @@ FAMILIES = {
 # family: [(size, ranges)]
 SIZES = {
     'inter_400': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),
-                  (16, TEXT_RANGES), (18, TEXT_RANGES), (19, TEXT_RANGES), (20, TEXT_RANGES)],
-    'inter_500': [(15, TEXT_RANGES), (21, TEXT_RANGES), (28, CALC_KEY_RANGES)],
-    'inter_600': [(13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES), (16, TEXT_RANGES),
-                  (17, TEXT_RANGES)],
+                  (16, TEXT_RANGES), (17, TEXT_RANGES), (18, TEXT_RANGES), (19, TEXT_RANGES),
+                  (20, TEXT_RANGES)],                   # 17: the message field (Phone 17)
+    'inter_500': [(14, TEXT_RANGES), (15, TEXT_RANGES), (21, TEXT_RANGES),   # 14: attachment tiles
+                  (28, CALC_KEY_RANGES)],
+    'inter_600': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES),   # 12: palette sections
+                  (15, TEXT_RANGES), (16, TEXT_RANGES), (17, TEXT_RANGES)],
     'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES)],
     'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, TEXT_RANGES),       # 19: initials, note titles
                (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),

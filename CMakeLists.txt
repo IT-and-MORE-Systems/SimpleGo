@@ -23,3 +23,19 @@ endif()
 
 # Project name
 project(simplex_client)
+
+# The P4 (Phone 17b): libsodium's Argon2id takes its 9 MB from the shared
+# block of sg_mem (components/sg_mem/argon2/sg_argon2_mman.h) through its
+# mmap path, built for argon2-core.c alone. The T-Deck keeps malloc.
+if(IDF_TARGET STREQUAL "esp32p4")
+    idf_component_get_property(sodium_lib espressif__libsodium COMPONENT_LIB)
+    idf_component_get_property(sodium_dir espressif__libsodium COMPONENT_DIR)
+    idf_component_get_property(sg_mem_lib sg_mem COMPONENT_LIB)
+    idf_component_get_property(sg_mem_dir sg_mem COMPONENT_DIR)
+    set(argon2_core "${sodium_dir}/libsodium/src/libsodium/crypto_pwhash/argon2/argon2-core.c")
+    set_property(SOURCE "${argon2_core}" TARGET_DIRECTORY ${sodium_lib}
+                 APPEND PROPERTY COMPILE_DEFINITIONS HAVE_MMAP=1)
+    set_property(SOURCE "${argon2_core}" TARGET_DIRECTORY ${sodium_lib}
+                 APPEND PROPERTY COMPILE_OPTIONS "-include${sg_mem_dir}/argon2/sg_argon2_mman.h")
+    target_link_libraries(${sodium_lib} PRIVATE ${sg_mem_lib})
+endif()

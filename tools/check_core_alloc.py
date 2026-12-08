@@ -54,8 +54,9 @@ EXCEPTIONS = {
 # libraries outside the checked archives that the core hands data to
 OUTSIDE = [
     ('cJSON', 'allocates through the hooks the core sets (smp_chat_set_allocator): tracked'),
-    ('libsodium', 'Argon2 and sodium_malloc blocks are freed in the same call; '
-                  'the lock zeroes all free heap'),
+    ('libsodium', "Argon2id's memory is sg_mem's shared block (zeroed when handed back "
+                  'and at the lock; a heap fallback is zeroed when freed); sodium_malloc '
+                  'blocks are freed in the same call; the lock zeroes all free heap'),
     ('lwIP, Wi-Fi', 'TLS ciphertext only; the lock zeroes all free heap'),
     ('libc FILE, FATFS', 'sector and stream buffers of the SD card files, which are '
                          'encrypted; the lock zeroes all free heap'),

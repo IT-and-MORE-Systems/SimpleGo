@@ -30,6 +30,7 @@
 
 #include "simplego_core.h"
 #include "sg_profile.h"
+#include "sg_mem.h"
 #include "p4_board.h"
 #include "p4_platform.h"
 #include "p4_wifi.h"
@@ -329,11 +330,20 @@ static bool lock_in_place(void)
     if (simplego_core_reset() != 0) return false;
     int64_t t1 = esp_timer_get_time();
     ui_stack_wipe();
+    /* the shared block (Argon2id, the page images): all of it zeroed, once
+     * a calculation's check still running has handed it back */
+    int64_t ta = sg_mem_arena_wipe(5000);
+    if (ta < 0) ESP_LOGE(TAG, "lock: the shared block is still held (%s): not zeroed",
+                         sg_mem_arena_user_name(sg_mem_arena_holder()));
+    int64_t tb = esp_timer_get_time();
     size_t z = scrub_free_heap();
     int64_t t2 = esp_timer_get_time();
-    ESP_LOGI(TAG, "lock steps (ms after the start): events %lld, UI %lld, Wi-Fi %lld, core %lld, RAM %lld",
+    ESP_LOGI(TAG, "lock steps (ms after the start): events %lld, UI %lld, Wi-Fi %lld, core %lld, "
+             "shared block %lld, RAM %lld",
              (long long)((te - t0) / 1000), (long long)((tu - t0) / 1000), (long long)((tw - t0) / 1000),
-             (long long)((t1 - t0) / 1000), (long long)((t2 - t0) / 1000));
+             (long long)((t1 - t0) / 1000), (long long)((tb - t0) / 1000), (long long)((t2 - t0) / 1000));
+    if (ta >= 0) ESP_LOGI(TAG, "lock: the shared block (%u KB) zeroed in %lld ms",
+                          (unsigned)(sg_mem_arena_size() / 1024), (long long)(ta / 1000));
     p4_platform_register();
     if (simplego_core_init() != 0) return false;
     if (sg_profile_boot() != SG_PROFILE_LOCKED) return false;
@@ -361,6 +371,13 @@ void app_main(void)
     ESP_LOGI(TAG, "free RAM zeroed at start: %u KB in %lld ms", (unsigned)(s_scrub_bytes / 1024),
              (long long)(s_scrub_us / 1000));
     mem_report("app_main");
+    /* the shared block (sg_mem.h) while the PSRAM is in one piece: Argon2id
+     * of every calculation check, the page images of a page change; zero
+     * already (all free RAM was zeroed just now) */
+    int64_t tr = esp_timer_get_time();
+    bool arena = sg_mem_arena_reserve(SG_PROFILE_ARGON2_BYTES, true);
+    ESP_LOGI(TAG, "shared block: %s %u KB in %lld ms", arena ? "reserved" : "NOT reserved",
+             (unsigned)(SG_PROFILE_ARGON2_BYTES / 1024), (long long)((esp_timer_get_time() - tr) / 1000));
     /* the UI images are packed in the app image: in PSRAM before anything is drawn */
     ui_images_unpack();
 

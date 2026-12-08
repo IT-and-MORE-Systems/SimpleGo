@@ -146,6 +146,16 @@ static void unlock_task(void *arg)
         if (!c[0]) continue;
         int64_t t = esp_timer_get_time();
         int rc = sg_profile_unlock(c);
+        if (rc == SG_PROFILE_NOMEM) {
+            /* not checked (no memory for Argon2id, which cleared the
+             * shared block): never a wrong calculation, so the same one
+             * again in a second, unless another was typed meanwhile */
+            ESP_LOGE(TAG, "unlock: MEMORY FAULT, the calculation was not checked; again in 1 s");
+            portENTER_CRITICAL(&s_mux);
+            if (!s_cand[0]) memcpy(s_cand, c, sizeof(c));
+            portEXIT_CRITICAL(&s_mux);
+            wait = pdMS_TO_TICKS(1000);
+        }
         sodium_memzero(c, sizeof(c));
         if (rc == 1) {
             s_t0 = t;
@@ -156,7 +166,7 @@ static void unlock_task(void *arg)
             ui_stack_wipe();
             vTaskDelete(NULL);
         }
-        if (rc < 0) ESP_LOGE(TAG, "unlock check failed");
+        if (rc == -1) ESP_LOGE(TAG, "unlock check failed");
     }
 }
 

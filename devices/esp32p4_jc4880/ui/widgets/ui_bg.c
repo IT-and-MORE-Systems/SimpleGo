@@ -706,11 +706,14 @@ static void meteor_start(bg_view_t *v)
 static void meteor_tick(int64_t now)
 {
     const ui_bg_prefs_t *p = ui_bg_prefs();
+    static uint8_t often = 0xFF;
     if (!p->meteors) {
         s_next_meteor_us = 0;
         return;
     }
-    if (!s_next_meteor_us) meteor_plan(now);
+    /* a new "how often" counts from now, not after the old wait */
+    if (!s_next_meteor_us || p->often != often) meteor_plan(now);
+    often = p->often;
     if (now < s_next_meteor_us) return;
     meteor_plan(now);
     /* the dock or a chat (by their size), not a preview */

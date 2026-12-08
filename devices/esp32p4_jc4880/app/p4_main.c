@@ -35,6 +35,7 @@
 #include "p4_events.h"
 #include "p4_memwatch.h"
 #include "ui_main.h"
+#include "ui_images.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
@@ -330,6 +331,8 @@ void app_main(void)
     ESP_LOGI(TAG, "free RAM zeroed at start: %u KB in %lld ms", (unsigned)(s_scrub_bytes / 1024),
              (long long)(s_scrub_us / 1000));
     mem_report("app_main");
+    /* the UI images are packed in the app image: in PSRAM before anything is drawn */
+    ui_images_unpack();
 
     /* with the calculator on, nothing shows SimpleGo: black until the
      * calculator is drawn */

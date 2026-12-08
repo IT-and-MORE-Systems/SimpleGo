@@ -158,7 +158,8 @@ static void section_new(epal_t *pl, int s, int w)
     lv_obj_set_size(g, w, ROW_H);
     lv_obj_set_user_data(g, (void *)(intptr_t)s);
     lv_obj_set_clickable(g, true);
-    lv_obj_add_flag(g, LV_OBJ_FLAG_SCROLL_CHAIN);
+    lv_obj_set_scroll_chain_hor(g, true);
+    lv_obj_set_scroll_chain_ver(g, true);
     lv_obj_add_event_cb(g, grid_draw, LV_EVENT_DRAW_MAIN, pl);
     lv_obj_add_event_cb(g, grid_event, LV_EVENT_PRESSED, pl);
     lv_obj_add_event_cb(g, grid_event, LV_EVENT_CLICKED, pl);

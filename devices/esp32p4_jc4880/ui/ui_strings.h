@@ -317,6 +317,15 @@ typedef enum {
     S_NOTE_FILES,
     S_NOTE_CAMERA,
     S_LINK_SENT_SUB,
+    /* the emoji palette's section titles (Phone 17) */
+    S_EMO_RECENT,
+    S_EMO_SMILEYS,
+    S_EMO_PEOPLE,
+    S_EMO_SYMBOLS,
+    S_EMO_OBJECTS,
+    S_EMO_ANIMALS,
+    S_EMO_FOOD,
+    S_EMO_ACTIVITIES,
     S_COUNT
 } ui_str_t;
 

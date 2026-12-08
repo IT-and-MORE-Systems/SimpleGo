@@ -458,6 +458,14 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_NOTE_FILES]      = { "Comes with file transfer", "Kommt mit der Dateiübertragung" },
     [S_NOTE_CAMERA]     = { "Camera not available yet", "Kamera noch nicht verfügbar" },
     [S_LINK_SENT_SUB]   = { "Invitation for a new contact", "Einladung für einen neuen Kontakt" },
+    [S_EMO_RECENT]      = { "RECENT", "ZULETZT" },
+    [S_EMO_SMILEYS]     = { "SMILEYS AND EMOTION", "SMILEYS UND GEFÜHLE" },
+    [S_EMO_PEOPLE]      = { "PEOPLE AND BODY", "MENSCHEN UND KÖRPER" },
+    [S_EMO_SYMBOLS]     = { "SYMBOLS AND FLAGS", "SYMBOLE UND FLAGGEN" },
+    [S_EMO_OBJECTS]     = { "OBJECTS AND TRAVEL", "OBJEKTE UND REISEN" },
+    [S_EMO_ANIMALS]     = { "ANIMALS AND NATURE", "TIERE UND NATUR" },
+    [S_EMO_FOOD]        = { "FOOD AND DRINK", "ESSEN UND TRINKEN" },
+    [S_EMO_ACTIVITIES]  = { "ACTIVITIES", "AKTIVITÄTEN" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

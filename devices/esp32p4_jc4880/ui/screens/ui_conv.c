@@ -18,6 +18,8 @@
 #include "ui_screens.h"
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_fx.h"
+#include "widgets/ui_emoji.h"
+#include "widgets/ui_emoji_pal.h"
 #include "ui_spring.h"
 #include "p4_memwatch.h"
 
@@ -46,6 +48,9 @@ static const char *TAG = "UI_CONV";
 #define PILL_H          60      /* one line */
 #define PILL_TRAY_H     192
 #define PILL_EMOJI_H    464
+#define PAL_ALT_TOP     14              /* the palette in the pill */
+#define PAL_ALT_IN      12
+#define PAL_ALT_H       356             /* its sections and tabs (ConvEmoji) */
 #define DIM_OPA         153     /* rgba(5,5,6,.6) */
 #define MAX_LINES       4
 #define COUNT_FROM      30      /* bytes left when the counter shows */
@@ -763,7 +768,11 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         link_card(b, r++);
     }
     if (body_txt[0]) {
-        lv_obj_t *t = ui_label(b, UI_F_BODY, fg, 22, body_txt);
+        /* emoji as Fluent images (their text images made now, before
+         * the bubble moves in) */
+        char *disp = deleted ? NULL : ui_emoji_display_dup(body_txt);
+        lv_obj_t *t = ui_label(b, ui_emoji_font(UI_F_BODY), fg, 22, disp ? disp : body_txt);
+        if (disp) lv_free(disp);
         if (card) lv_obj_set_style_pad_hor(t, 9, 0);
         lv_obj_set_style_max_width(t, BUBBLE_MAX_W - 28, 0);
         lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
@@ -1079,7 +1088,7 @@ static bool has_text(const conv_ctx_t *c)
 
 static const lv_font_t *field_font(const conv_ctx_t *c)
 {
-    return c->alt ? UI_F_BODY : &ui_font_inter_400_17;
+    return ui_emoji_font(c->alt ? UI_F_BODY : &ui_font_inter_400_17);
 }
 
 static int32_t line_h(const conv_ctx_t *c)
@@ -1192,7 +1201,7 @@ static void field_measure(ui_page_t *p)
     int32_t lh = line_h(c);
     int32_t h = lv_obj_get_height(lbl);
     uint8_t lines = (uint8_t)LV_CLAMP(1, (h + lh / 2) / lh, MAX_LINES);
-    size_t used = strlen(lv_textarea_get_text(c->ta));
+    size_t used = ui_emoji_expand(lv_textarea_get_text(c->ta), NULL, 0);   /* as sent */
     int left = SEND_MAX_BYTES - (int)used;
     if (left <= COUNT_FROM) {
         lv_label_set_text_fmt(c->count, "%d", left);
@@ -1205,6 +1214,32 @@ static void field_measure(ui_page_t *p)
     }
 }
 
+/* ---- the emoji palette ---- */
+
+/* a tap on an emoji: it goes in at the cursor */
+static void emoji_pick(uint16_t idx, void *user)
+{
+    ui_page_t *p = user;
+    conv_ctx_t *c = p->ctx;
+    char u[5];
+    ui_emoji_img(idx, UI_EMOJI_PX_TEXT);        /* its image in the text, before it is drawn */
+    ui_emoji_utf8(idx, u);
+    lv_textarea_add_text(c->ta, u);
+}
+
+static void pal_new(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    if (!c->alt) {
+        c->pal = ui_epal_create(p->root, UI_W, PANEL_H, emoji_pick, p);
+        if (c->pal) lv_obj_move_to_index(c->pal, lv_obj_get_index(c->field));
+    } else {
+        /* the pill's top: 14 down, 12 in (ConvEmoji) */
+        c->pal = ui_epal_create_alt(c->pill, UI_W - 2 * BAR_M - 2 * PAL_ALT_IN, PAL_ALT_H, emoji_pick, p);
+        if (c->pal) lv_obj_set_pos(c->pal, PAL_ALT_IN, PAL_ALT_TOP);
+    }
+}
+
 /* the state's own parts, made when first needed (before any movement) */
 static void cs_apply(ui_page_t *p)
 {
@@ -1214,6 +1249,12 @@ static void cs_apply(ui_page_t *p)
         c->kb = ui_kb_create_chat(p->root, c->ta);
         if (c->alt) lv_obj_move_foreground(c->kb);
         else lv_obj_move_to_index(c->kb, lv_obj_get_index(c->field));
+    }
+    if (c->cs == CS_EMOJI) {
+        if (!c->pal) pal_new(p);
+        ui_epal_prepare(c->pal);
+    } else if (c->pal) {
+        ui_emoji_recent_flush();
     }
     lay_out(p);
     look_update(p);
@@ -1357,7 +1398,13 @@ static void send_field(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     if (!has_text(c)) return;
-    send_now(p, lv_textarea_get_text(c->ta));
+    char t[SEND_MAX_BYTES + 1];
+    if (ui_emoji_expand(lv_textarea_get_text(c->ta), t, sizeof(t)) > SEND_MAX_BYTES) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    if (!t[0]) return;
+    send_now(p, t);
     lv_textarea_set_text(c->ta, "");
 }
 
@@ -1365,7 +1412,10 @@ static void ta_changed(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
     conv_ctx_t *c = p->ctx;
-    while (strlen(lv_textarea_get_text(c->ta)) > SEND_MAX_BYTES) lv_textarea_delete_char(c->ta);
+    /* the limit counts the text as sent (an emoji: its sequence) */
+    while (ui_emoji_expand(lv_textarea_get_text(c->ta), NULL, 0) > SEND_MAX_BYTES &&
+           lv_textarea_get_cursor_pos(c->ta) > 0)
+        lv_textarea_delete_char(c->ta);
     field_measure(p);
     look_update(p);
 }
@@ -1472,7 +1522,7 @@ void ui_conv_go(ui_page_t *p, ui_go_gesture_t g)
         else cs_set(p, c->cs == CS_TRAY ? CS_REST : CS_TRAY);
     } else if (g == UI_GO_HOLD) {
         if (!text) ui_toast(ui_str(S_NOTE_VOICE));
-        else if (c->pal) cs_set(p, c->cs == CS_EMOJI ? CS_KB : CS_EMOJI);
+        else if (ui_emoji_count() > 0) cs_set(p, c->cs == CS_EMOJI ? CS_KB : CS_EMOJI);
     }
 }
 

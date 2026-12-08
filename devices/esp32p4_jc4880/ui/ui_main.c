@@ -13,6 +13,7 @@
 #include "sg_profile.h"
 #include "simplego_core.h"
 #include "widgets/ui_go.h"
+#include "widgets/ui_emoji.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -175,6 +176,7 @@ void ui_start(void)
         ui_go_init(scr, ui_go_gesture);
     }
     ui_appear_load();
+    ui_emoji_profile_open();            /* Recent; the most used images ahead of time */
     const ui_page_def_t *first = ui_setup_first();
     ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
              ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());

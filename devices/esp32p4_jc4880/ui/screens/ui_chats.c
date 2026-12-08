@@ -14,6 +14,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_go.h"
+#include "widgets/ui_emoji.h"
 #include "sg_profile.h"
 #include "sg_vault.h"
 
@@ -173,7 +174,12 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
     char pv[SG_CHAT_PREVIEW_MAX + 16];
     bool accent;
     row_preview(idx, &s, have, pv, sizeof(pv), &accent);
-    lv_obj_t *t = ui_label(col, UI_F_BODY_S, accent ? UI_C_WARNING : UI_C_TEXT_SECONDARY, 20, pv);
+    /* emoji as Fluent images (their text images made now, before the
+     * rows move in) */
+    char *disp = ui_emoji_display_dup(pv);
+    lv_obj_t *t = ui_label(col, ui_emoji_font(UI_F_BODY_S), accent ? UI_C_WARNING : UI_C_TEXT_SECONDARY, 20,
+                           disp ? disp : pv);
+    if (disp) lv_free(disp);
     lv_obj_set_width(t, lv_pct(100));
     ui_label_one_line(t);
 

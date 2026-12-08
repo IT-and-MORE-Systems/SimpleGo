@@ -45,6 +45,7 @@
 #include "ui_spring.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
 #include "p4_display.h"
 
@@ -728,6 +729,15 @@ static bool do_type(const char *s)
     return ui_kb_type_test(s);
 }
 
+/* text as a received message shows it (emoji as images) into the field:
+ * the emoji's display without sending anything */
+static bool do_etype(const char *s)
+{
+    char d[512];
+    ui_emoji_display(s, d, sizeof(d));
+    return ui_kb_type_test(d);
+}
+
 static bool do_action(const char *s)
 {
     (void)s;
@@ -900,6 +910,9 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "type ", 5) == 0) {
         ok = locked(do_type, line + 5);
         ESP_LOGI(TAG, "type: %u bytes%s", (unsigned)strlen(line + 5), ok ? "" : ", no keyboard");
+    } else if (strncmp(line, "etype ", 6) == 0) {
+        ok = locked(do_etype, line + 6);
+        ESP_LOGI(TAG, "etype: %u bytes%s", (unsigned)strlen(line + 6), ok ? "" : ", no keyboard");
     } else if (strcmp(line, "typepass") == 0) {
         ok = locked(do_type, p4_wifi_test_default_password());
         ESP_LOGI(TAG, "typepass%s", ok ? "" : ": no keyboard");

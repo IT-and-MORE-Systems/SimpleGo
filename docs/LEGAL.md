@@ -38,6 +38,33 @@ SimpleGo implements the SimpleX Messaging Protocol and the SimpleX agent protoco
 | cJSON (from ESP-IDF) | 1.7.19 | Chat message JSON | MIT | Dave Gamble and cJSON contributors | https://github.com/DaveGamble/cJSON |
 | Montserrat font (LVGL fonts and `main/ui/fonts`) | | Text on screen | SIL Open Font License 1.1 | The Montserrat Project Authors | https://github.com/JulietaUla/Montserrat |
 | Font Awesome Free symbols (inside LVGL fonts) | | Icons on screen | SIL Open Font License 1.1 (font) | Fonticons, Inc. | https://fontawesome.com |
+| Fluent Emoji, 3D style (P4: the emoji partition, built by `tools/gen_emoji_partition.py`; the images are not in the repository) | commit 1ffb34c | Emoji in messages and the palette | MIT | Microsoft Corporation | https://github.com/microsoft/fluentui-emoji |
+
+The Fluent Emoji licence (MIT), as it comes with the images:
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE
+```
 
 ## ESP-IDF
 

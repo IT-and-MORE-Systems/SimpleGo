@@ -35,6 +35,12 @@ extern const ui_page_def_t ui_pg_conv;
  *  send, the emoji palette, the voice note) */
 void ui_conv_go(ui_page_t *p, ui_go_gesture_t g);
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/** Test builds: in the open conversation a message comes in as if sent
+ *  (out) or received; shown only, nothing is sent or stored. LVGL task. */
+bool ui_conv_test_in(const char *text, bool out);
+#endif
+
 /* Settings and its pages */
 extern const ui_page_def_t ui_pg_settings;
 extern const ui_page_def_t ui_pg_set_relays;

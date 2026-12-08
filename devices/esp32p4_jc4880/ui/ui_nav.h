@@ -207,20 +207,28 @@ typedef struct {
     int16_t clip0, clip1;
     uint8_t veil0, veil1;
     bool from_new;
+    uint8_t curve;              /* UI_BAND_SLIDE, or UI_BAND_MSG: the message spring */
 } ui_band_t;
 
+#define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
+#define UI_BAND_MSG     1       /* the message spring (220 / 0.78) */
+
 /** Part of the top page p moves (the keyboard, the emoji palette and the
- *  attachment tiles of a conversation): the page as it is now is kept,
- *  change(p) lays it out anew, and the frames are composed from bands of
- *  the two pictures over ms (cubic-bezier(.22,.72,.25,1)), the dock live
- *  above them. els (transparent in the new picture) come in after it,
- *  each delays[i] ms from the start: translateY(9px) and opacity 0 to
- *  none in 400 ms, the same curve. The page stays live under the
+ *  attachment tiles of a conversation, a message coming in): the page as
+ *  it is now is kept, change(p) lays it out anew, and the frames are
+ *  composed from bands of the two pictures over ms (each band with its
+ *  curve), the dock live above them. els (transparent in the new
+ *  picture; read after change(), a NULL one is skipped) come in after
+ *  it, each delays[i] ms from the start: by default translateY(9px) and
+ *  opacity 0 to none in 400 ms, cubic-bezier(.22,.72,.25,1); with
+ *  kinds[i] UI_RISE_MSG or UI_RISE_MSG_OUT as a message (translateY(28px)
+ *  scale(.94) about its bottom corner to none with the message spring,
+ *  opacity in 200 ms). kinds may be NULL. The page stays live under the
  *  composition: a press ends it at once and goes through. False when it
  *  does not move (another transition runs, p is not on top, no memory):
  *  change() has run all the same. LVGL task. */
 bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
-                  lv_obj_t *const *els, const uint16_t *delays, int n_els, uint32_t ms);
+                  lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms);
 
 /** Rebuild one page now (its data changed) */
 void ui_nav_rebuild(ui_page_t *p);

@@ -729,6 +729,16 @@ static bool do_type(const char *s)
     return ui_kb_type_test(s);
 }
 
+static bool do_msg_in(const char *s)
+{
+    return ui_conv_test_in(s, false);
+}
+
+static bool do_msg_out(const char *s)
+{
+    return ui_conv_test_in(s, true);
+}
+
 /* text as a received message shows it (emoji as images) into the field:
  * the emoji's display without sending anything */
 static bool do_etype(const char *s)
@@ -910,6 +920,12 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "type ", 5) == 0) {
         ok = locked(do_type, line + 5);
         ESP_LOGI(TAG, "type: %u bytes%s", (unsigned)strlen(line + 5), ok ? "" : ", no keyboard");
+    } else if (strncmp(line, "msgin ", 6) == 0) {
+        ok = locked(do_msg_in, line + 6);
+        ESP_LOGI(TAG, "msgin%s", ok ? "" : ": no conversation");
+    } else if (strncmp(line, "msgout ", 7) == 0) {
+        ok = locked(do_msg_out, line + 7);
+        ESP_LOGI(TAG, "msgout%s", ok ? "" : ": no conversation");
     } else if (strncmp(line, "etype ", 6) == 0) {
         ok = locked(do_etype, line + 6);
         ESP_LOGI(TAG, "etype: %u bytes%s", (unsigned)strlen(line + 6), ok ? "" : ", no keyboard");

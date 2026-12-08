@@ -48,6 +48,7 @@ static const char *TAG = "UI_CONV";
 #define PILL_H          60      /* one line */
 #define PILL_TRAY_H     192
 #define PILL_EMOJI_H    464
+#define IN_BANDS        4               /* in_slide's bands */
 #define PAL_ALT_TOP     14              /* the palette in the pill */
 #define PAL_ALT_IN      12
 #define PAL_ALT_H       356             /* its sections and tabs (ConvEmoji) */
@@ -88,6 +89,17 @@ typedef struct {
     lv_timer_t *go_hold, *go_tap;
     int64_t go_last_tap;
     bool go_held;
+    /* messages coming in (in_slide): the new rows, their kinds, the bands */
+    lv_obj_t *in_row[UI_SLIDE_EL_MAX];
+    uint8_t in_kind[UI_SLIDE_EL_MAX];
+    int n_in;
+    ui_band_t in_band[IN_BANDS];
+    int32_t in_lb0;             /* the list's bottom before */
+    bool in_bottom;             /* the list was at its end */
+    void (*in_build)(ui_page_t *p);
+    const char *send_text;      /* send_build's message */
+    uint32_t send_seq;
+    bool send_clear;
     track_t track[TRACK_MAX];
     int32_t last_day;
     lv_timer_t *reload;
@@ -859,73 +871,52 @@ static void scroll_bottom(conv_ctx_t *c)
 /* ConversationReference: a new message enters from translateY(28px)
  * scale(.94) and opacity 0 with the msg spring (opacity 200 ms ease),
  * scaled from its tail corner; the list makes room for it with the same
- * spring (the row grows from 0 to its height, the list stays at its end) */
-typedef struct {
-    lv_obj_t *row, *list;
-    int32_t h;
-    bool out;
-} enter_t;
-
-static void enter_row_deleted(lv_event_t *ev);
-
-static void enter_exec(lv_anim_t *a, int32_t v)
+ * spring. Composed (ui_nav_slide): the rows as they were move up by the
+ * new rows' height over the page as it is now, the new rows rise in. */
+static void in_change(ui_page_t *p)
 {
-    enter_t *e = a->var;
-    int32_t t = LV_MAX(0, (int32_t)a->act_time);
-    int32_t r = ui_spring_at(UI_SPRING_MSG, t);
-    (void)v;
-    lv_obj_set_height(e->row, LV_MAX(0, e->h * r / 1024));
-    lv_obj_set_style_translate_y(e->row, 28 * (1024 - r) / 1024, 0);
-    lv_obj_set_style_transform_scale(e->row, 240 + 16 * r / 1024, 0);
-    int32_t o = ui_bezier(LV_CLAMP(0, t * 1024 / (int32_t)ui_ms(200), 1024), 0.25f, 0.1f, 0.25f, 1.0f);
-    lv_obj_set_style_opa(e->row, (lv_opa_t)(255 * o / 1024), 0);
-    lv_obj_update_layout(e->list);
-    lv_obj_scroll_to_y(e->list, LV_COORD_MAX, LV_ANIM_OFF);
+    conv_ctx_t *c = p->ctx;
+    c->n_in = 0;
+    memset(c->in_row, 0, sizeof(c->in_row));
+    c->in_build(p);
+    lv_obj_update_layout(p->root);
+    int32_t d = 0, gap = lv_obj_get_style_pad_row(c->list, LV_PART_MAIN);
+    for (int i = 0; i < c->n_in; i++) d += lv_obj_get_height(c->in_row[i]) + gap;
+    lv_area_t la;
+    lv_obj_get_coords(c->list, &la);
+    int16_t H = UI_TOPBAR_H, lb = (int16_t)(la.y2 + 1), bot = (int16_t)(c->alt ? UI_H : UI_H - DOCK_H);
+    ui_band_t *b = c->in_band;
+    memset(b, 0, sizeof(c->in_band));
+    b[0] = (ui_band_t){ .y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .from_new = true };
+    b[1] = (ui_band_t){ .y0 = H, .y1 = lb, .clip0 = H, .clip1 = lb, .from_new = true };
+    if (c->in_bottom && d > 0 && d < lb - H)
+        b[2] = (ui_band_t){ .y0 = H, .y1 = (int16_t)c->in_lb0, .dy1 = (int16_t)-d, .clip0 = H, .clip1 = lb,
+                            .curve = UI_BAND_MSG };
+    b[3] = (ui_band_t){ .y0 = lb, .y1 = bot, .clip0 = lb, .clip1 = bot, .from_new = true };
 }
 
-static void enter_done(lv_anim_t *a)
+/* build() adds rows (in_row, in_kind) to the list at its end; they come
+ * in as messages if they can (else they are just there) */
+static void in_slide(ui_page_t *p, void (*build)(ui_page_t *p))
 {
-    enter_t *e = a->var;
-    lv_obj_set_height(e->row, LV_SIZE_CONTENT);
-    lv_obj_remove_local_style_prop(e->row, LV_STYLE_TRANSLATE_Y, 0);
-    lv_obj_remove_local_style_prop(e->row, LV_STYLE_TRANSFORM_SCALE_X, 0);
-    lv_obj_remove_local_style_prop(e->row, LV_STYLE_TRANSFORM_SCALE_Y, 0);
-    lv_obj_remove_local_style_prop(e->row, LV_STYLE_OPA, 0);
-    lv_obj_remove_event_cb_with_user_data(e->row, enter_row_deleted, e);
-    lv_free(e);
-}
-
-/* the list reloaded while the row was entering */
-static void enter_row_deleted(lv_event_t *ev)
-{
-    enter_t *e = lv_event_get_user_data(ev);
-    if (lv_anim_delete(e, NULL)) lv_free(e);
-}
-
-static void enter_anim(conv_ctx_t *c, lv_obj_t *row, bool out)
-{
-    if (!row) return;
-    enter_t *e = lv_malloc_zeroed(sizeof(*e));
-    if (!e) return;
-    e->row = row;
-    e->list = c->list;
-    e->out = out;
+    conv_ctx_t *c = p->ctx;
+    lv_area_t la;
     lv_obj_update_layout(c->list);
-    e->h = lv_obj_get_height(row);
-    ui_overflow(row, 32);
-    /* the tail corner: bottom right (own) or bottom left */
-    lv_obj_set_style_transform_pivot_x(row, out ? lv_pct(100) : 0, 0);
-    lv_obj_set_style_transform_pivot_y(row, e->h, 0);
-    lv_obj_add_event_cb(row, enter_row_deleted, LV_EVENT_DELETE, e);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, e);
-    lv_anim_set_values(&a, 0, 1024);
-    lv_anim_set_duration(&a, ui_spring_ms(UI_SPRING_MSG));
-    lv_anim_set_custom_exec_cb(&a, enter_exec);
-    lv_anim_set_completed_cb(&a, enter_done);
-    lv_anim_t *run = lv_anim_start(&a);
-    if (run) enter_exec(run, 0);
+    lv_obj_get_coords(c->list, &la);
+    c->in_lb0 = la.y2 + 1;
+    c->in_bottom = lv_obj_get_scroll_bottom(c->list) <= 1;
+    c->in_build = build;
+    memset(c->in_band, 0, sizeof(c->in_band));
+    ui_nav_slide(p, in_change, c->in_band, IN_BANDS, c->in_row, NULL, c->in_kind, UI_SLIDE_EL_MAX,
+                 ui_spring_ms(UI_SPRING_MSG));
+}
+
+static void in_add(conv_ctx_t *c, lv_obj_t *row, bool out)
+{
+    if (!row || c->n_in >= UI_SLIDE_EL_MAX) return;
+    c->in_row[c->n_in] = row;
+    c->in_kind[c->n_in] = out ? UI_RISE_MSG_OUT : UI_RISE_MSG;
+    c->n_in++;
 }
 
 static void clear_list(conv_ctx_t *c)
@@ -982,7 +973,22 @@ static int seen_find(const conv_ctx_t *c, int64_t ts)
     return -1;
 }
 
+static void render_rows(ui_page_t *p);
+
+/* received messages since the last batch: they come in (in_slide) */
 static void render_batch(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    int n = smp_history_batch_count, k = 0;
+    const history_message_t *m = smp_history_batch;
+    for (int i = 0; c->rendered && m && i < n; i++) {
+        if (m[i].direction != HISTORY_DIR_SENT && m[i].timestamp > c->newest_in) k++;
+    }
+    if (k > 0) in_slide(p, render_rows);
+    else render_rows(p);
+}
+
+static void render_rows(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     int n = smp_history_batch_count;
@@ -1053,7 +1059,7 @@ static void render_batch(ui_page_t *p)
         fly_in(p);
         ui_nav_ready(p);
     } else {
-        for (int i = 0; i < n_enter; i++) enter_anim(c, enter[i], enter_out[i]);
+        for (int i = 0; i < n_enter; i++) in_add(c, enter[i], enter_out[i]);
         for (int i = 0; i < n_pop; i++) pop_in(pop[i]);
         if (fx >= 0) ui_fx_play(p->root, (ui_fx_t)fx, fx_out);
     }
@@ -1364,34 +1370,74 @@ static void cs_set(ui_page_t *p, cs_t to)
     int n_els = 0;
     int n = bands(c, c->cs, to, b, els, dl, &n_els);
     c->next = to;
-    if (n > 0) ui_nav_slide(p, cs_apply, b, n, els, dl, n_els, SLIDE_MS);
+    if (n > 0) ui_nav_slide(p, cs_apply, b, n, els, dl, NULL, n_els, SLIDE_MS);
     else cs_apply(p);
 }
 
-static void send_now(ui_page_t *p, const char *t)
+/* the sent message's row (in_slide); the field empties with it */
+static void send_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
-    if (!t || !t[0] || !c->can_send) return;
-    if (strlen(t) > SEND_MAX_BYTES) {
-        ui_toast(ui_str(S_ST_FAILED));
-        return;
-    }
-    uint32_t seq = ++s_seq;
-    if (simplego_core_send_text(t, seq) != 0) {
-        ui_toast(ui_str(S_ST_FAILED));
-        return;
-    }
     lv_obj_t *row;
-    lv_obj_t *meta = bubble(c, t, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, &row);
+    lv_obj_t *meta = bubble(c, c->send_text, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, &row);
     for (int i = 0; i < TRACK_MAX; i++) {
         if (!c->track[i].seq) {
-            c->track[i].seq = seq;
+            c->track[i].seq = c->send_seq;
             c->track[i].meta = meta;
             c->track[i].ts = (int64_t)time(NULL);
             break;
         }
     }
-    enter_anim(c, row, true);
+    if (c->send_clear) lv_textarea_set_text(c->ta, "");
+    scroll_bottom(c);
+    in_add(c, row, true);
+}
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+static const char *s_test_text;
+static bool s_test_out;
+
+static void test_build(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    lv_obj_t *row;
+    bubble(c, s_test_text, s_test_out, (int64_t)time(NULL), s_test_out ? ui_str(S_ST_SENDING) : NULL, 0, NULL, &row);
+    scroll_bottom(c);
+    in_add(c, row, s_test_out);
+}
+
+bool ui_conv_test_in(const char *text, bool out)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || !text) return false;
+    s_test_text = text;
+    s_test_out = out;
+    in_slide(p, test_build);
+    return true;
+}
+#endif
+
+/* t is sent and rises out of the field (clear: the field's text, it
+ * empties); false: not sent */
+static bool send_now(ui_page_t *p, const char *t, bool clear)
+{
+    conv_ctx_t *c = p->ctx;
+    if (!t || !t[0] || !c->can_send) return false;
+    if (strlen(t) > SEND_MAX_BYTES) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return false;
+    }
+    uint32_t seq = ++s_seq;
+    if (simplego_core_send_text(t, seq) != 0) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return false;
+    }
+    c->send_text = t;
+    c->send_seq = seq;
+    c->send_clear = clear;
+    in_slide(p, send_build);
+    c->send_text = NULL;
+    return true;
 }
 
 static void send_field(ui_page_t *p)
@@ -1404,8 +1450,7 @@ static void send_field(ui_page_t *p)
         return;
     }
     if (!t[0]) return;
-    send_now(p, t);
-    lv_textarea_set_text(c->ta, "");
+    send_now(p, t, true);
 }
 
 static void ta_changed(lv_event_t *e)
@@ -1907,7 +1952,7 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
             c->link_wait = false;
             size_t n = strlen(e->text);
             if (n > 0 && n <= SEND_MAX_BYTES) {
-                send_now(p, e->text);
+                send_now(p, e->text, false);
             } else {
                 ui_toast(ui_str(S_ST_FAILED));
                 smp_abort_pending_contact();

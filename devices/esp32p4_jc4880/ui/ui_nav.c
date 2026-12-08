@@ -2779,7 +2779,13 @@ static struct {
     uint32_t ms;
     ui_page_t *page;
     bool hooked;
+    bool q;                     /* queued blends: the CPU scales messages meanwhile */
 } s_sl;
+
+static bool el_is_msg(const el_t *el)
+{
+    return el->kind == UI_RISE_MSG || el->kind == UI_RISE_MSG_OUT;
+}
 
 static void slide_stop(void);
 
@@ -2820,13 +2826,15 @@ static void slide_stop(void)
     render_full(false);
 }
 
-static void slide_apply(int32_t v)
+static void slide_layers(int32_t v)
 {
-    int32_t k = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
+    int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
+    int32_t km = ui_spring_at(UI_SPRING_MSG, v);
     int32_t r0 = s_row0, r1 = s_row1;
     for (int i = 0; i < s_sl.n; i++) {
         const ui_band_t *b = &s_sl.band[i];
         const lv_draw_buf_t *src = b->from_new ? s_tr.buf_over : s_tr.buf_under;
+        int32_t k = b->curve == UI_BAND_MSG ? km : ks;
         int32_t dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
@@ -2836,13 +2844,63 @@ static void slide_apply(int32_t v)
     }
     s_row0 = r0;
     s_row1 = r1;
+    /* the messages scaled by the CPU while the PPA composes the bands */
+    int32_t mdy[UI_RISE_MAX], mopa[UI_RISE_MAX];
+    bool scaled[UI_RISE_MAX];
     for (int i = 0; i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
+        scaled[i] = false;
+        if (!el_is_msg(el)) continue;
+        el_state(el, v, false, &mdy[i], &mopa[i]);
+        if (!el->sbuf || mopa[i] <= 0) continue;
+        float sc = el_scale(el, v);
+        float span = (float)LV_MAX(el->w, el->h);
+        if (fabsf(sc - 1.0f) * span < 0.25f) continue;
+        scaled[i] = true;
+        if (fabsf(sc - el->qs) * span < 0.1f) continue;
+        el_scale_draw(el, sc);
+    }
+    for (int i = 0; i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        if (el_is_msg(el)) {
+            uint32_t o = (uint32_t)(255 * LV_CLAMP(0, mopa[i], 1024) / 1024);
+            if (!o) continue;
+            if (scaled[i]) ppa_argb_blk(el->sbuf, 0, 0, el->qw, el->qh, el->qx, el->qy + mdy[i], o);
+            else ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->y + mdy[i], o);
+            continue;
+        }
         int32_t q = SLIDE_E(prog(v, el->delay, TILE_MS));
         if (q <= 0) continue;
         int32_t dy = TILE_DY * (1024 - q) / 1024;
         ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->y + dy, (uint32_t)(255 * LV_MIN(q, 1024) / 1024));
     }
+}
+
+/* With the dock live (as STAGE): the rows its parts spill over are
+ * composed first, the rest goes to the queue while LVGL draws the dock;
+ * the flush waits for the queue. Without: composed, then waited for. */
+static void slide_apply(int32_t v)
+{
+    if (s_tr.dock_y >= UI_H || !s_ppa_q) {
+        s_q_on = s_sl.q;
+        slide_layers(v);
+        if (s_q_on) q_wait();
+        s_q_on = false;
+        return;
+    }
+    int32_t top = s_tr.spill[1] < s_tr.spill[3] ? s_tr.spill[1] : s_tr.dock_y;
+    top &= ~3;
+    s_q_on = true;
+    s_row0 = top;
+    s_row1 = s_tr.dock_y;
+    slide_layers(v);
+    q_wait();
+    s_row0 = 0;
+    s_row1 = top;
+    slide_layers(v);
+    s_row1 = INT32_MAX;
+    s_q_on = false;
+    s_tr.q_flush = true;
 }
 
 /* the top page as it shows now, without the dock (it stays live) */
@@ -2858,7 +2916,7 @@ static void live_stop(void);
 static bool wait_pending(void);
 
 bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
-                  lv_obj_t *const *els, const uint16_t *delays, int n_els, uint32_t ms)
+                  lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms)
 {
     live_stop();
     bool can = p && p == ui_nav_top() && !s_tr.on && !wait_pending() && n > 0 && n <= UI_BAND_MAX &&
@@ -2874,22 +2932,62 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     s_tr.dock_live = true;
     s_tr.buf_under = old;
     /* the new picture without its rising elements, then their images */
-    for (int i = 0; i < n_els; i++) lv_obj_set_style_opa(els[i], LV_OPA_TRANSP, 0);
+    for (int i = 0; i < n_els; i++) {
+        if (els[i]) lv_obj_set_style_opa(els[i], LV_OPA_TRANSP, 0);
+    }
     s_tr.buf_over = snap_live(p);
-    for (int i = 0; i < n_els; i++) lv_obj_remove_local_style_prop(els[i], LV_STYLE_OPA, 0);
+    for (int i = 0; i < n_els; i++) {
+        if (els[i]) lv_obj_remove_local_style_prop(els[i], LV_STYLE_OPA, 0);
+    }
     if (!s_tr.buf_over) {
         tr_free();
         return false;
     }
     if (n_els) lv_obj_update_layout(p->root);
     uint32_t total = ms;
+    bool msgs = false;
     for (int i = 0; i < n_els; i++) {
         el_t *el = &s_tr.el[s_tr.n_el];
         memset(el, 0, sizeof(*el));
-        if (lv_obj_is_hidden(els[i]) || !snap_el(els[i], el)) continue;
+        if (!els[i] || lv_obj_is_hidden(els[i]) || !snap_el(els[i], el)) continue;
         el->delay = delays ? delays[i] : 0;
-        total = LV_MAX(total, (uint32_t)el->delay + TILE_MS);
+        el->kind = kinds ? kinds[i] : UI_RISE_ITEM;
+        if (el_is_msg(el)) {
+            /* transform-origin: 100% 100% for an own message, 0% 100% else */
+            if (el->kind == UI_RISE_MSG_OUT) {
+                lv_area_t a;
+                lv_obj_get_coords(els[i], &a);
+                el->px = a.x2 + 1;
+            }
+            msgs = true;
+            total = LV_MAX(total, ui_ms(el->delay) + LV_MAX(ui_spring_ms(UI_SPRING_MSG), ui_ms(200)));
+        } else {
+            total = LV_MAX(total, (uint32_t)el->delay + TILE_MS);
+        }
         s_tr.n_el++;
+    }
+    for (int i = 0; i < n; i++) {
+        if (bands[i].curve == UI_BAND_MSG) total = LV_MAX(total, ui_spring_ms(UI_SPRING_MSG));
+    }
+    /* queued blends, so the CPU scales the messages and LVGL draws the
+     * dock while they run */
+    bool q = q_ready();
+    s_sl.q = msgs && q && scale_ready();
+    lv_obj_t *dock = ui_go_dock();
+    if (q && dock && !lv_obj_is_hidden(dock)) {
+        dock_rows();
+    } else {
+        s_tr.dock_y = UI_H;
+        memset(s_tr.spill, 0, sizeof(s_tr.spill));
+    }
+    for (int i = 0; s_sl.q && i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        if (!el_is_msg(el)) continue;
+        /* a little larger: the spring overshoots */
+        el->sbuf = lv_draw_buf_create((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888, 0);
+        if (!el->sbuf) continue;
+        el->qs = 0.0f;
+        el_bleed(el);
     }
     memcpy(s_sl.band, bands, sizeof(ui_band_t) * (size_t)n);
     s_sl.n = n;

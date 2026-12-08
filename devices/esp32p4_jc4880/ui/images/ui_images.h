@@ -126,6 +126,30 @@ extern lv_image_dsc_t ui_img_r_check;   /* 14x14, reaction: check (accent) */
 extern lv_image_dsc_t ui_img_lr_palette_72;   /* 100x100, Setup2bColour: header icon (accent) */
 extern lv_image_dsc_t ui_img_lr_palette_44;   /* 72x72, Settings: Appearance row (accent) */
 LV_IMAGE_DECLARE(ui_img_check_dark_26);   /* 26x26, accent swatch: the chosen one */
+LV_IMAGE_DECLARE(ui_img_key_return);   /* 22x22, keyboard: return (a new line) */
+extern lv_image_dsc_t ui_img_lr_gallery_46;   /* 74x74, attachments: gallery (accent) */
+extern lv_image_dsc_t ui_img_lr_camera_46;   /* 74x74, attachments: camera (accent) */
+extern lv_image_dsc_t ui_img_lr_file_46;   /* 74x74, attachments: file (accent) */
+extern lv_image_dsc_t ui_img_lr_link_46;   /* 74x74, attachments: one-time link; the link card (accent) */
+extern lv_image_dsc_t ui_img_go_lit_cap_l;   /* 36x72, GO, attachments open: left half of the body (accent) */
+extern lv_image_dsc_t ui_img_go_lit_mid;   /* 1x72, GO, attachments open: centre column of the body (accent) */
+extern lv_image_dsc_t ui_img_go_lit_cap_r;   /* 36x72, GO, attachments open: right half of the body (accent) */
+extern lv_image_dsc_t ui_img_go_fill_cap_l;   /* 39x78, GO, text in the field: left half of the gold body with its ring (accent) */
+extern lv_image_dsc_t ui_img_go_fill_mid;   /* 1x78, GO, text in the field: centre column of the gold body (accent) */
+extern lv_image_dsc_t ui_img_go_fill_cap_r;   /* 39x78, GO, text in the field: right half of the gold body (accent) */
+extern lv_image_dsc_t ui_img_go_label_dark;   /* 80x64, GO, text in the field: label (accent) */
+extern lv_image_dsc_t ui_img_go_label_lit;   /* 80x64, GO, attachments open: label (accent) */
+extern lv_image_dsc_t ui_img_go_smiley;   /* 80x64, GO held while typing: the smiley (accent) */
+extern lv_image_dsc_t ui_img_go52_rest;   /* 108x108, GO in the field (52 px) (accent) */
+extern lv_image_dsc_t ui_img_go52_lit;   /* 108x108, GO in the field, attachments open (accent) */
+extern lv_image_dsc_t ui_img_go52_gold;   /* 108x108, GO in the field, text typed (accent) */
+extern lv_image_dsc_t ui_img_go52_smiley;   /* 108x108, GO in the field, palette open (accent) */
+LV_IMAGE_DECLARE(ui_img_go_glow_gold_l);   /* 80x160, GO with text (0 0 22px .4): left half of the glow */
+LV_IMAGE_DECLARE(ui_img_go_glow_gold_mid);   /* 1x160, GO with text (0 0 22px .4): centre column of the glow */
+LV_IMAGE_DECLARE(ui_img_go_glow_gold_r);   /* 80x160, GO with text (0 0 22px .4): right half of the glow */
+LV_IMAGE_DECLARE(ui_img_go_glow_lit_l);   /* 80x160, GO with the tiles open (0 0 30px .5): left half of the glow */
+LV_IMAGE_DECLARE(ui_img_go_glow_lit_mid);   /* 1x160, GO with the tiles open (0 0 30px .5): centre column of the glow */
+LV_IMAGE_DECLARE(ui_img_go_glow_lit_r);   /* 80x160, GO with the tiles open (0 0 30px .5): right half of the glow */
 LV_IMAGE_DECLARE(ui_img_swatch_0_64);   /* 64x64, accent swatch 0, 64 px */
 LV_IMAGE_DECLARE(ui_img_swatch_1_64);   /* 64x64, accent swatch 1, 64 px */
 LV_IMAGE_DECLARE(ui_img_swatch_2_64);   /* 64x64, accent swatch 2, 64 px */
@@ -177,7 +201,7 @@ LV_IMAGE_DECLARE(ui_img_setup_glow_420);   /* 480x166 A8 (gold), Setup3bPassword
 extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 76
+#define UI_IMG_ACCENT_N 93
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

@@ -62,6 +62,7 @@ NEUTRAL = {
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
     'ui_img_key_shift_on', 'ui_img_key_backspace', 'ui_img_plate_arrow', 'ui_img_plate_arrow_off',
     'ui_img_plus_dark', 'ui_img_calc_del', 'ui_img_lr_warning_72', 'ui_img_check_dark_26',
+    'ui_img_key_return',
 } | {f'ui_img_swatch_{i}_{px}' for px in (64, 56) for i in range(9)}
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
@@ -120,6 +121,12 @@ ICONS = {
     'r_heart': '<path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z" fill="#D4AF37"/>',
     'r_launch': '<path d="M12 3c3 2 5 5.5 4.5 10.5L12 17l-4.5-3.5C7 8.5 9 5 12 3z"/><circle cx="12" cy="9.5" r="1.6"/><path d="M7.5 13.5L5 16.5l3 .5M16.5 13.5l2.5 3-3 .5M10.5 19l1.5 2.5 1.5-2.5"/>',
     'r_check': '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
+    # Phone 17 (ConvMainTray, ConvMainTyping): the attachment tiles, the return key
+    'gallery': '<path d="M5 5h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z '
+               'M9 8.4a1.6 1.6 0 110 3.2 1.6 1.6 0 010-3.2z M21 16l-5-5-8 8"/>',
+    'camera_tile': '<path d="M4 8h3l2-3h6l2 3h3v11H4z M12 9.5a3.5 3.5 0 110 7 3.5 3.5 0 010-7z"/>',
+    'file': '<path d="M6 3h8l4 4v14H6z M14 3v4h4"/>',
+    'return': '<path d="M19 6v5a3 3 0 01-3 3H6"/><path d="M10 10l-4 4 4 4"/>',
 }
 GO_TEXT = (0xF7, 0xE7, 0xA6)     # GoReference: the action labels and the search icon
 DOTS = [(12, 5.5), (12, 12), (12, 18.5)]   # three-dot menu, r 1.8, filled
@@ -275,6 +282,15 @@ def path_to_polys(d):
                 x1, y1, x2, y2, nx, ny = x + x1, y + y1, x + x2, y + y2, x + nx, y + ny
             cur.extend(_cubic((x, y), (x1, y1), (x2, y2), (nx, ny)))
             last_ctrl = (x2, y2)
+            x, y = nx, ny
+        elif c == 'Q':
+            qx, qy, nx, ny = num(), num(), num(), num()
+            if rel:
+                qx, qy, nx, ny = x + qx, y + qy, x + nx, y + ny
+            c1 = (x + 2 / 3 * (qx - x), y + 2 / 3 * (qy - y))
+            c2 = (nx + 2 / 3 * (qx - nx), ny + 2 / 3 * (qy - ny))
+            cur.extend(_cubic((x, y), c1, c2, (nx, ny)))
+            last_ctrl = None
             x, y = nx, ny
         elif c == 'S':
             x2, y2, nx, ny = num(), num(), num(), num()
@@ -616,6 +632,179 @@ def go_label(font_dir, blur_px):
     return img
 
 
+# ---------------------------------------------------------------------------
+# Phone 17: GO in a conversation (ConvMainTyping, ConvMainEmoji, ConvMainTray,
+# and the alternative layout's GO in the field: ConvAlt, ConvTyping, ConvTray,
+# ConvEmoji)
+# ---------------------------------------------------------------------------
+
+GOLD_TOP = (0xEA, 0xCB, 0x6B)
+GOLD_BOTTOM = (0xB8, 0x95, 0x2A)
+GO_FILL_RING = (0x6B, 0x54, 0x18)      # box-shadow 0 0 0 2.5px #6B5418 (base mixed with black, .5)
+GO_ON_GOLD = (0x0A, 0x0A, 0x0B)
+SMILE_INK = (0x16, 0x13, 0x0B)
+GO_FILL_PAD = 3                        # the ring outside the 72 px disc, rounded up
+
+
+def radial_disc(size, cx, cy, d, top, bottom):
+    """radial-gradient(120% 140% at 50% 0%, top 0%, bottom 70%) of a d x d
+    box centred at (cx, cy), cut to its circle (lr_disc_rgb in two colours)."""
+    im = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    px = im.load()
+    x0, y0 = cx - d / 2, cy - d / 2
+    rx, ry = 1.2 * d, 1.4 * d
+    for y in range(size):
+        for x in range(size):
+            u = ((x + 0.5 - (x0 + d / 2)) / rx) ** 2 + ((y + 0.5 - y0) / ry) ** 2
+            t = min(1.0, math.sqrt(u) / 0.7)
+            px[x, y] = tuple(int(round(top[i] + (bottom[i] - top[i]) * t)) for i in range(3)) + (255,)
+    im.putalpha(down(disc_mask(size, cx, cy, d / 2), size))
+    return im
+
+
+def gold_disc(size, cx, cy, d):
+    """linear-gradient(180deg, #EACB6B 0%, #D4AF37 55%, #B8952A 100%) over a
+    d x d box centred at (cx, cy), cut to its circle."""
+    im = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    px = im.load()
+    y0 = cy - d / 2
+    for y in range(size):
+        t = min(1.0, max(0.0, (y + 0.5 - y0) / d))
+        if t <= 0.55:
+            c = [GOLD_TOP[k] + (GOLD[k] - GOLD_TOP[k]) * t / 0.55 for k in range(3)]
+        else:
+            c = [GOLD[k] + (GOLD_BOTTOM[k] - GOLD[k]) * (t - 0.55) / 0.45 for k in range(3)]
+        c = tuple(int(round(v)) for v in c) + (255,)
+        for x in range(size):
+            px[x, y] = c
+    im.putalpha(down(disc_mask(size, cx, cy, d / 2), size))
+    return im
+
+
+def ring_layer(size, cx, cy, r_out, width, rgb):
+    ring = ImageChops.subtract(disc_mask(size, cx, cy, r_out), disc_mask(size, cx, cy, r_out - width))
+    return layer(rgb, down(ring, size))
+
+
+def split3(img, c):
+    """left half, centre column, right half about column c"""
+    h = img.size[1]
+    return img.crop((0, 0, c, h)), img.crop((c, 0, c + 1, h)), img.crop((c, 0, img.size[0], h))
+
+
+def go_body_lit():
+    """GO while the attachment tiles are open (ConvMainTray): 2.5 px #EACB6B
+    border, radial-gradient(120% 140% at 50% 0%, #3A3424 0%, #141210 70%).
+    Its scale(1.06) is the button's (ui_go.c); the glow is go_glow."""
+    img = radial_disc(72, 36, 36, 72, (0x3A, 0x34, 0x24), (0x14, 0x12, 0x10))
+    img = over(img, ring_layer(72, 36, 36, 36, 2.5, GOLD_TOP))
+    return split3(img, 36)
+
+
+def go_body_fill():
+    """GO with text in the field and with the palette open (ConvMainTyping,
+    ConvMainEmoji): the gold gradient, with box-shadow 0 0 0 2.5px #6B5418
+    outside the 72 px disc: 78 x 78 (GO_FILL_PAD px around the disc)."""
+    size = 72 + 2 * GO_FILL_PAD
+    c = size / 2
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    img = over(img, layer(GO_FILL_RING, down(disc_mask(size, c, c, 38.5), size)))
+    img = over(img, gold_disc(size, c, c, 72))
+    return split3(img, size // 2)
+
+
+def text_mask(font_path, px, text, spacing, pad_left, w, h, scale=1.0):
+    """A line of text as an alpha mask w x h, centred as a CSS box with
+    letter-spacing (after each letter) and padding-left would be."""
+    font = ImageFont.truetype(font_path, int(round(px * scale * SS)))
+    tm = Image.new('L', (w * SS, h * SS), 0)
+    dr = ImageDraw.Draw(tm)
+    widths = [dr.textlength(ch, font=font) for ch in text]
+    sp = spacing * scale * SS
+    total = pad_left * scale * SS + sum(widths) + sp * len(text)
+    asc, desc = font.getmetrics()
+    x = w * SS / 2 - total / 2 + pad_left * scale * SS
+    y0 = h * SS / 2 - (asc + desc) / 2
+    for ch, cw in zip(text, widths):
+        dr.text((x, y0), ch, font=font, fill=255)
+        x += cw + sp
+    return tm.resize((w, h), Image.BOX)
+
+
+def go_label_tone(font_dir, rgb, shadow_blur=0.0, shadow_opa=0.0):
+    """The 72 px GO's label (go_label) in another tone: #0A0A0B on the gold
+    (ConvMainTyping), or #FFF3C4 with text-shadow 0 0 16px gold .95 (ConvMainTray)."""
+    w, h = 80, 64
+    m = text_mask(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 22, 'GO', 3, 3, w, h)
+    img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    if shadow_opa:
+        img = over(img, layer(GOLD, scale_alpha(blur(m, shadow_blur / 2), shadow_opa)))
+    return over(img, layer(rgb, m))
+
+
+def smiley_mask(box, cx, cy, smile, eyes, w_smile, w_eyes, scale=1.0):
+    """The smiley glyph of the GO held while typing (ConvMainEmoji,
+    ConvEmoji): a smile and two eyes, round caps, the path's (0, 0) at
+    (cx, cy)."""
+    W = box
+    sm = stroke_mask(W, path_to_polys(smile), scale, cx, cy, w_smile * scale)
+    ey = stroke_mask(W, path_to_polys(eyes), scale, cx, cy, w_eyes * scale)
+    return down(ImageChops.lighter(sm, ey), W)
+
+
+def go_smiley_label():
+    """ConvMainEmoji: stroke #16130B, smile M-16.6 6.9Q0 24.9 16.6 6.9 at
+    4.2, eyes M-11.1 -9.7v2.8 at 5.8, centred on the button; 80 x 64 as the
+    labels."""
+    w, h = 80, 64
+    m = smiley_mask(w, w / 2, h / 2, 'M-16.6 6.9Q0 24.9 16.6 6.9', 'M-11.1 -9.7v2.8M11.1 -9.7v2.8', 4.2, 5.8)
+    return layer(SMILE_INK, m.crop((0, 0, w, h)))
+
+
+GO52_M = 28                    # margin of the 52 px GO images: 0 6px 18px
+
+
+def go52(font_dir, look):
+    """The alternative layout's GO in the field's end cap, 52 px, with its
+    shadow and label, in a (52 + 2 * GO52_M) px square:
+      rest    2px #D4AF37 border, radial #2C2C31 -> #0F0F11, "GO" Space
+              Grotesk 700 17px, letter-spacing 2px, padding-left 2px,
+              #FFF3C4, text-shadow 0 0 10px gold .7 (ConvAlt)
+      lit     2px #EACB6B, radial #3A3424 -> #141210, 0 0 18px gold .45,
+              scale(1.06), text-shadow 0 0 12px gold .9 (ConvTray)
+      gold    the gold gradient, 0 6px 18px gold .35, "GO" #0A0A0B (ConvTyping)
+      smiley  the same with the smiley: M-12 5Q0 18 12 5 at 3, M-8 -7v2 at
+              4.2, #16130B (ConvEmoji)"""
+    s = 1.06 if look == 'lit' else 1.0
+    size = 52 + 2 * GO52_M
+    c = size / 2
+    d = 52 * s
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    if look == 'lit':
+        sh = down(blur(disc_mask(size, c, c, d / 2), 18 * s / 2 * SS), size)
+        img = over(img, layer(GOLD, scale_alpha(sh, 0.45)))
+    elif look in ('gold', 'smiley'):
+        sh = down(blur(disc_mask(size, c, c + 6, d / 2), 18 / 2 * SS), size)
+        img = over(img, layer(GOLD, scale_alpha(sh, 0.35)))
+    if look == 'rest':
+        img = over(img, radial_disc(size, c, c, d, (0x2C, 0x2C, 0x31), SHEET))
+        img = over(img, ring_layer(size, c, c, d / 2, 2, GOLD))
+    elif look == 'lit':
+        img = over(img, radial_disc(size, c, c, d, (0x3A, 0x34, 0x24), (0x14, 0x12, 0x10)))
+        img = over(img, ring_layer(size, c, c, d / 2, 2 * s, GOLD_TOP))
+    else:
+        img = over(img, gold_disc(size, c, c, d))
+    if look == 'smiley':
+        m = smiley_mask(size, c, c, 'M-12 5Q0 18 12 5', 'M-8 -7v2M8 -7v2', 3, 4.2)
+        return over(img, layer(SMILE_INK, m))
+    m = text_mask(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 17, 'GO', 2, 2, size, size, s)
+    if look == 'gold':
+        return over(img, layer(GO_ON_GOLD, m))
+    sb, so = (12 * s, 0.9) if look == 'lit' else (10, 0.7)
+    img = over(img, layer(GOLD, scale_alpha(blur(m, sb / 2), so)))
+    return over(img, layer(GOLD_LIGHT, m))
+
+
 def glow_icon(icon, px, stroke, margin=6):
     """A #F7E7A6 stroke icon with drop-shadow(0 0 4px gold .8)."""
     box = px + 2 * margin
@@ -898,6 +1087,10 @@ def main() -> int:
                      10 * k / (GO_GLOW_STEPS - 1)) for k in range(GO_GLOW_STEPS)]
     plate = gold_plate()
     plate_p = gold_plate(56)
+    lit = go_body_lit()
+    fill = go_body_fill()
+    glow_gold = go_glow(22, 0.40, 0)
+    glow_lit = go_glow(30, 0.50, 0)
     imgs = [
         # Leuchtring icons: (name, image, comment)
         ('ui_img_lr_wifi_72', leuchtring(72, 2.5, 'wifi', 32), 'Setup3Wifi: header icon'),
@@ -1002,6 +1195,30 @@ def main() -> int:
         ('ui_img_lr_palette_72', leuchtring(72, 2.5, 'palette', 32), 'Setup2bColour: header icon'),
         ('ui_img_lr_palette_44', leuchtring(44, 2, 'palette', 20), 'Settings: Appearance row'),
         ('ui_img_check_dark_26', plain_icon('check', 26, (0x0A, 0x0A, 0x0B), 2.8), 'accent swatch: the chosen one'),
+        # Phone 17: the conversation's field, GO and attachment tiles
+        ('ui_img_key_return', plain_icon('return', 22, TEXT, 1.9), 'keyboard: return (a new line)'),
+        ('ui_img_lr_gallery_46', leuchtring(46, 2, 'gallery', 21, 1.8), 'attachments: gallery'),
+        ('ui_img_lr_camera_46', leuchtring(46, 2, 'camera_tile', 21, 1.8), 'attachments: camera'),
+        ('ui_img_lr_file_46', leuchtring(46, 2, 'file', 21, 1.8), 'attachments: file'),
+        ('ui_img_lr_link_46', leuchtring(46, 2, 'link', 21, 1.8), 'attachments: one-time link; the link card'),
+        ('ui_img_go_lit_cap_l', lit[0], 'GO, attachments open: left half of the body'),
+        ('ui_img_go_lit_mid', lit[1], 'GO, attachments open: centre column of the body'),
+        ('ui_img_go_lit_cap_r', lit[2], 'GO, attachments open: right half of the body'),
+        ('ui_img_go_fill_cap_l', fill[0], 'GO, text in the field: left half of the gold body with its ring'),
+        ('ui_img_go_fill_mid', fill[1], 'GO, text in the field: centre column of the gold body'),
+        ('ui_img_go_fill_cap_r', fill[2], 'GO, text in the field: right half of the gold body'),
+        ('ui_img_go_label_dark', go_label_tone(font_dir, GO_ON_GOLD), 'GO, text in the field: label'),
+        ('ui_img_go_label_lit', go_label_tone(font_dir, GOLD_LIGHT, 16, 0.95), 'GO, attachments open: label'),
+        ('ui_img_go_smiley', go_smiley_label(), 'GO held while typing: the smiley'),
+        ('ui_img_go52_rest', go52(font_dir, 'rest'), 'GO in the field (52 px)'),
+        ('ui_img_go52_lit', go52(font_dir, 'lit'), 'GO in the field, attachments open'),
+        ('ui_img_go52_gold', go52(font_dir, 'gold'), 'GO in the field, text typed'),
+        ('ui_img_go52_smiley', go52(font_dir, 'smiley'), 'GO in the field, palette open'),
+    ] + [
+        (f'ui_img_go_glow_{look}_{part}', g[i], f'GO {what}: {pw} of the glow', 'A8')
+        for look, g, what in (('gold', glow_gold, 'with text (0 0 22px .4)'),
+                              ('lit', glow_lit, 'with the tiles open (0 0 30px .5)'))
+        for i, (part, pw) in enumerate((('l', 'left half'), ('mid', 'centre column'), ('r', 'right half')))
     ] + [
         (f'ui_img_swatch_{i}_{px}', swatch(px, c), f'accent swatch {i}, {px} px')
         for px in (64, 56) for i, c in enumerate(ACCENTS)

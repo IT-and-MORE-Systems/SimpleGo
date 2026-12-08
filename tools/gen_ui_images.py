@@ -773,26 +773,23 @@ GO52_M = 28                    # margin of the 52 px GO images: 0 6px 18px
 
 def go52(font_dir, look):
     """The alternative layout's GO in the field's end cap, 52 px, with its
-    shadow and label, in a (52 + 2 * GO52_M) px square:
+    label, in a (52 + 2 * GO52_M) px square:
       rest    2px #D4AF37 border, radial #2C2C31 -> #0F0F11, "GO" Space
               Grotesk 700 17px, letter-spacing 2px, padding-left 2px,
               #FFF3C4, text-shadow 0 0 10px gold .7 (ConvAlt)
-      lit     2px #EACB6B, radial #3A3424 -> #141210, 0 0 18px gold .45,
-              scale(1.06), text-shadow 0 0 12px gold .9 (ConvTray)
-      gold    the gold gradient, 0 6px 18px gold .35, "GO" #0A0A0B (ConvTyping)
+      lit     2px #EACB6B, radial #3A3424 -> #141210, scale(1.06),
+              text-shadow 0 0 12px gold .9 (ConvTray)
+      gold    the gold gradient, "GO" #0A0A0B (ConvTyping)
       smiley  the same with the smiley: M-12 5Q0 18 12 5 at 3, M-8 -7v2 at
-              4.2, #16130B (ConvEmoji)"""
+              4.2, #16130B (ConvEmoji)
+    Sascha (Phone 17): GO in a conversation has no glow around it; the
+    artboards' box-shadows (lit 0 0 18px gold .45, gold 0 6px 18px gold
+    .35) are left out."""
     s = 1.06 if look == 'lit' else 1.0
     size = 52 + 2 * GO52_M
     c = size / 2
     d = 52 * s
     img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    if look == 'lit':
-        sh = down(blur(disc_mask(size, c, c, d / 2), 18 * s / 2 * SS), size)
-        img = over(img, layer(GOLD, scale_alpha(sh, 0.45)))
-    elif look in ('gold', 'smiley'):
-        sh = down(blur(disc_mask(size, c, c + 6, d / 2), 18 / 2 * SS), size)
-        img = over(img, layer(GOLD, scale_alpha(sh, 0.35)))
     if look == 'rest':
         img = over(img, radial_disc(size, c, c, d, (0x2C, 0x2C, 0x31), SHEET))
         img = over(img, ring_layer(size, c, c, d / 2, 2, GOLD))
@@ -1113,8 +1110,6 @@ def main() -> int:
     plate_p = gold_plate(56)
     lit = go_body_lit()
     fill = go_body_fill()
-    glow_gold = go_glow(22, 0.40, 0)
-    glow_lit = go_glow(30, 0.50, 0)
     imgs = [
         # Leuchtring icons: (name, image, comment)
         ('ui_img_lr_wifi_72', leuchtring(72, 2.5, 'wifi', 32), 'Setup3Wifi: header icon'),
@@ -1238,11 +1233,6 @@ def main() -> int:
         ('ui_img_go52_lit', go52(font_dir, 'lit'), 'GO in the field, attachments open'),
         ('ui_img_go52_gold', go52(font_dir, 'gold'), 'GO in the field, text typed'),
         ('ui_img_go52_smiley', go52(font_dir, 'smiley'), 'GO in the field, palette open'),
-    ] + [
-        (f'ui_img_go_glow_{look}_{part}', g[i], f'GO {what}: {pw} of the glow', 'A8')
-        for look, g, what in (('gold', glow_gold, 'with text (0 0 22px .4)'),
-                              ('lit', glow_lit, 'with the tiles open (0 0 30px .5)'))
-        for i, (part, pw) in enumerate((('l', 'left half'), ('mid', 'centre column'), ('r', 'right half')))
     ] + [
         (f'ui_img_swatch_{i}_{px}', swatch(px, c), f'accent swatch {i}, {px} px')
         for px in (64, 56) for i, c in enumerate(ACCENTS)

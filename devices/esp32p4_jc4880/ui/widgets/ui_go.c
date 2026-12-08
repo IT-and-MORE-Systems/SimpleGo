@@ -82,6 +82,7 @@ typedef struct {
     bool held;                  /* this press was a hold: its release is no tap */
     ui_go_look_t look;
     const lv_image_dsc_t *glow_src[3];  /* the glow drawn */
+    bool glow_off;              /* no glow (a conversation) */
 } go_t;
 
 static go_t s_go;
@@ -107,14 +108,19 @@ static const lv_image_dsc_t *const s_glow[GLOW_STEPS][3] = {
     GLOW_STEP(5), GLOW_STEP(6), GLOW_STEP(7), GLOW_STEP(8),
 };
 
-/* Phone 17: the glows of the conversation's looks (0 0 22px .4 gold,
- * 0 0 30px .5 lit) */
-static const lv_image_dsc_t *const s_glow_gold[3] = {
-    &ui_img_go_glow_gold_l, &ui_img_go_glow_gold_mid, &ui_img_go_glow_gold_r,
-};
-static const lv_image_dsc_t *const s_glow_lit[3] = {
-    &ui_img_go_glow_lit_l, &ui_img_go_glow_lit_mid, &ui_img_go_glow_lit_r,
-};
+/* Phone 17 (Sascha): GO in a conversation has no glow, in any look */
+static void glow_show(ui_go_mode_t m)
+{
+    go_t *g = &s_go;
+    bool off = m == UI_GO_CHAT;
+    if (!g->glow_mid || g->glow_off == off) return;
+    g->glow_off = off;
+    lv_obj_set_hidden(g->glow_l, off);
+    lv_obj_set_hidden(g->glow_r, off);
+    /* the centre column only while the pill is stretched */
+    lv_obj_set_hidden(g->glow_mid, off || g->ext <= 0);
+    press_mark();
+}
 
 static void glow_paint(void)
 {
@@ -122,8 +128,7 @@ static void glow_paint(void)
     int k = (int)((g->open_t * (GLOW_STEPS - 1) + 127) / 255);
     k = LV_CLAMP(0, k, GLOW_STEPS - 1);
     g->glow_k = k;
-    const lv_image_dsc_t *const *set = g->look == UI_GO_LOOK_LIT ? s_glow_lit
-                                     : g->look != UI_GO_LOOK_REST ? s_glow_gold : s_glow[k];
+    const lv_image_dsc_t *const *set = s_glow[k];
     if (set[0] == g->glow_src[0] && set[1] == g->glow_src[1]) return;
     memcpy(g->glow_src, set, sizeof(g->glow_src));
     press_mark();
@@ -187,7 +192,7 @@ static void pill_geometry(int32_t ext, int32_t dir)
         lv_obj_set_hidden(g->mid, false);
         lv_obj_set_pos(g->mid, GO_D / 2, -pad);
         lv_obj_set_size(g->mid, w - GO_D, GO_D + 2 * pad);
-        lv_obj_set_hidden(g->glow_mid, false);
+        lv_obj_set_hidden(g->glow_mid, g->glow_off);
         lv_obj_set_pos(g->glow_mid, GO_D / 2, -BODY_M);
         lv_obj_set_size(g->glow_mid, w - GO_D, GO_D + 2 * BODY_M);
     } else {
@@ -536,6 +541,7 @@ ui_go_look_t ui_go_look(void)
 
 void ui_go_pose(ui_go_mode_t m, ui_go_look_t look)
 {
+    glow_show(m);
     look_apply(look, false);
     ui_go_rest();
     lv_anim_delete(&s_go.chev_opa, chev_exec);
@@ -825,6 +831,7 @@ void ui_go_set_mode(ui_go_mode_t m)
     lv_image_set_src(g->rimg, de ? &ui_img_go_act_scan_de : &ui_img_go_act_scan_en);
     lv_image_set_src(g->limg, de ? &ui_img_go_act_link_de : &ui_img_go_act_link_en);
     press_mark();
+    glow_show(m);
     if (m == g->mode) return;
     ui_go_mode_t was = g->mode;
     g->mode = m;

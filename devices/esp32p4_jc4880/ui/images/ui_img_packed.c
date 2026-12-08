@@ -106,13 +106,9 @@ extern const uint8_t ui_img_go_label_dark_z[509];
 extern const uint8_t ui_img_go_label_lit_z[2124];
 extern const uint8_t ui_img_go_smiley_z[488];
 extern const uint8_t ui_img_go52_rest_z[4118];
-extern const uint8_t ui_img_go52_lit_z[5988];
-extern const uint8_t ui_img_go52_gold_z[3603];
-extern const uint8_t ui_img_go52_smiley_z[3402];
-extern const uint8_t ui_img_go_glow_gold_l_z[1969];
-extern const uint8_t ui_img_go_glow_gold_r_z[1974];
-extern const uint8_t ui_img_go_glow_lit_l_z[2381];
-extern const uint8_t ui_img_go_glow_lit_r_z[2307];
+extern const uint8_t ui_img_go52_lit_z[4490];
+extern const uint8_t ui_img_go52_gold_z[1465];
+extern const uint8_t ui_img_go52_smiley_z[1263];
 extern const uint8_t ui_img_swatch_0_64_z[822];
 extern const uint8_t ui_img_swatch_1_64_z[801];
 extern const uint8_t ui_img_swatch_2_64_z[786];
@@ -244,13 +240,9 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_label_lit, ui_img_go_label_lit_z, 2124 },
     { &ui_img_go_smiley, ui_img_go_smiley_z, 488 },
     { &ui_img_go52_rest, ui_img_go52_rest_z, 4118 },
-    { &ui_img_go52_lit, ui_img_go52_lit_z, 5988 },
-    { &ui_img_go52_gold, ui_img_go52_gold_z, 3603 },
-    { &ui_img_go52_smiley, ui_img_go52_smiley_z, 3402 },
-    { &ui_img_go_glow_gold_l, ui_img_go_glow_gold_l_z, 1969 },
-    { &ui_img_go_glow_gold_r, ui_img_go_glow_gold_r_z, 1974 },
-    { &ui_img_go_glow_lit_l, ui_img_go_glow_lit_l_z, 2381 },
-    { &ui_img_go_glow_lit_r, ui_img_go_glow_lit_r_z, 2307 },
+    { &ui_img_go52_lit, ui_img_go52_lit_z, 4490 },
+    { &ui_img_go52_gold, ui_img_go52_gold_z, 1465 },
+    { &ui_img_go52_smiley, ui_img_go52_smiley_z, 1263 },
     { &ui_img_swatch_0_64, ui_img_swatch_0_64_z, 822 },
     { &ui_img_swatch_1_64, ui_img_swatch_1_64_z, 801 },
     { &ui_img_swatch_2_64, ui_img_swatch_2_64_z, 786 },

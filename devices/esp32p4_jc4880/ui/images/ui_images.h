@@ -144,12 +144,6 @@ extern lv_image_dsc_t ui_img_go52_rest;   /* 108x108, GO in the field (52 px) (a
 extern lv_image_dsc_t ui_img_go52_lit;   /* 108x108, GO in the field, attachments open (accent) */
 extern lv_image_dsc_t ui_img_go52_gold;   /* 108x108, GO in the field, text typed (accent) */
 extern lv_image_dsc_t ui_img_go52_smiley;   /* 108x108, GO in the field, palette open (accent) */
-extern lv_image_dsc_t ui_img_go_glow_gold_l;   /* 80x160, GO with text (0 0 22px .4): left half of the glow */
-LV_IMAGE_DECLARE(ui_img_go_glow_gold_mid);   /* 1x160, GO with text (0 0 22px .4): centre column of the glow */
-extern lv_image_dsc_t ui_img_go_glow_gold_r;   /* 80x160, GO with text (0 0 22px .4): right half of the glow */
-extern lv_image_dsc_t ui_img_go_glow_lit_l;   /* 80x160, GO with the tiles open (0 0 30px .5): left half of the glow */
-LV_IMAGE_DECLARE(ui_img_go_glow_lit_mid);   /* 1x160, GO with the tiles open (0 0 30px .5): centre column of the glow */
-extern lv_image_dsc_t ui_img_go_glow_lit_r;   /* 80x160, GO with the tiles open (0 0 30px .5): right half of the glow */
 extern lv_image_dsc_t ui_img_swatch_0_64;   /* 64x64, accent swatch 0, 64 px */
 extern lv_image_dsc_t ui_img_swatch_1_64;   /* 64x64, accent swatch 1, 64 px */
 extern lv_image_dsc_t ui_img_swatch_2_64;   /* 64x64, accent swatch 2, 64 px */
@@ -206,7 +200,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 136
+#define UI_IMG_PACKED_N 132
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its

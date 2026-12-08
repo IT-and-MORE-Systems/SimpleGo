@@ -58,6 +58,17 @@ typedef enum {
     UI_GO_WITH_BACK = 0x10,     /* flag: Back shows (the page has a way back) */
 } ui_go_mode_t;
 
+/** Phone 17b: the connection GO shows at rest (MainConnecting,
+ *  MainOffline): connected as always; connecting: the rim pulses
+ *  (1.6 s, ease-in-out, 45 % to full with a growing glow) and a turning
+ *  arc (1.1 s a turn) stands for "GO"; offline: grey, no glow. GO works
+ *  in every state. The other looks (a conversation's field) stay. */
+typedef enum {
+    UI_GO_ST_ONLINE = 0,
+    UI_GO_ST_CONNECTING,
+    UI_GO_ST_OFFLINE,
+} ui_go_status_t;
+
 typedef enum {
     UI_GO_LOOK_REST = 0,
     UI_GO_LOOK_GOLD,    /* text in the field */
@@ -101,6 +112,10 @@ ui_go_look_t ui_go_look(void);
  *  (for a page snapshot that shows the dock); the dock's own kind is not
  *  changed */
 void ui_go_pose(ui_go_mode_t m, ui_go_look_t look);
+
+/** The connection GO shows (at once; the pulse runs while the dock shows) */
+void ui_go_set_status(ui_go_status_t st);
+ui_go_status_t ui_go_status(void);
 
 /** The sheen around the rim: once, 0.9 s from now, for 2.4 s */
 void ui_go_sheen(void);

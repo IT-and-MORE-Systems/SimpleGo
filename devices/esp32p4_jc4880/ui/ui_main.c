@@ -39,6 +39,8 @@ static const char *TAG = "UI";
 #define WORK_STACK      8192
 
 static void tz_load(void);
+static void link_start(void);
+static void link_tick(lv_timer_t *t);
 
 /* ======================================================================
  * start and events
@@ -176,6 +178,7 @@ void ui_start(void)
         ui_go_init(scr, ui_go_gesture);
     }
     ui_appear_load();
+    link_start();
     ui_emoji_profile_open();            /* Recent; the most used images ahead of time */
     const ui_page_def_t *first = ui_setup_first();
     ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
@@ -193,6 +196,7 @@ void ui_start(void)
 void ui_core_event(const sg_event_t *e)
 {
     lvgl_port_lock(0);
+    if (e->type == SG_EVT_UPDATE_STATUS) link_tick(NULL);     /* the relay's state changed */
     ui_nav_event(e);
     if (e->type == SG_EVT_HISTORY_BATCH) smp_history_batch_count = 0;   /* the batch is read */
     lvgl_port_unlock();
@@ -288,6 +292,50 @@ ui_net_t ui_net_state(void)
     char buf[48];
     if (!smp_relay_status_text(buf, sizeof(buf))) return UI_NET_CONNECTED;
     return smp_relay_transport_not_ready() ? UI_NET_TOR_WAIT : UI_NET_CONNECTING;
+}
+
+/* Phone 17b: GO's rim. Connected only with Wi-Fi and the home relay
+ * online (the core's state, never a guess). Connecting while an attempt
+ * runs or the transport comes up (Tor), and for LINK_OFFLINE_US after the
+ * link was lost (or the UI started): the reconnect's first two waits (5
+ * and 10 s, smp_retry_next_ms) fall into it. Offline after that while no
+ * attempt runs (no Wi-Fi, or the relay does not answer and the next
+ * attempt waits), and at once when the transport cannot come up by itself
+ * (Tor failed, TOR_STRICT without Tor). */
+#define LINK_OFFLINE_US     (15LL * 1000 * 1000)
+#define LINK_TICK_MS        500
+
+static int64_t s_link_lost;     /* when the link was lost (0: connected) */
+
+static ui_go_status_t link_status(void)
+{
+    bool wifi = p4_wifi_is_up();
+    sg_relay_link_t l = smp_relay_link();
+    if (wifi && l == SG_RELAY_LINK_ONLINE) {
+        s_link_lost = 0;
+        return UI_GO_ST_ONLINE;
+    }
+    int64_t now = esp_timer_get_time();
+    if (!s_link_lost) s_link_lost = now;
+    if (l == SG_RELAY_LINK_BLOCKED) return UI_GO_ST_OFFLINE;
+    if (wifi && l == SG_RELAY_LINK_TRYING) return UI_GO_ST_CONNECTING;
+    return now - s_link_lost >= LINK_OFFLINE_US ? UI_GO_ST_OFFLINE : UI_GO_ST_CONNECTING;
+}
+
+static void link_tick(lv_timer_t *t)
+{
+    (void)t;
+    ui_go_set_status(link_status());
+}
+
+/* the UI starts (after the boot or an unlock): connecting until the core
+ * says otherwise */
+static void link_start(void)
+{
+    static lv_timer_t *t;
+    s_link_lost = esp_timer_get_time();
+    ui_go_set_status(link_status());
+    if (!t) t = lv_timer_create(link_tick, LINK_TICK_MS, NULL);
 }
 
 /* ======================================================================

@@ -47,6 +47,24 @@ extern const uint8_t ui_img_go_glow_7_l_z[1959];
 extern const uint8_t ui_img_go_glow_7_r_z[1954];
 extern const uint8_t ui_img_go_glow_8_l_z[1881];
 extern const uint8_t ui_img_go_glow_8_r_z[1848];
+extern const uint8_t ui_img_go_pglow_0_l_z[908];
+extern const uint8_t ui_img_go_pglow_0_r_z[879];
+extern const uint8_t ui_img_go_pglow_1_l_z[1116];
+extern const uint8_t ui_img_go_pglow_1_r_z[1107];
+extern const uint8_t ui_img_go_pglow_2_l_z[1268];
+extern const uint8_t ui_img_go_pglow_2_r_z[1233];
+extern const uint8_t ui_img_go_pglow_3_l_z[1452];
+extern const uint8_t ui_img_go_pglow_3_r_z[1453];
+extern const uint8_t ui_img_go_pglow_4_l_z[1645];
+extern const uint8_t ui_img_go_pglow_4_r_z[1582];
+extern const uint8_t ui_img_go_pglow_5_l_z[1797];
+extern const uint8_t ui_img_go_pglow_5_r_z[1767];
+extern const uint8_t ui_img_go_pglow_6_l_z[1949];
+extern const uint8_t ui_img_go_pglow_6_r_z[1890];
+extern const uint8_t ui_img_go_pglow_7_l_z[2057];
+extern const uint8_t ui_img_go_pglow_7_r_z[2083];
+extern const uint8_t ui_img_go_pglow_8_l_z[2215];
+extern const uint8_t ui_img_go_pglow_8_r_z[2181];
 extern const uint8_t ui_img_go_label_0_z[1806];
 extern const uint8_t ui_img_plate_l_z[759];
 extern const uint8_t ui_img_plate_r_z[768];
@@ -61,6 +79,14 @@ extern const uint8_t ui_img_go_search_z[947];
 extern const uint8_t ui_img_go_chev_l_z[396];
 extern const uint8_t ui_img_go_chev_r_z[393];
 extern const uint8_t ui_img_go_back_z[580];
+extern const uint8_t ui_img_go_disc_cap_l_z[1185];
+extern const uint8_t ui_img_go_disc_cap_r_z[1167];
+extern const uint8_t ui_img_go_ring_l_z[420];
+extern const uint8_t ui_img_go_ring_r_z[405];
+extern const uint8_t ui_img_go_spin_z[409];
+extern const uint8_t ui_img_go_off_cap_l_z[1473];
+extern const uint8_t ui_img_go_off_cap_r_z[1470];
+extern const uint8_t ui_img_go_label_off_z[510];
 extern const uint8_t ui_img_go_act_scan_en_z[3629];
 extern const uint8_t ui_img_go_act_scan_de_z[4151];
 extern const uint8_t ui_img_go_act_link_en_z[3568];
@@ -182,6 +208,24 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_glow_7_r, ui_img_go_glow_7_r_z, 1954 },
     { &ui_img_go_glow_8_l, ui_img_go_glow_8_l_z, 1881 },
     { &ui_img_go_glow_8_r, ui_img_go_glow_8_r_z, 1848 },
+    { &ui_img_go_pglow_0_l, ui_img_go_pglow_0_l_z, 908 },
+    { &ui_img_go_pglow_0_r, ui_img_go_pglow_0_r_z, 879 },
+    { &ui_img_go_pglow_1_l, ui_img_go_pglow_1_l_z, 1116 },
+    { &ui_img_go_pglow_1_r, ui_img_go_pglow_1_r_z, 1107 },
+    { &ui_img_go_pglow_2_l, ui_img_go_pglow_2_l_z, 1268 },
+    { &ui_img_go_pglow_2_r, ui_img_go_pglow_2_r_z, 1233 },
+    { &ui_img_go_pglow_3_l, ui_img_go_pglow_3_l_z, 1452 },
+    { &ui_img_go_pglow_3_r, ui_img_go_pglow_3_r_z, 1453 },
+    { &ui_img_go_pglow_4_l, ui_img_go_pglow_4_l_z, 1645 },
+    { &ui_img_go_pglow_4_r, ui_img_go_pglow_4_r_z, 1582 },
+    { &ui_img_go_pglow_5_l, ui_img_go_pglow_5_l_z, 1797 },
+    { &ui_img_go_pglow_5_r, ui_img_go_pglow_5_r_z, 1767 },
+    { &ui_img_go_pglow_6_l, ui_img_go_pglow_6_l_z, 1949 },
+    { &ui_img_go_pglow_6_r, ui_img_go_pglow_6_r_z, 1890 },
+    { &ui_img_go_pglow_7_l, ui_img_go_pglow_7_l_z, 2057 },
+    { &ui_img_go_pglow_7_r, ui_img_go_pglow_7_r_z, 2083 },
+    { &ui_img_go_pglow_8_l, ui_img_go_pglow_8_l_z, 2215 },
+    { &ui_img_go_pglow_8_r, ui_img_go_pglow_8_r_z, 2181 },
     { &ui_img_go_label_0, ui_img_go_label_0_z, 1806 },
     { &ui_img_plate_l, ui_img_plate_l_z, 759 },
     { &ui_img_plate_r, ui_img_plate_r_z, 768 },
@@ -196,6 +240,14 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_chev_l, ui_img_go_chev_l_z, 396 },
     { &ui_img_go_chev_r, ui_img_go_chev_r_z, 393 },
     { &ui_img_go_back, ui_img_go_back_z, 580 },
+    { &ui_img_go_disc_cap_l, ui_img_go_disc_cap_l_z, 1185 },
+    { &ui_img_go_disc_cap_r, ui_img_go_disc_cap_r_z, 1167 },
+    { &ui_img_go_ring_l, ui_img_go_ring_l_z, 420 },
+    { &ui_img_go_ring_r, ui_img_go_ring_r_z, 405 },
+    { &ui_img_go_spin, ui_img_go_spin_z, 409 },
+    { &ui_img_go_off_cap_l, ui_img_go_off_cap_l_z, 1473 },
+    { &ui_img_go_off_cap_r, ui_img_go_off_cap_r_z, 1470 },
+    { &ui_img_go_label_off, ui_img_go_label_off_z, 510 },
     { &ui_img_go_act_scan_en, ui_img_go_act_scan_en_z, 3629 },
     { &ui_img_go_act_scan_de, ui_img_go_act_scan_de_z, 4151 },
     { &ui_img_go_act_link_en, ui_img_go_act_link_en_z, 3568 },

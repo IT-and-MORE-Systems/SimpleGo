@@ -3531,6 +3531,8 @@ void ui_nav_lock_cut(void)
     wait_cancel();
     tr_abort();
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
+    /* Phone 17b: the dock goes too (its pulse stops) */
+    ui_go_set_mode(UI_GO_OFF);
 }
 
 void ui_nav_wipe(void)

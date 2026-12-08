@@ -69,7 +69,8 @@ NEUTRAL = {
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
     'ui_img_key_shift_on', 'ui_img_key_backspace', 'ui_img_plate_arrow', 'ui_img_plate_arrow_off',
     'ui_img_plus_dark', 'ui_img_calc_del', 'ui_img_lr_warning_72', 'ui_img_check_dark_26',
-    'ui_img_key_return',
+    'ui_img_key_return', 'ui_img_go_off_cap_l', 'ui_img_go_off_mid', 'ui_img_go_off_cap_r',
+    'ui_img_go_label_off',
 } | {f'ui_img_swatch_{i}_{px}' for px in (64, 56) for i in range(9)}
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
@@ -872,6 +873,64 @@ def chevron_glow(right):
     return over(img, layer(GO_TEXT, m))
 
 
+# Phone 17b: GO's connection status (MainConnecting, MainOffline)
+GO_OFF_RING = (0x4A, 0x4A, 0x50)
+GO_OFF_TEXT = (0x8A, 0x8A, 0x92)
+GO_PULSE_STEPS = 9
+
+
+def go_disc():
+    """GO's disc without its rim (the rim pulses on its own while GO
+    connects): the body's radial disc, in the body's three parts."""
+    img = radial_disc(72, 36, 36, 72, DISC_TOP, SHEET)
+    return split3(img, 36)
+
+
+def go_ring():
+    """GO's 2.5 px rim alone, A8 (drawn in the accent, its opacity pulsing
+    from .45 to 1), in the body's three parts."""
+    ring = ImageChops.subtract(disc_mask(72, 36, 36, 36), disc_mask(72, 36, 36, 33.5))
+    img = layer(GOLD, down(ring, 72))
+    return split3(img, 36)
+
+
+def go_pulse_glow(t):
+    """MainConnecting's sgpulse at t (0: the keyframe 0 %, 1: 50 %): box-shadow
+    0 0 0 (6t)px gold (.10t), 0 0 (10 + 16t)px gold (.15 + .30t), A8, in the
+    glow images' 160 px box, in three parts."""
+    size = 72 + 2 * GO_MARGIN
+    c = size / 2
+    spread = down(disc_mask(size, c, c, 36 + 6 * t), size)
+    spread = scale_alpha(spread, 0.10 * t)
+    sh = disc_mask(size, c, c, 36)
+    sh = down(blur(sh, (10 + 16 * t) / 2 * SS), size)
+    sh = scale_alpha(sh, 0.15 + 0.30 * t)
+    # the two shadows over each other: 1 - (1 - a)(1 - b)
+    inv = ImageChops.multiply(ImageChops.invert(spread), ImageChops.invert(sh))
+    img = layer(GOLD, ImageChops.invert(inv))
+    h = size // 2
+    return (img.crop((0, 0, h, size)), img.crop((h, 0, h + 1, size)), img.crop((h, 0, size, size)))
+
+
+def go_spinner():
+    """MainConnecting: the turning arc that stands for "GO" while GO
+    connects, 34 x 34: track circle r 13, stroke 3.2, #FFF3C4 at .18; the
+    arc M17 4a13 13 0 0 1 13 13, #FFF3C4, round caps (turned by the device)."""
+    size = 34
+    track = ImageChops.subtract(disc_mask(size, 17, 17, 13 + 1.6), disc_mask(size, 17, 17, 13 - 1.6))
+    img = layer(GOLD_LIGHT, scale_alpha(down(track, size), 0.18))
+    arc = stroke_mask(size, path_to_polys('M17 4a13 13 0 0 1 13 13'), 1, 0, 0, 3.2)
+    # the arc over the track (the track shows through nowhere under it)
+    return over(img, layer(GOLD_LIGHT, down(arc, size)))
+
+
+def go_body_off():
+    """MainOffline: 2.5 px #4A4A50 rim, radial #1E1E22 -> #0F0F11, no glow."""
+    img = radial_disc(72, 36, 36, 72, (0x1E, 0x1E, 0x22), SHEET)
+    img = over(img, ring_layer(72, 36, 36, 36, 2.5, GO_OFF_RING))
+    return split3(img, 36)
+
+
 def back_glow():
     """Phone 17b, the Back of the dock (variant D): the back chevron 36 px
     (viewBox 24), stroke 3.2 in the viewBox (4.8 px), gold, round caps,
@@ -1126,6 +1185,10 @@ def main() -> int:
     plate_p = gold_plate(56)
     lit = go_body_lit()
     fill = go_body_fill()
+    disc = go_disc()
+    ring = go_ring()
+    off = go_body_off()
+    pulse = [go_pulse_glow(k / (GO_PULSE_STEPS - 1)) for k in range(GO_PULSE_STEPS)]
     imgs = [
         # Leuchtring icons: (name, image, comment)
         ('ui_img_lr_wifi_72', leuchtring(72, 2.5, 'wifi', 32), 'Setup3Wifi: header icon'),
@@ -1165,6 +1228,10 @@ def main() -> int:
         for k in range(GO_GLOW_STEPS) for i, (part, what) in enumerate((('l', 'left half'), ('mid', 'centre column'),
                                                                          ('r', 'right half')))
     ] + [
+        (f'ui_img_go_pglow_{k}_{part}', pulse[k][i], f'GO connecting: {what} of the pulsing glow, step {k}', 'A8')
+        for k in range(GO_PULSE_STEPS) for i, (part, what) in enumerate((('l', 'left half'), ('mid', 'centre column'),
+                                                                          ('r', 'right half')))
+    ] + [
         ('ui_img_go_label_0', go_label(font_dir, 0), 'GO: label', 'ARGB8888'),
         # the setup plate (PushReference): gold gradient, in three parts
         ('ui_img_plate_l', plate[0], 'Setup: left cap of the gold plate'),
@@ -1183,6 +1250,18 @@ def main() -> int:
         ('ui_img_go_chev_l', chevron_glow(False), 'GO dock: chevron left'),
         ('ui_img_go_chev_r', chevron_glow(True), 'GO dock: chevron right'),
         ('ui_img_go_back', back_glow(), 'GO dock: Back, bottom left (Phone 17b)'),
+        # Phone 17b: GO's connection status
+        ('ui_img_go_disc_cap_l', disc[0], 'GO connecting: left half of the disc without its rim'),
+        ('ui_img_go_disc_mid', disc[1], 'GO connecting: centre column of the disc'),
+        ('ui_img_go_disc_cap_r', disc[2], 'GO connecting: right half of the disc'),
+        ('ui_img_go_ring_l', ring[0], 'GO connecting: left half of the rim (pulsing)', 'A8'),
+        ('ui_img_go_ring_mid', ring[1], 'GO connecting: centre column of the rim', 'A8'),
+        ('ui_img_go_ring_r', ring[2], 'GO connecting: right half of the rim', 'A8'),
+        ('ui_img_go_spin', go_spinner(), 'GO connecting: the turning arc'),
+        ('ui_img_go_off_cap_l', off[0], 'GO offline: left half of the grey body'),
+        ('ui_img_go_off_mid', off[1], 'GO offline: centre column of the grey body'),
+        ('ui_img_go_off_cap_r', off[2], 'GO offline: right half of the grey body'),
+        ('ui_img_go_label_off', go_label_tone(font_dir, GO_OFF_TEXT), 'GO offline: label'),
         # the action labels in the stretched pill, per language: the words of
         # S_TILE_SCAN and S_GESTURE_HINT in ui_strings.c
         ('ui_img_go_act_scan_en', action_label(font_dir, 'Scan code', 'scan', False), 'GO right: "Scan code"'),

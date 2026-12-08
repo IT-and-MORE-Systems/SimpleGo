@@ -61,6 +61,14 @@ typedef struct {
     lv_obj_t *chev[6];
     lv_obj_t *back;             /* Phone 17b: Back, bottom left */
     int32_t back_opa;           /* 0..255 */
+    /* Phone 17b: the connection */
+    ui_go_status_t st;
+    lv_obj_t *ring_l, *ring_r, *ring_mid;   /* the rim alone (connecting) */
+    lv_obj_t *spin;             /* the turning arc (connecting) */
+    lv_timer_t *pulse;          /* the pulse and the arc, 30 fps */
+    int64_t pulse_t0;
+    int pulse_k;                /* the pulse glow's step drawn */
+    bool pulse_on;
     lv_obj_t *press;            /* the pill's picture while it is scaled */
     /* the gesture */
     lv_point_t start;
@@ -111,6 +119,7 @@ static inline int32_t clamp1024(int32_t v)
 /* ---- drawing ---- */
 
 static void press_mark(void);
+static inline bool st_shows(ui_go_status_t st);
 
 /* The glow from at rest (GoReference: 0 0 22px .3) to the menu open
  * (Menu.dc.html: 0 10px 32px .35) in pre-rendered steps, its offset, blur
@@ -124,11 +133,12 @@ static const lv_image_dsc_t *const s_glow[GLOW_STEPS][3] = {
     GLOW_STEP(5), GLOW_STEP(6), GLOW_STEP(7), GLOW_STEP(8),
 };
 
-/* Phone 17 (Sascha): GO in a conversation has no glow, in any look */
+/* Phone 17 (Sascha): GO in a conversation has no glow, in any look;
+ * Phone 17b: nor offline */
 static void glow_show(ui_go_mode_t m)
 {
     go_t *g = &s_go;
-    bool off = kind_of(m) == UI_GO_CHAT;
+    bool off = kind_of(m) == UI_GO_CHAT || st_shows(UI_GO_ST_OFFLINE);
     if (!g->glow_mid || g->glow_off == off) return;
     g->glow_off = off;
     lv_obj_set_hidden(g->glow_l, off);
@@ -138,13 +148,28 @@ static void glow_show(ui_go_mode_t m)
     press_mark();
 }
 
+/* Phone 17b: the glow of the connecting pulse, from its keyframe 0 % to
+ * 50 % (gen_ui_images.py go_pulse_glow) */
+#define PULSE_STEPS 9
+#define PGLOW_STEP(k) { &ui_img_go_pglow_##k##_l, &ui_img_go_pglow_##k##_mid, &ui_img_go_pglow_##k##_r }
+static const lv_image_dsc_t *const s_pglow[PULSE_STEPS][3] = {
+    PGLOW_STEP(0), PGLOW_STEP(1), PGLOW_STEP(2), PGLOW_STEP(3), PGLOW_STEP(4),
+    PGLOW_STEP(5), PGLOW_STEP(6), PGLOW_STEP(7), PGLOW_STEP(8),
+};
+
+/* the status shows: at rest only (the field's looks stay) */
+static inline bool st_shows(ui_go_status_t st)
+{
+    return s_go.st == st && s_go.look == UI_GO_LOOK_REST;
+}
+
 static void glow_paint(void)
 {
     go_t *g = &s_go;
     int k = (int)((g->open_t * (GLOW_STEPS - 1) + 127) / 255);
     k = LV_CLAMP(0, k, GLOW_STEPS - 1);
     g->glow_k = k;
-    const lv_image_dsc_t *const *set = s_glow[k];
+    const lv_image_dsc_t *const *set = st_shows(UI_GO_ST_CONNECTING) ? s_pglow[g->pulse_k] : s_glow[k];
     if (set[0] == g->glow_src[0] && set[1] == g->glow_src[1]) return;
     memcpy(g->glow_src, set, sizeof(g->glow_src));
     press_mark();
@@ -163,7 +188,22 @@ static void body_paint(void)
 {
     go_t *g = &s_go;
     const lv_image_dsc_t *l = &ui_img_go_cap_l, *m = &ui_img_go_mid, *r = &ui_img_go_cap_r;
-    if (g->look == UI_GO_LOOK_LIT) {
+    bool ring = st_shows(UI_GO_ST_CONNECTING);
+    if (g->ring_l) {
+        lv_obj_set_hidden(g->ring_l, !ring);
+        lv_obj_set_hidden(g->ring_r, !ring);
+        lv_obj_set_hidden(g->ring_mid, !ring || g->ext <= 0);
+    }
+    if (ring) {
+        /* the disc; its rim pulses on its own */
+        l = &ui_img_go_disc_cap_l;
+        m = &ui_img_go_disc_mid;
+        r = &ui_img_go_disc_cap_r;
+    } else if (st_shows(UI_GO_ST_OFFLINE)) {
+        l = &ui_img_go_off_cap_l;
+        m = &ui_img_go_off_mid;
+        r = &ui_img_go_off_cap_r;
+    } else if (g->look == UI_GO_LOOK_LIT) {
         l = &ui_img_go_lit_cap_l;
         m = &ui_img_go_lit_mid;
         r = &ui_img_go_lit_cap_r;
@@ -202,18 +242,24 @@ static void pill_geometry(int32_t ext, int32_t dir)
     int32_t pad = body_pad();
     lv_obj_set_pos(g->cap_l, BODY_M - pad, BODY_M - pad);
     lv_obj_set_pos(g->cap_r, w - GO_D / 2 - half, BODY_M - pad);
+    lv_obj_set_pos(g->ring_l, BODY_M, BODY_M);
+    lv_obj_set_pos(g->ring_r, w - GO_D / 2 - half, BODY_M);
     lv_obj_set_pos(g->glow_l, 0, 0);
     lv_obj_set_pos(g->glow_r, w - GO_D / 2 - half, 0);
     if (w > GO_D) {
         lv_obj_set_hidden(g->mid, false);
         lv_obj_set_pos(g->mid, GO_D / 2, -pad);
         lv_obj_set_size(g->mid, w - GO_D, GO_D + 2 * pad);
+        lv_obj_set_hidden(g->ring_mid, !st_shows(UI_GO_ST_CONNECTING));
+        lv_obj_set_pos(g->ring_mid, GO_D / 2, 0);
+        lv_obj_set_size(g->ring_mid, w - GO_D, GO_D);
         lv_obj_set_hidden(g->glow_mid, g->glow_off);
         lv_obj_set_pos(g->glow_mid, GO_D / 2, -BODY_M);
         lv_obj_set_size(g->glow_mid, w - GO_D, GO_D + 2 * BODY_M);
     } else {
         lv_obj_set_hidden(g->mid, true);
         lv_obj_set_hidden(g->glow_mid, true);
+        lv_obj_set_hidden(g->ring_mid, true);
     }
     if (g->sheen) lv_obj_set_pos(g->sheen, half - (int32_t)ui_img_sheen.header.w / 2,
                                  GO_D / 2 - (int32_t)ui_img_sheen.header.h / 2);
@@ -253,10 +299,22 @@ static void go_apply(void)
     static const lv_image_dsc_t *const look_label[] = {
         NULL, &ui_img_go_label_dark, &ui_img_go_smiley, &ui_img_go_label_lit,
     };
-    lv_image_set_src(g->label, g->look == UI_GO_LOOK_REST ? s_label_img[blur] : look_label[g->look]);
+    const lv_image_dsc_t *lsrc = g->look != UI_GO_LOOK_REST ? look_label[g->look]
+                               : st_shows(UI_GO_ST_OFFLINE) ? &ui_img_go_label_off : s_label_img[blur];
+    lv_image_set_src(g->label, lsrc);
     lv_obj_set_pos(g->label, w / 2 - 40 + gx, GO_D / 2 - 32 + gy);
     lv_image_set_scale(g->label, (uint32_t)(256 - (256 * 45 / 100) * out / 1024));
     lv_obj_set_style_image_opa(g->label, (lv_opa_t)(255 - 255 * out / 1024), 0);
+    /* Phone 17b: connecting, the turning arc stands for "GO" and moves as
+     * it would */
+    bool spin = st_shows(UI_GO_ST_CONNECTING);
+    lv_obj_set_hidden(g->label, spin);
+    lv_obj_set_hidden(g->spin, !spin);
+    if (spin) {
+        lv_obj_set_pos(g->spin, w / 2 - 17 + gx, GO_D / 2 - 17 + gy);
+        lv_image_set_scale(g->spin, (uint32_t)(256 - (256 * 45 / 100) * out / 1024));
+        lv_obj_set_style_image_opa(g->spin, (lv_opa_t)(255 - 255 * out / 1024), 0);
+    }
 
     /* the action labels: wipe in from the far end, slide in by 26 px */
     int32_t on_r = axis == 'x' && g->dir > 0 ? inn : 0;
@@ -633,14 +691,18 @@ void ui_go_rest(void)
     go_apply();
 }
 
+static void pulse_sync(void);
+
 static void look_apply(ui_go_look_t look, bool anim)
 {
     go_t *g = &s_go;
     if (look == g->look) return;
     g->look = look;
     body_paint();
+    glow_show(g->mode);
     glow_paint();
     go_apply();
+    pulse_sync();
     if (anim && !g->pressed) scale_to(rest_scale());
     else if (!g->pressed) {
         lv_anim_delete(&g->scale, scale_exec);
@@ -669,6 +731,91 @@ void ui_go_pose(ui_go_mode_t m, ui_go_look_t look)
     s_go.chev_opa = kind_of(m) == UI_GO_HOME || kind_of(m) == UI_GO_CHAT ? 255 : 0;
     chev_paint();
     back_to(m, false);
+}
+
+/* ---- the connection (Phone 17b) ---- */
+
+#define PULSE_MS    1600
+#define SPIN_MS     1100
+#define PULSE_FPS_MS 33
+
+/* MainConnecting's sgpulse: 0 at 0 % and 100 %, 1 at 50 %, ease-in-out
+ * on each half (1024 = 1) */
+static int32_t pulse_at(int64_t ms)
+{
+    int32_t t = (int32_t)(ms % PULSE_MS) * 2048 / PULSE_MS;      /* 0..2047 */
+    if (t >= 1024) t = 2047 - t;
+    return ui_bezier(t, 0.42f, 0.0f, 0.58f, 1.0f);
+}
+
+static void pulse_paint(void)
+{
+    go_t *g = &s_go;
+    int64_t ms = (esp_timer_get_time() - g->pulse_t0) / 1000;
+    int32_t p = pulse_at(ms);
+    /* the rim: border-color from gold .45 to gold */
+    lv_opa_t ro = (lv_opa_t)(115 + 140 * p / 1024);
+    lv_obj_set_style_image_opa(g->ring_l, ro, 0);
+    lv_obj_set_style_image_opa(g->ring_r, ro, 0);
+    lv_obj_set_style_image_opa(g->ring_mid, ro, 0);
+    int k = (int)((p * (PULSE_STEPS - 1) + 512) / 1024);
+    if (k != g->pulse_k) {
+        g->pulse_k = k;
+        glow_paint();
+    }
+    lv_image_set_rotation(g->spin, (int32_t)((ms % SPIN_MS) * 3600 / SPIN_MS));
+    press_mark();
+}
+
+static void pulse_cb(lv_timer_t *t)
+{
+    (void)t;
+    pulse_paint();
+}
+
+/* the pulse runs while it shows: connecting, at rest, GO in a shown dock */
+static void pulse_sync(void)
+{
+    go_t *g = &s_go;
+    if (!g->pulse) return;
+    bool run = st_shows(UI_GO_ST_CONNECTING) && !lv_obj_is_hidden(g->dock) && kind() != UI_GO_OFF &&
+               kind() != UI_GO_BACK;
+    if (run == g->pulse_on) return;
+    g->pulse_on = run;
+    if (run) {
+        lv_timer_resume(g->pulse);
+        pulse_paint();
+    } else {
+        lv_timer_pause(g->pulse);
+    }
+}
+
+void ui_go_set_status(ui_go_status_t st)
+{
+    go_t *g = &s_go;
+    if (!g->dock || st == g->st) return;
+    static const char *const name[] = { "connected", "connecting", "offline" };
+    ESP_LOGI(TAG, "GO status %s", name[st]);  // log-ok: fixed state name, no user data
+    g->st = st;
+    if (st == UI_GO_ST_CONNECTING) {
+        g->pulse_t0 = esp_timer_get_time();
+        g->pulse_k = 0;
+        lv_image_set_rotation(g->spin, 0);
+        lv_obj_set_style_image_opa(g->ring_l, 115, 0);
+        lv_obj_set_style_image_opa(g->ring_r, 115, 0);
+        lv_obj_set_style_image_opa(g->ring_mid, 115, 0);
+    }
+    body_paint();
+    pill_geometry(g->ext, g->dir);
+    glow_show(g->mode);
+    glow_paint();
+    go_apply();
+    pulse_sync();
+}
+
+ui_go_status_t ui_go_status(void)
+{
+    return s_go.st;
 }
 
 /* ---- the gesture ---- */
@@ -932,8 +1079,22 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     g->cap_r = img(g->rbox, &ui_img_go_cap_r);
     g->mid = img(pill, &ui_img_go_mid);
     lv_image_set_inner_align(g->mid, LV_IMAGE_ALIGN_TILE);
+    /* Phone 17b: the rim alone (A8, drawn in the accent), over the disc
+     * while GO connects */
+    g->ring_l = glow_img(g->lbox, &ui_img_go_ring_l);
+    g->ring_r = glow_img(g->rbox, &ui_img_go_ring_r);
+    g->ring_mid = glow_img(pill, &ui_img_go_ring_mid);
+    lv_image_set_inner_align(g->ring_mid, LV_IMAGE_ALIGN_TILE);
+    lv_obj_set_hidden(g->ring_l, true);
+    lv_obj_set_hidden(g->ring_r, true);
+    lv_obj_set_hidden(g->ring_mid, true);
     g->label = img(pill, &ui_img_go_label_0);
     lv_image_set_pivot(g->label, 40, 32);
+    g->spin = img(pill, &ui_img_go_spin);
+    lv_image_set_pivot(g->spin, 17, 17);
+    lv_obj_set_hidden(g->spin, true);
+    g->pulse = lv_timer_create(pulse_cb, PULSE_FPS_MS, NULL);
+    lv_timer_pause(g->pulse);
     bool de = ui_lang() == UI_LANG_DE;
     g->rclip = clip_box(pill);
     g->rimg = img(g->rclip, de ? &ui_img_go_act_scan_de : &ui_img_go_act_scan_en);
@@ -968,6 +1129,7 @@ void ui_go_set_mode(ui_go_mode_t m)
     pill_show(m);
     if (m == g->mode) {
         back_to(m, !lv_obj_is_hidden(g->dock));
+        pulse_sync();
         return;
     }
     ui_go_mode_t was = g->mode;
@@ -983,6 +1145,7 @@ void ui_go_set_mode(ui_go_mode_t m)
         chev_fade(chev_wanted());
         back_to(m, true);
     }
+    pulse_sync();
 }
 
 ui_go_mode_t ui_go_mode(void)
@@ -1004,7 +1167,7 @@ void ui_go_accent(void)
 {
     go_t *g = &s_go;
     if (!g->dock) return;
-    lv_obj_t *glows[] = { g->glow_l, g->glow_r, g->glow_mid };
+    lv_obj_t *glows[] = { g->glow_l, g->glow_r, g->glow_mid, g->ring_l, g->ring_r, g->ring_mid };
     for (size_t i = 0; i < sizeof(glows) / sizeof(glows[0]); i++) {
         if (glows[i]) lv_obj_set_style_image_recolor(glows[i], UI_COL(UI_C_ACC), 0);
     }

@@ -69,6 +69,33 @@ extern lv_image_dsc_t ui_img_go_glow_7_r;   /* 80x160, GO: right half of the glo
 extern lv_image_dsc_t ui_img_go_glow_8_l;   /* 80x160, GO: left half of the glow, step 8 of 8 */
 LV_IMAGE_DECLARE(ui_img_go_glow_8_mid);   /* 1x160, GO: centre column of the glow, step 8 of 8 */
 extern lv_image_dsc_t ui_img_go_glow_8_r;   /* 80x160, GO: right half of the glow, step 8 of 8 */
+extern lv_image_dsc_t ui_img_go_pglow_0_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 0 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_0_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 0 */
+extern lv_image_dsc_t ui_img_go_pglow_0_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 0 */
+extern lv_image_dsc_t ui_img_go_pglow_1_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 1 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_1_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 1 */
+extern lv_image_dsc_t ui_img_go_pglow_1_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 1 */
+extern lv_image_dsc_t ui_img_go_pglow_2_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 2 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_2_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 2 */
+extern lv_image_dsc_t ui_img_go_pglow_2_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 2 */
+extern lv_image_dsc_t ui_img_go_pglow_3_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 3 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_3_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 3 */
+extern lv_image_dsc_t ui_img_go_pglow_3_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 3 */
+extern lv_image_dsc_t ui_img_go_pglow_4_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 4 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_4_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 4 */
+extern lv_image_dsc_t ui_img_go_pglow_4_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 4 */
+extern lv_image_dsc_t ui_img_go_pglow_5_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 5 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_5_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 5 */
+extern lv_image_dsc_t ui_img_go_pglow_5_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 5 */
+extern lv_image_dsc_t ui_img_go_pglow_6_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 6 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_6_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 6 */
+extern lv_image_dsc_t ui_img_go_pglow_6_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 6 */
+extern lv_image_dsc_t ui_img_go_pglow_7_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 7 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_7_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 7 */
+extern lv_image_dsc_t ui_img_go_pglow_7_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 7 */
+extern lv_image_dsc_t ui_img_go_pglow_8_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 8 */
+LV_IMAGE_DECLARE(ui_img_go_pglow_8_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 8 */
+extern lv_image_dsc_t ui_img_go_pglow_8_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 8 */
 extern lv_image_dsc_t ui_img_go_label_0;   /* 80x64, GO: label (accent) */
 extern lv_image_dsc_t ui_img_plate_l;   /* 29x58, Setup: left cap of the gold plate (accent) */
 extern lv_image_dsc_t ui_img_plate_mid;   /* 4x58, Setup: centre tile of the gold plate (repeated) (accent) */
@@ -85,6 +112,17 @@ extern lv_image_dsc_t ui_img_go_search;   /* 34x34, GO dragged down: search icon
 extern lv_image_dsc_t ui_img_go_chev_l;   /* 22x30, GO dock: chevron left (accent) */
 extern lv_image_dsc_t ui_img_go_chev_r;   /* 22x30, GO dock: chevron right (accent) */
 extern lv_image_dsc_t ui_img_go_back;   /* 60x60, GO dock: Back, bottom left (Phone 17b) (accent) */
+extern lv_image_dsc_t ui_img_go_disc_cap_l;   /* 36x72, GO connecting: left half of the disc without its rim (accent) */
+extern lv_image_dsc_t ui_img_go_disc_mid;   /* 1x72, GO connecting: centre column of the disc (accent) */
+extern lv_image_dsc_t ui_img_go_disc_cap_r;   /* 36x72, GO connecting: right half of the disc (accent) */
+extern lv_image_dsc_t ui_img_go_ring_l;   /* 36x72, GO connecting: left half of the rim (pulsing) */
+LV_IMAGE_DECLARE(ui_img_go_ring_mid);   /* 1x72, GO connecting: centre column of the rim */
+extern lv_image_dsc_t ui_img_go_ring_r;   /* 36x72, GO connecting: right half of the rim */
+extern lv_image_dsc_t ui_img_go_spin;   /* 34x34, GO connecting: the turning arc (accent) */
+extern lv_image_dsc_t ui_img_go_off_cap_l;   /* 36x72, GO offline: left half of the grey body */
+LV_IMAGE_DECLARE(ui_img_go_off_mid);   /* 1x72, GO offline: centre column of the grey body */
+extern lv_image_dsc_t ui_img_go_off_cap_r;   /* 36x72, GO offline: right half of the grey body */
+extern lv_image_dsc_t ui_img_go_label_off;   /* 80x64, GO offline: label */
 extern lv_image_dsc_t ui_img_go_act_scan_en;   /* 132x40, GO right: "Scan code" (accent) */
 extern lv_image_dsc_t ui_img_go_act_scan_de;   /* 162x40, GO right: "Code scannen" (accent) */
 extern lv_image_dsc_t ui_img_go_act_link_en;   /* 134x40, GO left: "Create link" (accent) */
@@ -201,7 +239,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 133
+#define UI_IMG_PACKED_N 159
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -210,7 +248,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 94
+#define UI_IMG_ACCENT_N 98
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

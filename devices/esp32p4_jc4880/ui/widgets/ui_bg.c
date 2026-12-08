@@ -220,6 +220,7 @@ static struct {
     uint64_t sky_us, draw_us;
     uint64_t part_us[4];        /* the base band, the copies, the light, the cache */
     uint64_t write_us;          /* of the base band: its rows written to PSRAM */
+    uint32_t meteors, meteors_gold;
     int64_t draw_t0;
     lv_timer_t *end;
 } s_m;
@@ -701,6 +702,10 @@ static void meteor_start(bg_view_t *v)
     m->len = v->role == ROLE_CHAT ? 100 : 60;
     m->gold = p->colour == UI_BG_METEOR_GOLD || (p->colour == UI_BG_METEOR_BOTH && urand(0, 1) < 0.4f);
     m->on = true;
+    if (s_m.on) {
+        s_m.meteors++;
+        s_m.meteors_gold += m->gold;
+    }
 }
 
 static void meteor_tick(int64_t now)
@@ -1176,6 +1181,8 @@ static void m_end(lv_timer_t *t)
                  (unsigned long)(s_m.part_us[0] / s_m.sky_n), (unsigned long)(s_m.write_us / s_m.sky_n), (unsigned long)(s_m.part_us[1] / s_m.sky_n),
                  (unsigned long)(s_m.part_us[2] / s_m.sky_n), (unsigned long)(s_m.part_us[3] / s_m.sky_n));
     }
+    ESP_LOGI(TAG, "measure: %lu shooting star(s), %lu of them gold", (unsigned long)s_m.meteors,
+             (unsigned long)s_m.meteors_gold);
 }
 
 void ui_bg_measure(uint32_t ms)

@@ -35,6 +35,14 @@ extern "C" {
 /** Longest calculation, normalised (two numbers and the sign) */
 #define SG_CALC_MAX  40
 
+/** Argon2id's memory per derivation of a calculation (a new key store's
+ *  memlimit; the P4 reserves a block of this size for it at start) */
+#define SG_PROFILE_ARGON2_BYTES ((size_t)9216 * 1024)
+
+/** Returned instead of -1 when Argon2id got no memory: the calculation was
+ *  not checked (never "no match") */
+#define SG_PROFILE_NOMEM (-2)
+
 /** Result of sg_profile_boot() */
 typedef enum {
     SG_PROFILE_FAILED = -1,     /* no key store and none could be made */
@@ -64,7 +72,9 @@ bool sg_profile_candidate(const char *s);
 int sg_profile_calc_digits(const char *s);
 
 /** Try to open a profile with calc (locked state). 1: opened (an erase the
- *  entry asks for has happened), 0: no match, -1: error. Blocking. */
+ *  entry asks for has happened), 0: no match, -1: error, SG_PROFILE_NOMEM:
+ *  not checked (no memory; check it again). Blocking. Like it, the other
+ *  calls that derive a calculation return SG_PROFILE_NOMEM for that. */
 int sg_profile_unlock(const char *calc);
 
 /** Is calc a calculation of the open profile (either of its entries)?

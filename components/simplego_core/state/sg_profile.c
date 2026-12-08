@@ -27,6 +27,7 @@
 #include "esp_heap_caps.h"
 #include "sodium.h"
 #include "esp_memory_utils.h"
+#include "sg_mem.h"
 #include <stdlib.h>
 
 static const char *TAG = "SG_PROFILE";
@@ -45,7 +46,12 @@ static const char *TAG = "SG_PROFILE";
  * guess expensive on other hardware, so one pass and more memory). Fixed in
  * the key store header when it is created: a key store keeps its values */
 #define KS_OPSLIMIT     1
-#define KS_MEMLIMIT_KIB 9216
+#define KS_MEMLIMIT_KIB (SG_PROFILE_ARGON2_BYTES / 1024)
+
+/* Argon2id without memory: the shared block is cleared and it runs again,
+ * this many times in all */
+#define X_ATTEMPTS      3
+#define X_RECLAIM_MS    3000
 
 #define ENT_SALT        16
 #define ENT_NONCE       crypto_aead_xchacha20poly1305_ietf_NPUBBYTES   /* 24 */
@@ -295,16 +301,29 @@ static int entry_random(ks_entry_t *e)
     return rnd(e, sizeof(*e));
 }
 
-/* X = Argon2id(calc, common salt): once per calculation */
+/* X = Argon2id(calc, common salt): once per calculation. Its parameters
+ * are fixed, so it fails only for want of memory: that is never a wrong
+ * calculation. The shared block is cleared (its holder hands it back) and
+ * it runs again; SG_PROFILE_NOMEM if it still gets none. */
 static int derive_x(const char *calc, uint8_t x[32])
 {
-    if (crypto_pwhash(x, 32, calc, strlen(calc), s_ks.common_salt,
-                      s_ks.opslimit, (size_t)s_ks.memlimit_kib * 1024,
-                      crypto_pwhash_ALG_ARGON2ID13) != 0) {
-        ESP_LOGE(TAG, "Argon2id failed (out of memory?)");
-        return -1;
+    for (int i = 1;; i++) {
+        if (crypto_pwhash(x, 32, calc, strlen(calc), s_ks.common_salt,
+                          s_ks.opslimit, (size_t)s_ks.memlimit_kib * 1024,
+                          crypto_pwhash_ALG_ARGON2ID13) == 0) {
+            if (i > 1) ESP_LOGW(TAG, "Argon2id ran at attempt %d", i);
+            return 0;
+        }
+        sodium_memzero(x, 32);
+        ESP_LOGE(TAG, "MEMORY FAULT: Argon2id got no %u KB (attempt %d of %d; the calculation was "
+                 "not checked, this is not a wrong calculation); PSRAM largest free block %u KB, "
+                 "the shared block held by: %s", (unsigned)s_ks.memlimit_kib, i, X_ATTEMPTS,
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+                 sg_mem_arena_user_name(sg_mem_arena_holder()));
+        if (i == X_ATTEMPTS) return SG_PROFILE_NOMEM;
+        bool clear = sg_mem_arena_reclaim(SG_ARENA_ARGON2, X_RECLAIM_MS);
+        ESP_LOGW(TAG, "shared block %s", clear ? "cleared" : "still held");
     }
-    return 0;
 }
 
 static int kek_calc(const uint8_t x[32], const uint8_t salt[ENT_SALT], uint8_t kek[32])
@@ -360,13 +379,15 @@ static int entry_open(const ks_entry_t *e, int idx, const uint8_t kek[32], uint8
 
 /* All four entries under calc, always all four in the same order. Fills
  * the index, PMK, flags and KEK of the first entry that opens (-1 if
- * none). Returns 0, or -1 if the derivation failed. */
+ * none). Returns 0, or the derivation's error (SG_PROFILE_NOMEM: no
+ * memory). */
 static int try_all(const char *calc, int *hit, uint8_t pmk[32], uint8_t *flags, uint8_t kek_out[32])
 {
     uint8_t x[32], kek[32], p[32], f = 0;
     *hit = -1;
     int64_t t0 = esp_timer_get_time();
-    if (derive_x(calc, x) != 0) return -1;
+    int rc = derive_x(calc, x);
+    if (rc != 0) return rc;
     for (int i = 0; i < KS_ENTRIES; i++) {
         int ok = kek_calc(x, s_ks.e[i].salt, kek) == 0 && entry_open(&s_ks.e[i], i, kek, p, &f) == 0;
         if (ok && *hit < 0) {
@@ -742,7 +763,8 @@ int sg_profile_unlock(const char *calc)
     if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f = 0, kek[32];
-    if (try_all(calc, &hit, pmk, &f, kek) != 0) return -1;
+    int rt = try_all(calc, &hit, pmk, &f, kek);
+    if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
     ESP_LOGI(TAG, "unlock check: %lld ms", (long long)(s_last_check_us / 1000));
     if (hit < 0) {
         sodium_memzero(kek, sizeof(kek));
@@ -785,7 +807,8 @@ int sg_profile_check(const char *calc)
     if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f;
-    if (try_all(calc, &hit, pmk, &f, NULL) != 0) return -1;
+    int rt = try_all(calc, &hit, pmk, &f, NULL);
+    if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
     int mine = hit >= 0 && slot_of(hit) == slot_of(s_entry) && sodium_memcmp(pmk, s_pmk, 32) == 0;
     sodium_memzero(pmk, sizeof(pmk));
     return mine;
@@ -797,7 +820,8 @@ int sg_profile_calc_taken(const char *calc)
     if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f;
-    if (try_all(calc, &hit, pmk, &f, NULL) != 0) return -1;
+    int rt = try_all(calc, &hit, pmk, &f, NULL);
+    if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
     sodium_memzero(pmk, sizeof(pmk));
     return hit >= 0;
 }
@@ -808,7 +832,8 @@ int sg_profile_calc_classify(const char *calc)
     if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f;
-    if (try_all(calc, &hit, pmk, &f, NULL) != 0) return -1;
+    int rt = try_all(calc, &hit, pmk, &f, NULL);
+    if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
     int r = 0;
     if (hit >= 0) {
         r = (s_open && slot_of(hit) == slot_of(s_entry) && sodium_memcmp(pmk, s_pmk, 32) == 0) ? 1 : 2;

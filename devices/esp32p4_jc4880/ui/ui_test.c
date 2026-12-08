@@ -70,6 +70,8 @@
 #include "p4_memwatch.h"
 #include "p4_board.h"
 #include "sodium.h"
+#include "sg_mem.h"
+#include "ui_big.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 #include "driver/usb_serial_jtag.h"
@@ -711,8 +713,26 @@ static void mem(void)
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)((m.total_size - m.free_size) / 1024), (unsigned)(m.total_size / 1024));
+    /* the shared block (Argon2id, the page images) */
+    sg_mem_arena_stats_t a;
+    sg_mem_arena_stats(&a);
+    ui_big_stats_t g;
+    ui_big_stats(&g);
+    ESP_LOGI(TAG, "MEM: shared block %u KB, held by %s; Argon2id %lu times (%lu found it held), page "
+             "images %lu (%lu found it held), the longest wait %lu ms, asked to clear %lu times; zeroed "
+             "%u KB at most per use, the last %u KB in %lu us, the longest %lu us",
+             (unsigned)(a.size / 1024), sg_mem_arena_user_name(a.holder), (unsigned long)a.takes[SG_ARENA_ARGON2],
+             (unsigned long)a.busy[SG_ARENA_ARGON2], (unsigned long)a.takes[SG_ARENA_UI],
+             (unsigned long)a.busy[SG_ARENA_UI], (unsigned long)a.waited_ms_max, (unsigned long)a.reclaims,
+             (unsigned)(a.dirty_max / 1024), (unsigned)(a.zero_bytes_last / 1024), (unsigned long)a.zero_us_last,
+             (unsigned long)a.zero_us_max);
+    ESP_LOGI(TAG, "MEM: page images: %lu in the block, %lu from the heap; %u KB in use (the most %u KB); "
+             "%lu KB zeroed after use in %lu ms; handed back %lu times",
+             (unsigned long)g.in_block, (unsigned long)g.from_heap, (unsigned)(g.used / 1024),
+             (unsigned)(g.peak / 1024), (unsigned long)g.zeroed_kb, (unsigned long)g.zero_ms,
+             (unsigned long)g.handed_back);
     /* stack never used so far by the tasks that build and draw pages */
-    static const char *const tasks[] = { "taskLVGL", "p4_events", "ui_work", "ui_test" };
+    static const char *const tasks[] = { "taskLVGL", "p4_events", "ui_work", "ui_test", "ui_zero" };
     for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
         TaskHandle_t t = xTaskGetHandle(tasks[i]);
         if (t) ESP_LOGI(TAG, "MEM: %s stack: %u bytes never used", tasks[i], (unsigned)uxTaskGetStackHighWaterMark(t));

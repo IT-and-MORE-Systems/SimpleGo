@@ -28,7 +28,10 @@
  *          covered the frame before is copied back from base first.
  * px is written back from the cache in 8 KB steps (each a short critical
  * section) and LVGL's PPA blit puts it on the frame; the area is
- * invalidated, nothing else.
+ * invalidated, nothing else. A chat's area has the messages over it, so
+ * redrawing it costs far more: it is shown 10 times a second, its work
+ * spread over the frames between (chat_tick), and it holds still while a
+ * finger is on the screen.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -54,7 +57,8 @@ static const char *TAG = "UI_BG";
 #define SYNC_CHUNK      (8 * 1024)      /* bytes per cache write-back step */
 #define ALIGN           128             /* the PSRAM cache line */
 #define TWO_PI          6.2831853f
-#define CHAT_EVERY      3               /* a chat's full frame: every 3rd (10 a second) */
+#define CHAT_EVERY      3               /* a chat shown every 3rd frame (10 a second) */
+#define CHAT_QUIET_MS   400             /* a chat's light holds still so long after a touch */
 
 #define GROUND_SKY      0x06070A        /* MainSky's dock */
 #define GROUND_AURORA   0x0A0E1C        /* the aurora: a night blue, never black */
@@ -100,7 +104,7 @@ static const spr_t *spr_get(int cls, int q)
     bool halo = cls >= SPR_HALO && cls < SPR_SPARK;
     bool spark = cls >= SPR_SPARK;
     float ext = r + 1.0f;
-    if (halo) ext = 6.0f * r + 1.0f;
+    if (halo) ext = 4.5f * r + 1.0f;      /* the halo under 2 levels beyond */
     if (spark) ext = r + 5.0f;
     int R = (int)ceilf(ext);
     int n = 2 * R + 2;          /* one more for the offset */
@@ -191,8 +195,9 @@ typedef struct bg_view {
     rect_t *last;               /* n_stars + n_sparks + 1 */
     int band, band_rows;
     float drift_x, drift_y;     /* the drift the light was put with */
-    int tick;                   /* a chat: the frames since its last full one */
-    float wait_ms;              /* a chat: the time since its last full frame */
+    int tick;                   /* a chat: its step, 0 .. CHAT_EVERY - 1 */
+    float chat_ms, part_ms[2];  /* a chat: its time, and when each half of its light moved */
+    bool dirty;                 /* a chat: changed since it was last shown */
     uint32_t seed;
     struct bg_view *next;
 } bg_view_t;
@@ -768,47 +773,84 @@ static void invalidate(bg_view_t *v)
     invalidate_rect(v, NULL);
 }
 
+static inline bool meets(const rect_t *a, const rect_t *b)
+{
+    return a->x1 > a->x0 && a->x1 > b->x0 && a->x0 < b->x1 && a->y1 > b->y0 && a->y0 < b->y1;
+}
+
+/* light i (the stars, then the sparks) moved on by dt_ms */
+static void light_advance(bg_view_t *v, int i, float dt_ms, uint32_t *seed)
+{
+    if (i < v->n_stars) {
+        star_t *s = &v->stars[i];
+        s->ph += s->w * dt_ms * 0.001f;
+        while (s->ph > TWO_PI) s->ph -= TWO_PI;
+    } else {
+        spark_t *s = &v->sparks[i - v->n_stars];
+        s->t += dt_ms * 0.001f;
+        if (s->t >= s->dur) spark_new(v, s, seed, false);
+    }
+}
+
+/* light i put on the picture as it is now: its rect kept, or only inside
+ * clip (the rect it covers then stays as it was) */
+static void light_put(bg_view_t *v, int i, const rect_t *clip)
+{
+    rect_t dummy;
+    int str = v->strength;
+    if (i < v->n_stars) {
+        star_t *s = &v->stars[i];
+        float tw = 0.725f + 0.275f * sinf(s->ph);
+        put(v, s->cls, s->x + v->drift_x, s->y + v->drift_y, s->col, (int)(s->a * tw * str / 255.0f),
+            clip ? &dummy : &v->last[i], clip);
+    } else {
+        static uint8_t gold[3];
+        if (!gold[0]) bgr(0xEACB6B, gold);
+        spark_t *s = &v->sparks[i - v->n_stars];
+        float u = s->t / s->dur;
+        float op = u < 0.2f ? u / 0.2f : 1.0f - (u - 0.2f) / 0.8f;
+        float y = s->y0 + 8 - (s->rise + 8) * u;
+        put(v, s->cls, s->x, y, gold, (int)(s->a * op * str / 255.0f), clip ? &dummy : &v->last[i], clip);
+    }
+}
+
 /* the stars and sparks put on the picture: advanced by dt_ms, at the
  * drift now, their rects kept; or, with clip, put again inside clip as
- * they were last (where a shooting star was taken away) */
+ * they are (where something was taken away under them) */
 static void light(bg_view_t *v, float dt_ms, const rect_t *clip)
 {
     if (!clip) {
         v->drift_x = -6 + 12 * swing(s_drift_u);
         v->drift_y = -3 + 7 * swing(s_drift_u);
     }
-    rect_t dummy;
-    int str = v->strength;
-    for (int i = 0; i < v->n_stars; i++) {
-        star_t *s = &v->stars[i];
-        if (clip) {
-            const rect_t *l = &v->last[i];
-            if (l->x1 <= clip->x0 || l->x0 >= clip->x1 || l->y1 <= clip->y0 || l->y0 >= clip->y1) continue;
-        } else {
-            s->ph += s->w * dt_ms * 0.001f;
-            if (s->ph > TWO_PI) s->ph -= TWO_PI;
-        }
-        float tw = 0.725f + 0.275f * sinf(s->ph);
-        put(v, s->cls, s->x + v->drift_x, s->y + v->drift_y, s->col, (int)(s->a * tw * str / 255.0f),
-            clip ? &dummy : &v->last[i], clip);
-    }
-    uint8_t gold[3];
-    bgr(0xEACB6B, gold);
     uint32_t seed = esp_random() | 1;
-    for (int i = 0; i < v->n_sparks; i++) {
-        spark_t *s = &v->sparks[i];
+    int n = v->n_stars + v->n_sparks;
+    for (int i = 0; i < n; i++) {
         if (clip) {
-            const rect_t *l = &v->last[v->n_stars + i];
-            if (l->x1 <= clip->x0 || l->x0 >= clip->x1 || l->y1 <= clip->y0 || l->y0 >= clip->y1) continue;
+            if (!meets(&v->last[i], clip)) continue;
         } else {
-            s->t += dt_ms * 0.001f;
-            if (s->t >= s->dur) spark_new(v, s, &seed, false);
+            light_advance(v, i, dt_ms, &seed);
         }
-        float u = s->t / s->dur;
-        float op = u < 0.2f ? u / 0.2f : 1.0f - (u - 0.2f) / 0.8f;
-        float y = s->y0 + 8 - (s->rise + 8) * u;
-        put(v, s->cls, s->x, y, gold, (int)(s->a * op * str / 255.0f), clip ? &dummy : &v->last[v->n_stars + i],
-            clip);
+        light_put(v, i, clip);
+    }
+}
+
+/* every parts-th light from part on, moved on by dt_ms and put again; the
+ * picture stays whole after each: what a light's old rect took from its
+ * neighbours is put back inside that rect */
+static void light_part(bg_view_t *v, int part, int parts, float dt_ms)
+{
+    uint32_t seed = esp_random() | 1;
+    int n = v->n_stars + v->n_sparks;
+    for (int i = part; i < n; i += parts) {
+        rect_t old = v->last[i];
+        restore(v, &old);
+        light_advance(v, i, dt_ms, &seed);
+        light_put(v, i, NULL);
+        if (old.x1 <= old.x0) continue;
+        for (int j = 0; j < n; j++) {
+            if (j != i && meets(&v->last[j], &old)) light_put(v, j, &old);
+        }
     }
 }
 
@@ -883,6 +925,52 @@ static void render(bg_view_t *v, float dt_ms, bool full)
     m_part(3, t);
 }
 
+/* a chat redraws its whole area with the messages over it, so its light
+ * is shown 10 times a second, and its work is spread over the 30 frames:
+ * frame 0 shows the picture, frames 1 and 2 each make half a band of the
+ * base and move half the light on; the picture is whole after every
+ * step. The shooting star moves at 30 in its own rect. While a finger is
+ * on the screen and just after (a key, a tap), the light holds still. */
+static void chat_tick(bg_view_t *v, float dt)
+{
+    int64_t t = m_part(0, 0);
+    int k = v->tick;
+    v->tick = (v->tick + 1) % CHAT_EVERY;
+    v->chat_ms += dt;
+    bool hold = lv_display_get_inactive_time(NULL) < CHAT_QUIET_MS;
+    if (k == 0) {
+        if (v->dirty) {
+            sync_out(v);
+            invalidate(v);
+            v->dirty = false;
+        }
+        t = m_part(3, t);
+    } else if (!hold) {
+        {
+            /* half a band in each of the two steps */
+            blob_t b[AUR_N];
+            int nb = blobs_now(v, b);
+            int n = (v->band_rows + 1) / 2, y = v->band;
+            if (y + n > v->h) n = (int)v->h - y;
+            base_rows(v, y, n, b, nb);
+            v->band = (y + n) % (int)v->h;
+            rect_t band = { 0, (int16_t)y, (int16_t)v->w, (int16_t)(y + n) };
+            v->drift_x = -6 + 12 * swing(s_drift_u);
+            v->drift_y = -3 + 7 * swing(s_drift_u);
+            light(v, 0, &band);
+            t = m_part(0, t);
+        }
+        float pdt = v->chat_ms - v->part_ms[k - 1];
+        v->part_ms[k - 1] = v->chat_ms;
+        if (pdt > 200) pdt = 200;           /* after a hold: no jump */
+        light_part(v, k - 1, CHAT_EVERY - 1, pdt);
+        v->dirty = true;
+        t = m_part(2, t);
+    }
+    meteor_only(v);
+    m_part(1, t);
+}
+
 static void frame_cb(lv_timer_t *t)
 {
     (void)t;
@@ -930,17 +1018,7 @@ static void frame_cb(lv_timer_t *t)
             m->y += m->vy * dt;
         }
         if (v->role == ROLE_CHAT) {
-            /* a chat redraws its whole area (the messages over it too):
-             * 10 frames a second for the light, the shooting star at 30
-             * in its own rect */
-            v->wait_ms += dt;
-            if (++v->tick < CHAT_EVERY) {
-                meteor_only(v);
-                continue;
-            }
-            render(v, v->wait_ms, false);
-            v->tick = 0;
-            v->wait_ms = 0;
+            chat_tick(v, dt);
             continue;
         }
         render(v, dt, false);

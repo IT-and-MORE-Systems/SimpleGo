@@ -783,6 +783,36 @@ static bool do_calc(const char *s)
     return ui_calc_pad_test(s);
 }
 
+/* Phone 17: "open NAME": push a page without names or chat text (the
+ * pictures of the report) */
+static bool do_open(const char *s)
+{
+    static const struct {
+        const char *name;
+        const ui_page_def_t *def;
+        intptr_t arg;
+    } pages[] = {
+        { "settings", &ui_pg_settings, 0 },
+        { "appearance", &ui_pg_set_appear, 0 },
+        { "colour", &ui_pg_colour, 0 },
+        { "display", &ui_pg_set_display, 0 },
+        { "about", &ui_pg_set_about, 0 },
+    };
+    for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+        if (strcmp(s, pages[i].name) == 0) {
+            ui_nav_push(pages[i].def, pages[i].arg, UI_TR_PUSH);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Phone 17: the accent as a tap on a swatch chooses it (with the fade) */
+static bool do_accent(const char *s)
+{
+    return ui_appear_pick(atoi(s));
+}
+
 static bool do_lock(const char *s)
 {
     (void)s;
@@ -905,6 +935,12 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "calc%s", ok ? "" : ": no keypad");
     } else if (strcmp(line, "lock") == 0) {
         locked(do_lock, "");
+    } else if (strncmp(line, "open ", 5) == 0) {
+        ok = locked(do_open, line + 5);
+        ESP_LOGI(TAG, "open%s", ok ? "" : ": no such page");
+    } else if (strncmp(line, "accent ", 7) == 0) {
+        ok = locked(do_accent, line + 7);
+        ESP_LOGI(TAG, "accent%s", ok ? "" : ": in use, busy or no such accent");
     } else if (strncmp(line, "fx ", 3) == 0) {
         ok = locked(do_fx, line + 3);
         ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");

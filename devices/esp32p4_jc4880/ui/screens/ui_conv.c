@@ -19,6 +19,7 @@
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_fx.h"
 #include "ui_spring.h"
+#include "p4_memwatch.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -31,7 +32,28 @@ static const char *TAG = "UI_CONV";
 #define BUBBLE_MAX_W    330
 #define TRACK_MAX       16
 #define SEND_MAX_BYTES  255     /* the core's send queue entry */
-#define COMPOSE_H       96
+
+/* Phone 17: the field. Main layout: a strip above the dock, the keyboard
+ * and the palette between them, the attachment tiles above the strip.
+ * GO in the field: a pill with GO 52 in its end cap, the keyboard under
+ * the pill's bar, tiles and palette inside the pill over a dim. */
+#define DOCK_H          104
+#define FIELD_H         64      /* one line */
+#define PANEL_H         UI_KB_CHAT_H    /* the keyboard, the palette */
+#define TRAY_H          136
+#define TILE_H          112
+#define BAR_M           16      /* the pill in its bar */
+#define PILL_H          60      /* one line */
+#define PILL_TRAY_H     192
+#define PILL_EMOJI_H    464
+#define DIM_OPA         153     /* rgba(5,5,6,.6) */
+#define MAX_LINES       4
+#define COUNT_FROM      30      /* bytes left when the counter shows */
+#define SLIDE_MS        360
+#define GO52_HOLD_MS    420
+#define GO52_DOUBLE_MS  280
+
+typedef enum { CS_REST = 0, CS_KB, CS_EMOJI, CS_TRAY } cs_t;
 
 typedef struct {
     uint32_t seq;
@@ -49,7 +71,18 @@ typedef struct {
 
 typedef struct {
     int idx;
-    lv_obj_t *list, *spacer, *compose, *ta, *kb, *enc, *sheet, *join_sheet;
+    lv_obj_t *list, *spacer, *ta, *kb, *enc, *sheet, *join_sheet;
+    /* the field (main: field, tray; alternative: dim, bar, pill, go52) */
+    lv_obj_t *field, *tray, *tiles, *tile[4], *count, *pal;
+    lv_obj_t *dim, *bar, *pill, *row, *go52, *go52_img;
+    bool alt;
+    cs_t cs, next;
+    uint8_t lines;
+    bool link_wait;             /* an invitation for the chat is being made */
+    int64_t link_t0;
+    lv_timer_t *go_hold, *go_tap;
+    int64_t go_last_tap;
+    bool go_held;
     track_t track[TRACK_MAX];
     int32_t last_day;
     lv_timer_t *reload;
@@ -529,6 +562,50 @@ static void bubble_tapped(lv_event_t *e)
     lv_obj_add_event_cb(c->join_sheet, join_cancel, LV_EVENT_CANCEL, NULL);
 }
 
+/* Phone 17: an own message is linear-gradient(180deg, top 0%, base 55%,
+ * bottom 100%) in the accent (built anew with each page build: the accent
+ * change rebuilds the pages) */
+static lv_grad_dsc_t s_own_grad;
+
+static void own_grad_init(void)
+{
+    lv_color_t col[3] = { UI_COL(UI_C_ACC_TOP), UI_COL(UI_C_ACC), UI_COL(UI_C_ACC_BOTTOM) };
+    lv_opa_t opa[3] = { LV_OPA_COVER, LV_OPA_COVER, LV_OPA_COVER };
+    uint8_t frac[3] = { 0, 140, 255 };
+    lv_grad_init_stops(&s_own_grad, col, opa, frac, 3);
+    lv_grad_vertical_init(&s_own_grad);
+}
+
+/* the gradient's colour at row y of h */
+static lv_color_t own_at(int32_t y, int32_t h)
+{
+    int32_t f = h > 0 ? LV_CLAMP(0, y * 255 / h, 255) : 255;
+    if (f <= 140) return lv_color_mix(UI_COL(UI_C_ACC), UI_COL(UI_C_ACC_TOP), (uint8_t)(255 * f / 140));
+    return lv_color_mix(UI_COL(UI_C_ACC_BOTTOM), UI_COL(UI_C_ACC), (uint8_t)(255 * (f - 140) / 115));
+}
+
+/* an own message's corner piece follows the gradient of its last rows */
+static void corner_sized(lv_event_t *e)
+{
+    lv_obj_t *b = lv_event_get_current_target(e);
+    lv_obj_t *k = lv_event_get_user_data(e);
+    lv_grad_dsc_t *g = lv_obj_get_user_data(k);
+    int32_t h = lv_obj_get_height(b);
+    if (!g || h <= 0) return;
+    lv_color_t col[2] = { own_at(h - 18, h), UI_COL(UI_C_ACC_BOTTOM) };
+    lv_opa_t opa[2] = { LV_OPA_COVER, LV_OPA_COVER };
+    lv_grad_init_stops(g, col, opa, NULL, 2);
+    lv_grad_vertical_init(g);
+    lv_obj_set_style_bg_grad(k, g, 0);
+}
+
+static void corner_deleted(lv_event_t *e)
+{
+    lv_obj_t *k = lv_event_get_current_target(e);
+    lv_free(lv_obj_get_user_data(k));
+    lv_obj_set_user_data(k, NULL);
+}
+
 static int bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
 {
     /* border-radius 18 18 18 6 (received) or 18 18 6 18 (own): LVGL has
@@ -540,7 +617,42 @@ static int bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
     lv_obj_set_style_bg_color(k, UI_COL(bg), 0);
     lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
     lv_obj_align(k, right ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, right ? 14 : -14, 10);
+    if (right) {
+        lv_grad_dsc_t *g = lv_malloc_zeroed(sizeof(*g));
+        lv_obj_set_user_data(k, g);
+        lv_obj_add_event_cb(k, corner_deleted, LV_EVENT_DELETE, NULL);
+        lv_obj_add_event_cb(b, corner_sized, LV_EVENT_SIZE_CHANGED, k);
+    }
     return 0;
+}
+
+/* the one-time link sent from this chat (Phone 17): the gold bubble holds
+ * a dark panel (#18181B, radius 10, 5 px in) with the link's Leuchtring,
+ * its name and what it is (from the demo's sent-file card) */
+static void link_card(lv_obj_t *b, int row)
+{
+    lv_obj_t *pn = ui_box(b);
+    lv_obj_set_size(pn, 250, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(pn, 10, 0);
+    lv_obj_set_style_bg_color(pn, UI_COL(0x18181B), 0);
+    lv_obj_set_style_bg_opa(pn, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(pn, 12, 0);
+    lv_obj_set_flex_flow(pn, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(pn, 12, 0);
+    ui_overflow(pn, 16);
+    ui_icon(pn, &ui_img_lr_link_46, 46);
+    lv_obj_t *col = ui_box(pn);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 2, 0);
+    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, ui_str(S_TILE_LINK));
+    lv_obj_set_width(t, lv_pct(100));
+    lv_obj_t *d = ui_label(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, ui_str(S_LINK_SENT_SUB));
+    lv_obj_set_width(d, lv_pct(100));
+    lv_label_set_long_mode(d, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_grid_cell(pn, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, row, 1);
 }
 
 static void day_separator(conv_ctx_t *c, int64_t ts)
@@ -607,6 +719,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     lv_obj_set_style_radius(b, 18, 0);
     lv_obj_set_style_bg_color(b, UI_COL(bg), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    if (out) lv_obj_set_style_bg_grad(b, &s_own_grad, 0);
     ui_overflow(b, 0);
     bubble_corner(b, bg, out);
     lv_obj_set_grid_dsc_array(b, cols, rows);
@@ -642,14 +755,26 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         body_txt = shown;
     }
     if (deleted) body_txt = ui_str(S_MSG_DELETED);
+    bool card = out && ud && ud->link;
+    if (card) {
+        /* 5 px around the panel; the words and the time 9 px further in */
+        lv_obj_set_style_pad_all(b, 5, 0);
+        lv_obj_align(lv_obj_get_child(b, 0), LV_ALIGN_BOTTOM_RIGHT, 5, 5);     /* the corner */
+        link_card(b, r++);
+    }
     if (body_txt[0]) {
         lv_obj_t *t = ui_label(b, UI_F_BODY, fg, 22, body_txt);
+        if (card) lv_obj_set_style_pad_hor(t, 9, 0);
         lv_obj_set_style_max_width(t, BUBBLE_MAX_W - 28, 0);
         lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
         if (deleted) lv_obj_set_style_text_opa(t, LV_OPA_60, 0);
         lv_obj_set_grid_cell(t, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
     }
-    if (ud && ud->link) {
+    if (card) {
+        lv_free(ud->link);
+        lv_free(ud);
+        ud = NULL;
+    } else if (ud && ud->link) {
         lv_obj_t *j = ui_label(b, UI_F_LABEL, out ? UI_C_ON_GOLD : UI_C_ACC, 22, ui_str(S_TAP_TO_JOIN));
         lv_obj_set_style_text_decor(j, LV_TEXT_DECOR_UNDERLINE, 0);
         lv_obj_set_grid_cell(j, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
@@ -669,6 +794,10 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     lv_obj_t *m = ui_label(b, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, meta);
     if (out) lv_obj_set_style_text_opa(m, 153, 0);      /* rgba(10,10,11,.6) */
     lv_obj_set_style_pad_top(m, 4, 0);
+    if (card) {
+        lv_obj_set_style_pad_hor(m, 9, 0);
+        lv_obj_set_style_pad_bottom(m, 5, 0);
+    }
     lv_obj_set_grid_cell(m, LV_GRID_ALIGN_END, 0, 1, LV_GRID_ALIGN_START, r++, 1);
 
     if (reactions && reactions[0]) {
@@ -936,25 +1065,276 @@ static void reload_soon(conv_ctx_t *c)
     lv_timer_resume(c->reload);
 }
 
-static void kb_close_async(void *arg)
+/* ======================================================================
+ * the field (Phone 17)
+ * ====================================================================*/
+
+static void cs_set(ui_page_t *p, cs_t to);
+
+static bool has_text(const conv_ctx_t *c)
 {
-    ui_page_t *p = arg;
-    if (ui_nav_top() != p) return;
-    conv_ctx_t *c = p->ctx;
-    if (!c->kb) return;
-    lv_obj_delete(c->kb);
-    c->kb = NULL;
-    lv_obj_set_y(c->compose, UI_H - COMPOSE_H);
-    lv_obj_set_height(c->list, UI_H - UI_TOPBAR_H - COMPOSE_H);
-    scroll_bottom(c);
+    const char *t = c->ta ? lv_textarea_get_text(c->ta) : NULL;
+    return t && t[0];
 }
 
-static void send_now(void *user)
+static const lv_font_t *field_font(const conv_ctx_t *c)
 {
-    ui_page_t *p = user;
+    return c->alt ? UI_F_BODY : &ui_font_inter_400_17;
+}
+
+static int32_t line_h(const conv_ctx_t *c)
+{
+    return lv_font_get_line_height(field_font(c));
+}
+
+/* GO's look: the smiley with the palette, lit with the tiles, gold with
+ * text to send, at rest otherwise */
+static ui_go_look_t go_look_now(const conv_ctx_t *c)
+{
+    if (c->cs == CS_EMOJI) return UI_GO_LOOK_SMILEY;
+    if (c->cs == CS_TRAY) return UI_GO_LOOK_LIT;
+    return has_text(c) ? UI_GO_LOOK_GOLD : UI_GO_LOOK_REST;
+}
+
+static void look_update(ui_page_t *p)
+{
     conv_ctx_t *c = p->ctx;
-    const char *t = lv_textarea_get_text(c->ta);
+    ui_go_look_t look = go_look_now(c);
+    if (c->alt) {
+        static const lv_image_dsc_t *const img[] = {
+            [UI_GO_LOOK_REST] = &ui_img_go52_rest, [UI_GO_LOOK_GOLD] = &ui_img_go52_gold,
+            [UI_GO_LOOK_SMILEY] = &ui_img_go52_smiley, [UI_GO_LOOK_LIT] = &ui_img_go52_lit,
+        };
+        if (c->go52_img && lv_image_get_src(c->go52_img) != img[look]) lv_image_set_src(c->go52_img, img[look]);
+        return;
+    }
+    if (p->go_look == look) return;
+    p->go_look = look;
+    if (ui_nav_top() == p) ui_go_set_look(look);
+}
+
+/* where things are in a state: the list's bottom, the field's top (main)
+ * or the bar's top (alternative) */
+typedef struct {
+    int32_t list_b, field_y, bar_y, pill_h;
+} geom_t;
+
+static geom_t geom(const conv_ctx_t *c, cs_t cs)
+{
+    geom_t g = { 0 };
+    int32_t ex = (c->lines - 1) * line_h(c);
+    if (!c->alt) {
+        int32_t panel = (cs == CS_KB || cs == CS_EMOJI) ? PANEL_H : 0;
+        g.field_y = UI_H - DOCK_H - panel - FIELD_H - ex;
+        g.list_b = cs == CS_TRAY ? g.field_y - TRAY_H : g.field_y;
+    } else {
+        int32_t kb = cs == CS_KB ? PANEL_H : 0;
+        g.pill_h = (cs == CS_TRAY ? PILL_TRAY_H : cs == CS_EMOJI ? PILL_EMOJI_H : PILL_H) + ex;
+        g.bar_y = UI_H - kb - g.pill_h - 2 * BAR_M;
+        g.list_b = g.bar_y;
+    }
+    return g;
+}
+
+/* everything where the state puts it; the list keeps its bottom row */
+static void lay_out(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    lv_obj_update_layout(c->list);
+    int32_t old_sb = lv_obj_get_scroll_bottom(c->list);
+    geom_t g = geom(c, c->cs);
+    int32_t ex = (c->lines - 1) * line_h(c);
+    if (!c->can_send) {
+        /* no field until the contact is ready */
+        lv_obj_set_hidden(c->alt ? c->bar : c->field, true);
+        if (c->tray) lv_obj_set_hidden(c->tray, true);
+        if (c->dim) lv_obj_set_hidden(c->dim, true);
+        lv_obj_set_height(c->list, (c->alt ? UI_H : UI_H - DOCK_H) - UI_TOPBAR_H);
+        return;
+    }
+    if (!c->alt) {
+        lv_obj_set_pos(c->field, 0, g.field_y);
+        lv_obj_set_height(c->field, FIELD_H + ex);
+        lv_obj_set_y(c->tray, g.field_y - TRAY_H);
+        lv_obj_set_hidden(c->tray, c->cs != CS_TRAY);
+        if (c->kb) lv_obj_align(c->kb, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - PANEL_H);
+        if (c->pal) lv_obj_align(c->pal, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - PANEL_H);
+    } else {
+        lv_obj_set_pos(c->bar, 0, g.bar_y);
+        lv_obj_set_height(c->bar, g.pill_h + 2 * BAR_M);
+        lv_obj_set_height(c->pill, g.pill_h);
+        lv_obj_set_height(c->row, PILL_H + ex);
+        lv_obj_set_hidden(c->tiles, c->cs != CS_TRAY);
+        lv_obj_set_hidden(c->dim, c->cs != CS_TRAY && c->cs != CS_EMOJI);
+        lv_obj_set_height(c->dim, g.bar_y);
+        if (c->kb) lv_obj_align(c->kb, LV_ALIGN_TOP_LEFT, 0, UI_H - PANEL_H);
+    }
+    lv_obj_set_height(c->ta, c->lines * line_h(c));
+    if (c->kb) lv_obj_set_hidden(c->kb, c->cs != CS_KB);
+    if (c->pal) lv_obj_set_hidden(c->pal, c->cs != CS_EMOJI);
+    lv_obj_set_height(c->list, g.list_b - UI_TOPBAR_H);
+    lv_obj_update_layout(p->root);
+    int32_t sb = lv_obj_get_scroll_bottom(c->list);
+    if (sb != old_sb) lv_obj_scroll_by_bounded(c->list, 0, old_sb - sb, LV_ANIM_OFF);
+    /* the cursor stays in view as the field changes its height (from the
+     * top: a scroll of the shorter field would leave rows empty) */
+    lv_obj_scroll_to_y(c->ta, 0, LV_ANIM_OFF);
+    lv_textarea_set_cursor_pos(c->ta, lv_textarea_get_cursor_pos(c->ta));
+}
+
+/* the field grows with its text up to four lines, then scrolls; the
+ * counter shows near the core's 255 bytes */
+static void field_measure(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    lv_obj_t *lbl = lv_textarea_get_label(c->ta);
+    lv_obj_update_layout(c->ta);
+    int32_t lh = line_h(c);
+    int32_t h = lv_obj_get_height(lbl);
+    uint8_t lines = (uint8_t)LV_CLAMP(1, (h + lh / 2) / lh, MAX_LINES);
+    size_t used = strlen(lv_textarea_get_text(c->ta));
+    int left = SEND_MAX_BYTES - (int)used;
+    if (left <= COUNT_FROM) {
+        lv_label_set_text_fmt(c->count, "%d", left);
+        lv_obj_set_style_text_color(c->count, UI_COL(left <= 0 ? UI_C_ACC : UI_C_TEXT_SECONDARY), 0);
+    }
+    lv_obj_set_hidden(c->count, left > COUNT_FROM);
+    if (lines != c->lines) {
+        c->lines = lines;
+        lay_out(p);
+    }
+}
+
+/* the state's own parts, made when first needed (before any movement) */
+static void cs_apply(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    c->cs = c->next;
+    if (c->cs == CS_KB && !c->kb) {
+        c->kb = ui_kb_create_chat(p->root, c->ta);
+        if (c->alt) lv_obj_move_foreground(c->kb);
+        else lv_obj_move_to_index(c->kb, lv_obj_get_index(c->field));
+    }
+    lay_out(p);
+    look_update(p);
+}
+
+/* the bands of the movement from one state to the next (ui_nav_slide);
+ * 0: no movement, the change is at once */
+static int bands(const conv_ctx_t *c, cs_t from, cs_t to, ui_band_t *b, lv_obj_t **els, uint16_t *dl,
+                 int *n_els)
+{
+    geom_t g0 = geom(c, from), g1 = geom(c, to);
+    int n = 0;
+    *n_els = 0;
+    const int16_t H = UI_TOPBAR_H;
+#define BAND(...) (b[n++] = (ui_band_t){ __VA_ARGS__ })
+    bool panel0 = from == CS_KB || from == CS_EMOJI, panel1 = to == CS_KB || to == CS_EMOJI;
+    if (!c->alt) {
+        const int16_t bot = UI_H - DOCK_H, py = UI_H - DOCK_H - PANEL_H;
+        BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H);
+        if (!panel0 && panel1 && from == CS_REST) {
+            /* the list and the field move up, the panel comes up below */
+            BAND(.y0 = H, .y1 = bot, .dy1 = -PANEL_H, .clip0 = H, .clip1 = bot);
+            BAND(.y0 = py, .y1 = bot, .dy0 = PANEL_H, .clip0 = H, .clip1 = bot, .from_new = true);
+        } else if (panel0 && !panel1 && to == CS_REST) {
+            BAND(.y0 = py, .y1 = bot, .dy1 = PANEL_H, .clip0 = H, .clip1 = bot);
+            BAND(.y0 = H, .y1 = bot, .dy0 = -PANEL_H, .clip0 = H, .clip1 = bot, .from_new = true);
+        } else if (from == CS_KB && to == CS_EMOJI) {
+            /* the palette slides over the keyboard */
+            BAND(.y0 = H, .y1 = bot, .clip0 = H, .clip1 = bot);
+            BAND(.y0 = py, .y1 = bot, .dy0 = PANEL_H, .clip0 = py, .clip1 = bot, .from_new = true);
+        } else if (from == CS_EMOJI && to == CS_KB) {
+            BAND(.y0 = H, .y1 = bot, .clip0 = H, .clip1 = bot, .from_new = true);
+            BAND(.y0 = py, .y1 = bot, .dy1 = PANEL_H, .clip0 = py, .clip1 = bot);
+        } else if (from == CS_REST && to == CS_TRAY) {
+            /* the list moves up, the tiles come in one after the other */
+            BAND(.y0 = g1.list_b, .y1 = bot, .clip0 = H, .clip1 = bot, .from_new = true);
+            BAND(.y0 = H, .y1 = g0.list_b, .dy1 = g1.list_b - g0.list_b, .clip0 = H, .clip1 = g0.list_b);
+        } else if (from == CS_TRAY && to == CS_REST) {
+            BAND(.y0 = g0.list_b, .y1 = bot, .clip0 = H, .clip1 = bot);
+            BAND(.y0 = H, .y1 = g1.list_b, .dy0 = g0.list_b - g1.list_b, .clip0 = H, .clip1 = g1.list_b,
+                 .from_new = true);
+        } else {
+            return 0;
+        }
+    } else {
+        const int16_t kb_y = UI_H - PANEL_H;
+        int16_t row_y = (int16_t)(UI_H - BAR_M - (PILL_H + (c->lines - 1) * line_h(c)));
+        bool dim0 = from == CS_TRAY || from == CS_EMOJI, dim1 = to == CS_TRAY || to == CS_EMOJI;
+        uint8_t v0 = dim0 ? DIM_OPA : 0, v1 = dim1 ? DIM_OPA : 0;
+        if (from == CS_REST && to == CS_KB) {
+            BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H);
+            BAND(.y0 = H, .y1 = UI_H, .dy1 = -PANEL_H, .clip0 = H, .clip1 = UI_H);
+            BAND(.y0 = kb_y, .y1 = UI_H, .dy0 = PANEL_H, .clip0 = H, .clip1 = UI_H, .from_new = true);
+        } else if (from == CS_KB && to == CS_REST) {
+            BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H);
+            BAND(.y0 = kb_y, .y1 = UI_H, .dy1 = PANEL_H, .clip0 = H, .clip1 = UI_H);
+            BAND(.y0 = H, .y1 = UI_H, .dy0 = -PANEL_H, .clip0 = H, .clip1 = UI_H, .from_new = true);
+        } else if ((from == CS_REST && to == CS_TRAY) || (from == CS_TRAY && to == CS_REST)) {
+            /* the pill grows from its row, the page dims and moves up */
+            bool open = to == CS_TRAY;
+            const geom_t *gl = open ? &g0 : &g1;            /* the long list */
+            int16_t d = (int16_t)(g0.list_b - g1.list_b);   /* > 0 opening */
+            int16_t top = (int16_t)(open ? g1.bar_y : g0.bar_y);
+            BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .veil0 = v0, .veil1 = v1, .from_new = !open);
+            BAND(.y0 = H, .y1 = (int16_t)gl->list_b, .dy0 = open ? 0 : d, .dy1 = open ? -d : 0, .clip0 = H,
+                 .clip1 = UI_H, .veil0 = v0, .veil1 = v1, .from_new = !open);
+            BAND(.y0 = row_y, .y1 = UI_H, .clip0 = row_y, .clip1 = UI_H, .from_new = true);
+            BAND(.y0 = top, .y1 = row_y, .dy0 = open ? (int16_t)d : 0, .dy1 = open ? 0 : (int16_t)-d, .clip0 = 0,
+                 .clip1 = row_y, .from_new = open);
+        } else if (to == CS_EMOJI || from == CS_EMOJI) {
+            /* the palette's pill rises over the field like a sheet */
+            bool open = to == CS_EMOJI;
+            const geom_t *gs = open ? &g0 : &g1;            /* the state with the field */
+            const geom_t *ge = open ? &g1 : &g0;            /* the palette */
+            int16_t d = (int16_t)(gs->list_b - ge->list_b);
+            int16_t rise = (int16_t)(UI_H - ge->bar_y);
+            BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .veil0 = v0, .veil1 = v1, .from_new = !open);
+            BAND(.y0 = H, .y1 = (int16_t)gs->list_b, .dy0 = open ? 0 : d, .dy1 = open ? -d : 0, .clip0 = H,
+                 .clip1 = UI_H, .veil0 = v0, .veil1 = v1, .from_new = !open);
+            BAND(.y0 = (int16_t)gs->list_b, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H, .from_new = !open);
+            BAND(.y0 = (int16_t)ge->bar_y, .y1 = UI_H, .dy0 = open ? rise : 0, .dy1 = open ? 0 : rise, .clip0 = 0,
+                 .clip1 = UI_H, .from_new = open);
+        } else {
+            return 0;
+        }
+    }
+#undef BAND
+    if (to == CS_TRAY) {
+        /* in one after the other: 80 ms, then 50 ms apart */
+        for (int i = 0; i < 4; i++) {
+            els[i] = c->tile[i];
+            dl[i] = (uint16_t)(80 + 50 * i);
+        }
+        *n_els = 4;
+    }
+    return n;
+}
+
+static void cs_set(ui_page_t *p, cs_t to)
+{
+    conv_ctx_t *c = p->ctx;
+    if (c->cs == to) return;
+    if (to != CS_REST && !c->can_send) return;
+    ui_band_t b[UI_BAND_MAX];
+    lv_obj_t *els[4];
+    uint16_t dl[4];
+    int n_els = 0;
+    int n = bands(c, c->cs, to, b, els, dl, &n_els);
+    c->next = to;
+    if (n > 0) ui_nav_slide(p, cs_apply, b, n, els, dl, n_els, SLIDE_MS);
+    else cs_apply(p);
+}
+
+static void send_now(ui_page_t *p, const char *t)
+{
+    conv_ctx_t *c = p->ctx;
     if (!t || !t[0] || !c->can_send) return;
+    if (strlen(t) > SEND_MAX_BYTES) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
     uint32_t seq = ++s_seq;
     if (simplego_core_send_text(t, seq) != 0) {
         ui_toast(ui_str(S_ST_FAILED));
@@ -970,8 +1350,15 @@ static void send_now(void *user)
             break;
         }
     }
-    lv_textarea_set_text(c->ta, "");
     enter_anim(c, row, true);
+}
+
+static void send_field(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    if (!has_text(c)) return;
+    send_now(p, lv_textarea_get_text(c->ta));
+    lv_textarea_set_text(c->ta, "");
 }
 
 static void ta_changed(lv_event_t *e)
@@ -979,29 +1366,307 @@ static void ta_changed(lv_event_t *e)
     ui_page_t *p = lv_event_get_user_data(e);
     conv_ctx_t *c = p->ctx;
     while (strlen(lv_textarea_get_text(c->ta)) > SEND_MAX_BYTES) lv_textarea_delete_char(c->ta);
+    field_measure(p);
+    look_update(p);
 }
 
-static void compose_tapped(lv_event_t *e)
+static void field_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
     conv_ctx_t *c = p->ctx;
-    if (c->kb || !c->can_send) return;
-    c->kb = ui_kb_create(p->root, c->ta, S_KEY_SEND, false, send_now, p);
-    lv_obj_set_y(c->compose, UI_H - UI_KB_H - COMPOSE_H);
-    lv_obj_set_height(c->list, UI_H - UI_TOPBAR_H - COMPOSE_H - UI_KB_H);
-    lv_obj_move_foreground(c->compose);
-    scroll_bottom(c);
+    if (c->can_send && c->cs != CS_KB) cs_set(p, CS_KB);
 }
 
 static void list_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
-    lv_async_call(kb_close_async, p);
+    cs_set(p, CS_REST);
 }
 
-static void send_tapped(lv_event_t *e)
+/* ---- the attachment tiles ---- */
+
+static void tile_note(lv_event_t *e)
 {
-    send_now(lv_event_get_user_data(e));
+    ui_toast(ui_str((ui_str_t)(intptr_t)lv_event_get_user_data(e)));
+}
+
+/* One-time link: an invitation for a new contact (the Link screen's
+ * backend), sent into this chat once the core has made it */
+static void tile_link(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    int64_t now = esp_timer_get_time();
+    if (!c->can_send || (c->link_wait && now - c->link_t0 < 30000000LL)) return;
+    if (ui_net_state() != UI_NET_CONNECTED) {
+        ui_toast(ui_str(S_LINK_OFFLINE));
+        return;
+    }
+    char name[32];
+    ui_contact_name_new(name, sizeof(name));
+    if (smp_request_add_contact(name) != 0) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    p4_mem_state(P4_MEM_INVITATION);
+    c->link_wait = true;
+    c->link_t0 = now;
+    ui_toast(ui_str(S_LINK_MAKING));
+    cs_set(p, CS_REST);
+}
+
+static lv_obj_t *tile_new(lv_obj_t *row, const lv_image_dsc_t *img, ui_str_t label)
+{
+    /* flex 1, 112 high, padding 12 4 0, radius 18, #1F1F23, gap 7 */
+    lv_obj_t *t = ui_box(row);
+    lv_obj_set_height(t, TILE_H);
+    lv_obj_set_flex_grow(t, 1);
+    lv_obj_set_style_pad_top(t, 12, 0);
+    lv_obj_set_style_pad_hor(t, 4, 0);
+    lv_obj_set_style_radius(t, 18, 0);
+    lv_obj_set_style_bg_color(t, UI_COL(0x1F1F23), 0);
+    lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(t, UI_COL(0x2A2A2E), LV_STATE_PRESSED);
+    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(t, 7, 0);
+    lv_obj_set_clickable(t, true);
+    ui_overflow(t, 16);
+    ui_icon(t, img, 46);
+    lv_obj_t *l = ui_label_center(t, &ui_font_inter_500_14, 0xEDEDEF, 16, lv_pct(100), ui_str(label));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    return t;
+}
+
+/* the four tiles in a row of parent (left, right and top inset) */
+static void tiles_build(ui_page_t *p, lv_obj_t *parent, int32_t inset, int32_t top)
+{
+    conv_ctx_t *c = p->ctx;
+    c->tiles = ui_box(parent);
+    lv_obj_set_pos(c->tiles, inset, top);
+    lv_obj_set_size(c->tiles, lv_obj_get_style_width(parent, 0) - 2 * inset, TILE_H);
+    lv_obj_set_flex_flow(c->tiles, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(c->tiles, 8, 0);
+    ui_overflow(c->tiles, 16);
+    c->tile[0] = tile_new(c->tiles, &ui_img_lr_gallery_46, S_TILE_GALLERY);
+    c->tile[1] = tile_new(c->tiles, &ui_img_lr_camera_46, S_TILE_CAMERA);
+    c->tile[2] = tile_new(c->tiles, &ui_img_lr_file_46, S_TILE_FILE);
+    c->tile[3] = tile_new(c->tiles, &ui_img_lr_link_46, S_TILE_LINK);
+    lv_obj_add_event_cb(c->tile[0], tile_note, LV_EVENT_CLICKED, (void *)(intptr_t)S_NOTE_FILES);
+    lv_obj_add_event_cb(c->tile[1], tile_note, LV_EVENT_CLICKED, (void *)(intptr_t)S_NOTE_CAMERA);
+    lv_obj_add_event_cb(c->tile[2], tile_note, LV_EVENT_CLICKED, (void *)(intptr_t)S_NOTE_FILES);
+    lv_obj_add_event_cb(c->tile[3], tile_link, LV_EVENT_CLICKED, p);
+}
+
+/* ---- GO ---- */
+
+void ui_conv_go(ui_page_t *p, ui_go_gesture_t g)
+{
+    if (!p || p->def != &ui_pg_conv) return;
+    conv_ctx_t *c = p->ctx;
+    if (!c->can_send) return;
+    bool text = has_text(c);
+    if (g == UI_GO_TAP) {
+        if (c->cs == CS_EMOJI) cs_set(p, CS_KB);           /* back to the keyboard */
+        else if (text) send_field(p);
+        else cs_set(p, c->cs == CS_TRAY ? CS_REST : CS_TRAY);
+    } else if (g == UI_GO_HOLD) {
+        if (!text) ui_toast(ui_str(S_NOTE_VOICE));
+        else if (c->pal) cs_set(p, c->cs == CS_EMOJI ? CS_KB : CS_EMOJI);
+    }
+}
+
+/* GO 52 in the field: a tap (after DOUBLE_MS without a second one), a
+ * hold of 420 ms, the double tap that locks */
+static void go52_tap_cb(lv_timer_t *t)
+{
+    ui_page_t *p = lv_timer_get_user_data(t);
+    conv_ctx_t *c = p->ctx;
+    lv_timer_pause(t);
+    if (!c->go_last_tap) return;
+    c->go_last_tap = 0;
+    if (!ui_nav_busy()) ui_conv_go(p, UI_GO_TAP);
+}
+
+static void go52_hold_cb(lv_timer_t *t)
+{
+    ui_page_t *p = lv_timer_get_user_data(t);
+    conv_ctx_t *c = p->ctx;
+    lv_timer_pause(t);
+    c->go_held = true;
+    c->go_last_tap = 0;
+    lv_timer_pause(c->go_tap);
+    if (!ui_nav_busy()) ui_conv_go(p, UI_GO_HOLD);
+}
+
+static void go52_event(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) {
+        c->go_held = false;
+        lv_obj_set_style_transform_scale(c->go52_img, 240, 0);
+        lv_timer_set_period(c->go_hold, ui_ms(GO52_HOLD_MS));
+        lv_timer_reset(c->go_hold);
+        lv_timer_resume(c->go_hold);
+    } else if (code == LV_EVENT_PRESS_LOST) {
+        lv_timer_pause(c->go_hold);
+        lv_obj_remove_local_style_prop(c->go52_img, LV_STYLE_TRANSFORM_SCALE_X, 0);
+        lv_obj_remove_local_style_prop(c->go52_img, LV_STYLE_TRANSFORM_SCALE_Y, 0);
+    } else if (code == LV_EVENT_RELEASED) {
+        lv_timer_pause(c->go_hold);
+        lv_obj_remove_local_style_prop(c->go52_img, LV_STYLE_TRANSFORM_SCALE_X, 0);
+        lv_obj_remove_local_style_prop(c->go52_img, LV_STYLE_TRANSFORM_SCALE_Y, 0);
+        if (c->go_held) return;
+        int64_t now = esp_timer_get_time();
+        if (c->go_last_tap && now - c->go_last_tap < (int64_t)ui_ms(GO52_DOUBLE_MS) * 1000) {
+            c->go_last_tap = 0;
+            lv_timer_pause(c->go_tap);
+            ui_go_gesture(UI_GO_DOUBLE, 0, 0);
+            return;
+        }
+        c->go_last_tap = now;
+        lv_timer_set_period(c->go_tap, ui_ms(GO52_DOUBLE_MS));
+        lv_timer_reset(c->go_tap);
+        lv_timer_resume(c->go_tap);
+    }
+}
+
+/* ---- building the field ---- */
+
+static void ta_new(ui_page_t *p, lv_obj_t *parent)
+{
+    conv_ctx_t *c = p->ctx;
+    c->ta = lv_textarea_create(parent);
+    lv_obj_remove_style_all(c->ta);
+    lv_obj_set_flex_grow(c->ta, 1);
+    lv_obj_set_height(c->ta, line_h(c));
+    lv_textarea_set_placeholder_text(c->ta, ui_str(S_MESSAGE_HINT));
+    lv_obj_set_style_text_font(c->ta, field_font(c), 0);
+    lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT), 0);
+    lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT_SECONDARY), LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_border_side(c->ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+    lv_obj_set_style_border_width(c->ta, 2, LV_PART_CURSOR);
+    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_ACC), LV_PART_CURSOR);
+    lv_obj_set_style_anim_duration(c->ta, 500, LV_PART_CURSOR);
+    lv_obj_set_scrollbar_mode(c->ta, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_state(c->ta, LV_STATE_FOCUSED);
+    lv_obj_add_event_cb(c->ta, field_tapped, LV_EVENT_CLICKED, p);
+    lv_obj_add_event_cb(c->ta, ta_changed, LV_EVENT_VALUE_CHANGED, p);
+}
+
+static lv_obj_t *count_new(lv_obj_t *parent)
+{
+    lv_obj_t *l = ui_label(parent, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, "");
+    lv_obj_set_ignore_layout(l, true);
+    lv_obj_set_hidden(l, true);
+    return l;
+}
+
+/* main layout: the strip above the dock (bottom 104, 64 high, padding
+ * 0 24, #141416, a line on top), the tiles' area above it */
+static void field_main(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    c->tray = ui_box(p->root);
+    lv_obj_set_size(c->tray, UI_W, TRAY_H);
+    lv_obj_set_style_bg_color(c->tray, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(c->tray, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(c->tray, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(c->tray, 1, 0);
+    lv_obj_set_style_border_color(c->tray, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_style_width(c->tray, UI_W, 0);
+    ui_overflow(c->tray, 16);
+    tiles_build(p, c->tray, 12, 12);
+
+    c->field = ui_box(p->root);
+    lv_obj_set_size(c->field, UI_W, FIELD_H);
+    lv_obj_set_style_bg_color(c->field, UI_COL(0x141416), 0);
+    lv_obj_set_style_bg_opa(c->field, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(c->field, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(c->field, 1, 0);
+    lv_obj_set_style_border_color(c->field, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_style_pad_hor(c->field, 24, 0);
+    lv_obj_set_flex_flow(c->field, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(c->field, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_clickable(c->field, true);
+    lv_obj_add_event_cb(c->field, field_tapped, LV_EVENT_CLICKED, p);
+    ta_new(p, c->field);
+    c->count = count_new(c->field);
+    lv_obj_align(c->count, LV_ALIGN_TOP_RIGHT, 14, 4);
+}
+
+/* GO in the field: the bar (#0A0A0B, a line on top) holds the pill (16
+ * in, radius 30, #18181B) with its row (padding 0 4 0 22) at the bottom:
+ * the text and GO 52; the tiles at the pill's top (10 in). Over the page
+ * a dim (rgba(5,5,6,.6)) while the tiles or the palette show. */
+static void field_alt(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    c->dim = ui_box(p->root);
+    lv_obj_set_size(c->dim, UI_W, UI_H);
+    lv_obj_set_style_bg_color(c->dim, UI_COL(UI_C_DIM), 0);
+    lv_obj_set_style_bg_opa(c->dim, DIM_OPA, 0);
+    lv_obj_set_clickable(c->dim, true);
+    lv_obj_add_event_cb(c->dim, list_tapped, LV_EVENT_CLICKED, p);
+
+    c->bar = ui_box(p->root);
+    lv_obj_set_size(c->bar, UI_W, PILL_H + 2 * BAR_M);
+    lv_obj_set_style_bg_color(c->bar, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(c->bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(c->bar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(c->bar, 1, 0);
+    lv_obj_set_style_border_color(c->bar, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_clickable(c->bar, true);         /* a press on it is not the list's */
+
+    c->pill = ui_box(c->bar);
+    lv_obj_set_pos(c->pill, BAR_M, BAR_M);
+    lv_obj_set_size(c->pill, UI_W - 2 * BAR_M, PILL_H);
+    lv_obj_set_style_width(c->pill, UI_W - 2 * BAR_M, 0);
+    lv_obj_set_style_radius(c->pill, 30, 0);
+    lv_obj_set_style_bg_color(c->pill, UI_COL(0x18181B), 0);
+    lv_obj_set_style_bg_opa(c->pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_clip_corner(c->pill, true, 0);
+    tiles_build(p, c->pill, 10, 10);
+
+    c->row = ui_box(c->pill);
+    lv_obj_set_size(c->row, lv_pct(100), PILL_H);
+    lv_obj_align(c->row, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_set_style_pad_left(c->row, 22, 0);
+    lv_obj_set_style_pad_right(c->row, 4, 0);
+    lv_obj_set_flex_flow(c->row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(c->row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END);
+    lv_obj_set_style_pad_column(c->row, 8, 0);
+    lv_obj_set_clickable(c->row, true);
+    lv_obj_add_event_cb(c->row, field_tapped, LV_EVENT_CLICKED, p);
+    ui_overflow(c->row, 28);
+    ta_new(p, c->row);
+    lv_obj_set_style_align(c->ta, LV_ALIGN_LEFT_MID, 0);
+    c->count = count_new(c->row);
+    lv_obj_align(c->count, LV_ALIGN_TOP_RIGHT, -60, 4);
+
+    /* GO 52 at the row's bottom (4 px in): its looks are images with
+     * their glow (108 x 108) */
+    c->go52 = ui_box(c->row);
+    lv_obj_set_size(c->go52, 52, 52);
+    lv_obj_set_style_margin_bottom(c->go52, 4, 0);
+    lv_obj_set_clickable(c->go52, true);
+    lv_obj_set_ext_click_area(c->go52, 8);
+    ui_overflow(c->go52, 28);
+    c->go52_img = lv_image_create(c->go52);
+    lv_image_set_src(c->go52_img, &ui_img_go52_rest);
+    lv_obj_center(c->go52_img);
+    lv_obj_set_clickable(c->go52_img, false);
+    lv_obj_set_style_transform_pivot_x(c->go52_img, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(c->go52_img, lv_pct(50), 0);
+    lv_obj_add_event_cb(c->go52, go52_event, LV_EVENT_PRESSED, p);
+    lv_obj_add_event_cb(c->go52, go52_event, LV_EVENT_RELEASED, p);
+    lv_obj_add_event_cb(c->go52, go52_event, LV_EVENT_PRESS_LOST, p);
+    c->go_hold = lv_timer_create(go52_hold_cb, GO52_HOLD_MS, p);
+    lv_timer_pause(c->go_hold);
+    c->go_tap = lv_timer_create(go52_tap_cb, GO52_DOUBLE_MS, p);
+    lv_timer_pause(c->go_tap);
 }
 
 static void delete_confirmed(void *user)
@@ -1018,7 +1683,7 @@ static void dots_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
     conv_ctx_t *c = p->ctx;
-    if (c->kb) kb_close_async(p);
+    cs_set(p, CS_REST);
     char name[40], t[80];
     ui_contact_name(c->idx, name, sizeof(name));
     snprintf(t, sizeof(t), ui_str(S_DELETE_TITLE), name);
@@ -1047,11 +1712,18 @@ static void conv_build(ui_page_t *p)
     ui_contact_name(c->idx, name, sizeof(name));
     snprintf(c->name, sizeof(c->name), "%s", name);
 
-    /* messages: top 88, bottom 96, padding 16 16 12, gap 8 */
+    /* Phone 17: GO in the dock (main layout) or in the field */
+    c->alt = ui_go_in_field();
+    p->go = c->alt ? UI_GO_OFF : UI_GO_CHAT;
+    c->lines = 1;
+    c->cs = c->next = CS_REST;
+    own_grad_init();
+
+    /* messages: top 88, down to the field, padding 14 16 12, gap 8 */
     c->list = ui_box(p->root);
     lv_obj_set_pos(c->list, 0, UI_TOPBAR_H);
-    lv_obj_set_size(c->list, UI_W, UI_H - UI_TOPBAR_H - COMPOSE_H);
-    lv_obj_set_style_pad_top(c->list, 16, 0);
+    lv_obj_set_size(c->list, UI_W, UI_H - UI_TOPBAR_H - DOCK_H - FIELD_H);
+    lv_obj_set_style_pad_top(c->list, 14, 0);
     lv_obj_set_style_pad_hor(c->list, 16, 0);
     lv_obj_set_style_pad_bottom(c->list, 12, 0);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
@@ -1104,54 +1776,9 @@ static void conv_build(ui_page_t *p)
     lv_obj_center(di);
     lv_obj_add_event_cb(dots, dots_tapped, LV_EVENT_CLICKED, p);
 
-    /* compose: 96 px, padding 0 16, gap 12; field 52, border 2 route line.
-     * The attachment button comes with the file step. */
-    c->compose = ui_box(p->root);
-    lv_obj_set_size(c->compose, UI_W, COMPOSE_H);
-    lv_obj_set_pos(c->compose, 0, UI_H - COMPOSE_H);
-    lv_obj_set_style_bg_color(c->compose, UI_COL(UI_C_BACKGROUND), 0);
-    lv_obj_set_style_bg_opa(c->compose, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_side(c->compose, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_border_width(c->compose, 1, 0);
-    lv_obj_set_style_border_color(c->compose, UI_COL(UI_C_LINE), 0);
-    lv_obj_set_style_pad_hor(c->compose, 16, 0);
-    lv_obj_set_flex_flow(c->compose, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(c->compose, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(c->compose, 12, 0);
-    ui_overflow(c->compose, 16);
-    if (!c->can_send) lv_obj_set_hidden(c->compose, true);
-    lv_obj_t *f = ui_box(c->compose);
-    lv_obj_set_height(f, 52);
-    lv_obj_set_flex_grow(f, 1);
-    lv_obj_set_style_radius(f, 26, 0);
-    lv_obj_set_style_bg_color(f, UI_COL(UI_C_SURFACE), 0);
-    lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(f, 2, 0);
-    lv_obj_set_style_border_color(f, UI_COL(UI_C_ACC_BORDER), 0);
-    lv_obj_set_style_pad_hor(f, 18, 0);
-    lv_obj_set_clickable(f, true);
-    lv_obj_add_event_cb(f, compose_tapped, LV_EVENT_CLICKED, p);
-    c->ta = lv_textarea_create(f);
-    lv_obj_remove_style_all(c->ta);
-    lv_obj_set_width(c->ta, lv_pct(100));
-    lv_obj_set_height(c->ta, LV_SIZE_CONTENT);
-    lv_obj_center(c->ta);
-    lv_textarea_set_one_line(c->ta, true);
-    lv_textarea_set_placeholder_text(c->ta, ui_str(S_MESSAGE_HINT));
-    lv_obj_set_style_text_font(c->ta, UI_F_BODY, 0);
-    lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT), 0);
-    lv_obj_set_style_text_color(c->ta, UI_COL(UI_C_TEXT_SECONDARY), LV_PART_TEXTAREA_PLACEHOLDER);
-    lv_obj_set_style_border_side(c->ta, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
-    lv_obj_set_style_border_width(c->ta, 2, LV_PART_CURSOR);
-    lv_obj_set_style_border_color(c->ta, UI_COL(UI_C_ACC), LV_PART_CURSOR);
-    lv_obj_set_style_anim_duration(c->ta, 500, LV_PART_CURSOR);
-    lv_obj_add_state(c->ta, LV_STATE_FOCUSED);
-    lv_obj_add_event_cb(c->ta, compose_tapped, LV_EVENT_CLICKED, p);
-    lv_obj_add_event_cb(c->ta, ta_changed, LV_EVENT_VALUE_CHANGED, p);
-    lv_obj_t *sb = ui_icon(c->compose, &ui_img_lr_send_56, 56);
-    lv_obj_set_clickable(sb, true);
-    lv_obj_set_ext_click_area(sb, 8);
-    lv_obj_add_event_cb(sb, send_tapped, LV_EVENT_CLICKED, p);
+    if (c->alt) field_alt(p);
+    else field_main(p);
+    lay_out(p);
 
     c->reload = lv_timer_create(reload_cb, 250, p);
     lv_timer_pause(c->reload);
@@ -1163,9 +1790,14 @@ static void conv_build(ui_page_t *p)
 static void conv_destroy(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
-    lv_async_call_cancel(kb_close_async, p);
     if (c->reload) lv_timer_delete(c->reload);
     c->reload = NULL;
+    if (c->go_hold) lv_timer_delete(c->go_hold);
+    if (c->go_tap) lv_timer_delete(c->go_tap);
+    c->go_hold = c->go_tap = NULL;
+    /* an invitation for the chat that was not made yet goes with it */
+    if (c->link_wait) smp_abort_pending_contact();
+    c->link_wait = false;
     if (c->join_sheet) smp_request_link_cancel();
 }
 
@@ -1220,19 +1852,24 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
             ui_toast(ui_core_text(e->text));
         }
         break;
+    case SG_EVT_SHOW_QR:
+        if (c->link_wait) {
+            c->link_wait = false;
+            size_t n = strlen(e->text);
+            if (n > 0 && n <= SEND_MAX_BYTES) {
+                send_now(p, e->text);
+            } else {
+                ui_toast(ui_str(S_ST_FAILED));
+                smp_abort_pending_contact();
+            }
+        }
+        break;
     case SG_EVT_LINK_DONE:
         if (ui_nav_top() == p) ui_toast(ui_str(S_JOIN_SENT));
         break;
     default:
         break;
     }
-}
-
-void ui_conv_go(ui_page_t *p, ui_go_gesture_t g)
-{
-    /* no conversation has GO in its dock yet */
-    (void)p;
-    (void)g;
 }
 
 static void conv_tick(ui_page_t *p)

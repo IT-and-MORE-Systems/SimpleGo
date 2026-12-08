@@ -309,6 +309,14 @@ typedef enum {
     S_CAP_IN_CONV,
     S_GO_IN_DOCK,
     S_GO_IN_FIELD,
+    /* Phone 17: a conversation's field */
+    S_TILE_GALLERY,
+    S_TILE_CAMERA,
+    S_TILE_FILE,
+    S_NOTE_VOICE,
+    S_NOTE_FILES,
+    S_NOTE_CAMERA,
+    S_LINK_SENT_SUB,
     S_COUNT
 } ui_str_t;
 

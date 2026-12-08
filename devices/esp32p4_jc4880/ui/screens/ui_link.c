@@ -37,7 +37,7 @@ typedef struct {
     bool shown;
 } link_ctx_t;
 
-static void contact_name_new(char *buf, size_t cap)
+void ui_contact_name_new(char *buf, size_t cap)
 {
     int highest = 0;
     for (int i = 0; i < SG_MAX_CONTACTS; i++) {
@@ -133,7 +133,7 @@ static void request(ui_page_t *p)
         return;
     }
     char name[32];
-    contact_name_new(name, sizeof(name));
+    ui_contact_name_new(name, sizeof(name));
     if (smp_request_add_contact(name) == 0) {
         p4_mem_state(P4_MEM_INVITATION);
         c->requested = true;

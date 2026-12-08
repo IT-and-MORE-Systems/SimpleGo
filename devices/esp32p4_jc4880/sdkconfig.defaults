@@ -65,6 +65,9 @@ CONFIG_LV_USE_PPA=y
 CONFIG_LV_USE_PPA_IMG=y
 # the PPA works on whole L2 cache lines of the draw buffers
 CONFIG_LV_DRAW_BUF_ALIGN=128
+# own messages are a three-stop gradient (Phone 17: top 0, base 55 %,
+# bottom 100 %)
+CONFIG_LV_GRADIENT_MAX_STOPS=3
 
 # Wi-Fi through the ESP32-C6 (esp_hosted 3.1, SDIO on SDMMC slot 1). The
 # host defaults match the board: 4-bit, 40 MHz, CLK 18, CMD 19, D0-D3

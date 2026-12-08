@@ -392,6 +392,8 @@ static void appear_pos(lv_event_t *e)
     appear_ctx_t *c = p->ctx;
     bool field = lv_event_get_current_target(e) == c->pos[1];
     ui_go_in_field_set(field);
+    /* an open conversation takes the new layout when it shows again */
+    ui_nav_rebuild_kind(&ui_pg_conv);
     pos_paint(c->pos[0], !field);
     pos_paint(c->pos[1], field);
 }

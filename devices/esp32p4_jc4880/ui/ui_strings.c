@@ -451,6 +451,13 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_CAP_IN_CONV]     = { "IN A CONVERSATION", "IM CHAT" },
     [S_GO_IN_DOCK]      = { "GO in the dock", "GO im Dock" },
     [S_GO_IN_FIELD]     = { "GO in the field", "GO im Feld" },
+    [S_TILE_GALLERY]    = { "Gallery", "Galerie" },
+    [S_TILE_CAMERA]     = { "Camera", "Kamera" },
+    [S_TILE_FILE]       = { "File", "Datei" },
+    [S_NOTE_VOICE]      = { "Voice messages come later", "Sprachnachrichten kommen später" },
+    [S_NOTE_FILES]      = { "Comes with file transfer", "Kommt mit der Dateiübertragung" },
+    [S_NOTE_CAMERA]     = { "Camera not available yet", "Kamera noch nicht verfügbar" },
+    [S_LINK_SENT_SUB]   = { "Invitation for a new contact", "Einladung für einen neuen Kontakt" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

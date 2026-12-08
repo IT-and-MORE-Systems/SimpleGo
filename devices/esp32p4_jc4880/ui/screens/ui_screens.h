@@ -100,6 +100,9 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time);
 /* The GO gestures (ui_go.h): what each opens or closes */
 void ui_go_gesture(ui_go_gesture_t gesture, int x, int y);
 
+/** The name of the next invitation's contact ("Contact N") */
+void ui_contact_name_new(char *buf, size_t cap);
+
 /* ---- sheets (built from the tokens: sheet colour, radius 32) ---- */
 
 typedef void (*ui_sheet_cb_t)(void *user);

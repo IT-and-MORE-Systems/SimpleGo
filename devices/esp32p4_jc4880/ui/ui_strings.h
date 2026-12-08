@@ -54,11 +54,6 @@ typedef enum {
     S_KEY_SEND,
     S_KEY_JOIN,
     /* chats */
-    S_CHATS,
-    S_ST_CONNECTED,
-    S_ST_CONNECTING,
-    S_ST_OFFLINE,
-    S_ST_TOR_WAIT,
     S_SEG_ALL,
     S_SEG_CONTACTS,
     S_WAITING,

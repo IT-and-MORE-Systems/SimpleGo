@@ -223,9 +223,8 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *dot, *status, *seg, *list;
+    lv_obj_t *seg, *list;
     int mode;                   /* 0 all, 1 contacts */
-    ui_net_t net;
     bool refresh_due;
     bool shown;                 /* shown once: the list was built for it */
     lv_timer_t *refresh;
@@ -233,18 +232,6 @@ typedef struct {
 
 static bool s_sheen_done;
 static int s_mode;              /* the segment survives the page */
-
-static void status_paint(chats_ctx_t *c)
-{
-    c->net = ui_net_state();
-    static const ui_str_t txt[4] = { S_ST_OFFLINE, S_ST_CONNECTING, S_ST_CONNECTED, S_ST_TOR_WAIT };
-    lv_label_set_text(c->status, ui_str(txt[c->net]));
-    /* gold dot with its glow when connected, warning colour when offline */
-    uint32_t col = c->net == UI_NET_CONNECTED ? UI_C_ACC
-                 : c->net == UI_NET_OFFLINE ? UI_C_WARNING : UI_C_TEXT_SECONDARY;
-    lv_obj_set_style_bg_color(c->dot, UI_COL(col), 0);
-    lv_obj_set_style_shadow_width(c->dot, c->net == UI_NET_CONNECTED ? 6 : 0, 0);
-}
 
 static void open_vault(lv_event_t *e)
 {
@@ -363,35 +350,14 @@ static void chats_build(ui_page_t *p)
 {
     chats_ctx_t *c = p->ctx;
     c->mode = s_mode;
-    /* padding 28px 24px 0, gap 18 */
+    /* MainNoTitle.dc.html: no title and no status line, the segment
+     * bar 20 px from the top (the connection shows in the GO), gap 18 */
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_size(col, UI_W, UI_H - UI_DOCK_H);
-    lv_obj_set_style_pad_top(col, 28, 0);
+    lv_obj_set_style_pad_top(col, 20, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 18, 0);
-
-    lv_obj_t *head = ui_box(col);
-    lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(head, 6, 0);
-    lv_obj_t *h = ui_label(head, UI_F_SCREEN, UI_C_TEXT, 30, ui_str(S_CHATS));
-    lv_obj_set_style_text_letter_space(h, 0, 0);
-    lv_obj_t *st = ui_box(head);
-    lv_obj_set_size(st, LV_SIZE_CONTENT, 16);
-    lv_obj_set_flex_flow(st, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(st, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(st, 6, 0);
-    ui_overflow(st, 8);            /* the dot's glow */
-    c->dot = ui_box(st);
-    lv_obj_set_size(c->dot, 7, 7);
-    lv_obj_set_style_radius(c->dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(c->dot, LV_OPA_COVER, 0);
-    lv_obj_set_style_shadow_color(c->dot, UI_COL(UI_C_ACC), 0);
-    lv_obj_set_style_shadow_opa(c->dot, 204, 0);
-    c->status = ui_label(st, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, "");
-    status_paint(c);
 
     const char *segs[3] = { ui_str(S_SEG_ALL), ui_str(S_SEG_CONTACTS), ui_str(S_VAULT) };
     c->seg = ui_segment(col, segs, 3, c->mode, seg_changed, p);
@@ -436,12 +402,6 @@ static void chats_shown(ui_page_t *p)
     }
 }
 
-static void chats_tick(ui_page_t *p)
-{
-    chats_ctx_t *c = p->ctx;
-    if (ui_net_state() != c->net) status_paint(c);
-}
-
 static void chats_event(ui_page_t *p, const sg_event_t *e)
 {
     chats_ctx_t *c = p->ctx;
@@ -468,7 +428,6 @@ const ui_page_def_t ui_pg_chats = {
     .build = chats_build,
     .destroy = chats_destroy,
     .shown = chats_shown,
-    .tick = chats_tick,
     .event = chats_event,
     .ctx_size = sizeof(chats_ctx_t),
     .go = UI_GO_HOME,

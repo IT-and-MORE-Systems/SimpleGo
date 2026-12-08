@@ -58,11 +58,6 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_KEY_SEND]        = { "Send", "Senden" },
     [S_KEY_JOIN]        = { "Join", "Verbinden" },
     /* chats */
-    [S_CHATS]           = { "Chats", "Chats" },
-    [S_ST_CONNECTED]    = { "Connected", "Verbunden" },
-    [S_ST_CONNECTING]   = { "Connecting", "Verbinde" },
-    [S_ST_OFFLINE]      = { "Offline", "Offline" },
-    [S_ST_TOR_WAIT]     = { "Tor not ready", "Tor nicht bereit" },
     [S_SEG_ALL]         = { "All", "Alle" },
     [S_SEG_CONTACTS]    = { "Contacts", "Kontakte" },
     [S_WAITING]         = { "Waiting for confirmation", "Wartet auf Bestätigung" },

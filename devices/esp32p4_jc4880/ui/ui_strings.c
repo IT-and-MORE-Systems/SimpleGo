@@ -81,6 +81,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_YOUR_PROFILE]    = { "Your profile", "Dein Profil" },
     [S_TILE_LINK]       = { "One-time link", "Einmal-Link" },
     [S_TILE_SETTINGS]   = { "Settings", "Einstellungen" },
+    [S_TILE_CHATS]      = { "Chats", "Chats" },
     [S_TILE_SCAN]       = { "Scan code", "Code scannen" },
     [S_GESTURE_HINT]    = { "Swipe down: search\nRight: scan code\nLeft: create link",
                             "Nach unten wischen: Suche\nRechts: Code scannen\nLinks: Link erstellen" },

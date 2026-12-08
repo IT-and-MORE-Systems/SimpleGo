@@ -134,6 +134,8 @@ ICONS = {
     'camera_tile': '<path d="M4 8h3l2-3h6l2 3h3v11H4z M12 9.5a3.5 3.5 0 110 7 3.5 3.5 0 010-7z"/>',
     'file': '<path d="M6 3h8l4 4v14H6z M14 3v4h4"/>',
     'return': '<path d="M19 6v5a3 3 0 01-3 3H6"/><path d="M10 10l-4 4 4 4"/>',
+    # Phone 17b (not drawn in the artboards): a speech bubble, the menu's Chats tile
+    'chats': '<path d="M5 5h14a2 2 0 012 2v8a2 2 0 01-2 2h-7l-5 4v-4H5a2 2 0 01-2-2V7a2 2 0 012-2z"/>',
 }
 GO_TEXT = (0xF7, 0xE7, 0xA6)     # GoReference: the action labels and the search icon
 DOTS = [(12, 5.5), (12, 12), (12, 18.5)]   # three-dot menu, r 1.8, filled
@@ -1188,6 +1190,7 @@ def main() -> int:
         ('ui_img_go_act_link_en', action_label(font_dir, 'Create link', 'link', True), 'GO left: "Create link"'),
         ('ui_img_go_act_link_de', action_label(font_dir, 'Link erstellen', 'link', True), 'GO left: "Link erstellen"'),
         ('ui_img_lr_scan_54', leuchtring(54, 2.5, 'scan', 24), 'Menu: scan tile'),
+        ('ui_img_lr_chats_54', leuchtring(54, 2.5, 'chats', 24), 'Menu: chats tile (Phone 17b)'),
         ('ui_img_lr_camera_64', leuchtring(64, 2.5, 'camera', 28), 'Scan: camera not connected'),
         ('ui_img_lr_warning_72', leuchtring(72, 2.5, 'warning', 32, tone=(WARNING, WARNING_LIGHT)),
          'Safe state: entropy source failed (built from the tokens)'),

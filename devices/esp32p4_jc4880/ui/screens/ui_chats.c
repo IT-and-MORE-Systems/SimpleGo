@@ -31,10 +31,13 @@ static const char *TAG = "UI_CHATS";
  * GO gestures (chats and menu)
  * ====================================================================*/
 
-/* GoReference: a tap opens the menu or closes what is open (the menu,
- * or a GO page back to the chats or the menu below it); the drags open
- * their page as a circle from where GO was released, over the chats or
- * over the menu. A double tap locks (with the calculator on). */
+/* GoReference: a tap opens the menu; the drags open their page as a
+ * circle from where GO was released. Phone 17b (Sascha): GO does the same
+ * on every page with it (in a conversation the tap sends): the tap opens
+ * the menu over the page, or closes it when it is open. A page that is
+ * already in the stack is gone back to instead of opened again (the menu,
+ * search, link and scan), so the stack stays short. A double tap locks
+ * (with the calculator on). */
 void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
 {
     ui_page_t *top = ui_nav_top();
@@ -50,14 +53,20 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
         return;
     }
     if (gesture == UI_GO_HOLD) return;
+    if (top->go != UI_GO_HOME && top->go != UI_GO_CHAT) return;
     if (gesture == UI_GO_TAP) {
-        if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
-        else ui_nav_pop();
+        if (top->def == &ui_pg_menu) ui_nav_pop();
+        else if (ui_nav_find(&ui_pg_menu)) ui_nav_pop_to(&ui_pg_menu);
+        else ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
         return;
     }
-    if (top->go != UI_GO_HOME && top->go != UI_GO_CHAT) return;
     const ui_page_def_t *def = gesture == UI_GO_DOWN ? &ui_pg_search
                              : gesture == UI_GO_LEFT ? &ui_pg_link : &ui_pg_scan;
+    if (top->def == def) return;
+    if (ui_nav_find(def)) {
+        ui_nav_pop_to(def);
+        return;
+    }
     ui_nav_origin(x, y);
     ui_nav_push(def, 0, UI_TR_REVEAL);
 }
@@ -472,12 +481,24 @@ const ui_page_def_t ui_pg_chats = {
 static void menu_profile(lv_event_t *e)
 {
     (void)e;
-    ui_nav_push(&ui_pg_name, 1, UI_TR_PUSH);
+    ui_page_t *n = ui_nav_find(&ui_pg_name);
+    if (n && n->arg == 1) ui_nav_pop_to(&ui_pg_name);
+    else ui_nav_push(&ui_pg_name, 1, UI_TR_PUSH);
+}
+
+/* Phone 17b: a page already in the stack (the menu opens over any page)
+ * is gone back to, not opened a second time */
+static bool tile_back(const ui_page_def_t *def)
+{
+    if (!ui_nav_find(def)) return false;
+    ui_nav_pop_to(def);
+    return true;
 }
 
 /* the tiles of GO pages open them as a circle from the tile */
 static void tile_reveal(lv_event_t *e, const ui_page_def_t *def)
 {
+    if (tile_back(def)) return;
     lv_area_t a;
     lv_obj_get_coords(lv_event_get_current_target(e), &a);
     ui_nav_origin((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
@@ -497,13 +518,20 @@ static void menu_scan(lv_event_t *e)
 static void menu_settings(lv_event_t *e)
 {
     (void)e;
-    ui_nav_push(&ui_pg_settings, 0, UI_TR_PUSH);
+    if (!tile_back(&ui_pg_settings)) ui_nav_push(&ui_pg_settings, 0, UI_TR_PUSH);
 }
 
 static void menu_vault(lv_event_t *e)
 {
     (void)e;
-    ui_nav_push(&ui_pg_vault, 0, UI_TR_PUSH);
+    if (!tile_back(&ui_pg_vault)) ui_nav_push(&ui_pg_vault, 0, UI_TR_PUSH);
+}
+
+/* Phone 17b: the way from the menu to the chat list, from any page */
+static void menu_chats(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_pop_to(&ui_pg_chats);
 }
 
 static lv_obj_t *tile(lv_obj_t *grid, const lv_image_dsc_t *icon, const char *label, lv_event_cb_t cb)
@@ -529,8 +557,8 @@ static lv_obj_t *tile(lv_obj_t *grid, const lv_image_dsc_t *icon, const char *la
 
 /* GoReference: the profile rises at 60 ms; the tiles at the delays of
  * their places in the reference's grid (one row of three: 180, 100,
- * 180 ms; the vault in the second row at 260 ms); the hint fades in after
- * 300 ms */
+ * 180 ms; the vault and, Phone 17b, the chats in the second row at
+ * 260 ms); the hint fades in after 300 ms */
 static void menu_build(ui_page_t *p)
 {
     lv_obj_t *col = ui_box(p->root);
@@ -581,12 +609,13 @@ static void menu_build(ui_page_t *p)
     lv_obj_set_style_pad_column(grid, 12, 0);
     lv_obj_set_style_pad_row(grid, 12, 0);
     ui_overflow(grid, 24);
-    static const uint16_t delay[4] = { 180, 100, 180, 260 };
+    static const uint16_t delay[5] = { 180, 100, 180, 260, 260 };
     ui_nav_rise(p, tile(grid, &ui_img_lr_link_54, ui_str(S_TILE_LINK), menu_link), delay[0], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_scan_54, ui_str(S_TILE_SCAN), menu_scan), delay[1], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[2],
                 UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_vault_54, ui_str(S_VAULT), menu_vault), delay[3], UI_RISE_ITEM);
+    ui_nav_rise(p, tile(grid, &ui_img_lr_chats_54, ui_str(S_TILE_CHATS), menu_chats), delay[4], UI_RISE_ITEM);
 
     /* the double tap only with the calculator on */
     ui_str_t hs = sg_profile_calc_enabled() ? S_GESTURE_HINT_CALC : S_GESTURE_HINT;

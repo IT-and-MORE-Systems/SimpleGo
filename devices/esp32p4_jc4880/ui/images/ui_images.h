@@ -90,6 +90,7 @@ extern lv_image_dsc_t ui_img_go_act_scan_de;   /* 162x40, GO right: "Code scanne
 extern lv_image_dsc_t ui_img_go_act_link_en;   /* 134x40, GO left: "Create link" (accent) */
 extern lv_image_dsc_t ui_img_go_act_link_de;   /* 155x40, GO left: "Link erstellen" (accent) */
 extern lv_image_dsc_t ui_img_lr_scan_54;   /* 82x82, Menu: scan tile (accent) */
+extern lv_image_dsc_t ui_img_lr_chats_54;   /* 82x82, Menu: chats tile (Phone 17b) (accent) */
 extern lv_image_dsc_t ui_img_lr_camera_64;   /* 92x92, Scan: camera not connected (accent) */
 extern lv_image_dsc_t ui_img_lr_warning_72;   /* 100x100, Safe state: entropy source failed (built from the tokens) */
 extern lv_image_dsc_t ui_img_lr_calc_72;   /* 100x100, Setup4Lock: header icon (accent) */
@@ -200,7 +201,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 132
+#define UI_IMG_PACKED_N 133
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -209,7 +210,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 93
+#define UI_IMG_ACCENT_N 94
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

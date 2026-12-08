@@ -76,6 +76,7 @@ typedef enum {
     S_YOUR_PROFILE,
     S_TILE_LINK,
     S_TILE_SETTINGS,
+    S_TILE_CHATS,           /* Phone 17b: the menu's way to the chat list */
     S_TILE_SCAN,
     S_GESTURE_HINT,
     /* scan */

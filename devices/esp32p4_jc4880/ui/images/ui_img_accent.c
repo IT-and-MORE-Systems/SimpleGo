@@ -46,6 +46,7 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_go_act_link_en,
     &ui_img_go_act_link_de,
     &ui_img_lr_scan_54,
+    &ui_img_lr_chats_54,
     &ui_img_lr_camera_64,
     &ui_img_lr_calc_72,
     &ui_img_lr_calc_46,

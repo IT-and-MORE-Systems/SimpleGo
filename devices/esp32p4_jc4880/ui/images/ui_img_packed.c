@@ -66,6 +66,7 @@ extern const uint8_t ui_img_go_act_scan_de_z[4151];
 extern const uint8_t ui_img_go_act_link_en_z[3568];
 extern const uint8_t ui_img_go_act_link_de_z[3957];
 extern const uint8_t ui_img_lr_scan_54_z[4490];
+extern const uint8_t ui_img_lr_chats_54_z[4451];
 extern const uint8_t ui_img_lr_camera_64_z[5253];
 extern const uint8_t ui_img_lr_warning_72_z[5995];
 extern const uint8_t ui_img_lr_calc_72_z[5959];
@@ -200,6 +201,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_act_link_en, ui_img_go_act_link_en_z, 3568 },
     { &ui_img_go_act_link_de, ui_img_go_act_link_de_z, 3957 },
     { &ui_img_lr_scan_54, ui_img_lr_scan_54_z, 4490 },
+    { &ui_img_lr_chats_54, ui_img_lr_chats_54_z, 4451 },
     { &ui_img_lr_camera_64, ui_img_lr_camera_64_z, 5253 },
     { &ui_img_lr_warning_72, ui_img_lr_warning_72_z, 5995 },
     { &ui_img_lr_calc_72, ui_img_lr_calc_72_z, 5959 },

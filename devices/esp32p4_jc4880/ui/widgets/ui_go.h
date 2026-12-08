@@ -1,7 +1,7 @@
 /**
  * SimpleGo - ui_go.h
- * The GO dock: one dock for every page that shows GO (the chats, the GO
- * menu, the scan screen), above the pages, so GO stays where it is while
+ * The GO dock: one dock for every page that shows GO (Phone 17b: every
+ * page with a way back), above the pages, so GO stays where it is while
  * the pages move under it.
  *
  * A solid 104 px dock with a 1 px top line, the 72 px GO button centred
@@ -15,7 +15,8 @@
  *    search icon appears.
  *  - release: down past 32 px opens search, sideways past 70 px scan or
  *    the one-time link; else the pill snaps back with the go spring.
- *  - tap: the GO menu (or closes the open GO page), 280 ms after the tap
+ *  - tap: the GO menu (Phone 17b: on every page with GO; it closes the
+ *    menu when it is open), 280 ms after the tap
  *    if no second tap came. A second tap within 280 ms is the double tap
  *    (the calculator lock: lock now), at once and with nothing moved
  *    before it.

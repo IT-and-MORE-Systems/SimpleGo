@@ -61,6 +61,7 @@ extern const uint8_t ui_img_go_label_3_z[4538];
 extern const uint8_t ui_img_go_search_z[947];
 extern const uint8_t ui_img_go_chev_l_z[396];
 extern const uint8_t ui_img_go_chev_r_z[393];
+extern const uint8_t ui_img_go_back_z[580];
 extern const uint8_t ui_img_go_act_scan_en_z[3629];
 extern const uint8_t ui_img_go_act_scan_de_z[4151];
 extern const uint8_t ui_img_go_act_link_en_z[3568];
@@ -195,6 +196,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_search, ui_img_go_search_z, 947 },
     { &ui_img_go_chev_l, ui_img_go_chev_l_z, 396 },
     { &ui_img_go_chev_r, ui_img_go_chev_r_z, 393 },
+    { &ui_img_go_back, ui_img_go_back_z, 580 },
     { &ui_img_go_act_scan_en, ui_img_go_act_scan_en_z, 3629 },
     { &ui_img_go_act_scan_de, ui_img_go_act_scan_de_z, 4151 },
     { &ui_img_go_act_link_en, ui_img_go_act_link_en_z, 3568 },

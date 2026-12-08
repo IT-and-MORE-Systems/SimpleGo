@@ -118,6 +118,9 @@ struct ui_page {
      * is UI_GO_OFF meanwhile and go_under the page's own */
     uint8_t sheets;
     ui_go_mode_t go_under;
+    /* Phone 17b: no Back in its dock although it is above the root (its
+     * build sets it: a page without a way back) */
+    bool no_back;
 };
 
 void ui_nav_init(lv_obj_t *screen);

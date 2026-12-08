@@ -41,6 +41,7 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_go_search,
     &ui_img_go_chev_l,
     &ui_img_go_chev_r,
+    &ui_img_go_back,
     &ui_img_go_act_scan_en,
     &ui_img_go_act_scan_de,
     &ui_img_go_act_link_en,

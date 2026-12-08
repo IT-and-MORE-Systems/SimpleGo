@@ -870,6 +870,20 @@ def chevron_glow(right):
     return over(img, layer(GO_TEXT, m))
 
 
+def back_glow():
+    """Phone 17b, the Back of the dock (variant D): the back chevron 36 px
+    (viewBox 24), stroke 3.2 in the viewBox (4.8 px), gold, round caps,
+    drop-shadow(0 0 6px gold .6), centred in its 60 x 60 tap area."""
+    box, px = 60, 36
+    sc = px / 24
+    o = (box - px) / 2
+    strokes, _ = parse_icon(ICONS['back'])
+    m = down(stroke_mask(box, strokes, sc, o, o, 3.2 * sc), box)
+    img = Image.new('RGBA', (box, box), (0, 0, 0, 0))
+    img = over(img, layer(GOLD, scale_alpha(blur(m, 3), 0.6)))
+    return over(img, layer(GOLD, m))
+
+
 def profile_disc(d, border, glow_blur, glow_opa):
     """Profile circles (setup name, GO menu): Leuchtring disc without icon."""
     return leuchtring(d, border, glow_blur=glow_blur, glow_opa=glow_opa)
@@ -1167,6 +1181,7 @@ def main() -> int:
         ('ui_img_go_search', glow_icon('search', 22, 2.0), 'GO dragged down: search icon', 'ARGB8888'),
         ('ui_img_go_chev_l', chevron_glow(False), 'GO dock: chevron left'),
         ('ui_img_go_chev_r', chevron_glow(True), 'GO dock: chevron right'),
+        ('ui_img_go_back', back_glow(), 'GO dock: Back, bottom left (Phone 17b)'),
         # the action labels in the stretched pill, per language: the words of
         # S_TILE_SCAN and S_GESTURE_HINT in ui_strings.c
         ('ui_img_go_act_scan_en', action_label(font_dir, 'Scan code', 'scan', False), 'GO right: "Scan code"'),

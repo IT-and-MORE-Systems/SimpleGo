@@ -151,6 +151,7 @@ static void page_build(ui_page_t *p)
     p->plate = NULL;
     p->go = p->def->go;
     p->go_look = UI_GO_LOOK_REST;
+    p->no_back = false;
     p->def->build(p);
     p->dirty = false;
 }
@@ -467,6 +468,15 @@ static bool has_dock(ui_page_t *p)
     return p && p->go != UI_GO_OFF;
 }
 
+/* Phone 17b: the dock's mode for p: its kind, with Back when p has a way
+ * back (a page above the root of the stack that does not turn Back off) */
+static ui_go_mode_t go_of(const ui_page_t *p)
+{
+    if (!p || p->go == UI_GO_OFF) return UI_GO_OFF;
+    bool back = !p->no_back && s_depth > 1 && s_stack[0] != p;
+    return back ? (ui_go_mode_t)(p->go | UI_GO_WITH_BACK) : p->go;
+}
+
 /* A page as an RGB888 image. with_dock: the GO dock (at rest) drawn on
  * it; bare: its rising elements left out; no_plate: its plate left out
  * (drawn on its own). The rising elements are made transparent, not
@@ -476,7 +486,7 @@ static lv_draw_buf_t *snap(ui_page_t *p, bool with_dock, bool bare, bool no_plat
     lv_obj_t *dock = ui_go_dock();
     bool dock_hidden = dock && lv_obj_is_hidden(dock);
     if (with_dock && dock) {
-        ui_go_pose(p->go, p->go_look);
+        ui_go_pose(go_of(p), p->go_look);
         lv_obj_set_parent(dock, p->root);
         lv_obj_set_hidden(dock, false);
     }
@@ -2578,7 +2588,7 @@ static void show_page(ui_page_t *show)
 {
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
     ui_page_t *top = ui_nav_top();
-    ui_go_set_mode(top ? top->go : UI_GO_OFF);
+    ui_go_set_mode(go_of(top));
     ui_go_set_open(top && top->def->go_open);
     ui_go_set_look(top ? top->go_look : UI_GO_LOOK_REST);
     ui_go_front();
@@ -2819,7 +2829,7 @@ static void slide_release(void)
     if (s_sl.page) {
         lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
         lv_obj_invalidate(s_sl.page->root);
-        if (s_sl.dock_back) ui_go_set_mode(s_sl.page->go);
+        if (s_sl.dock_back) ui_go_set_mode(go_of(s_sl.page));
     }
     s_sl.dock_back = false;
     s_sl.page = NULL;
@@ -3092,7 +3102,7 @@ void ui_nav_sheet_gone(ui_page_t *p)
 {
     if (!p) return;
     sheet_cover(p, false);
-    if (p == ui_nav_top() && !s_tr.on) ui_go_set_mode(p->go);
+    if (p == ui_nav_top() && !s_tr.on) ui_go_set_mode(go_of(p));
 }
 
 /* the page under a sheet: with its dock (at rest) if it has one */
@@ -3117,7 +3127,7 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
     if (!can) {
         if (bd) lv_obj_set_hidden(bd, !in);
         if (p && in) sheet_cover(p, true);
-        if (top) ui_go_set_mode(p->go);
+        if (top) ui_go_set_mode(go_of(p));
         return false;
     }
     int64_t t = esp_timer_get_time();
@@ -3137,7 +3147,7 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
         s_tr.buf_under = sheet_under(p, dock);
         lv_obj_set_hidden(bd, false);
         sheet_cover(p, true);
-        ui_go_set_mode(p->go);
+        ui_go_set_mode(go_of(p));
         lv_obj_update_layout(p->root);
         for (int i = 0; i < n; i++) lv_obj_set_style_opa(parts[i], LV_OPA_TRANSP, 0);
         ok = s_tr.buf_under && snap_el(pn, panel);
@@ -3168,7 +3178,7 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
     }
     if (!ok) {
         tr_free();
-        ui_go_set_mode(p->go);
+        ui_go_set_mode(go_of(p));
         return false;
     }
     /* the dim: the page's picture veiled towards UI_C_DIM */
@@ -3226,7 +3236,7 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
     if (s_tr.dock_live && show) {
         /* the dock stays: it takes the new page's kind now (the chevrons
          * fade while the pages move) */
-        ui_go_set_mode(show->go);
+        ui_go_set_mode(go_of(show));
         ui_go_set_open(show->def->go_open);
         ui_go_set_look(show->go_look);
         ui_go_front();
@@ -3544,7 +3554,7 @@ void ui_nav_fade(void (*change)(void))
     for (int i = 0; i < s_depth; i++) s_stack[i]->dirty = true;
     if (top) {
         show_dirty(top);
-        ui_go_set_mode(top->go);
+        ui_go_set_mode(go_of(top));
         ui_go_set_look(top->go_look);
     }
     lv_draw_buf_t *now = old ? snap(top, has_dock(top), false, false) : NULL;
@@ -3589,7 +3599,7 @@ void ui_nav_rebuild_all(void)
     ui_page_t *top = ui_nav_top();
     if (top) show_dirty(top);
     /* the dock's labels follow the language */
-    if (top) ui_go_set_mode(top->go);
+    if (top) ui_go_set_mode(go_of(top));
 }
 
 static bool page_open(const ui_page_t *p)

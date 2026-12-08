@@ -48,6 +48,9 @@ static const char *TAG = "UI_GO";
 #define SCALE_LIT   271                             /* the lit look: scale(1.06) */
 #define CHEV_Y      (UI_DOCK_H - 41 - 18)
 #define CHEV_M      6                               /* glow margin of the chevron images */
+#define BACK_S      60                              /* Phone 17b: Back's tap area (left 20, bottom 22) */
+#define BACK_X      20
+#define BACK_Y      (UI_DOCK_H - 22 - BACK_S)
 
 typedef struct {
     ui_go_cb_t cb;
@@ -56,6 +59,8 @@ typedef struct {
     lv_obj_t *glow_l, *glow_r, *glow_mid;   /* the glow below the body */
     lv_obj_t *rclip, *rimg, *lclip, *limg, *search;
     lv_obj_t *chev[6];
+    lv_obj_t *back;             /* Phone 17b: Back, bottom left */
+    int32_t back_opa;           /* 0..255 */
     lv_obj_t *press;            /* the pill's picture while it is scaled */
     /* the gesture */
     lv_point_t start;
@@ -87,6 +92,17 @@ typedef struct {
 
 static go_t s_go;
 
+/* the kind of the dock's mode (without the Back flag) */
+static inline ui_go_mode_t kind_of(ui_go_mode_t m)
+{
+    return (ui_go_mode_t)(m & UI_GO_KIND);
+}
+
+static inline ui_go_mode_t kind(void)
+{
+    return kind_of(s_go.mode);
+}
+
 static inline int32_t clamp1024(int32_t v)
 {
     return v < 0 ? 0 : v > 1024 ? 1024 : v;
@@ -112,7 +128,7 @@ static const lv_image_dsc_t *const s_glow[GLOW_STEPS][3] = {
 static void glow_show(ui_go_mode_t m)
 {
     go_t *g = &s_go;
-    bool off = m == UI_GO_CHAT;
+    bool off = kind_of(m) == UI_GO_CHAT;
     if (!g->glow_mid || g->glow_off == off) return;
     g->glow_off = off;
     lv_obj_set_hidden(g->glow_l, off);
@@ -314,7 +330,71 @@ static void chev_fade(bool on)
 
 static bool chev_wanted(void)
 {
-    return (s_go.mode == UI_GO_HOME || s_go.mode == UI_GO_CHAT) && !s_go.dragging;
+    return (kind() == UI_GO_HOME || kind() == UI_GO_CHAT) && !s_go.dragging;
+}
+
+/* ---- Back (Phone 17b) ---- */
+
+static void back_paint(void)
+{
+    go_t *g = &s_go;
+    if (!g->back) return;
+    lv_obj_set_hidden(g->back, g->back_opa == 0);
+    lv_obj_set_style_image_opa(g->back, (lv_opa_t)g->back_opa, 0);
+    lv_obj_set_clickable(g->back, g->back_opa == 255);
+}
+
+static void back_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_go.back_opa = v;
+    back_paint();
+}
+
+/* Back to its look for mode m: faded (200 ms, as the chevrons) or at once */
+static void back_to(ui_go_mode_t m, bool fade)
+{
+    go_t *g = &s_go;
+    int32_t to = (m & UI_GO_WITH_BACK) && kind_of(m) != UI_GO_OFF ? 255 : 0;
+    lv_anim_delete(&g->back_opa, back_exec);
+    if (g->back_opa == to) {
+        back_paint();
+        return;
+    }
+    if (!fade) {
+        back_exec(NULL, to);
+        return;
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &g->back_opa);
+    lv_anim_set_values(&a, g->back_opa, to);
+    lv_anim_set_duration(&a, ui_ms(200));
+    lv_anim_set_exec_cb(&a, back_exec);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_start(&a);
+}
+
+static void back_event(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *b = lv_event_get_target(e);
+    if (code == LV_EVENT_PRESSED) {
+        /* the press: the chevron dims (its tap area has no surface) */
+        lv_obj_set_style_image_opa(b, LV_OPA_50, 0);
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        back_paint();
+    } else if (code == LV_EVENT_CLICKED) {
+        ESP_LOGI(TAG, "Back");  // log-ok: fixed text, no user data
+        if (!ui_nav_busy() && s_go.back_opa == 255) ui_nav_back();
+    }
+}
+
+/* GO itself shows (every kind but the setup's dock with Back only) */
+static void pill_show(ui_go_mode_t m)
+{
+    go_t *g = &s_go;
+    if (g->pill) lv_obj_set_hidden(g->pill, kind_of(m) == UI_GO_BACK);
 }
 
 /* ---- the menu open: GO's glow goes to its open look with the stage
@@ -582,11 +662,13 @@ ui_go_look_t ui_go_look(void)
 void ui_go_pose(ui_go_mode_t m, ui_go_look_t look)
 {
     glow_show(m);
+    pill_show(m);
     look_apply(look, false);
     ui_go_rest();
     lv_anim_delete(&s_go.chev_opa, chev_exec);
-    s_go.chev_opa = m == UI_GO_HOME ? 255 : 0;
+    s_go.chev_opa = kind_of(m) == UI_GO_HOME || kind_of(m) == UI_GO_CHAT ? 255 : 0;
     chev_paint();
+    back_to(m, false);
 }
 
 /* ---- the gesture ---- */
@@ -619,13 +701,13 @@ static void btn_event(lv_event_t *e)
         g->held = false;
         go_apply();
         scale_to(rest_scale() * 94 / 100);      /* 0.94 */
-        if (g->mode == UI_GO_CHAT) {
+        if (kind() == UI_GO_CHAT) {
             lv_timer_set_period(g->hold_wait, ui_ms(HOLD_MS));
             lv_timer_reset(g->hold_wait);
             lv_timer_resume(g->hold_wait);
         }
     } else if (code == LV_EVENT_PRESSING) {
-        if (!g->pressed || g->held || (g->mode != UI_GO_HOME && g->mode != UI_GO_CHAT)) return;
+        if (!g->pressed || g->held || (kind() != UI_GO_HOME && kind() != UI_GO_CHAT)) return;
         int32_t dx = p.x - g->start.x, dy = p.y - g->start.y;
         if (!g->axis) {
             if (LV_MAX(abs(dx), abs(dy)) < DRAG_MIN) return;
@@ -690,7 +772,7 @@ static void hold_wait_cb(lv_timer_t *t)
 {
     go_t *g = &s_go;
     lv_timer_pause(t);
-    if (!g->pressed || g->dragging || g->mode != UI_GO_CHAT) return;
+    if (!g->pressed || g->dragging || kind() != UI_GO_CHAT) return;
     g->held = true;
     /* a tap before this press is not the first of a double tap */
     g->last_tap = 0;
@@ -818,6 +900,17 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
         lv_obj_set_pos(g->chev[3 + i], GO_HOME_X + GO_D + 10 + i * 12 - CHEV_M, CHEV_Y - CHEV_M);
     }
 
+    /* Phone 17b: Back, bottom left; the tap area is the image */
+    g->back = img(dock, &ui_img_go_back);
+    lv_obj_set_pos(g->back, BACK_X, BACK_Y);
+    lv_obj_set_clickable(g->back, true);
+    lv_obj_set_gesture_bubble(g->back, false);
+    lv_obj_add_event_cb(g->back, back_event, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(g->back, back_event, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(g->back, back_event, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(g->back, back_event, LV_EVENT_CLICKED, NULL);
+    back_exec(NULL, 0);
+
     /* the button: the pill with its parts; the glow spills over the dock */
     lv_obj_t *pill = ui_box(dock);
     g->pill = pill;
@@ -872,17 +965,23 @@ void ui_go_set_mode(ui_go_mode_t m)
     lv_image_set_src(g->limg, de ? &ui_img_go_act_link_de : &ui_img_go_act_link_en);
     press_mark();
     glow_show(m);
-    if (m == g->mode) return;
+    pill_show(m);
+    if (m == g->mode) {
+        back_to(m, !lv_obj_is_hidden(g->dock));
+        return;
+    }
     ui_go_mode_t was = g->mode;
     g->mode = m;
-    lv_obj_set_hidden(g->dock, m == UI_GO_OFF);
-    if (m == UI_GO_OFF || was == UI_GO_OFF) {
+    lv_obj_set_hidden(g->dock, kind_of(m) == UI_GO_OFF);
+    if (kind_of(m) == UI_GO_OFF || kind_of(was) == UI_GO_OFF) {
         /* the dock appears or goes: no fade */
         lv_anim_delete(&g->chev_opa, chev_exec);
         g->chev_opa = chev_wanted() ? 255 : 0;
         chev_paint();
+        back_to(m, false);
     } else {
         chev_fade(chev_wanted());
+        back_to(m, true);
     }
 }
 

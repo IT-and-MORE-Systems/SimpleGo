@@ -2941,6 +2941,9 @@ int smp_tasks_init(void)
 int smp_tasks_start(smp_session_t *session)
 {
     s_owner = xEventGroupCreateStatic(&s_owner_buf);
+    /* Phone 17b: the relay's state starts fresh with the core: after a lock
+     * the last run's ONLINE would show until the first attempt */
+    smp_relay_set_state(session && session->tls ? SMP_RELAY_ONLINE : SMP_RELAY_CONNECTING, 0);
     if (session && session->tls) {
         /* Take over the connection */
         s_main = *session;

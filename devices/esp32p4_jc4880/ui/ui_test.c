@@ -30,6 +30,8 @@
  *   fps                      the frame rate of the last transition
  *   mem                      memory (internal, PSRAM, LVGL)
  *   wifi-drop                drop the Wi-Fi association once
+ *   wifi-off MS              Wi-Fi off for MS ms (1 to 120 s), then on
+ *                            again (GO's offline look, Phone 17b)
  *   panel                    the panel test screen on or off: grey and
  *                            gold ramps as 16, 18 and 24 bit would show
  *                            them, and fine ramps
@@ -852,6 +854,25 @@ static bool do_bgm(const char *s)
     return true;
 }
 
+/* Phone 17b: Wi-Fi off for a while (GO goes offline after 15 s), then on */
+static void wifi_off_task(void *arg)
+{
+    uint32_t ms = (uint32_t)(uintptr_t)arg;
+    p4_wifi_stop();
+    ESP_LOGW(TAG, "wifi off for %lu ms (test)", (unsigned long)ms);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    p4_wifi_start();
+    ESP_LOGW(TAG, "wifi on again (test)");
+    vTaskDelete(NULL);
+}
+
+static bool do_wifi_off(const char *s)
+{
+    int ms = atoi(s);
+    if (ms < 1000 || ms > 120000) return false;
+    return xTaskCreate(wifi_off_task, "wifi_off", 4096, (void *)(uintptr_t)ms, 5, NULL) == pdPASS;
+}
+
 static bool do_lock(const char *s)
 {
     (void)s;
@@ -1004,6 +1025,9 @@ bool ui_test_line(const char *line)
         p4_mem_trace(a);
     } else if (strcmp(line, "wifi-drop") == 0) {
         p4_wifi_force_disconnect();
+    } else if (strncmp(line, "wifi-off ", 9) == 0) {
+        ok = do_wifi_off(line + 9);
+        if (!ok) ESP_LOGW(TAG, "wifi-off: 1000 to 120000 ms");
     } else {
         return false;
     }

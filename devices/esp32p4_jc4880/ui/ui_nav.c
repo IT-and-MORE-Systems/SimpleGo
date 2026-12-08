@@ -17,6 +17,7 @@
 #include "ui_nav.h"
 #include "ui_main.h"
 #include "ui_spring.h"
+#include "ui_big.h"
 #include "theme/ui_theme.h"
 #include "p4_board.h"
 #include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
@@ -450,10 +451,11 @@ static void cache_out(lv_draw_buf_t *b, int32_t y0, int32_t y1)
     esp_cache_msync(p, n, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
 }
 
-/* zeroed in PSRAM, not only in the cache */
+/* zeroed in PSRAM, not only in the cache (one in the shared block is
+ * zeroed when it is freed) */
 static void wipe_buf(lv_draw_buf_t *b)
 {
-    if (!b || !b->data) return;
+    if (!b || !b->data || ui_big_owns(b->data)) return;
     memset(b->data, 0, b->data_size);
     esp_cache_msync(b->data, b->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
 }
@@ -506,7 +508,7 @@ static lv_draw_buf_t *snap(ui_page_t *p, bool with_dock, bool bare, bool no_plat
     if (plate_hidden) lv_obj_set_hidden(p->plate, true);
     lv_obj_set_hidden(p->root, false);
     lv_obj_update_layout(p->root);
-    lv_draw_buf_t *b = lv_snapshot_take(p->root, FB_CF);
+    lv_draw_buf_t *b = ui_big_snap(p->root, FB_CF);
     lv_obj_set_hidden(p->root, true);
     if (bare) {
         for (int i = 0; i < p->n_rise; i++) lv_obj_remove_local_style_prop(p->rise[i].obj, LV_STYLE_OPA, 0);
@@ -1368,7 +1370,9 @@ static bool stage_setup(void)
 
 #define RV_T        48          /* CPU columns at most per side and row of a run */
 
-static lv_draw_buf_t *s_canvas;        /* the page in the circle (kept once made) */
+/* s_canvas, s_work and the full-size glow maps are made for each reveal
+ * and go with it (ui_big: in the shared block) */
+static lv_draw_buf_t *s_canvas;        /* the page in the circle */
 static lv_draw_buf_t *s_work;          /* the page below with the circle's edge band */
 /* the wave's glow: A8 full size, two (one is read by this frame's blends
  * while the next frame's is made), and A8 at 1/WAVE_F */
@@ -2220,11 +2224,15 @@ static void reveal_frame(int32_t v)
 
 static bool reveal_setup(void)
 {
-    if (!s_canvas) s_canvas = lv_draw_buf_create(UI_W, UI_H, FB_CF, LV_STRIDE_AUTO);
-    if (!s_work) s_work = lv_draw_buf_create(UI_W, UI_H, FB_CF, LV_STRIDE_AUTO);
+    if (!s_canvas) s_canvas = ui_big_buf(UI_W, UI_H, FB_CF);
+    if (!s_work) s_work = ui_big_buf(UI_W, UI_H, FB_CF);
     size_t glow_size = ((size_t)UI_W * UI_H + 127) & ~(size_t)127;
     for (int i = 0; i < 2; i++) {
-        if (!s_glow[i]) s_glow[i] = heap_caps_aligned_calloc(128, 1, glow_size, MALLOC_CAP_SPIRAM);
+        if (!s_glow[i]) {
+            /* zero, so nothing of it may be other than 0 */
+            s_glow[i] = ui_big_raw(glow_size);
+            memset(s_gbox[i], 0, sizeof(s_gbox[i]));
+        }
     }
     s_glow_lo_size = (((size_t)UI_W / WAVE_F) * (UI_H / WAVE_F) + 127) & ~(size_t)127;
     if (!s_glow_lo) s_glow_lo = heap_caps_aligned_calloc(128, 1, s_glow_lo_size, MALLOC_CAP_SPIRAM);
@@ -2276,6 +2284,12 @@ static void reveal_free(void)
 {
     srm_wait();
     q_free();
+    drop_buf(&s_canvas);
+    drop_buf(&s_work);
+    for (int i = 0; i < 2; i++) {
+        ui_big_raw_free(s_glow[i]);
+        s_glow[i] = NULL;
+    }
 }
 
 /* ======================================================================
@@ -2966,7 +2980,7 @@ static void slide_apply(int32_t v)
 static lv_draw_buf_t *snap_live(ui_page_t *p)
 {
     lv_obj_update_layout(p->root);
-    lv_draw_buf_t *b = lv_snapshot_take(p->root, FB_CF);
+    lv_draw_buf_t *b = ui_big_snap(p->root, FB_CF);
     if (b) cache_out(b, 0, b->header.h - 1);
     return b;
 }
@@ -3457,7 +3471,7 @@ lv_draw_buf_t *ui_nav_snap_obj(lv_obj_t *obj)
     bool hidden = lv_obj_is_hidden(obj);
     lv_obj_set_hidden(obj, false);
     lv_obj_update_layout(obj);
-    lv_draw_buf_t *b = lv_snapshot_take(obj, FB_CF);
+    lv_draw_buf_t *b = ui_big_snap(obj, FB_CF);
     lv_obj_set_hidden(obj, hidden);
     if (b) cache_out(b, 0, b->header.h - 1);
     return b;
@@ -3547,9 +3561,8 @@ void ui_nav_wipe(void)
         s_stack[s_depth] = NULL;
     }
     show_page(NULL);
-    /* the buffers kept between transitions held pages */
-    wipe_buf(s_canvas);
-    wipe_buf(s_work);
+    /* the reveal's buffers went with the transition (tr_abort); the
+     * scaling's rows held parts of a message */
     if (s_sc_row[0]) memset(s_sc_row[0], 0, SC_W * (2 + 2 + 8));
     if (s_screen) lv_obj_invalidate(s_screen);
 }
@@ -3657,6 +3670,14 @@ static void tick_cb(lv_timer_t *t)
     if (top && !s_tr.on && top->def->tick) top->def->tick(top);
 }
 
+/* the shared block is needed at once (Argon2id got no memory): the
+ * running transition and the rows end where they are, their images go */
+static void big_release(void)
+{
+    ESP_LOGW(TAG, "the shared block is needed at once: the transition ends here");
+    tr_abort();
+}
+
 void ui_nav_init(lv_obj_t *screen)
 {
     if (s_screen) return;              /* again after an unlock: all kept */
@@ -3664,6 +3685,7 @@ void ui_nav_init(lv_obj_t *screen)
     s_pages = ui_box(screen);
     lv_obj_set_size(s_pages, UI_W, UI_H);
     ui_spring_init();
+    ui_big_init(big_release);
     lv_timer_create(tick_cb, 1000, NULL);
     lv_display_add_event_cb(lv_display_get_default(), frame_cb, LV_EVENT_REFR_READY, NULL);
     lv_display_add_event_cb(lv_display_get_default(), render_cb, LV_EVENT_RENDER_START, NULL);

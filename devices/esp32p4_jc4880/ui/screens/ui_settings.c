@@ -261,8 +261,10 @@ static void storage_check(void)
  * Settings
  * ====================================================================*/
 
+static void bg_summary(char *out, size_t cap);
+
 typedef struct {
-    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub, *appear_sub;
+    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub, *appear_sub, *bg_sub;
 } settings_ctx_t;
 
 static void open_wifi(lv_event_t *e)
@@ -306,6 +308,8 @@ static void settings_paint(ui_page_t *p)
     snprintf(t, sizeof(t), ui_str(S_APPEARANCE_SUB), ui_accent_name(ui_accent()),
              ui_str(ui_go_in_field() ? S_GO_IN_FIELD : S_GO_IN_DOCK));
     lv_label_set_text(c->appear_sub, t);
+    bg_summary(t, sizeof(t));
+    lv_label_set_text(c->bg_sub, t);
     if (!s_store.valid) {
         lv_label_set_text(c->storage_sub, "");
     } else if (!s_store.has_sd) {
@@ -332,6 +336,7 @@ static void settings_build(ui_page_t *p)
     cap_gap(col, ui_str(S_CAP_DEVICE), false);
     card = ui_card(col);
     nav_row(card, &ui_img_lr_palette_44, S_APPEARANCE, "", open_page, (void *)&ui_pg_set_appear, &c->appear_sub);
+    nav_row(card, &ui_img_lr_sparkle_44, S_BACKGROUNDS, "", open_page, (void *)&ui_pg_set_bg, &c->bg_sub);
     nav_row(card, &ui_img_lr_display_44, S_DISPLAY_LANG, "", open_page, (void *)&ui_pg_set_display,
             &c->display_sub);
     nav_row(card, &ui_img_lr_storage_44, S_STORAGE, "", open_page, (void *)&ui_pg_set_storage, &c->storage_sub);
@@ -492,6 +497,205 @@ const ui_page_def_t ui_pg_set_appear = {
     .name = "appearance",
     .build = appear_build,
     .ctx_size = sizeof(appear_ctx_t),
+};
+
+/* ======================================================================
+ * Backgrounds (Phone 17b, SettingsBackgrounds): the dock's and the
+ * chats' living background, the chats' strength and the shooting stars;
+ * every tile a live preview of its background
+ * ====================================================================*/
+
+#define BG_TILE_W   100         /* (432 - 3 x 10) / 4, the 2 px left over between */
+#define BG_TILE_H   58
+
+static const ui_str_t BG_KIND_STR[UI_BG_KINDS] = { S_BG_STARS, S_BG_AURORA, S_BG_DUST, S_BG_OFF };
+
+typedef struct {
+    lv_obj_t *frame[2][UI_BG_KINDS];
+    lv_obj_t *label[2][UI_BG_KINDS];
+    lv_obj_t *sw;
+} bg_ctx_t;
+
+/* the Settings row's subtitle: "Starry sky in dock and chats" */
+static void bg_summary(char *out, size_t cap)
+{
+    const ui_bg_prefs_t *b = ui_bg_prefs();
+    int d = b->dock < UI_BG_KINDS ? b->dock : UI_BG_OFF, ch = b->chat < UI_BG_KINDS ? b->chat : UI_BG_OFF;
+    if (d == ch && d == UI_BG_OFF) snprintf(out, cap, "%s", ui_str(S_BG_OFF));
+    else if (d == ch) snprintf(out, cap, ui_str(S_BG_SUB_SAME), ui_str(BG_KIND_STR[d]));
+    else snprintf(out, cap, ui_str(S_BG_SUB_TWO), ui_str(BG_KIND_STR[d]), ui_str(BG_KIND_STR[ch]));
+}
+
+/* a tile chosen (2 px accent border, label 600 #F2F2F2) or not (2 px
+ * #2A2A2E, 500 secondary) */
+static void bg_paint(bg_ctx_t *c)
+{
+    const ui_bg_prefs_t *b = ui_bg_prefs();
+    for (int r = 0; r < 2; r++) {
+        int sel = r == 0 ? b->dock : b->chat;
+        for (int k = 0; k < UI_BG_KINDS; k++) {
+            bool on = k == sel;
+            lv_obj_set_style_border_color(c->frame[r][k], UI_COL(on ? UI_C_ACC : UI_C_KEY), 0);
+            lv_obj_set_style_text_font(c->label[r][k], on ? &ui_font_inter_600_13 : &ui_font_inter_500_13, 0);
+            lv_obj_set_style_text_color(c->label[r][k], UI_COL(on ? UI_C_TEXT : UI_C_TEXT_SECONDARY), 0);
+        }
+    }
+    ui_switch_set(c->sw, b->meteors);
+}
+
+static void bg_store(ui_page_t *p, const ui_bg_prefs_t *b)
+{
+    ui_bg_prefs_set(b);
+    bg_paint(p->ctx);
+    ui_page_t *st = ui_nav_find(&ui_pg_settings);
+    if (st) st->dirty = true;
+}
+
+static void bg_tile_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    int v = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
+    ui_bg_prefs_t b = *ui_bg_prefs();
+    if (v / UI_BG_KINDS == 0) b.dock = (uint8_t)(v % UI_BG_KINDS);
+    else b.chat = (uint8_t)(v % UI_BG_KINDS);
+    bg_store(p, &b);
+}
+
+static void bg_strength(lv_event_t *e)
+{
+    ui_bg_prefs_t b = *ui_bg_prefs();
+    b.strength = (uint8_t)ui_segment_get(lv_event_get_current_target(e));
+    bg_store(lv_event_get_user_data(e), &b);
+}
+
+static void bg_often(lv_event_t *e)
+{
+    ui_bg_prefs_t b = *ui_bg_prefs();
+    b.often = (uint8_t)ui_segment_get(lv_event_get_current_target(e));
+    bg_store(lv_event_get_user_data(e), &b);
+}
+
+static void bg_colour(lv_event_t *e)
+{
+    ui_bg_prefs_t b = *ui_bg_prefs();
+    b.colour = (uint8_t)ui_segment_get(lv_event_get_current_target(e));
+    bg_store(lv_event_get_user_data(e), &b);
+}
+
+static void bg_meteors(lv_event_t *e)
+{
+    ui_bg_prefs_t b = *ui_bg_prefs();
+    b.meteors = !b.meteors;
+    bg_store(lv_event_get_user_data(e), &b);
+}
+
+/* the design's captions here: 13 / 600, letter-space .08em, no padding */
+static void bg_cap(lv_obj_t *col, ui_str_t text, bool gap)
+{
+    if (gap) {
+        lv_obj_t *g = ui_box(col);
+        lv_obj_set_size(g, 1, 4);
+    }
+    lv_obj_t *l = ui_cap(col, ui_str(text));
+    lv_obj_set_style_text_letter_space(l, 1, 0);
+    lv_obj_set_style_pad_hor(l, 0, 0);
+}
+
+static void bg_tiles(ui_page_t *p, lv_obj_t *col, int r)
+{
+    bg_ctx_t *c = p->ctx;
+    lv_obj_t *row = ui_box(col);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    for (int k = 0; k < UI_BG_KINDS; k++) {
+        lv_obj_t *t = ui_box(row);
+        lv_obj_set_size(t, BG_TILE_W, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(t, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(t, 8, 0);
+        lv_obj_set_clickable(t, true);
+        lv_obj_set_user_data(t, (void *)(intptr_t)(r * UI_BG_KINDS + k));
+        lv_obj_add_event_cb(t, bg_tile_tapped, LV_EVENT_CLICKED, p);
+        /* the frame: 58 high, radius 14, its 2 px border over the
+         * preview (the preview rounds its own corners) */
+        lv_obj_t *f = ui_box(t);
+        lv_obj_set_size(f, BG_TILE_W, BG_TILE_H);
+        lv_obj_set_style_radius(f, 14, 0);
+        lv_obj_set_style_border_width(f, 2, 0);
+        lv_obj_set_clickable(f, false);
+        lv_obj_t *pv = ui_bg_preview(t, (ui_bg_kind_t)k, BG_TILE_W, BG_TILE_H, 14);
+        if (pv) {
+            lv_obj_set_pos(pv, 0, 0);
+            lv_obj_move_to_index(pv, 0);
+        }
+        lv_obj_t *l = ui_label(t, &ui_font_inter_500_13, UI_C_TEXT_SECONDARY, 16, ui_str(BG_KIND_STR[k]));
+        lv_obj_set_clickable(l, false);
+        c->frame[r][k] = f;
+        c->label[r][k] = l;
+    }
+}
+
+/* a row: the 16 / 500 label at the left, its control at the right */
+static lv_obj_t *bg_row(lv_obj_t *col, ui_str_t text)
+{
+    lv_obj_t *r = ui_box(col);
+    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 12, 0);
+    ui_label(r, &ui_font_inter_500_16, UI_C_TEXT, 22, ui_str(text));
+    return r;
+}
+
+/* the small segment: w wide, padding 3, gap 3, items 34, 13 / 600 */
+static lv_obj_t *bg_seg(lv_obj_t *row, int w, ui_str_t a, ui_str_t b, ui_str_t c3, int sel, lv_event_cb_t cb,
+                        ui_page_t *p)
+{
+    const char *labels[3] = { ui_str(a), ui_str(b), ui_str(c3) };
+    lv_obj_t *s = ui_segment(row, labels, 3, sel, cb, p);
+    lv_obj_set_size(s, w, 34 + 6);
+    lv_obj_set_style_pad_all(s, 3, 0);
+    lv_obj_set_style_pad_column(s, 3, 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(s); i++) {
+        lv_obj_t *it = lv_obj_get_child(s, i);
+        lv_obj_set_height(it, 34);
+        lv_obj_set_style_text_font(lv_obj_get_child(it, 0), &ui_font_inter_600_13, 0);
+    }
+    return s;
+}
+
+static void bg_build(ui_page_t *p)
+{
+    bg_ctx_t *c = p->ctx;
+    const ui_bg_prefs_t *b = ui_bg_prefs();
+    lv_obj_t *col = page_column(p, ui_str(S_BACKGROUNDS));
+    /* SettingsBackgrounds: padding 14px 24px 16px, gap 12 */
+    lv_obj_set_style_pad_top(col, 14, 0);
+    lv_obj_set_style_pad_bottom(col, 16, 0);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    bg_cap(col, S_CAP_DOCK, false);
+    bg_tiles(p, col, 0);
+    bg_cap(col, S_CAP_CHATS, true);
+    bg_tiles(p, col, 1);
+    lv_obj_t *r = bg_row(col, S_STRENGTH);
+    bg_seg(r, 220, S_SUBTLE, S_MEDIUM, S_FULL, b->strength, bg_strength, p);
+    bg_cap(col, S_CAP_METEORS, true);
+    r = bg_row(col, S_SHOW_METEORS);
+    c->sw = ui_switch(r, b->meteors);
+    lv_obj_set_clickable(r, true);
+    lv_obj_add_event_cb(r, bg_meteors, LV_EVENT_CLICKED, p);
+    r = bg_row(col, S_HOW_OFTEN);
+    bg_seg(r, 240, S_RARE, S_SOMETIMES, S_OFTEN, b->often, bg_often, p);
+    r = bg_row(col, S_COLOUR);
+    bg_seg(r, 240, S_WHITE, S_COL_GOLD, S_BOTH, b->colour, bg_colour, p);
+    bg_paint(c);
+}
+
+const ui_page_def_t ui_pg_set_bg = {
+    .name = "backgrounds",
+    .build = bg_build,
+    .ctx_size = sizeof(bg_ctx_t),
 };
 
 /* ======================================================================

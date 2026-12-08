@@ -1154,23 +1154,6 @@ typedef struct {
     lv_obj_t *emg_sub;
 } setlock_ctx_t;
 
-/* the switch (Settings.dc.html .sw): 52 x 32, knob 26 */
-static lv_obj_t *switch_make(lv_obj_t *parent, bool on)
-{
-    lv_obj_t *sw = ui_box(parent);
-    lv_obj_set_size(sw, 52, 32);
-    lv_obj_set_style_radius(sw, 16, 0);
-    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(sw, UI_COL(on ? UI_C_ACC : UI_C_KEY), 0);
-    lv_obj_t *k = ui_box(sw);
-    lv_obj_set_size(k, 26, 26);
-    lv_obj_set_style_radius(k, 13, 0);
-    lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(k, UI_COL(on ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY), 0);
-    lv_obj_align(k, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, on ? -3 : 3, 0);
-    return sw;
-}
-
 static void setlock_switch(lv_event_t *e)
 {
     (void)e;
@@ -1233,7 +1216,7 @@ static void setlock_build(ui_page_t *p)
                               &sw_sub);
     lv_label_set_long_mode(sw_sub, LV_LABEL_LONG_MODE_WRAP);    /* two lines, as on the artboard */
     lv_obj_set_height(sw_sub, LV_SIZE_CONTENT);
-    switch_make(r, on);
+    ui_switch(r, on);
     ui_style_pressable(r, UI_C_LINE);
     lv_obj_add_event_cb(r, setlock_switch, LV_EVENT_CLICKED, NULL);
     if (!on) return;            /* only the switch while it is off */

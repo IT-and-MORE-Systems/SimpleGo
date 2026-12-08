@@ -102,6 +102,11 @@ lv_obj_t *ui_segment(lv_obj_t *parent, const char *const *labels, int n, int sel
 int ui_segment_get(lv_obj_t *seg);
 void ui_segment_set(lv_obj_t *seg, int sel);
 
+/* the switch (Settings .sw): 52 x 32, on in the accent; not clickable
+ * itself, its row takes the tap */
+lv_obj_t *ui_switch(lv_obj_t *parent, bool on);
+void ui_switch_set(lv_obj_t *sw, bool on);
+
 /** Card (radius 22, surface) holding rows */
 lv_obj_t *ui_card(lv_obj_t *parent);
 

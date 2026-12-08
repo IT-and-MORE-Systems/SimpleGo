@@ -83,6 +83,7 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_r_check,
     &ui_img_lr_palette_72,
     &ui_img_lr_palette_44,
+    &ui_img_lr_sparkle_44,
     &ui_img_lr_gallery_46,
     &ui_img_lr_camera_46,
     &ui_img_lr_file_46,

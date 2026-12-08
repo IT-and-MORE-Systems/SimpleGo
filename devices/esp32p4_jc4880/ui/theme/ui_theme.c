@@ -385,6 +385,30 @@ void ui_segment_set(lv_obj_t *seg, int sel)
     seg_paint(seg);
 }
 
+/* ---- the switch (Settings.dc.html .sw): 52 x 32, knob 26 ---- */
+
+void ui_switch_set(lv_obj_t *sw, bool on)
+{
+    lv_obj_set_style_bg_color(sw, UI_COL(on ? UI_C_ACC : UI_C_KEY), 0);
+    lv_obj_t *k = lv_obj_get_child(sw, 0);
+    lv_obj_set_style_bg_color(k, UI_COL(on ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY), 0);
+    lv_obj_align(k, on ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, on ? -3 : 3, 0);
+}
+
+lv_obj_t *ui_switch(lv_obj_t *parent, bool on)
+{
+    lv_obj_t *sw = ui_box(parent);
+    lv_obj_set_size(sw, 52, 32);
+    lv_obj_set_style_radius(sw, 16, 0);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
+    lv_obj_t *k = ui_box(sw);
+    lv_obj_set_size(k, 26, 26);
+    lv_obj_set_style_radius(k, 13, 0);
+    lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
+    ui_switch_set(sw, on);
+    return sw;
+}
+
 /* ---- cards ---- */
 
 lv_obj_t *ui_card(lv_obj_t *parent)

@@ -92,6 +92,9 @@ ICONS = {
     # Phone 17 (Setup2bColour, Settings): the palette of Appearance
     'palette': '<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>'
                '<circle cx="15.5" cy="10" r="1.3"/><path d="M12 21a3 3 0 010-6h2.5"/>',
+    # Phone 17b (Settings): the sparkle of Backgrounds
+    'sparkle': '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'
+               '<path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
     'back': '<path d="M15 5l-7 7 7 7"/>',
     'chevron_right': '<path d="M9 6l6 6-6 6"/>',
     'eye': '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -1309,6 +1312,7 @@ def main() -> int:
         # Phone 17: appearance
         ('ui_img_lr_palette_72', leuchtring(72, 2.5, 'palette', 32), 'Setup2bColour: header icon'),
         ('ui_img_lr_palette_44', leuchtring(44, 2, 'palette', 20), 'Settings: Appearance row'),
+        ('ui_img_lr_sparkle_44', leuchtring(44, 2, 'sparkle', 20), 'Settings: Backgrounds row (Phone 17b)'),
         ('ui_img_check_dark_26', plain_icon('check', 26, (0x0A, 0x0A, 0x0B), 2.8), 'accent swatch: the chosen one'),
         # Phone 17: the conversation's field, GO and attachment tiles
         ('ui_img_key_return', plain_icon('return', 22, TEXT, 1.9), 'keyboard: return (a new line)'),

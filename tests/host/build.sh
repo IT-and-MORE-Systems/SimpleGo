@@ -30,6 +30,10 @@
 #                 scripted peer, XFTP blocks, descriptions, received files,
 #                 server policy
 # xftp_lab        lab only: the same XFTP sources against real XFTP servers
+#                 (--decode: the pictures through sg_image)
+# test_sg_image   picture decoding (components/sg_image): JPEG and PNG
+#                 into a box, orientations, pixel formats, refusals, every
+#                 cut, damaged copies, cancel (vectors: gen_image_vectors.py)
 # test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
 #                 X25519, TLS random) draw only from the installed source
 #
@@ -211,11 +215,38 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" \
     -o "$OUT/test_xftp" -lws2_32 -lcrypt32 -ladvapi32
 
+# Picture decoding (components/sg_image): the libjpeg-turbo decoder in 8 bits,
+# LodePNG's decoder, sg_image; every heap block counted (sg_image_host_alloc)
+IMG="$R/components/sg_image"
+IJ="$IMG/libjpeg-turbo/src"
+IMG_INC="-DSG_IMAGE_HOST_MEM_HOOK -I $IMG/port -I $IJ -I $IMG/lodepng -I $IMG -I $IMG/include"
+mkdir -p "$OUT/img"
+IMG_OBJ=""
+for f in jdapimin wrapper/jdapistd-8 jdatasrc wrapper/jdcoefct-8 wrapper/jdcolor-8 wrapper/jddctmgr-8 jdhuff \
+         jdinput wrapper/jdmainct-8 jdmarker jdmaster wrapper/jdmerge-8 jdphuff wrapper/jdpostct-8 \
+         wrapper/jdsample-8 jerror wrapper/jidctint-8 wrapper/jidctred-8 jmemmgr jcomapi wrapper/jutils-8; do
+    o="$OUT/img/$(basename "$f").o"
+    # shellcheck disable=SC2086
+    gcc -c -O2 -w $IMG_INC "$IJ/$f.c" -o "$o"
+    IMG_OBJ="$IMG_OBJ $o"
+done
+for f in sg_image sg_image_mem sg_jmem sg_jstubs sg_lodepng; do
+    o="$OUT/img/$f.o"
+    warn="-Wall -Wextra"
+    [ "$f" = sg_lodepng ] && warn="-w"
+    # shellcheck disable=SC2086
+    gcc -c -O2 $warn $IMG_INC "$IMG/$f.c" -o "$o"
+    IMG_OBJ="$IMG_OBJ $o"
+done
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -pthread -I "$IMG/include" "$HERE/test_sg_image.c" $IMG_OBJ \
+    -o "$OUT/test_sg_image"
 
-# the lab program: the same sources against a real XFTP server
+# the lab program: the same sources against a real XFTP server, the
+# pictures decoded with sg_image (--decode)
 # shellcheck disable=SC2086
 gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zstd.o" "$OUT/cJSON.o" "$OUT/host_port.o" \
-    "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" \
+    "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

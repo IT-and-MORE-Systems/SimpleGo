@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include "simplego_core.h"
 #include "ui_nav.h"
+#include "widgets/ui_bg.h"
 
 /** Build the first page: setup while no profile or no Wi-Fi network is
  *  stored, otherwise the chats. After simplego_core_load and the SD card
@@ -67,6 +68,11 @@ bool ui_appear_busy(void);
 /** GO in the field of a conversation (false: GO in the dock) */
 bool ui_go_in_field(void);
 void ui_go_in_field_set(bool on);
+
+/** Phone 17b: the backgrounds of the open profile (stored with the
+ *  accent; before an unlock the defaults, which nothing shows) */
+const ui_bg_prefs_t *ui_bg_prefs(void);
+void ui_bg_prefs_set(const ui_bg_prefs_t *b);
 
 /* ---- the calculator lock (ui_lock.c) ---- */
 

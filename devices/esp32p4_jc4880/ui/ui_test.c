@@ -833,6 +833,24 @@ static bool do_accent(const char *s)
     return ui_appear_pick(atoi(s));
 }
 
+/* Phone 17b: bg DOCK CHAT STRENGTH METEORS OFTEN COLOUR (the numbers of
+ * ui_bg.h), as Settings > Backgrounds stores them; bgm MS: a measurement */
+static bool do_bg(const char *s)
+{
+    int v[6];
+    if (sscanf(s, "%d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return false;
+    ui_bg_prefs_t b = { (uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2], (uint8_t)v[3], (uint8_t)v[4], (uint8_t)v[5] };
+    ui_bg_prefs_set(&b);
+    const ui_bg_prefs_t *n = ui_bg_prefs();
+    return !memcmp(n, &b, sizeof(b));
+}
+
+static bool do_bgm(const char *s)
+{
+    ui_bg_measure((uint32_t)atoi(s));
+    return true;
+}
+
 static bool do_lock(const char *s)
 {
     (void)s;
@@ -970,6 +988,11 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "accent ", 7) == 0) {
         ok = locked(do_accent, line + 7);
         ESP_LOGI(TAG, "accent%s", ok ? "" : ": in use, busy or no such accent");
+    } else if (strncmp(line, "bg ", 3) == 0) {
+        ok = locked(do_bg, line + 3);
+        ESP_LOGI(TAG, "bg%s", ok ? "" : ": not valid");
+    } else if (strncmp(line, "bgm ", 4) == 0) {
+        locked(do_bgm, line + 4);
     } else if (strncmp(line, "fx ", 3) == 0) {
         ok = locked(do_fx, line + 3);
         ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");

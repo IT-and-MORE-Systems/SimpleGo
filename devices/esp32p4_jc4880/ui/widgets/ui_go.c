@@ -24,6 +24,7 @@
 #include "ui_strings.h"
 #include "ui_spring.h"
 #include "ui_nav.h"
+#include "ui_bg.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -1026,6 +1027,7 @@ void ui_go_set_mode(ui_go_mode_t m)
 {
     go_t *g = &s_go;
     if (!g->dock) return;
+    ui_bg_kick();                       /* a page shows: its background may move */
     /* the language may have changed: the action labels follow it */
     bool de = ui_lang() == UI_LANG_DE;
     lv_image_set_src(g->rimg, de ? &ui_img_go_act_scan_de : &ui_img_go_act_scan_en);

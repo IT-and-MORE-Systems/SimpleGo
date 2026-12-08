@@ -177,6 +177,10 @@ ui_page_t *ui_nav_page_of(const lv_obj_t *root);
 ui_page_t *ui_nav_find(const ui_page_def_t *def);
 bool ui_nav_busy(void);
 
+/** Phone 17b: nothing runs at 60 fps (no transition, scroll or effect):
+ *  the living backgrounds draw only then */
+bool ui_nav_calm(void);
+
 /** Rebuild the top page now and every other page when it shows again
  *  (language change). */
 void ui_nav_rebuild_all(void);

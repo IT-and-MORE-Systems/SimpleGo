@@ -68,16 +68,30 @@ void ui_prefs_load(void)
  * ====================================================================*/
 
 #define APPEAR_KEY      "ui_appear"
-#define APPEAR_VERSION  1
+#define APPEAR_VERSION  2               /* 2: Phone 17b, the backgrounds */
+#define APPEAR_V1_SIZE  4
 
 typedef struct {
     uint8_t version;
     uint8_t accent;             /* 0 gold .. UI_ACCENT_COUNT-1 */
     uint8_t go_field;           /* 1: GO in the conversation's field */
     uint8_t reserved;
+    ui_bg_prefs_t bg;           /* version 2 */
+    uint8_t pad[2];
 } appear_t;
 
-static appear_t s_appear = { APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0 };
+/* Phone 17b: the starry sky in the dock and the chats (Subtle), shooting
+ * stars rare, white and gold */
+#define BG_DEFAULT { UI_BG_STARS, UI_BG_STARS, UI_BG_STRENGTH_SUBTLE, 1, UI_BG_METEOR_RARE, UI_BG_METEOR_BOTH }
+#define APPEAR_DEFAULT { APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0, BG_DEFAULT, { 0, 0 } }
+
+static appear_t s_appear = APPEAR_DEFAULT;
+
+static bool bg_valid(const ui_bg_prefs_t *b)
+{
+    return b->dock < UI_BG_KINDS && b->chat < UI_BG_KINDS && b->strength <= UI_BG_STRENGTH_FULL &&
+           b->meteors <= 1 && b->often <= UI_BG_METEOR_OFTEN && b->colour <= UI_BG_METEOR_BOTH;
+}
 
 static void appear_save(void)
 {
@@ -90,14 +104,32 @@ void ui_appear_load(void)
 {
     appear_t a;
     size_t n = 0;
-    s_appear = (appear_t){ APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0 };
-    if (smp_storage_load_blob(APPEAR_KEY, &a, sizeof(a), &n) == ESP_OK && n == sizeof(a) &&
-        a.version == APPEAR_VERSION && a.accent < UI_ACCENT_COUNT) {
-        s_appear = a;
+    s_appear = (appear_t)APPEAR_DEFAULT;
+    if (smp_storage_load_blob(APPEAR_KEY, &a, sizeof(a), &n) == ESP_OK && a.accent < UI_ACCENT_COUNT &&
+        ((a.version == 1 && n == APPEAR_V1_SIZE) || (a.version == APPEAR_VERSION && n == sizeof(a)))) {
+        /* a record of Phone 17 (version 1) keeps its accent and GO's
+         * place, the backgrounds as by default */
+        s_appear.accent = a.accent;
         s_appear.go_field = a.go_field ? 1 : 0;
+        if (a.version == APPEAR_VERSION && bg_valid(&a.bg)) s_appear.bg = a.bg;
     }
     ui_accent_apply_now(s_appear.accent);
     ui_go_accent();
+    ui_bg_dock_sync();
+}
+
+const ui_bg_prefs_t *ui_bg_prefs(void)
+{
+    return &s_appear.bg;
+}
+
+void ui_bg_prefs_set(const ui_bg_prefs_t *b)
+{
+    if (!bg_valid(b) || !memcmp(b, &s_appear.bg, sizeof(*b))) return;
+    s_appear.bg = *b;
+    s_appear.version = APPEAR_VERSION;
+    appear_save();
+    ui_bg_kick();                       /* the layers take it at their next frame */
 }
 
 void ui_appear_set_accent(int accent)

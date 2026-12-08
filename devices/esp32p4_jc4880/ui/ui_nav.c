@@ -271,6 +271,11 @@ static void refr_period(void)
     if (rt) lv_timer_set_period(rt, every_frame() ? 1 : LV_DEF_REFR_PERIOD);
 }
 
+bool ui_nav_calm(void)
+{
+    return !every_frame();
+}
+
 void ui_nav_every_frame(bool on)
 {
     s_every_frame += on ? 1 : -1;

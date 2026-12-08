@@ -1,0 +1,1115 @@
+/**
+ * SimpleGo - ui_bg.c
+ * Phone 17b: the living backgrounds (see ui_bg.h).
+ *
+ * The starry sky is the website's (SimpleGo-Film-Portrait-CinemaSky.html,
+ * the sg-v3-sky script) as the approved design draws it (MainSky,
+ * ConvSkyChat): star tints white, cool blue, light blue, warm and gold
+ * (55, 20, 10, 9, 6 %); most stars small and far away (d = rnd^2,
+ * r = 0.35 + 1.35 d); the big ones (r > 1.2) with a soft halo (the
+ * design's box-shadow 0 0 4r 0.4r at .35, no glint); each
+ * twinkling between .45 and 1 of its brightness (0.4 to 2.2 rad/s, random
+ * phase); the whole field drifting (-6,-3) to (6,4) px over 40 s and back;
+ * a nebula of three soft clouds breathing (.7 to 1 over 18 s). The gold
+ * dust is the preview of SettingsBackgrounds, as wide as its area. The
+ * aurora goes further than its preview (Sascha, on the device: the
+ * preview's three clouds barely moved and left the edges black): five
+ * tall clouds (teal, violet, the accent, green, indigo) that overlap to
+ * the edges, each wandering on its own slow path (14 to 31 s) and
+ * breathing in strength. Shooting stars cross a shown background now and then, short
+ * and calm (the website's, slower and shorter for a 480 px screen).
+ *
+ * How a layer is drawn, about every 33 ms (an LVGL timer):
+ *   base   the ground with the nebula or the aurora, a band of rows of it
+ *          made again per frame (the whole in 2 to 32 frames: they change
+ *          slowly);
+ *   px     the picture LVGL draws: base, the band copied in, the stars,
+ *          sparks and the shooting star added on top; only what they
+ *          covered the frame before is copied back from base first.
+ * px is written back from the cache in 8 KB steps (each a short critical
+ * section) and LVGL's PPA blit puts it on the frame; the area is
+ * invalidated, nothing else.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "ui_bg.h"
+#include "ui_go.h"
+#include "ui_nav.h"
+#include "ui_main.h"
+#include "theme/ui_theme.h"
+
+#include <math.h>
+#include <string.h>
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_random.h"
+#include "esp_heap_caps.h"
+#include "esp_cache.h"
+#include "misc/lv_area_private.h"         /* lv_area_intersect */
+
+static const char *TAG = "UI_BG";
+
+#define FRAME_MS        33              /* about 30 frames a second */
+#define SYNC_CHUNK      (8 * 1024)      /* bytes per cache write-back step */
+#define ALIGN           128             /* the PSRAM cache line */
+#define TWO_PI          6.2831853f
+#define CHAT_EVERY      3               /* a chat's full frame: every 3rd (10 a second) */
+
+#define GROUND_SKY      0x06070A        /* MainSky's dock */
+#define GROUND_AURORA   0x0A0E1C        /* the aurora: a night blue, never black */
+#define GROUND_DUST     0x08070A        /* the gold dust's preview */
+
+/* px^2 of area per star or spark: the design's densities (MainSky 78 in
+ * 480 x 104, ConvSkyChat 228 in 480 x 524, the previews about 24) */
+static const int STAR_AREA[3] = { 640, 1100, 240 };
+static const int DUST_AREA[3] = { 1250, 3300, 400 };
+/* chats: Subtle (about 55 %, ConvSkyChat), Medium, Full; of 256 */
+static const int STRENGTH[3] = { 141, 200, 256 };
+
+typedef enum { ROLE_DOCK = 0, ROLE_CHAT, ROLE_TILE } role_t;
+
+/* ---- sprites: A8 pictures of a star or a spark at a quarter-pixel
+ * offset, made when first needed ---- */
+
+enum {
+    SPR_STAR = 0,               /* 8 sizes without halo */
+    SPR_HALO = 8,               /* 8 sizes with the halo */
+    SPR_SPARK = 16,             /* 4 sizes of gold sparks with their glow */
+    SPR_N = 20,
+};
+
+typedef struct {
+    uint8_t *a;                 /* size x size */
+    uint8_t size, c;            /* the centre's pixel (at offset 0) */
+} spr_t;
+
+static spr_t s_spr[SPR_N][16];
+
+static float spr_radius(int cls)
+{
+    if (cls >= SPR_SPARK) return 0.5f + (cls - SPR_SPARK) * 0.233f;   /* 1 to 2.4 px wide */
+    return 0.35f + (cls % 8) * (1.35f / 7.0f);
+}
+
+static const spr_t *spr_get(int cls, int q)
+{
+    spr_t *s = &s_spr[cls][q];
+    if (s->a) return s;
+    float r = spr_radius(cls);
+    bool halo = cls >= SPR_HALO && cls < SPR_SPARK;
+    bool spark = cls >= SPR_SPARK;
+    float ext = r + 1.0f;
+    if (halo) ext = 6.0f * r + 1.0f;
+    if (spark) ext = r + 5.0f;
+    int R = (int)ceilf(ext);
+    int n = 2 * R + 2;          /* one more for the offset */
+    uint8_t *a = heap_caps_calloc(1, (size_t)n * n, MALLOC_CAP_SPIRAM);
+    if (!a) return NULL;
+    float ox = R + (q & 3) * 0.25f, oy = R + (q >> 2) * 0.25f;
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            float dx = i - ox, dy = j - oy;
+            /* the disc's cover, 8 x 8 samples */
+            int in = 0;
+            for (int sy = 0; sy < 8; sy++) {
+                float yy = dy + (sy + 0.5f) / 8.0f - 0.5f;
+                for (int sx = 0; sx < 8; sx++) {
+                    float xx = dx + (sx + 0.5f) / 8.0f - 0.5f;
+                    if (xx * xx + yy * yy <= r * r) in++;
+                }
+            }
+            float v = in / 64.0f;
+            float d = sqrtf(dx * dx + dy * dy);
+            if (halo) {
+                /* box-shadow 0 0 4r 0.4r at .35: a disc of 1.4 r blurred
+                 * with sigma 2 r, its peak 1 - e^(-1.96/8) of .35 */
+                v += 0.076f * expf(-d * d / (8.98f * r * r));
+            }
+            if (spark) {
+                /* box-shadow 0 0 4px at .6: the disc blurred with sigma
+                 * 2, its peak 1 - e^(-r^2/8) of .6 */
+                float s2 = 4.0f + r * r / 4.0f;
+                v += 0.6f * (1.0f - expf(-r * r / 8.0f)) * expf(-d * d / (2.0f * s2));
+            }
+            a[j * n + i] = (uint8_t)(fminf(v, 1.0f) * 255.0f + 0.5f);
+        }
+    }
+    s->a = a;
+    s->size = (uint8_t)n;
+    s->c = (uint8_t)R;
+    return s;
+}
+
+/* ---- the layers ---- */
+
+typedef struct {
+    float x, y;                 /* in the field, before the drift */
+    float w, ph;                /* twinkle: rad/s and phase */
+    uint8_t a, cls;
+    uint8_t col[3];             /* B, G, R */
+} star_t;
+
+typedef struct {
+    float x, y0, rise, dur, t;  /* px, px, px, s, s into its rise */
+    uint8_t a, cls;
+} spark_t;
+
+typedef struct {
+    bool on;
+    float x, y, vx, vy;         /* px, px per ms */
+    float life, max, len;       /* ms, ms, px */
+    bool gold;
+} meteor_t;
+
+typedef struct {
+    int16_t x0, y0, x1, y1;     /* x1, y1 exclusive; x1 == x0: none */
+} rect_t;
+
+typedef struct {
+    float cx, cy, rx, ry;       /* px */
+    uint8_t col[3];             /* B, G, R */
+    float a;
+} blob_t;
+
+typedef struct bg_view {
+    lv_obj_t *obj, *clip;
+    role_t role;
+    ui_bg_kind_t fixed;         /* a preview's kind */
+    ui_bg_kind_t kind;          /* what the layer holds now */
+    int strength;               /* of 256 */
+    int32_t w, h, radius;
+    uint32_t ground;
+    uint8_t *px, *base;
+    size_t stride, bytes;
+    lv_image_dsc_t dsc;
+    star_t *stars;
+    int n_stars;
+    spark_t *sparks;
+    int n_sparks;
+    meteor_t met;
+    rect_t *last;               /* n_stars + n_sparks + 1 */
+    int band, band_rows;
+    float drift_x, drift_y;     /* the drift the light was put with */
+    int tick;                   /* a chat: the frames since its last full one */
+    float wait_ms;              /* a chat: the time since its last full frame */
+    uint32_t seed;
+    struct bg_view *next;
+} bg_view_t;
+
+static bg_view_t *s_views;
+static lv_timer_t *s_timer;
+static int64_t s_last_us;
+/* the motions every layer shares (so the dock and a preview agree) */
+static float s_drift_u, s_breath_u;                 /* 0..1 of their period */
+#define AUR_N 5
+static float s_aur_ph[AUR_N][3];                    /* the aurora's clouds: x, y, strength (rad) */
+static int64_t s_next_meteor_us;
+static uint8_t s_lut[1024];                         /* 1 - d / 0.7 at d^2 = i / 1024 * 0.49 */
+
+/* the measurement (test builds) */
+static struct {
+    bool on;
+    int64_t t0;
+    uint32_t frames, sky_n, sky_max, sync_max, draw_max, draws;
+    uint64_t sky_us, draw_us;
+    uint64_t part_us[4];        /* the base band, the copies, the light, the cache */
+    uint64_t write_us;          /* of the base band: its rows written to PSRAM */
+    int64_t draw_t0;
+    lv_timer_t *end;
+} s_m;
+
+static inline uint32_t rnd32(uint32_t *s)
+{
+    uint32_t x = *s;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return *s = x;
+}
+
+static inline float rndf(uint32_t *s, float a, float b)
+{
+    return a + (rnd32(s) >> 8) * (1.0f / 16777216.0f) * (b - a);
+}
+
+static inline float urand(float a, float b)
+{
+    return a + (esp_random() >> 8) * (1.0f / 16777216.0f) * (b - a);
+}
+
+/* CSS ease-in-out over an alternating animation: u is 0..1 of the whole
+ * period (there and back) */
+static float swing(float u)
+{
+    float t = u < 0.5f ? 2.0f * u : 2.0f - 2.0f * u;
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static void bgr(uint32_t rgb, uint8_t out[3])
+{
+    out[0] = rgb & 0xFF;
+    out[1] = (rgb >> 8) & 0xFF;
+    out[2] = (rgb >> 16) & 0xFF;
+}
+
+static bool shown(lv_obj_t *o)
+{
+    for (; o; o = lv_obj_get_parent(o)) {
+        if (lv_obj_is_hidden(o)) return false;
+    }
+    return true;
+}
+
+static ui_bg_kind_t wanted(const bg_view_t *v, int *strength)
+{
+    const ui_bg_prefs_t *p = ui_bg_prefs();
+    *strength = 256;
+    if (v->role == ROLE_TILE) return v->fixed;
+    if (v->role == ROLE_DOCK) return p->dock < UI_BG_KINDS ? (ui_bg_kind_t)p->dock : UI_BG_OFF;
+    *strength = STRENGTH[p->strength < 3 ? p->strength : 0];
+    return p->chat < UI_BG_KINDS ? (ui_bg_kind_t)p->chat : UI_BG_OFF;
+}
+
+/* ---- making a layer ---- */
+
+static void free_parts(bg_view_t *v)
+{
+    heap_caps_free(v->px);
+    heap_caps_free(v->base);
+    heap_caps_free(v->stars);
+    heap_caps_free(v->sparks);
+    heap_caps_free(v->last);
+    v->px = v->base = NULL;
+    v->stars = NULL;
+    v->sparks = NULL;
+    v->last = NULL;
+    v->n_stars = v->n_sparks = 0;
+    v->met.on = false;
+}
+
+static void tint(uint32_t *seed, uint8_t col[3])
+{
+    static const uint32_t T[5] = { 0xFFFFFF, 0xD6E2FF, 0xBED2FF, 0xFFECC8, 0xE2C25A };
+    float r = rndf(seed, 0, 1);
+    int k = r < 0.55f ? 0 : r < 0.75f ? 1 : r < 0.85f ? 2 : r < 0.94f ? 3 : 4;
+    bgr(T[k], col);
+}
+
+static void spark_new(bg_view_t *v, spark_t *s, uint32_t *seed, bool anywhere)
+{
+    s->x = rndf(seed, 0, (float)v->w);
+    s->y0 = rndf(seed, v->h * 0.3f, v->h + 8.0f);
+    s->rise = 68.0f;
+    s->dur = rndf(seed, 5.9f, 8.6f);
+    s->t = anywhere ? rndf(seed, 0, s->dur) : 0;
+    s->a = (uint8_t)rndf(seed, 0.44f * 255, 0.9f * 255);
+    s->cls = (uint8_t)(SPR_SPARK + (rnd32(seed) & 3));
+}
+
+static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
+{
+    free_parts(v);
+    v->kind = kind;
+    v->strength = strength;
+    if (kind == UI_BG_OFF) return true;
+    v->stride = (size_t)v->w * 3;
+    v->bytes = (v->stride * v->h + ALIGN - 1) & ~(size_t)(ALIGN - 1);
+    v->px = heap_caps_aligned_calloc(ALIGN, 1, v->bytes, MALLOC_CAP_SPIRAM);
+    v->base = heap_caps_malloc(v->bytes, MALLOC_CAP_SPIRAM);
+    uint32_t seed = v->seed;
+    if (kind == UI_BG_STARS) {
+        v->n_stars = (int)((v->w + 12) * (v->h + 8) / STAR_AREA[v->role]);
+        v->stars = heap_caps_malloc(sizeof(star_t) * v->n_stars, MALLOC_CAP_SPIRAM);
+        for (int i = 0; v->stars && i < v->n_stars; i++) {
+            star_t *s = &v->stars[i];
+            float d = rndf(&seed, 0, 1);
+            d *= d;                         /* most stars far away */
+            float r = 0.35f + d * 1.35f;
+            s->x = rndf(&seed, -6, v->w + 6.0f);
+            s->y = rndf(&seed, -4, v->h + 4.0f);
+            float a = rndf(&seed, 0.45f, 1.0f);
+            s->a = (uint8_t)(a * 255);
+            s->w = rndf(&seed, 0.4f, 2.2f);
+            s->ph = rndf(&seed, 0, TWO_PI);
+            tint(&seed, s->col);
+            int k = (int)lroundf((r - 0.35f) / 1.35f * 7.0f);
+            s->cls = (uint8_t)((r > 1.2f ? SPR_HALO : SPR_STAR) + k);
+        }
+    } else if (kind == UI_BG_DUST) {
+        v->n_sparks = (int)(v->w * v->h / DUST_AREA[v->role]);
+        if (v->n_sparks < 6) v->n_sparks = 6;
+        v->sparks = heap_caps_malloc(sizeof(spark_t) * v->n_sparks, MALLOC_CAP_SPIRAM);
+        for (int i = 0; v->sparks && i < v->n_sparks; i++) spark_new(v, &v->sparks[i], &seed, true);
+    }
+    v->last = heap_caps_calloc(v->n_stars + v->n_sparks + 1, sizeof(rect_t), MALLOC_CAP_SPIRAM);
+    if (!v->px || !v->base || !v->last || (v->n_stars && !v->stars) || (v->n_sparks && !v->sparks)) {
+        ESP_LOGW(TAG, "no memory for a %dx%d layer", (int)v->w, (int)v->h);
+        free_parts(v);          /* kind stays: no new try until the choice changes */
+        return false;
+    }
+    v->ground = v->role == ROLE_CHAT ? UI_C_BACKGROUND
+              : kind == UI_BG_DUST ? GROUND_DUST : kind == UI_BG_AURORA ? GROUND_AURORA : GROUND_SKY;
+    v->dsc = (lv_image_dsc_t){
+        .header = {
+            .magic = LV_IMAGE_HEADER_MAGIC,
+            .cf = LV_COLOR_FORMAT_RGB888,
+            .w = (uint32_t)v->w,
+            .h = (uint32_t)v->h,
+            .stride = (uint32_t)v->stride,
+        },
+        .data_size = (uint32_t)(v->stride * v->h),
+        .data = v->px,
+    };
+    /* the whole base is made again in 8 frames (the dock), 32 (a chat, of
+     * its 10 a second) or 4 (a preview): the nebula changes by less than a
+     * level in that time; the aurora's clouds wander faster (up to about
+     * 20 px/s): its base in 5, 8 or 2 frames, a step of a level or two at
+     * the band's edge */
+    static const int BAND[2][3] = { { 8, 32, 4 }, { 5, 8, 2 } };
+    int parts = BAND[kind == UI_BG_AURORA][v->role];
+    v->band_rows = (int)(v->h + parts - 1) / parts;
+    v->band = 0;
+    return true;
+}
+
+/* ---- the base: ground plus soft clouds ---- */
+
+static void lut_init(void)
+{
+    if (s_lut[0]) return;
+    for (int i = 0; i < 1024; i++) {
+        float d = sqrtf(i / 1024.0f * 0.49f);
+        float f = 1.0f - d / 0.7f;
+        s_lut[i] = (uint8_t)(fmaxf(f, 0) * 255.0f + 0.5f);
+    }
+}
+
+/* the aurora's clouds: centre and radii (of W and H), strength, colour (0:
+ * the accent), the swing of the centre (of W and H) and the periods of x,
+ * y and the strength (s) */
+static const struct {
+    float cx, cy, rx, ry, a;
+    uint32_t col;
+    float ax, ay;
+    float tx, ty, ta;
+} AUR[AUR_N] = {
+    { 0.18f, 0.55f, 0.55f, 1.60f, 0.55f, 0x35C2CF, 0.14f, 0.25f, 19, 13, 9 },
+    { 0.52f, 0.40f, 0.52f, 1.60f, 0.50f, 0xA97CF0, 0.16f, 0.30f, 23, 17, 11 },
+    { 0.84f, 0.60f, 0.48f, 1.50f, 0.36f, 0, 0.12f, 0.25f, 17, 15, 7 },
+    { 0.97f, 0.30f, 0.45f, 1.40f, 0.42f, 0x43D6A8, 0.10f, 0.30f, 29, 14, 10 },
+    { 0.03f, 0.30f, 0.45f, 1.40f, 0.42f, 0x6A6FF0, 0.10f, 0.30f, 31, 19, 8 },
+};
+
+/* the clouds of the layer now: radial gradients (rx, ry at a), linear to
+ * nothing at 70 % of their radius, as CSS draws them */
+static int blobs_now(const bg_view_t *v, blob_t *b)
+{
+    float W = (float)v->w, H = (float)v->h;
+    if (v->kind == UI_BG_STARS) {
+        float k = 0.7f + 0.3f * swing(s_breath_u);
+        b[0] = (blob_t){ 0.82f * W, 0.30f * H, 0.60f * W, 1.20f * H, { 0 }, 0.16f * k };
+        bgr(0x3C5AAA, b[0].col);
+        b[1] = (blob_t){ 0.15f * W, 0.90f * H, 0.50f * W, 1.20f * H, { 0 }, 0.12f * k };
+        bgr(0x7846A0, b[1].col);
+        b[2] = (blob_t){ 0.45f * W, 0.10f * H, 0.40f * W, 0.90f * H, { 0 }, 0.07f * k };
+        bgr(0xBEC4D2, b[2].col);
+        return 3;
+    }
+    if (v->kind == UI_BG_AURORA) {
+        for (int i = 0; i < AUR_N; i++) {
+            b[i].cx = (AUR[i].cx + AUR[i].ax * sinf(s_aur_ph[i][0])) * W;
+            b[i].cy = (AUR[i].cy + AUR[i].ay * sinf(s_aur_ph[i][1])) * H;
+            b[i].rx = AUR[i].rx * W;
+            b[i].ry = AUR[i].ry * H;
+            b[i].a = AUR[i].a * (0.75f + 0.25f * sinf(s_aur_ph[i][2]));
+            bgr(AUR[i].col ? AUR[i].col : UI_C_ACC, b[i].col);
+        }
+        return AUR_N;
+    }
+    return 0;
+}
+
+/* rows y0 .. y0 + n of the base: the ground and the clouds, made in
+ * internal RAM and written once into the base and once into the picture
+ * (no PSRAM to PSRAM copy). The clouds are smooth over hundreds of
+ * pixels: they are worked out at every 4th pixel and the pixels between
+ * are interpolated. */
+#define SUB 4            /* the shifts below take it as 4 */
+static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
+{
+    static int16_t acc[(480 / SUB + 2) * 3];
+    static uint8_t line[480 * 3];
+    uint8_t g[3];
+    bgr(v->ground, g);
+    int w = (int)v->w;
+    int ns = (w + SUB - 1) / SUB + 1;           /* samples at 0, 4, .. past the end */
+    size_t bytes = (size_t)w * 3;
+    for (int x = 0; x < w; x++) {
+        line[x * 3] = g[0];
+        line[x * 3 + 1] = g[1];
+        line[x * 3 + 2] = g[2];
+    }
+    bool plain = true;          /* the line holds the bare ground */
+    for (int y = y0; y < y0 + n; y++) {
+        bool any = false;
+        for (int k = 0; k < nb; k++) {
+            float dy = (y + 0.5f - b[k].cy) / b[k].ry;
+            float qy = dy * dy;
+            if (qy >= 0.49f) continue;
+            float half = b[k].rx * sqrtf(0.49f - qy);
+            int i0 = (int)ceilf((b[k].cx - half - 0.5f) / SUB), i1 = (int)floorf((b[k].cx + half - 0.5f) / SUB);
+            if (i0 < 0) i0 = 0;
+            if (i1 > ns - 1) i1 = ns - 1;
+            if (i0 > i1) continue;
+            if (!any) memset(acc, 0, sizeof(int16_t) * 3 * ns);
+            any = true;
+            /* d^2 in 1024ths of 0.49 */
+            float sx = 1024.0f / 0.49f / (b[k].rx * b[k].rx);
+            int iqy = (int)(qy * (1024.0f / 0.49f));
+            int amp = (int)(b[k].a * v->strength + 0.5f);          /* of 256 */
+            int dc0 = b[k].col[0] - g[0], dc1 = b[k].col[1] - g[1], dc2 = b[k].col[2] - g[2];
+            float dx = i0 * SUB + 0.5f - b[k].cx;
+            int16_t *p = &acc[i0 * 3];
+            for (int i = i0; i <= i1; i++, dx += SUB, p += 3) {
+                int q = iqy + (int)(dx * dx * sx);
+                if (q >= 1024) continue;
+                int f = s_lut[q] * amp;                             /* of 65536 */
+                p[0] += (int16_t)((dc0 * f) >> 16);
+                p[1] += (int16_t)((dc1 * f) >> 16);
+                p[2] += (int16_t)((dc2 * f) >> 16);
+            }
+        }
+        if (any) {
+            /* span by span: the ends in 8.8, then additions only; a span
+             * whose ends are in 0..255 needs no clamping */
+            uint8_t *o = line;
+            for (int x = 0; x < w; x += SUB) {
+                const int16_t *p = &acc[(x / SUB) * 3];
+                int m = w - x < SUB ? w - x : SUB;
+                int e0 = g[0] + p[0], e1 = g[1] + p[1], e2 = g[2] + p[2];
+                int f0 = g[0] + p[3], f1 = g[1] + p[4], f2 = g[2] + p[5];
+                if ((unsigned)e0 < 256 && (unsigned)e1 < 256 && (unsigned)e2 < 256 && (unsigned)f0 < 256 &&
+                    (unsigned)f1 < 256 && (unsigned)f2 < 256) {
+                    int v0 = e0 << 8, v1 = e1 << 8, v2 = e2 << 8;
+                    int d0 = (f0 - e0) * 64, d1 = (f1 - e1) * 64, d2 = (f2 - e2) * 64;  /* / 4 in 8.8 */
+                    for (int k = 0; k < m; k++, o += 3) {
+                        o[0] = (uint8_t)(v0 >> 8);
+                        o[1] = (uint8_t)(v1 >> 8);
+                        o[2] = (uint8_t)(v2 >> 8);
+                        v0 += d0;
+                        v1 += d1;
+                        v2 += d2;
+                    }
+                } else {
+                    for (int k = 0; k < m; k++, o += 3) {
+                        int c0 = e0 + (f0 - e0) * k / SUB, c1 = e1 + (f1 - e1) * k / SUB, c2 = e2 + (f2 - e2) * k / SUB;
+                        o[0] = (uint8_t)(c0 < 0 ? 0 : c0 > 255 ? 255 : c0);
+                        o[1] = (uint8_t)(c1 < 0 ? 0 : c1 > 255 ? 255 : c1);
+                        o[2] = (uint8_t)(c2 < 0 ? 0 : c2 > 255 ? 255 : c2);
+                    }
+                }
+            }
+            plain = false;
+        } else if (!plain) {
+            for (int x = 0; x < w; x++) {
+                line[x * 3] = g[0];
+                line[x * 3 + 1] = g[1];
+                line[x * 3 + 2] = g[2];
+            }
+            plain = true;
+        }
+        int64_t t = s_m.on ? esp_timer_get_time() : 0;
+        memcpy(v->base + (size_t)y * v->stride, line, bytes);
+        memcpy(v->px + (size_t)y * v->stride, line, bytes);
+        if (s_m.on) s_m.write_us += (uint64_t)(esp_timer_get_time() - t);
+    }
+}
+
+/* ---- adding light on top ---- */
+
+static void rect_none(rect_t *r)
+{
+    r->x0 = r->x1 = r->y0 = r->y1 = 0;
+}
+
+/* a sprite at (x, y) (its centre), alpha of 256; only inside clip, if
+ * given (the rect it covers in out, unclipped by clip) */
+static void put(bg_view_t *v, int cls, float x, float y, const uint8_t col[3], int alpha, rect_t *out,
+                const rect_t *clip)
+{
+    rect_none(out);
+    if (alpha <= 0) return;
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    int q = (int)((x - ix) * 4) | ((int)((y - iy) * 4) << 2);
+    const spr_t *s = spr_get(cls, q & 15);
+    if (!s) return;
+    int x0 = ix - s->c, y0 = iy - s->c, n = s->size;
+    int a0 = x0 < 0 ? -x0 : 0, b0 = y0 < 0 ? -y0 : 0;
+    int a1 = x0 + n > v->w ? (int)v->w - x0 : n, b1 = y0 + n > v->h ? (int)v->h - y0 : n;
+    if (a0 >= a1 || b0 >= b1) return;
+    rect_t full = { (int16_t)(x0 + a0), (int16_t)(y0 + b0), (int16_t)(x0 + a1), (int16_t)(y0 + b1) };
+    if (clip) {
+        if (a0 < clip->x0 - x0) a0 = clip->x0 - x0;
+        if (a1 > clip->x1 - x0) a1 = clip->x1 - x0;
+        if (b0 < clip->y0 - y0) b0 = clip->y0 - y0;
+        if (b1 > clip->y1 - y0) b1 = clip->y1 - y0;
+    }
+    uint32_t cb = col[0] * alpha, cg = col[1] * alpha, cr = col[2] * alpha;     /* of 65536 */
+    for (int j = b0; j < b1; j++) {
+        const uint8_t *sa = s->a + j * n;
+        uint8_t *p = v->px + (size_t)(y0 + j) * v->stride + (size_t)(x0 + a0) * 3;
+        for (int i = a0; i < a1; i++, p += 3) {
+            uint32_t k = sa[i];
+            if (!k) continue;
+            uint32_t b = p[0] + ((cb * k) >> 16), gg = p[1] + ((cg * k) >> 16), r = p[2] + ((cr * k) >> 16);
+            p[0] = b > 255 ? 255 : (uint8_t)b;
+            p[1] = gg > 255 ? 255 : (uint8_t)gg;
+            p[2] = r > 255 ? 255 : (uint8_t)r;
+        }
+    }
+    *out = full;
+}
+
+/* one point of a line, spread over the four pixels around it */
+static void dot(bg_view_t *v, float x, float y, const uint8_t col[3], int alpha)
+{
+    int ix = (int)floorf(x - 0.5f), iy = (int)floorf(y - 0.5f);
+    float fx = x - 0.5f - ix, fy = y - 0.5f - iy;
+    float w[4] = { (1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy };
+    for (int k = 0; k < 4; k++) {
+        int px = ix + (k & 1), py = iy + (k >> 1);
+        if (px < 0 || py < 0 || px >= v->w || py >= v->h) continue;
+        uint32_t a = (uint32_t)(w[k] * alpha);
+        uint8_t *p = v->px + (size_t)py * v->stride + (size_t)px * 3;
+        for (int c = 0; c < 3; c++) {
+            uint32_t n = p[c] + ((col[c] * a) >> 8);
+            p[c] = n > 255 ? 255 : (uint8_t)n;
+        }
+    }
+}
+
+static void meteor_draw(bg_view_t *v, rect_t *out)
+{
+    meteor_t *m = &v->met;
+    rect_none(out);
+    if (!m->on) return;
+    float life = m->life / m->max;
+    if (life >= 1.0f) {
+        m->on = false;
+        return;
+    }
+    float fade = life < 0.15f ? life / 0.15f : 1.0f - (life - 0.15f) / 0.85f;
+    float sp = sqrtf(m->vx * m->vx + m->vy * m->vy);
+    float ux = m->vx / sp, uy = m->vy / sp;
+    uint8_t col[3];
+    bgr(m->gold ? 0xE2C25A : 0xEBF2FF, col);
+    int str = v->strength;
+    /* the tail: 0.9 at the head to nothing, 1.4 px wide */
+    int steps = (int)(m->len / 0.5f);
+    for (int i = 0; i < steps; i++) {
+        float t = (float)i / steps;
+        int a = (int)(0.9f * fade * (1.0f - t) * 1.4f * 0.5f * str);
+        if (a > 0) dot(v, m->x - ux * i * 0.5f, m->y - uy * i * 0.5f, col, a);
+    }
+    uint8_t white[3] = { 255, 255, 255 };
+    rect_t head;
+    put(v, SPR_STAR + 5, m->x, m->y, white, (int)(fade * str), &head, NULL);
+    float tx = m->x - ux * m->len, ty = m->y - uy * m->len;
+    int x0 = (int)floorf(fminf(m->x, tx)) - 4, x1 = (int)ceilf(fmaxf(m->x, tx)) + 5;
+    int y0 = (int)floorf(fminf(m->y, ty)) - 4, y1 = (int)ceilf(fmaxf(m->y, ty)) + 5;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > v->w) x1 = (int)v->w;
+    if (y1 > v->h) y1 = (int)v->h;
+    if (x0 < x1 && y0 < y1) *out = (rect_t){ (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1 };
+}
+
+static void restore(bg_view_t *v, const rect_t *r)
+{
+    if (r->x1 <= r->x0) return;
+    size_t off = (size_t)r->x0 * 3, len = (size_t)(r->x1 - r->x0) * 3;
+    for (int y = r->y0; y < r->y1; y++) {
+        size_t o = (size_t)y * v->stride + off;
+        memcpy(v->px + o, v->base + o, len);
+    }
+}
+
+/* a preview's corners: rounded against the page's ground */
+static void corners(bg_view_t *v)
+{
+    int R = (int)v->radius;
+    if (R <= 0) return;
+    uint8_t g[3];
+    bgr(UI_C_BACKGROUND, g);
+    for (int j = 0; j < R; j++) {
+        for (int i = 0; i < R; i++) {
+            /* the cover of the pixel by the rounded corner, 4 x 4 samples */
+            int in = 0;
+            for (int s = 0; s < 16; s++) {
+                float dx = R - (i + ((s & 3) + 0.5f) / 4.0f), dy = R - (j + ((s >> 2) + 0.5f) / 4.0f);
+                if (dx * dx + dy * dy <= (float)R * R) in++;
+            }
+            if (in == 16) continue;
+            int xs[2] = { i, (int)v->w - 1 - i }, ys[2] = { j, (int)v->h - 1 - j };
+            for (int k = 0; k < 4; k++) {
+                uint8_t *p = v->px + (size_t)ys[k >> 1] * v->stride + (size_t)xs[k & 1] * 3;
+                for (int c = 0; c < 3; c++) p[c] = (uint8_t)((p[c] * in + g[c] * (16 - in)) / 16);
+            }
+        }
+    }
+}
+
+/* ---- the shooting stars: one at a time, in a layer that shows ---- */
+
+static void meteor_plan(int64_t now)
+{
+    static const int RANGE[3][2] = { { 20000, 40000 }, { 8000, 16000 }, { 3000, 6000 } };
+    const ui_bg_prefs_t *p = ui_bg_prefs();
+    int o = p->often < 3 ? p->often : 0;
+    s_next_meteor_us = now + (int64_t)(urand((float)RANGE[o][0], (float)RANGE[o][1]) * 1000.0f);
+}
+
+static void meteor_start(bg_view_t *v)
+{
+    const ui_bg_prefs_t *p = ui_bg_prefs();
+    meteor_t *m = &v->met;
+    /* where the layer is seen: a chat's list may be shorter than it */
+    float H = (float)v->h;
+    if (v->clip) {
+        lv_area_t a, c;
+        lv_obj_get_coords(v->obj, &a);
+        lv_obj_get_coords(v->clip, &c);
+        H = (float)(c.y2 + 1 - a.y1);
+        if (H > v->h) H = (float)v->h;
+        if (H < 40) return;
+    }
+    bool left = urand(0, 1) < 0.5f;
+    float ang = urand(0.35f, 0.6f), sp = urand(0.16f, 0.24f);
+    m->x = left ? urand(-0.1f, 0.5f) * v->w : urand(0.5f, 1.1f) * v->w;
+    m->y = urand(-0.05f, 0.35f) * H;
+    m->vx = (left ? 1 : -1) * cosf(ang) * sp;
+    m->vy = sinf(ang) * sp;
+    m->life = 0;
+    m->max = urand(900, 1400);
+    m->len = v->role == ROLE_CHAT ? 100 : 60;
+    m->gold = p->colour == UI_BG_METEOR_GOLD || (p->colour == UI_BG_METEOR_BOTH && urand(0, 1) < 0.4f);
+    m->on = true;
+}
+
+static void meteor_tick(int64_t now)
+{
+    const ui_bg_prefs_t *p = ui_bg_prefs();
+    if (!p->meteors) {
+        s_next_meteor_us = 0;
+        return;
+    }
+    if (!s_next_meteor_us) meteor_plan(now);
+    if (now < s_next_meteor_us) return;
+    meteor_plan(now);
+    /* the dock or a chat (by their size), not a preview */
+    bg_view_t *pick = NULL;
+    float total = 0;
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->role == ROLE_TILE || v->kind == UI_BG_OFF || !v->px || v->met.on || !shown(v->obj)) continue;
+        float a = (float)(v->w * v->h);
+        total += a;
+        if (urand(0, total) < a) pick = v;
+    }
+    if (pick) meteor_start(pick);
+}
+
+/* ---- a frame ---- */
+
+/* rows y0 .. y1 of the picture out of the cache, in short steps */
+static void sync_rows(bg_view_t *v, int y0, int y1)
+{
+    size_t end = (size_t)y1 * v->stride;
+    if (end > v->bytes) end = v->bytes;
+    for (size_t o = (size_t)y0 * v->stride; o < end; o += SYNC_CHUNK) {
+        size_t n = end - o < SYNC_CHUNK ? end - o : SYNC_CHUNK;
+        int64_t t = s_m.on ? esp_timer_get_time() : 0;
+        esp_cache_msync(v->px + o, n, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        if (s_m.on) {
+            uint32_t us = (uint32_t)(esp_timer_get_time() - t);
+            if (us > s_m.sync_max) s_m.sync_max = us;
+        }
+    }
+}
+
+static void sync_out(bg_view_t *v)
+{
+    sync_rows(v, 0, (int)v->h);
+}
+
+/* the layer's rect r (all of it without one) on the screen again, where
+ * its clip lets it show */
+static void invalidate_rect(bg_view_t *v, const rect_t *r)
+{
+    lv_area_t a;
+    lv_obj_get_coords(v->obj, &a);
+    if (r) {
+        if (r->x1 <= r->x0) return;
+        lv_area_t o = a;
+        a = (lv_area_t){ o.x1 + r->x0, o.y1 + r->y0, o.x1 + r->x1 - 1, o.y1 + r->y1 - 1 };
+    }
+    if (v->clip) {
+        lv_area_t c, r;
+        lv_obj_get_coords(v->clip, &c);
+        if (!lv_area_intersect(&r, &a, &c)) return;
+        a = r;
+    }
+    lv_obj_invalidate_area(v->obj, &a);
+}
+
+static void invalidate(bg_view_t *v)
+{
+    invalidate_rect(v, NULL);
+}
+
+/* the stars and sparks put on the picture: advanced by dt_ms, at the
+ * drift now, their rects kept; or, with clip, put again inside clip as
+ * they were last (where a shooting star was taken away) */
+static void light(bg_view_t *v, float dt_ms, const rect_t *clip)
+{
+    if (!clip) {
+        v->drift_x = -6 + 12 * swing(s_drift_u);
+        v->drift_y = -3 + 7 * swing(s_drift_u);
+    }
+    rect_t dummy;
+    int str = v->strength;
+    for (int i = 0; i < v->n_stars; i++) {
+        star_t *s = &v->stars[i];
+        if (clip) {
+            const rect_t *l = &v->last[i];
+            if (l->x1 <= clip->x0 || l->x0 >= clip->x1 || l->y1 <= clip->y0 || l->y0 >= clip->y1) continue;
+        } else {
+            s->ph += s->w * dt_ms * 0.001f;
+            if (s->ph > TWO_PI) s->ph -= TWO_PI;
+        }
+        float tw = 0.725f + 0.275f * sinf(s->ph);
+        put(v, s->cls, s->x + v->drift_x, s->y + v->drift_y, s->col, (int)(s->a * tw * str / 255.0f),
+            clip ? &dummy : &v->last[i], clip);
+    }
+    uint8_t gold[3];
+    bgr(0xEACB6B, gold);
+    uint32_t seed = esp_random() | 1;
+    for (int i = 0; i < v->n_sparks; i++) {
+        spark_t *s = &v->sparks[i];
+        if (clip) {
+            const rect_t *l = &v->last[v->n_stars + i];
+            if (l->x1 <= clip->x0 || l->x0 >= clip->x1 || l->y1 <= clip->y0 || l->y0 >= clip->y1) continue;
+        } else {
+            s->t += dt_ms * 0.001f;
+            if (s->t >= s->dur) spark_new(v, s, &seed, false);
+        }
+        float u = s->t / s->dur;
+        float op = u < 0.2f ? u / 0.2f : 1.0f - (u - 0.2f) / 0.8f;
+        float y = s->y0 + 8 - (s->rise + 8) * u;
+        put(v, s->cls, s->x, y, gold, (int)(s->a * op * str / 255.0f), clip ? &dummy : &v->last[v->n_stars + i],
+            clip);
+    }
+}
+
+/* a chat between its full frames: only the shooting star moves, in its
+ * own small rect (taken away, the light under it put back, drawn anew) */
+static void meteor_only(bg_view_t *v)
+{
+    rect_t *ml = &v->last[v->n_stars + v->n_sparks];
+    rect_t old = *ml;
+    if (!v->met.on && old.x1 <= old.x0) return;
+    restore(v, &old);
+    if (old.x1 > old.x0) light(v, 0, &old);
+    meteor_draw(v, ml);
+    rect_t u = old;
+    if (ml->x1 > ml->x0) {
+        if (u.x1 <= u.x0) {
+            u = *ml;
+        } else {
+            if (ml->x0 < u.x0) u.x0 = ml->x0;
+            if (ml->y0 < u.y0) u.y0 = ml->y0;
+            if (ml->x1 > u.x1) u.x1 = ml->x1;
+            if (ml->y1 > u.y1) u.y1 = ml->y1;
+        }
+    }
+    sync_rows(v, u.y0, u.y1);
+    invalidate_rect(v, &u);
+}
+
+static inline int64_t m_part(int i, int64_t t)
+{
+    if (!s_m.on) return 0;
+    int64_t now = esp_timer_get_time();
+    if (t) s_m.part_us[i] += (uint64_t)(now - t);
+    return now;
+}
+
+static void render(bg_view_t *v, float dt_ms, bool full)
+{
+    int64_t t = m_part(0, 0);
+    blob_t b[AUR_N];
+    int nb = blobs_now(v, b);
+    /* 1. a band of the base, or all of it */
+    if (full) {
+        base_rows(v, 0, (int)v->h, b, nb);
+    } else {
+        int n = v->band_rows, y = v->band;
+        if (y + n > v->h) n = (int)v->h - y;
+        base_rows(v, y, n, b, nb);
+        t = m_part(0, t);
+        v->band = (y + n) % (int)v->h;
+        /* 2. what the light covered, back from the base (the band is
+         * already in the picture) */
+        int ne = v->n_stars + v->n_sparks + 1;
+        for (int i = 0; i < ne; i++) restore(v, &v->last[i]);
+        if (v->radius > 0) {
+            /* the rounded corners are made again from the base */
+            int16_t R = (int16_t)v->radius, W = (int16_t)v->w, H = (int16_t)v->h;
+            rect_t c[4] = { { 0, 0, R, R }, { (int16_t)(W - R), 0, W, R },
+                            { 0, (int16_t)(H - R), R, H }, { (int16_t)(W - R), (int16_t)(H - R), W, H } };
+            for (int i = 0; i < 4; i++) restore(v, &c[i]);
+        }
+        t = m_part(1, t);
+    }
+    /* 3. the light */
+    light(v, dt_ms, NULL);
+    meteor_draw(v, &v->last[v->n_stars + v->n_sparks]);
+    corners(v);
+    t = m_part(2, t);
+    /* 4. out of the cache, onto the frame */
+    sync_out(v);
+    invalidate(v);
+    m_part(3, t);
+}
+
+static void frame_cb(lv_timer_t *t)
+{
+    (void)t;
+    int64_t now = esp_timer_get_time();
+    float dt = s_last_us ? (now - s_last_us) / 1000.0f : FRAME_MS;
+    if (dt > 100) dt = 100;
+    s_last_us = now;
+    /* a transition, a scroll or an effect at 60 fps: the layers wait */
+    if (!ui_nav_calm()) return;
+    s_drift_u += dt / 80000.0f;
+    s_breath_u += dt / 36000.0f;
+    {
+        for (int i = 0; i < AUR_N; i++) {
+            for (int k = 0; k < 3; k++) {
+                float T = k == 0 ? AUR[i].tx : k == 1 ? AUR[i].ty : AUR[i].ta;
+                s_aur_ph[i][k] += TWO_PI * dt / (1000.0f * T);
+                if (s_aur_ph[i][k] >= TWO_PI) s_aur_ph[i][k] -= TWO_PI;
+            }
+        }
+    }
+    if (s_drift_u >= 1) s_drift_u -= 1;
+    if (s_breath_u >= 1) s_breath_u -= 1;
+    bool any = false;
+    int64_t t0 = esp_timer_get_time();
+    meteor_tick(now);
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        int str;
+        ui_bg_kind_t k = wanted(v, &str);
+        if (k != v->kind || str != v->strength) {
+            if (!build(v, k, str)) k = UI_BG_OFF;
+            lv_obj_set_hidden(v->obj, k == UI_BG_OFF);
+            if (k != UI_BG_OFF) {
+                lv_image_set_src(v->obj, &v->dsc);
+                render(v, dt, true);
+            }
+            any = any || k != UI_BG_OFF;
+            continue;
+        }
+        if (k == UI_BG_OFF || !v->px || !shown(v->obj)) continue;
+        any = true;
+        meteor_t *m = &v->met;
+        if (m->on) {
+            m->life += dt;
+            m->x += m->vx * dt;
+            m->y += m->vy * dt;
+        }
+        if (v->role == ROLE_CHAT) {
+            /* a chat redraws its whole area (the messages over it too):
+             * 10 frames a second for the light, the shooting star at 30
+             * in its own rect */
+            v->wait_ms += dt;
+            if (++v->tick < CHAT_EVERY) {
+                meteor_only(v);
+                continue;
+            }
+            render(v, v->wait_ms, false);
+            v->tick = 0;
+            v->wait_ms = 0;
+            continue;
+        }
+        render(v, dt, false);
+    }
+    if (s_m.on && any) {
+        uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+        s_m.sky_us += us;
+        s_m.sky_n++;
+        if (us > s_m.sky_max) s_m.sky_max = us;
+    }
+    if (!any) {
+        lv_timer_pause(s_timer);
+        s_last_us = 0;
+    }
+}
+
+void ui_bg_kick(void)
+{
+    if (s_timer && s_views) lv_timer_resume(s_timer);
+}
+
+static void view_deleted(lv_event_t *e)
+{
+    bg_view_t *v = lv_event_get_user_data(e);
+    for (bg_view_t **pp = &s_views; *pp; pp = &(*pp)->next) {
+        if (*pp == v) {
+            *pp = v->next;
+            break;
+        }
+    }
+    free_parts(v);
+    heap_caps_free(v);
+}
+
+static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int32_t w, int32_t h, uint32_t seed)
+{
+    lut_init();
+    bg_view_t *v = heap_caps_calloc(1, sizeof(*v), MALLOC_CAP_SPIRAM);
+    if (!v) return NULL;
+    v->role = role;
+    v->fixed = fixed;
+    v->kind = UI_BG_OFF;
+    v->w = w;
+    v->h = h;
+    v->seed = seed;
+    v->obj = lv_image_create(parent);
+    lv_obj_set_clickable(v->obj, false);
+    lv_obj_set_scrollable(v->obj, false);
+    lv_obj_set_ignore_layout(v->obj, true);
+    lv_obj_set_size(v->obj, w, h);
+    lv_obj_set_hidden(v->obj, true);
+    lv_obj_add_event_cb(v->obj, view_deleted, LV_EVENT_DELETE, v);
+    v->next = s_views;
+    s_views = v;
+    /* the first picture at once (the page is shown with it) */
+    int str;
+    ui_bg_kind_t k = wanted(v, &str);
+    if (k != UI_BG_OFF && build(v, k, str)) {
+        lv_image_set_src(v->obj, &v->dsc);
+        lv_obj_set_hidden(v->obj, false);
+        render(v, 0, true);
+    }
+    if (!s_timer) s_timer = lv_timer_create(frame_cb, FRAME_MS, NULL);
+    ui_bg_kick();
+    return v->obj;
+}
+
+/* ---- the three places ---- */
+
+static lv_obj_t *s_dock_view;
+
+void ui_bg_dock_sync(void)
+{
+    lv_obj_t *dock = ui_go_dock();
+    if (!dock) return;
+    if (!s_dock_view) {
+        /* under the dock's 1 px line, behind the chevrons, Back and GO */
+        s_dock_view = view_new(dock, ROLE_DOCK, UI_BG_OFF, UI_W, UI_DOCK_H - 1, 0x5EED0D0C);
+        if (!s_dock_view) return;
+        lv_obj_set_pos(s_dock_view, 0, 1);
+        lv_obj_move_to_index(s_dock_view, 0);
+    }
+    ui_bg_kick();
+}
+
+lv_obj_t *ui_bg_chat(lv_obj_t *parent, int32_t y, int32_t h, lv_obj_t *clip)
+{
+    lv_obj_t *o = view_new(parent, ROLE_CHAT, UI_BG_OFF, UI_W, h, 0xC4A75EED);
+    if (!o) return NULL;
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->obj == o) v->clip = clip;
+    }
+    lv_obj_set_pos(o, 0, y);
+    lv_obj_move_to_index(o, 0);
+    return o;
+}
+
+lv_obj_t *ui_bg_preview(lv_obj_t *parent, ui_bg_kind_t kind, int32_t w, int32_t h, int32_t radius)
+{
+    lv_obj_t *o = view_new(parent, ROLE_TILE, kind, w, h, 0x7111E000u + (uint32_t)kind);
+    if (!o) return NULL;
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->obj == o && v->radius != radius) {
+            v->radius = radius;
+            if (v->px) {
+                corners(v);
+                sync_out(v);
+            }
+        }
+    }
+    return o;
+}
+
+/* ---- the measurement ---- */
+
+static void m_draw(lv_event_t *e)
+{
+    if (!s_m.on) return;
+    lv_event_code_t c = lv_event_get_code(e);
+    int64_t now = esp_timer_get_time();
+    if (c == LV_EVENT_RENDER_START) {
+        s_m.draw_t0 = now;
+    } else if (c == LV_EVENT_FLUSH_START && s_m.draw_t0) {
+        uint32_t us = (uint32_t)(now - s_m.draw_t0);
+        s_m.draw_us += us;
+        s_m.draws++;
+        if (us > s_m.draw_max) s_m.draw_max = us;
+        s_m.draw_t0 = 0;
+    } else if (c == LV_EVENT_REFR_READY) {
+        s_m.frames++;
+    }
+}
+
+static void m_end(lv_timer_t *t)
+{
+    (void)t;
+    s_m.on = false;
+    s_m.end = NULL;
+    uint32_t ms = (uint32_t)((esp_timer_get_time() - s_m.t0) / 1000);
+    if (!ms) return;
+    uint64_t busy = s_m.sky_us + s_m.draw_us;
+    ESP_LOGI(TAG, "measure %lu ms: %lu frames (%lu fps), layer %lu us (longest %lu, %lu times), "
+             "LVGL draw %lu us (longest %lu), longest cache step %lu us, CPU 1 busy drawing %lu.%lu %%",
+             (unsigned long)ms, (unsigned long)s_m.frames, (unsigned long)(s_m.frames * 1000 / ms),
+             (unsigned long)(s_m.sky_n ? s_m.sky_us / s_m.sky_n : 0), (unsigned long)s_m.sky_max,
+             (unsigned long)s_m.sky_n, (unsigned long)(s_m.draws ? s_m.draw_us / s_m.draws : 0),
+             (unsigned long)s_m.draw_max, (unsigned long)s_m.sync_max,
+             (unsigned long)(busy / ms / 10), (unsigned long)(busy / ms % 10));
+    if (s_m.sky_n) {
+        ESP_LOGI(TAG, "measure: layer per frame: base band %lu us (writing it %lu us), copies %lu us, light %lu us, "
+                 "cache %lu us",
+                 (unsigned long)(s_m.part_us[0] / s_m.sky_n), (unsigned long)(s_m.write_us / s_m.sky_n), (unsigned long)(s_m.part_us[1] / s_m.sky_n),
+                 (unsigned long)(s_m.part_us[2] / s_m.sky_n), (unsigned long)(s_m.part_us[3] / s_m.sky_n));
+    }
+}
+
+void ui_bg_measure(uint32_t ms)
+{
+    static bool hooked;
+    lv_display_t *d = lv_display_get_default();
+    if (!hooked) {
+        lv_display_add_event_cb(d, m_draw, LV_EVENT_RENDER_START, NULL);
+        lv_display_add_event_cb(d, m_draw, LV_EVENT_FLUSH_START, NULL);
+        lv_display_add_event_cb(d, m_draw, LV_EVENT_REFR_READY, NULL);
+        hooked = true;
+    }
+    if (s_m.end) lv_timer_delete(s_m.end);
+    memset(&s_m, 0, sizeof(s_m));
+    s_m.on = true;
+    s_m.t0 = esp_timer_get_time();
+    s_m.end = lv_timer_create(m_end, ms, NULL);
+    lv_timer_set_repeat_count(s_m.end, 1);
+}

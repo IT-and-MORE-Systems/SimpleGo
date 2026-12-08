@@ -24,6 +24,8 @@
 #include "nvs_flash.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
+#include "esp_cpu.h"
+#include "esp_rom_sys.h"
 #include "hal/cache_ll.h"
 
 #include "simplego_core.h"
@@ -189,12 +191,16 @@ static void p4_scrub_free_ram(void)
  * goes on where the last one stopped. Phone 15c: a pass that cleared a
  * whole 20 MB block took 85 ms; the panel's DMA, started again for every
  * frame from an interrupt, stopped meanwhile and the DSI bridge sent its
- * fill colour, blue, for five frames. 64 KB of PSRAM take about 0.3 ms,
- * of internal RAM 2.3 ms (one frame then came 1.5 ms late): a pass also
- * ends after SCRUB_PASS_US, checked every SCRUB_SLICE bytes. */
+ * fill colour, blue, for five frames.
+ * Phone 17: what counts is how long one heap's lock is held (the walk to
+ * where the last pass stopped and the clearing), not the pass: between
+ * the heaps the lock is free. A pass stops clearing SCRUB_HOLD_US after
+ * it took the lock of the heap it clears in, checked every SCRUB_SLICE
+ * bytes: the LP RAM heap clears at about 120 us per KB, so a check every
+ * 1 KB from the pass's start let a hold reach 250 to 320 us. */
 #define SCRUB_CHUNK     (64 * 1024)
-#define SCRUB_SLICE     1024
-#define SCRUB_PASS_US   200
+#define SCRUB_SLICE     256
+#define SCRUB_HOLD_US   200
 #define TLSF_FREE_HEAD  (2 * sizeof(void *))
 #define TLSF_FREE_TAIL  sizeof(void *)
 
@@ -204,18 +210,39 @@ typedef struct {
     int cur;                    /* the heap the walk is in */
     intptr_t cur_start;
     size_t budget, bytes;
-    int64_t until;              /* the pass ends at this time (esp_timer) */
+    uint32_t hold;              /* cycles a pass may hold a heap's lock */
+    uint32_t c0, c1;            /* cycle count at the heap's first and last block */
     bool full;                  /* the pass's budget is used up */
 } scrub_t;
+
+static unsigned s_passes;
+static int64_t s_pass_max;      /* the longest pass, us */
+static uint32_t s_hold_max;     /* the longest hold of a heap's lock, cycles */
+static intptr_t s_hold_heap;    /* in this heap */
+
+/* the walk left a heap: how long its lock was held */
+static void scrub_heap_done(scrub_t *s)
+{
+    if (!s->cur_start) return;
+    uint32_t c = s->c1 - s->c0;
+    if (c > s_hold_max) {
+        s_hold_max = c;
+        s_hold_heap = s->cur_start;
+    }
+}
 
 /* heap_caps_walk: false ends the walk of the current heap only */
 static bool scrub_block(walker_heap_into_t h, walker_block_info_t b, void *user)
 {
     scrub_t *s = user;
+    uint32_t now = esp_cpu_get_cycle_count();
     if (h.start != s->cur_start) {
+        scrub_heap_done(s);
         s->cur_start = h.start;
         s->cur++;
+        s->c0 = now;
     }
+    s->c1 = now;
     if (s->full || s->cur < s->heap) return false;
     if (s->cur > s->heap) {
         /* the heap before is done: this pass goes on here */
@@ -227,6 +254,7 @@ static bool scrub_block(walker_heap_into_t h, walker_block_info_t b, void *user)
     uintptr_t hi = (uintptr_t)b.ptr + b.size - TLSF_FREE_TAIL;
     if (hi <= s->after) return true;
     if (lo < s->after) lo = s->after;
+    /* at least one slice per pass, then while the hold allows */
     while (lo < hi && s->budget) {
         size_t n = hi - lo;
         if (n > s->budget) n = s->budget;
@@ -235,28 +263,28 @@ static bool scrub_block(walker_heap_into_t h, walker_block_info_t b, void *user)
         lo += n;
         s->bytes += n;
         s->budget -= n;
-        if (esp_timer_get_time() >= s->until) s->budget = 0;
+        if (esp_cpu_get_cycle_count() - s->c0 >= s->hold) s->budget = 0;
     }
+    s->c1 = esp_cpu_get_cycle_count();
     s->after = lo;
     s->full = s->budget == 0;
     return !s->full;
 }
 
-static unsigned s_passes;
-static int64_t s_pass_max;      /* the longest pass, us */
-
 static size_t scrub_free_heap(void)
 {
-    scrub_t s = { .heap = 1 };
+    scrub_t s = { .heap = 1, .hold = SCRUB_HOLD_US * esp_rom_get_cpu_ticks_per_us() };
     s_pass_max = 0;
+    s_hold_max = 0;
+    s_hold_heap = 0;
     for (unsigned pass = 1;; pass++) {
         s.cur = 0;
         s.cur_start = 0;
         s.full = false;
         s.budget = SCRUB_CHUNK;
         int64_t t = esp_timer_get_time();
-        s.until = t + SCRUB_PASS_US;
         heap_caps_walk(MALLOC_CAP_8BIT, scrub_block, &s);
+        scrub_heap_done(&s);
         t = esp_timer_get_time() - t;
         if (t > s_pass_max) s_pass_max = t;
         s_passes = pass;
@@ -313,9 +341,11 @@ static bool lock_in_place(void)
     ui_lock_rearm();
     int64_t t3 = esp_timer_get_time();
     ESP_LOGI(TAG, "locked in place in %lld ms: taken down %lld ms, %u KB free RAM zeroed in %lld ms "
-             "(%u passes, the longest %lld us), the core again %lld ms", (long long)((t3 - t0) / 1000),
-             (long long)((t1 - t0) / 1000), (unsigned)(z / 1024), (long long)((t2 - t1) / 1000), s_passes,
-             (long long)s_pass_max, (long long)((t3 - t2) / 1000));
+             "(%u passes, the longest %lld us, a heap's lock held at most %lu us, in the heap at %p), the core "
+             "again %lld ms", (long long)((t3 - t0) / 1000), (long long)((t1 - t0) / 1000), (unsigned)(z / 1024),
+             (long long)((t2 - t1) / 1000), s_passes, (long long)s_pass_max,
+             (unsigned long)(s_hold_max / esp_rom_get_cpu_ticks_per_us()), (void *)s_hold_heap,
+             (long long)((t3 - t2) / 1000));
     mem_report("locked");
     p4_board_stream_log("while the profile was taken apart", t0);
     return true;

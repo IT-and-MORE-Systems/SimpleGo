@@ -703,12 +703,13 @@ static void mem(void)
     lv_mem_monitor(&m);
     lvgl_port_unlock();
     ESP_LOGI(TAG, "MEM: internal free %u KB (largest %u KB, minimum ever %u KB), PSRAM free %u KB "
-             "(largest %u KB), LVGL used %u KB of %u KB",
+             "(largest %u KB, minimum ever %u KB), LVGL used %u KB of %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)((m.total_size - m.free_size) / 1024), (unsigned)(m.total_size / 1024));
     /* stack never used so far by the tasks that build and draw pages */
     static const char *const tasks[] = { "taskLVGL", "p4_events", "ui_work", "ui_test" };

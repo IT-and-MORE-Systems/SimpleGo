@@ -40,7 +40,7 @@ static const char *TAG = "UI_CONV";
  * GO in the field: a pill with GO 52 in its end cap, the keyboard under
  * the pill's bar, tiles and palette inside the pill over a dim. */
 #define DOCK_H          104
-#define HEAD_H          76      /* Phone 17b: the header without the back arrow */
+#define HEAD_H          76      /* Phone 17b: the header (ConvSky), Back at its left */
 #define FIELD_H         64      /* one line */
 #define PANEL_H         UI_KB_CHAT_H    /* the keyboard, the palette */
 #define TRAY_H          136
@@ -823,7 +823,7 @@ static void in_change(ui_page_t *p)
     for (int i = 0; i < c->n_in; i++) d += lv_obj_get_height(c->in_row[i]) + gap;
     lv_area_t la;
     lv_obj_get_coords(c->list, &la);
-    int16_t H = HEAD_H, lb = (int16_t)(la.y2 + 1), bot = (int16_t)(UI_H - DOCK_H);
+    int16_t H = HEAD_H, lb = (int16_t)(la.y2 + 1), bot = (int16_t)(c->alt ? UI_H : UI_H - DOCK_H);
     ui_band_t *b = c->in_band;
     memset(b, 0, sizeof(c->in_band));
     b[0] = (ui_band_t){ .y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .from_new = true };
@@ -1084,7 +1084,7 @@ static geom_t geom(const conv_ctx_t *c, cs_t cs)
     } else {
         int32_t kb = cs == CS_KB ? PANEL_H : 0;
         g.pill_h = (cs == CS_TRAY ? PILL_TRAY_H : cs == CS_EMOJI ? PILL_EMOJI_H : PILL_H) + ex;
-        g.bar_y = UI_H - DOCK_H - kb - g.pill_h - 2 * BAR_M;
+        g.bar_y = UI_H - kb - g.pill_h - 2 * BAR_M;
         g.list_b = g.bar_y;
     }
     return g;
@@ -1103,7 +1103,7 @@ static void lay_out(ui_page_t *p)
         lv_obj_set_hidden(c->alt ? c->bar : c->field, true);
         if (c->tray) lv_obj_set_hidden(c->tray, true);
         if (c->dim) lv_obj_set_hidden(c->dim, true);
-        lv_obj_set_height(c->list, UI_H - DOCK_H - HEAD_H);
+        lv_obj_set_height(c->list, (c->alt ? UI_H : UI_H - DOCK_H) - HEAD_H);
         return;
     }
     if (!c->alt) {
@@ -1121,7 +1121,7 @@ static void lay_out(ui_page_t *p)
         lv_obj_set_hidden(c->tiles, c->cs != CS_TRAY);
         lv_obj_set_hidden(c->dim, c->cs != CS_TRAY && c->cs != CS_EMOJI);
         lv_obj_set_height(c->dim, g.bar_y);
-        if (c->kb) lv_obj_align(c->kb, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - PANEL_H);
+        if (c->kb) lv_obj_align(c->kb, LV_ALIGN_TOP_LEFT, 0, UI_H - PANEL_H);
     }
     lv_obj_set_height(c->ta, c->lines * line_h(c));
     if (c->kb) lv_obj_set_hidden(c->kb, c->cs != CS_KB);
@@ -1245,19 +1245,18 @@ static int bands(const conv_ctx_t *c, cs_t from, cs_t to, ui_band_t *b, lv_obj_t
             return 0;
         }
     } else {
-        const int16_t AB = UI_H - DOCK_H;     /* above the dock */
-        const int16_t kb_y = AB - PANEL_H;
-        int16_t row_y = (int16_t)(AB - BAR_M - (PILL_H + (c->lines - 1) * line_h(c)));
+        const int16_t kb_y = UI_H - PANEL_H;
+        int16_t row_y = (int16_t)(UI_H - BAR_M - (PILL_H + (c->lines - 1) * line_h(c)));
         bool dim0 = from == CS_TRAY || from == CS_EMOJI, dim1 = to == CS_TRAY || to == CS_EMOJI;
         uint8_t v0 = dim0 ? DIM_OPA : 0, v1 = dim1 ? DIM_OPA : 0;
         if (from == CS_REST && to == CS_KB) {
             BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H);
-            BAND(.y0 = H, .y1 = AB, .dy1 = -PANEL_H, .clip0 = H, .clip1 = AB);
-            BAND(.y0 = kb_y, .y1 = AB, .dy0 = PANEL_H, .clip0 = H, .clip1 = AB, .from_new = true);
+            BAND(.y0 = H, .y1 = UI_H, .dy1 = -PANEL_H, .clip0 = H, .clip1 = UI_H);
+            BAND(.y0 = kb_y, .y1 = UI_H, .dy0 = PANEL_H, .clip0 = H, .clip1 = UI_H, .from_new = true);
         } else if (from == CS_KB && to == CS_REST) {
             BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H);
-            BAND(.y0 = kb_y, .y1 = AB, .dy1 = PANEL_H, .clip0 = H, .clip1 = AB);
-            BAND(.y0 = H, .y1 = AB, .dy0 = -PANEL_H, .clip0 = H, .clip1 = AB, .from_new = true);
+            BAND(.y0 = kb_y, .y1 = UI_H, .dy1 = PANEL_H, .clip0 = H, .clip1 = UI_H);
+            BAND(.y0 = H, .y1 = UI_H, .dy0 = -PANEL_H, .clip0 = H, .clip1 = UI_H, .from_new = true);
         } else if ((from == CS_REST && to == CS_TRAY) || (from == CS_TRAY && to == CS_REST)) {
             /* the pill grows from its row, the page dims and moves up */
             bool open = to == CS_TRAY;
@@ -1266,8 +1265,8 @@ static int bands(const conv_ctx_t *c, cs_t from, cs_t to, ui_band_t *b, lv_obj_t
             int16_t top = (int16_t)(open ? g1.bar_y : g0.bar_y);
             BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .veil0 = v0, .veil1 = v1, .from_new = !open);
             BAND(.y0 = H, .y1 = (int16_t)gl->list_b, .dy0 = open ? 0 : d, .dy1 = open ? -d : 0, .clip0 = H,
-                 .clip1 = AB, .veil0 = v0, .veil1 = v1, .from_new = !open);
-            BAND(.y0 = row_y, .y1 = AB, .clip0 = row_y, .clip1 = AB, .from_new = true);
+                 .clip1 = UI_H, .veil0 = v0, .veil1 = v1, .from_new = !open);
+            BAND(.y0 = row_y, .y1 = UI_H, .clip0 = row_y, .clip1 = UI_H, .from_new = true);
             BAND(.y0 = top, .y1 = row_y, .dy0 = open ? (int16_t)d : 0, .dy1 = open ? 0 : (int16_t)-d, .clip0 = 0,
                  .clip1 = row_y, .from_new = open);
         } else if (to == CS_EMOJI || from == CS_EMOJI) {
@@ -1276,13 +1275,13 @@ static int bands(const conv_ctx_t *c, cs_t from, cs_t to, ui_band_t *b, lv_obj_t
             const geom_t *gs = open ? &g0 : &g1;            /* the state with the field */
             const geom_t *ge = open ? &g1 : &g0;            /* the palette */
             int16_t d = (int16_t)(gs->list_b - ge->list_b);
-            int16_t rise = (int16_t)(AB - ge->bar_y);
+            int16_t rise = (int16_t)(UI_H - ge->bar_y);
             BAND(.y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .veil0 = v0, .veil1 = v1, .from_new = !open);
             BAND(.y0 = H, .y1 = (int16_t)gs->list_b, .dy0 = open ? 0 : d, .dy1 = open ? -d : 0, .clip0 = H,
-                 .clip1 = AB, .veil0 = v0, .veil1 = v1, .from_new = !open);
-            BAND(.y0 = (int16_t)gs->list_b, .y1 = AB, .clip0 = 0, .clip1 = AB, .from_new = !open);
-            BAND(.y0 = (int16_t)ge->bar_y, .y1 = AB, .dy0 = open ? rise : 0, .dy1 = open ? 0 : rise, .clip0 = 0,
-                 .clip1 = AB, .from_new = open);
+                 .clip1 = UI_H, .veil0 = v0, .veil1 = v1, .from_new = !open);
+            BAND(.y0 = (int16_t)gs->list_b, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H, .from_new = !open);
+            BAND(.y0 = (int16_t)ge->bar_y, .y1 = UI_H, .dy0 = open ? rise : 0, .dy1 = open ? 0 : rise, .clip0 = 0,
+                 .clip1 = UI_H, .from_new = open);
         } else {
             return 0;
         }
@@ -1726,6 +1725,12 @@ static void dots_tapped(lv_event_t *e)
                         delete_confirmed, p);
 }
 
+static void back(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_pop();
+}
+
 static void enc_paint(conv_ctx_t *c)
 {
     lv_label_set_text(c->enc, ui_str(sg_contact_pq_status(c->idx) == SG_PQ_ACTIVE ? S_E2E_PQ : S_E2E));
@@ -1741,10 +1746,9 @@ static void conv_build(ui_page_t *p)
     ui_contact_name(c->idx, name, sizeof(name));
     snprintf(c->name, sizeof(c->name), "%s", name);
 
-    /* Phone 17: GO in the dock (main layout) or in the field; Phone 17b:
-     * the alternative layout has the dock with Back only */
+    /* Phone 17: GO in the dock (main layout) or in the field (no dock) */
     c->alt = ui_go_in_field();
-    p->go = c->alt ? UI_GO_BACK : UI_GO_CHAT;
+    p->go = c->alt ? UI_GO_OFF : UI_GO_CHAT;
     c->lines = 1;
     c->cs = c->next = CS_REST;
     own_grad_init();
@@ -1762,8 +1766,9 @@ static void conv_build(ui_page_t *p)
     lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
     clear_list(c);
 
-    /* header (Phone 17b, ConvSky): 76 px, padding 0 24 (16 right: the
-     * menu's button), gap 14; Back is in the dock */
+    /* header (Phone 17b, ConvSky): 76 px, gap 14, 16 right (the menu's
+     * button); the addendum: Back at the left (its chevron where the old
+     * one was), then the avatar and the name */
     lv_obj_t *hd = ui_box(p->root);
     lv_obj_set_size(hd, UI_W, HEAD_H);
     lv_obj_set_style_bg_color(hd, UI_COL(UI_C_BACKGROUND), 0);
@@ -1771,11 +1776,13 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_border_side(hd, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(hd, 1, 0);
     lv_obj_set_style_border_color(hd, UI_COL(UI_C_LINE), 0);
-    lv_obj_set_style_pad_left(hd, 24, 0);
+    lv_obj_set_style_pad_left(hd, 10, 0);
     lv_obj_set_style_pad_right(hd, 16, 0);
     lv_obj_set_flex_flow(hd, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(hd, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(hd, 14, 0);
+    lv_obj_t *bk = ui_back_button(hd, back, NULL);
+    lv_obj_set_style_margin_right(bk, -12, 0);      /* the glow's margin */
     ui_initial(hd, name, 44, &ui_font_sg_600_18);
     lv_obj_t *col = ui_box(hd);
     lv_obj_set_flex_grow(col, 1);

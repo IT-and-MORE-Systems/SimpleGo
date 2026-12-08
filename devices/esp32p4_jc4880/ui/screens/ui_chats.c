@@ -34,7 +34,8 @@ static const char *TAG = "UI_CHATS";
 /* GoReference: a tap opens the menu; the drags open their page as a
  * circle from where GO was released. Phone 17b (Sascha): GO does the same
  * on every page with it (in a conversation the tap sends): the tap opens
- * the menu over the page, or closes it when it is open. A page that is
+ * the menu over the page, or closes it (and the scan screen) when it is
+ * open. A page that is
  * already in the stack is gone back to instead of opened again (the menu,
  * search, link and scan), so the stack stays short. A double tap locks
  * (with the calculator on). */
@@ -53,13 +54,13 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
         return;
     }
     if (gesture == UI_GO_HOLD) return;
-    if (top->go != UI_GO_HOME && top->go != UI_GO_CHAT) return;
     if (gesture == UI_GO_TAP) {
-        if (top->def == &ui_pg_menu) ui_nav_pop();
+        if (top->def == &ui_pg_menu || top->go == UI_GO_CLOSE) ui_nav_pop();
         else if (ui_nav_find(&ui_pg_menu)) ui_nav_pop_to(&ui_pg_menu);
         else ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
         return;
     }
+    if (top->go != UI_GO_HOME && top->go != UI_GO_CHAT) return;
     const ui_page_def_t *def = gesture == UI_GO_DOWN ? &ui_pg_search
                              : gesture == UI_GO_LEFT ? &ui_pg_link : &ui_pg_scan;
     if (top->def == def) return;

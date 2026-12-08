@@ -151,7 +151,6 @@ static void page_build(ui_page_t *p)
     p->plate = NULL;
     p->go = p->def->go;
     p->go_look = UI_GO_LOOK_REST;
-    p->no_back = false;
     p->def->build(p);
     p->dirty = false;
 }
@@ -475,13 +474,11 @@ static bool has_dock(ui_page_t *p)
     return p && p->go != UI_GO_OFF;
 }
 
-/* Phone 17b: the dock's mode for p: its kind, with Back when p has a way
- * back (a page above the root of the stack that does not turn Back off) */
+/* the dock's mode for p (Phone 17b addendum: Back is at the top again,
+ * the dock has none) */
 static ui_go_mode_t go_of(const ui_page_t *p)
 {
-    if (!p || p->go == UI_GO_OFF) return UI_GO_OFF;
-    bool back = !p->no_back && s_depth > 1 && s_stack[0] != p;
-    return back ? (ui_go_mode_t)(p->go | UI_GO_WITH_BACK) : p->go;
+    return p ? p->go : UI_GO_OFF;
 }
 
 /* A page as an RGB888 image. with_dock: the GO dock (at rest) drawn on

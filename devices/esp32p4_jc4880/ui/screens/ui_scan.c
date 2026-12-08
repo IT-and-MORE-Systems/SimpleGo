@@ -111,5 +111,5 @@ static void scan_build(ui_page_t *p)
 const ui_page_def_t ui_pg_scan = {
     .name = "scan",
     .build = scan_build,
-    .go = UI_GO_HOME,
+    .go = UI_GO_CLOSE,
 };

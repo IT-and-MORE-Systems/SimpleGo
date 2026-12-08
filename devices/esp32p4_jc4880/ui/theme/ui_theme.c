@@ -285,13 +285,20 @@ lv_obj_t *ui_step_dots(lv_obj_t *parent, int n, int active)
     return row;
 }
 
-void ui_above_dock(lv_obj_t *obj, lv_align_t align, int32_t x)
+/* Phone 17b addendum (Sascha, 2026-12-08): Back is at the top left again
+ * in the look of variant D, never the small 22 px chevron of before */
+lv_obj_t *ui_back_button(lv_obj_t *parent, lv_event_cb_t cb, void *user)
 {
-    lv_obj_align(obj, align, x, -UI_PLATE_DOCK_B);
+    lv_obj_t *b = lv_image_create(parent);
+    lv_image_set_src(b, &ui_img_go_back);
+    lv_obj_set_size(b, 60, 60);
+    lv_obj_set_clickable(b, true);
+    lv_obj_set_style_image_opa(b, LV_OPA_50, LV_STATE_PRESSED);
+    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
+    return b;
 }
 
-/* Phone 17b: the title only; Back is in the GO dock */
-lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title)
+lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title, lv_event_cb_t back_cb, void *user)
 {
     lv_obj_t *t = ui_box(parent);
     lv_obj_set_size(t, UI_W, UI_TOPBAR_H);
@@ -302,7 +309,10 @@ lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title)
     lv_obj_set_style_border_side(t, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(t, 1, 0);
     lv_obj_set_style_border_color(t, UI_COL(UI_C_LINE), 0);
-    /* the width leaves room for a button at the right (edit, save) */
+    /* Back's chevron where the old one was (its centre 40 px from the
+     * left), vertically centred on the title row */
+    lv_obj_t *b = ui_back_button(t, back_cb, user);
+    lv_obj_align(b, LV_ALIGN_LEFT_MID, 10, 0);
     lv_obj_t *h = ui_label(t, UI_F_TITLE, UI_C_TEXT, 28, title);
     lv_obj_set_width(h, UI_W - 2 * (UI_SPACE_4 + 48 + UI_SPACE_2));
     ui_label_one_line(h);

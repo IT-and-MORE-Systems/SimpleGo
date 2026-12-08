@@ -2,6 +2,7 @@
 # ratchet, contacts, chat history) without screen or device code.
 #
 # Public:  include/simplego_core.h  the API a device's UI uses
+#          include/sg_xftp.h        files from contacts (XFTP)
 #          include/sg_platform.h    what a device implements for the core
 #          include/sg_transport.h, sg_entropy.h, sg_time.h, sg_storage.h
 #                                   the interfaces for the Tor component

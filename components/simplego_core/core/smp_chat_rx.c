@@ -18,6 +18,7 @@
 #include "sodium.h"
 
 #include "smp_chat.h"
+#include "xftp_rx.h"
 #include "smp_contact_hs.h"
 #include "smp_contacts.h"
 #include "sg_entropy.h"
@@ -450,12 +451,19 @@ static void on_event(const chat_event_t *ev, void *vctx)
         size_t n = info_param(line, 1, HISTORY_MAX_TEXT, name, false);
         n = info_param(line, n, HISTORY_MAX_TEXT, size, false);
         info_param(line, n, HISTORY_MAX_TEXT, ev->text, true);
-        ESP_LOGI(TAG, "File offered by contact [%d], not downloaded", idx);
+        ESP_LOGI(TAG, "File offered by contact [%d]", idx);
         store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC);
         sodium_memzero(line, HISTORY_MAX_TEXT);
         heap_caps_free(line);
+        /* an XFTP file: kept for a download (sg_xftp.h) */
+        xftp_rx_on_chat_event(idx, ev);
         break;
     }
+
+    case CHAT_EV_FILE_DESCR:
+    case CHAT_EV_FILE_CANCEL:
+        if (!rx->handshake) xftp_rx_on_chat_event(idx, ev);
+        break;
 
     case CHAT_EV_UPDATE: {
         change_t c = { .text = ev->text };

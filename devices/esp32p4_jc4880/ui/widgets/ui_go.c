@@ -356,6 +356,42 @@ void ui_go_set_open(bool open)
  * drawn scaled in its place, the pill itself transparent (it still takes
  * the touches). */
 
+/* b cut to its pixels (alpha > 0) and a 2 px margin for the scaling;
+ * (x0, y0) where the cut starts in b. b itself if the cut saves nothing
+ * or there is no memory for it (then b stays, else it is freed). */
+static lv_draw_buf_t *press_crop(lv_draw_buf_t *b, int32_t *x0, int32_t *y0)
+{
+    *x0 = *y0 = 0;
+    int32_t w = (int32_t)b->header.w, h = (int32_t)b->header.h;
+    int32_t l = w, r = -1, t = h, bt = -1;
+    for (int32_t y = 0; y < h; y++) {
+        const uint8_t *row = b->data + (size_t)y * b->header.stride;
+        for (int32_t x = 0; x < w; x++) {
+            if (!row[x * 4 + 3]) continue;
+            if (x < l) l = x;
+            if (x > r) r = x;
+            if (y < t) t = y;
+            bt = y;
+        }
+    }
+    if (r < 0) return b;
+    l = LV_MAX(0, l - 2);
+    t = LV_MAX(0, t - 2);
+    r = LV_MIN(w - 1, r + 2);
+    bt = LV_MIN(h - 1, bt + 2);
+    int32_t cw = r - l + 1, ch = bt - t + 1;
+    if (cw * ch > w * h * 3 / 4) return b;
+    lv_draw_buf_t *c = lv_draw_buf_create((uint32_t)cw, (uint32_t)ch, LV_COLOR_FORMAT_ARGB8888, 0);
+    if (!c) return b;
+    for (int32_t y = 0; y < ch; y++)
+        memcpy(c->data + (size_t)y * c->header.stride, b->data + (size_t)(t + y) * b->header.stride + (size_t)l * 4,
+               (size_t)cw * 4);
+    lv_draw_buf_destroy(b);
+    *x0 = l;
+    *y0 = t;
+    return c;
+}
+
 static void press_paint(void)
 {
     go_t *g = &s_go;
@@ -388,6 +424,10 @@ static void press_paint(void)
             return;
         }
         lv_obj_set_style_transform_scale(g->pill, 256, 0);
+        /* only the part with pixels: LVGL scales every pixel of the
+         * picture (without the glow, in a conversation, a fifth of it) */
+        int32_t x0, y0;
+        b = press_crop(b, &x0, &y0);
         const void *old = lv_image_get_src(g->press);
         lv_image_set_src(g->press, b);
         if (old) {
@@ -395,9 +435,9 @@ static void press_paint(void)
             lv_draw_buf_destroy((lv_draw_buf_t *)old);
         }
         int32_t ext = lv_obj_get_ext_draw_size(g->pill), w = lv_obj_get_width(g->pill);
-        lv_obj_set_pos(g->press, lv_obj_get_x(g->pill) - ext, lv_obj_get_y(g->pill) - ext);
+        lv_obj_set_pos(g->press, lv_obj_get_x(g->pill) - ext + x0, lv_obj_get_y(g->pill) - ext + y0);
         lv_obj_set_size(g->press, (int32_t)b->header.w, (int32_t)b->header.h);
-        lv_image_set_pivot(g->press, ext + w / 2, ext + GO_D / 2);
+        lv_image_set_pivot(g->press, ext + w / 2 - x0, ext + GO_D / 2 - y0);
         lv_obj_set_style_opa(g->pill, LV_OPA_TRANSP, 0);
         lv_obj_set_hidden(g->press, false);
         g->press_on = true;

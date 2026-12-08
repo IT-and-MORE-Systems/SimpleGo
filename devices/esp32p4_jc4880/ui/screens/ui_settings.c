@@ -41,18 +41,12 @@ static const char *TAG = "UI_SET";
 #define SD_BASE             "/sdcard"
 #define HISTORY_DIR         "/sdcard/simplego/msgs"
 
-static void back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
-}
-
 static lv_obj_t *page_column(ui_page_t *p, const char *title)
 {
-    ui_topbar(p->root, title, back, NULL);
+    ui_topbar(p->root, title);
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H);
     /* Settings.dc.html: padding 16px 24px 20px, gap 10 */
     lv_obj_set_style_pad_top(col, 16, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
@@ -354,6 +348,7 @@ static void settings_shown(ui_page_t *p)
 
 const ui_page_def_t ui_pg_settings = {
     .name = "settings",
+    .go = UI_GO_HOME,
     .build = settings_build,
     .shown = settings_shown,
     .tick = settings_tick,
@@ -490,6 +485,7 @@ static void appear_build(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_appear = {
     .name = "appearance",
+    .go = UI_GO_HOME,
     .build = appear_build,
     .ctx_size = sizeof(appear_ctx_t),
 };
@@ -567,6 +563,7 @@ static void relays_tick(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_relays = {
     .name = "relays",
+    .go = UI_GO_HOME,
     .build = relays_build,
     .tick = relays_tick,
     .ctx_size = sizeof(relays_ctx_t),
@@ -666,6 +663,7 @@ static void display_build(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_display = {
     .name = "display",
+    .go = UI_GO_HOME,
     .build = display_build,
     .shown = display_paint,
     .ctx_size = sizeof(display_ctx_t),
@@ -727,6 +725,7 @@ static void tz_build(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_tz = {
     .name = "time zone",
+    .go = UI_GO_HOME,
     .build = tz_build,
     .ctx_size = sizeof(tz_ctx_t),
 };
@@ -783,6 +782,7 @@ static void storage_build(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_storage = {
     .name = "storage",
+    .go = UI_GO_HOME,
     .build = storage_build,
     .ctx_size = sizeof(storage_ctx_t),
 };
@@ -846,5 +846,6 @@ static void about_build(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_about = {
     .name = "about",
+    .go = UI_GO_HOME,
     .build = about_build,
 };

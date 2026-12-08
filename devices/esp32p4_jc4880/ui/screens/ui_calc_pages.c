@@ -62,12 +62,6 @@ void ui_calc_pages_wipe(void)
  * shared
  * ====================================================================*/
 
-static void back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
-}
-
 /* every page here starts its context with its serial */
 typedef struct {
     uint32_t serial;
@@ -591,20 +585,25 @@ static void code_build(ui_page_t *p)
     int y, pad_y;
     const lv_font_t *tf;
     int tlh;
+    /* Phone 17b: above the dock (Back only in the setup); the setup's
+     * keys 50 px high, for the plate and the dots between them and the dock */
+    int key_h = setup ? 50 : 58;
     if (setup) {
-        /* Setup4bConfirm: padding 40 24 120, title 26/32, keys 58, gap 10 */
+        /* Setup4bConfirm: padding 40 24, title 26/32, gap 10 */
+        p->go = UI_GO_BACK;
         ui_setup_glow(p->root, false);
         y = 40;
         tf = UI_F_DISPLAY_S;
         tlh = 32;
-        pad_y = UI_H - 120 - ui_calc_pad_h(58, 10);
+        pad_y = UI_H - UI_PLATE_DOCK_B - 58 - 22 - 8 - 12 - ui_calc_pad_h(key_h, 10);
     } else {
-        /* EmergencyCode: top bar, padding 24 24 28, title 24/30 */
-        ui_topbar(p->root, ui_str(c->mode == UI_CODE_EMG ? S_EMERGENCY : S_CALCULATOR), back, NULL);
+        /* EmergencyCode: top bar, padding 24 24 16, title 24/30 */
+        p->go = UI_GO_HOME;
+        ui_topbar(p->root, ui_str(c->mode == UI_CODE_EMG ? S_EMERGENCY : S_CALCULATOR));
         y = UI_TOPBAR_H + 24;
         tf = UI_F_SCREEN;
         tlh = 30;
-        pad_y = UI_H - 28 - ui_calc_pad_h(58, 10);
+        pad_y = UI_H - UI_DOCK_H - 16 - ui_calc_pad_h(key_h, 10);
     }
     lv_obj_t *head = ui_box(p->root);
     lv_obj_set_size(head, UI_W - 48, LV_SIZE_CONTENT);
@@ -618,12 +617,13 @@ static void code_build(ui_page_t *p)
     lv_obj_set_style_text_align(c->disp, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(c->disp, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_pos(c->disp, 32, pad_y - 14 - 52);
-    lv_obj_t *pad = ui_calc_pad(p->root, UI_W - 48, 58, 10, code_key, p);
+    lv_obj_t *pad = ui_calc_pad(p->root, UI_W - 48, key_h, 10, code_key, p);
     lv_obj_set_pos(pad, 24, pad_y);
     if (setup) {
         lv_obj_t *dots = ui_step_dots(p->root, SETUP_STEPS, 5);
-        lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -100);
+        lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -(UI_PLATE_DOCK_B + 58 + 22));
         c->plate = ui_plate(p->root, ui_str(S_CONTINUE), code_plate, p);
+        ui_above_dock(c->plate, LV_ALIGN_BOTTOM_MID, 0);
         ui_plate_arrow(c->plate);
         ui_plate_set_enabled(c->plate, false);
         ui_nav_plate(p, c->plate);
@@ -744,14 +744,12 @@ static void step_row(lv_obj_t *card, int n, ui_str_t title, ui_str_t sub)
 static void ccintro_build(ui_page_t *p)
 {
     ui_setup_glow(p->root, false);
-    lv_obj_t *b = ui_back_button(p->root, back, NULL);
-    lv_obj_set_pos(b, 16, 40);
     lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_size(col, UI_W, UI_H);
-    /* padding 112 24 168, centred, gap 20 */
-    lv_obj_set_style_pad_top(col, 112, 0);
+    lv_obj_set_size(col, UI_W, UI_H - UI_DOCK_H);
+    /* padding 40 24, the plate below, centred, gap 20 */
+    lv_obj_set_style_pad_top(col, 40, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
-    lv_obj_set_style_pad_bottom(col, 168, 0);
+    lv_obj_set_style_pad_bottom(col, UI_PLATE_BAND, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(col, 20, 0);
@@ -766,11 +764,13 @@ static void ccintro_build(ui_page_t *p)
     step_row(card, 2, S_CC_R2, S_CC_R2B);
     step_row(card, 3, S_CALC_CONFIRM, S_CALC_CONFIRM_TEXT);
     lv_obj_t *plate = ui_plate(p->root, ui_str(S_CC_OPEN), ccintro_open, p);
+    ui_above_dock(plate, LV_ALIGN_BOTTOM_MID, 0);
     ui_nav_plate(p, plate);
 }
 
 const ui_page_def_t ui_pg_cc_intro = {
     .name = "cc_intro",
+    .go = UI_GO_HOME,
     .build = ccintro_build,
 };
 
@@ -976,14 +976,6 @@ static void cc_key(calc_key_t k, void *user)
     sodium_memzero(t, sizeof(t));
 }
 
-static void cc_cancel(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    cc_ctx_t *c = p->ctx;
-    if (c->busy) return;
-    ui_nav_pop();
-}
-
 static void cc_finish(lv_event_t *e)
 {
     (void)e;
@@ -1016,10 +1008,10 @@ static void cc_build(ui_page_t *p)
     lv_obj_set_hidden(c->done, true);
     ui_setup_glow(c->done, false);
     lv_obj_t *dc = ui_box(c->done);
-    lv_obj_set_size(dc, UI_W, UI_H);
-    lv_obj_set_style_pad_top(dc, 112, 0);
+    lv_obj_set_size(dc, UI_W, UI_H - UI_DOCK_H);
+    lv_obj_set_style_pad_top(dc, 40, 0);
     lv_obj_set_style_pad_hor(dc, 24, 0);
-    lv_obj_set_style_pad_bottom(dc, 168, 0);
+    lv_obj_set_style_pad_bottom(dc, UI_PLATE_BAND, 0);
     lv_obj_set_flex_flow(dc, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(dc, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(dc, 20, 0);
@@ -1029,13 +1021,11 @@ static void cc_build(ui_page_t *p)
     lv_obj_set_size(sp, 1, 6);
     ui_label_center(dc, UI_F_DISPLAY_S, UI_C_TEXT, 34, UI_W - 48, ui_str(S_CC_D1));
     ui_label_center(dc, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 22, UI_W - 48, ui_str(S_CC_D2));
-    ui_plate(c->done, ui_str(S_DONE), cc_finish, p);
+    ui_above_dock(ui_plate(c->done, ui_str(S_DONE), cc_finish, p), LV_ALIGN_BOTTOM_MID, 0);
 
     /* the calculator */
     c->calc = ui_box(p->root);
     lv_obj_set_size(c->calc, UI_W, UI_H);
-    lv_obj_t *b = ui_back_button(c->calc, cc_cancel, p);
-    lv_obj_set_pos(b, 16, 44);
     c->step_lbl = ui_label(c->calc, UI_F_CAP, UI_C_ACC, 18, "");
     lv_obj_set_style_text_letter_space(c->step_lbl, 2, 0);
     lv_obj_set_width(c->step_lbl, UI_W);
@@ -1109,9 +1099,10 @@ static void cc_build(ui_page_t *p)
     lv_obj_set_style_min_width(c->str_lbl, 56, 0);
     lv_obj_set_style_text_align(c->str_lbl, LV_TEXT_ALIGN_RIGHT, 0);
 
-    int ph = ui_calc_pad_h(70, 12);
-    lv_obj_t *pad = ui_calc_pad(c->calc, UI_W - 32, 70, 12, cc_key, p);
-    lv_obj_set_pos(pad, 16, UI_H - 34 - ph);
+    /* Phone 17b: the keys 56 px high (70 before), above the dock */
+    int ph = ui_calc_pad_h(56, 10);
+    lv_obj_t *pad = ui_calc_pad(c->calc, UI_W - 32, 56, 10, cc_key, p);
+    lv_obj_set_pos(pad, 16, UI_H - UI_DOCK_H - 16 - ph);
     cc_texts(p);
     cc_paint(p);
 }
@@ -1139,6 +1130,7 @@ static bool cc_back(ui_page_t *p)
 
 const ui_page_def_t ui_pg_cc = {
     .name = "cc",
+    .go = UI_GO_HOME,
     .build = cc_build,
     .destroy = cc_destroy,
     .back = cc_back,
@@ -1214,10 +1206,10 @@ static void setlock_build(ui_page_t *p)
     setlock_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
     bool on = sg_profile_calc_enabled();
-    ui_topbar(p->root, ui_str(S_CALCULATOR), back, NULL);
+    ui_topbar(p->root, ui_str(S_CALCULATOR));
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H);
     /* padding 16 24 24, gap 10 */
     lv_obj_set_style_pad_top(col, 16, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
@@ -1255,7 +1247,7 @@ static void setlock_build(ui_page_t *p)
     lv_obj_set_style_margin_top(note, 2, 0);
 
     lv_obj_t *plate = ui_plate_outline(p->root, ui_str(S_LOCK_NOW), setlock_now, NULL);
-    lv_obj_align(plate, LV_ALIGN_BOTTOM_MID, 0, -24);
+    ui_above_dock(plate, LV_ALIGN_BOTTOM_MID, 0);
     lv_obj_t *row = lv_obj_get_child(plate, 0);
     lv_obj_t *ic = lv_image_create(row);
     lv_image_set_src(ic, &ui_img_lock_gold);
@@ -1270,6 +1262,7 @@ static void setlock_shown(ui_page_t *p)
 
 const ui_page_def_t ui_pg_set_lock = {
     .name = "set_lock",
+    .go = UI_GO_HOME,
     .build = setlock_build,
     .shown = setlock_shown,
     .ctx_size = sizeof(setlock_ctx_t),
@@ -1322,10 +1315,10 @@ static void emgintro_next(lv_event_t *e)
 
 static void emgintro_build(ui_page_t *p)
 {
-    ui_topbar(p->root, ui_str(S_EMERGENCY), back, NULL);
+    ui_topbar(p->root, ui_str(S_EMERGENCY));
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - 110);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H - UI_PLATE_BAND);
     lv_obj_set_style_pad_top(col, 24, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
@@ -1340,11 +1333,13 @@ static void emgintro_build(ui_page_t *p)
     info_row(card, &ui_img_lr_lock_44, S_EMG_R2, S_EMG_R2S);
     info_row(card, &ui_img_lr_key_44, S_EMG_R3, S_EMG_R3S);
     lv_obj_t *plate = ui_plate(p->root, ui_str(S_EMG_SET), emgintro_next, p);
+    ui_above_dock(plate, LV_ALIGN_BOTTOM_MID, 0);
     ui_nav_plate(p, plate);
 }
 
 const ui_page_def_t ui_pg_emg_intro = {
     .name = "emg_intro",
+    .go = UI_GO_HOME,
     .build = emgintro_build,
 };
 
@@ -1399,10 +1394,10 @@ static void emgmode_build(ui_page_t *p)
     emgmode_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
     c->sel = (p->arg == 1 && sg_profile_emergency_erases()) ? 1 : 0;
-    ui_topbar(p->root, ui_str(S_EMERGENCY), back, NULL);
+    ui_topbar(p->root, ui_str(S_EMERGENCY));
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - 110);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H - UI_PLATE_BAND);
     lv_obj_set_style_pad_top(col, 28, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
@@ -1425,6 +1420,7 @@ static void emgmode_build(ui_page_t *p)
     choice_paint(c->card[0], c->sel == 0);
     choice_paint(c->card[1], c->sel == 1);
     c->plate = ui_plate(p->root, ui_str(S_SAVE), emgmode_save, p);
+    ui_above_dock(c->plate, LV_ALIGN_BOTTOM_MID, 0);
     ui_nav_plate(p, c->plate);
 }
 
@@ -1435,6 +1431,7 @@ static void emgmode_destroy(ui_page_t *p)
 
 const ui_page_def_t ui_pg_emg_mode = {
     .name = "emg_mode",
+    .go = UI_GO_HOME,
     .build = emgmode_build,
     .destroy = emgmode_destroy,
     .ctx_size = sizeof(emgmode_ctx_t),

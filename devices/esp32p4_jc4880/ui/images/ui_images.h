@@ -29,7 +29,6 @@ extern lv_image_dsc_t ui_img_profile_104;   /* 156x156, Setup2Name: initial circ
 extern lv_image_dsc_t ui_img_profile_92;   /* 152x152, Menu: profile circle (accent) */
 extern lv_image_dsc_t ui_img_mark_glow;   /* 248x248, Setup1Welcome: the mark with its glow (accent) */
 extern lv_image_dsc_t ui_img_mark_qr;   /* 64x64, Link: the mark in the QR code (accent) */
-extern lv_image_dsc_t ui_img_back;   /* 22x22, back button (accent) */
 extern lv_image_dsc_t ui_img_chevron_row;   /* 18x18, Settings: row chevron */
 extern lv_image_dsc_t ui_img_chevron_gold;   /* 14x14, Menu: "Your profile" (accent) */
 extern lv_image_dsc_t ui_img_eye;   /* 22x22, Setup3bPassword: show password */
@@ -201,7 +200,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 133
+#define UI_IMG_PACKED_N 132
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -210,7 +209,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 94
+#define UI_IMG_ACCENT_N 93
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

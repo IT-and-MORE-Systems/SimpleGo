@@ -463,6 +463,13 @@ static void drop_buf(lv_draw_buf_t **b)
     }
 }
 
+/* the plate's bottom (Phone 17b: above the dock on a page with one) */
+static int32_t plate_y(ui_page_t *p)
+{
+    lv_obj_update_layout(p->plate);
+    return lv_obj_get_y2(p->plate);
+}
+
 static bool has_dock(ui_page_t *p)
 {
     return p && p->go != UI_GO_OFF;
@@ -2684,7 +2691,7 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     /* the page whose elements rise in (opening) or sink (closing) */
     snap_elements(bare ? over : NULL);
     /* PUSH between two pages with a plate: the plate stays (push_plate) */
-    bool plates = tr == UI_TR_PUSH && under->plate && over->plate;
+    bool plates = tr == UI_TR_PUSH && under->plate && over->plate && plate_y(under) == plate_y(over);
     /* the list of the page shown comes in row by row: its image without them */
     if (show && show->rows_box) rows_snap(show, show->rows_box);
     s_tr.buf_under = snap(under, has_dock(under) && !s_tr.dock_live, false, plates);

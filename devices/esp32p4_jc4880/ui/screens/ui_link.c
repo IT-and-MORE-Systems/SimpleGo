@@ -157,21 +157,15 @@ static void new_link(lv_event_t *e)
     request(p);
 }
 
-static void back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
-}
-
 static void link_build(ui_page_t *p)
 {
     link_ctx_t *c = p->ctx;
-    lv_obj_t *bar = ui_topbar(p->root, ui_str(S_LINK_TITLE), back, NULL);
+    lv_obj_t *bar = ui_topbar(p->root, ui_str(S_LINK_TITLE));
     lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
     lv_obj_set_style_pad_hor(col, 24, 0);
-    lv_obj_set_style_pad_bottom(col, 112, 0);
+    lv_obj_set_style_pad_bottom(col, UI_PLATE_BAND, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(col, 20, 0);
@@ -207,8 +201,9 @@ static void link_build(ui_page_t *p)
     c->text = ui_label_center(info, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 21, UI_W - 48, "");
     c->plate = ui_plate_outline(p->root, ui_str(S_NEW_LINK), new_link, p);
     ui_plate_set_enabled(c->plate, false);
+    ui_above_dock(c->plate, LV_ALIGN_BOTTOM_MID, 0);
     /* opening with the circle: the parts rise in one after the other */
-    ui_nav_rise(p, lv_obj_get_child(bar, 1), 80, UI_RISE_ITEM);
+    ui_nav_rise(p, lv_obj_get_child(bar, 0), 80, UI_RISE_ITEM);
     ui_nav_rise(p, c->card, 130, UI_RISE_ITEM);
     ui_nav_rise(p, info, 180, UI_RISE_ITEM);
     ui_nav_rise(p, c->plate, 230, UI_RISE_ITEM);
@@ -251,6 +246,7 @@ static void link_tick(ui_page_t *p)
 
 const ui_page_def_t ui_pg_link = {
     .name = "link",
+    .go = UI_GO_HOME,
     .build = link_build,
     .destroy = link_destroy,
     .event = link_event,

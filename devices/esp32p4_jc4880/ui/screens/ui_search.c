@@ -100,7 +100,7 @@ static void done(void *user)
         /* called from the keyboard's own key event */
         lv_obj_delete_async(c->kb);
         c->kb = NULL;
-        lv_obj_set_height(lv_obj_get_parent(c->list), UI_H);
+        lv_obj_set_height(lv_obj_get_parent(c->list), UI_H - UI_DOCK_H);
     }
 }
 
@@ -109,14 +109,9 @@ static void field_tapped(lv_event_t *e)
     ui_page_t *p = lv_event_get_user_data(e);
     search_ctx_t *c = p->ctx;
     if (c->kb) return;
-    lv_obj_set_height(lv_obj_get_parent(c->list), UI_H - UI_KB_H);
+    lv_obj_set_height(lv_obj_get_parent(c->list), UI_H - UI_DOCK_H - UI_KB_H);
     c->kb = ui_kb_create(p->root, c->ta, S_KEY_DONE, false, done, p);
-}
-
-static void back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
+    lv_obj_align(c->kb, LV_ALIGN_BOTTOM_MID, 0, -UI_DOCK_H);
 }
 
 static void search_build(ui_page_t *p)
@@ -124,7 +119,7 @@ static void search_build(ui_page_t *p)
     search_ctx_t *c = p->ctx;
     /* top 470 px: padding 28px 24px 0, gap 16 */
     lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_size(col, UI_W, UI_H - UI_KB_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_DOCK_H - UI_KB_H);
     lv_obj_set_style_pad_top(col, 28, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
@@ -134,9 +129,6 @@ static void search_build(ui_page_t *p)
     lv_obj_set_size(head, lv_pct(100), 30);
     lv_obj_t *h = ui_label(head, UI_F_SCREEN, UI_C_TEXT, 30, ui_str(S_SEARCH));
     lv_obj_center(h);
-    /* not in the artboard: a way back without the keyboard's Done */
-    lv_obj_t *b = ui_back_button(head, back, NULL);
-    lv_obj_align(b, LV_ALIGN_LEFT_MID, -12, 0);
 
     /* field: 58 px, radius 14, 2 px gold, icon 22, 18 px text */
     lv_obj_t *f = ui_box(col);
@@ -177,6 +169,7 @@ static void search_build(ui_page_t *p)
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
     ui_scroll_ver(c->list);
     c->kb = ui_kb_create(p->root, c->ta, S_KEY_DONE, false, done, p);
+    lv_obj_align(c->kb, LV_ALIGN_BOTTOM_MID, 0, -UI_DOCK_H);
     /* opening with the circle: the parts rise in one after the other */
     ui_nav_rise(p, head, 80, UI_RISE_ITEM);
     ui_nav_rise(p, f, 120, UI_RISE_ITEM);
@@ -194,6 +187,7 @@ static void search_event(ui_page_t *p, const sg_event_t *e)
 
 const ui_page_def_t ui_pg_search = {
     .name = "search",
+    .go = UI_GO_HOME,
     .build = search_build,
     .event = search_event,
     .ctx_size = sizeof(search_ctx_t),

@@ -25,6 +25,8 @@
 #define UI_H            800
 #define UI_TOPBAR_H     88      /* .top */
 #define UI_DOCK_H       104     /* GO dock */
+#define UI_PLATE_DOCK_B (UI_DOCK_H + 16)        /* Phone 17b: a plate's bottom above the dock */
+#define UI_PLATE_BAND   (16 + 58 + 16)          /* the plate and its space above the dock */
 #define UI_KB_H         300     /* keyboard panel */
 #define UI_KB_CHAT_H    248     /* a conversation's keyboard (Phone 17) */
 
@@ -90,10 +92,12 @@ lv_obj_t *ui_plate_outline(lv_obj_t *parent, const char *text, lv_event_cb_t cb,
 lv_obj_t *ui_step_dots(lv_obj_t *parent, int n, int active);
 
 /** The 88 px top bar with a back button and a centred title */
-lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title, lv_event_cb_t back_cb, void *user);
+lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title);
 
 /** The 48 px back button (gold chevron) */
-lv_obj_t *ui_back_button(lv_obj_t *parent, lv_event_cb_t cb, void *user);
+/** Phone 17b: obj (a plate) at its place above the GO dock, 16 px above
+ *  its line; x: its offset as for LV_ALIGN_BOTTOM_x (align) */
+void ui_above_dock(lv_obj_t *obj, lv_align_t align, int32_t x);
 
 /** Segment control (pill, 4 px padding, 44 px segments). cb gets
  *  LV_EVENT_VALUE_CHANGED with the index from ui_segment_get. */

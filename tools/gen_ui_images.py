@@ -1144,7 +1144,6 @@ def main() -> int:
         ('ui_img_profile_92', profile_disc(92, 3, 30, 0.30), 'Menu: profile circle'),
         ('ui_img_mark_glow', mark_glow(), 'Setup1Welcome: the mark with its glow'),
         ('ui_img_mark_qr', mark(52, bg=(0xF2, 0xF2, 0xF2), box=64), 'Link: the mark in the QR code'),
-        ('ui_img_back', plain_icon('back', 22, GOLD, 2.2), 'back button'),
         ('ui_img_chevron_row', plain_icon('chevron_right', 18, CHEVRON, 2.2), 'Settings: row chevron'),
         ('ui_img_chevron_gold', plain_icon('chevron_right', 14, GOLD, 2.4), 'Menu: "Your profile"'),
         ('ui_img_eye', plain_icon('eye', 22, SECONDARY, 1.9), 'Setup3bPassword: show password'),

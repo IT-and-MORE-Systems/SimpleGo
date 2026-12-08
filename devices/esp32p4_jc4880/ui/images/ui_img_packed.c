@@ -19,7 +19,6 @@ extern const uint8_t ui_img_profile_104_z[7526];
 extern const uint8_t ui_img_profile_92_z[6783];
 extern const uint8_t ui_img_mark_glow_z[7548];
 extern const uint8_t ui_img_mark_qr_z[1767];
-extern const uint8_t ui_img_back_z[61];
 extern const uint8_t ui_img_chevron_row_z[56];
 extern const uint8_t ui_img_eye_z[196];
 extern const uint8_t ui_img_eye_off_z[289];
@@ -154,7 +153,6 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_profile_92, ui_img_profile_92_z, 6783 },
     { &ui_img_mark_glow, ui_img_mark_glow_z, 7548 },
     { &ui_img_mark_qr, ui_img_mark_qr_z, 1767 },
-    { &ui_img_back, ui_img_back_z, 61 },
     { &ui_img_chevron_row, ui_img_chevron_row_z, 56 },
     { &ui_img_eye, ui_img_eye_z, 196 },
     { &ui_img_eye_off, ui_img_eye_off_z, 289 },

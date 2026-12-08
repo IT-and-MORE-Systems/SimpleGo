@@ -224,19 +224,15 @@ static void name_open_kb(lv_event_t *e)
     c->kb = ui_kb_create(p->root, c->ta, p->arg == 1 ? S_KEY_DONE : S_CONTINUE, true, name_kb_action, p);
     const char *t = lv_textarea_get_text(c->ta);
     ui_kb_set_action_enabled(c->kb, t && t[0]);
-    /* the content moves up into the 500 px above the keyboard */
-    lv_obj_set_height(c->col, UI_H - UI_KB_H);
+    /* the content moves up into the 500 px above the keyboard (396 above
+     * the keyboard over the dock) */
+    if (p->arg == 1) lv_obj_align(c->kb, LV_ALIGN_BOTTOM_MID, 0, -UI_DOCK_H);
+    lv_obj_set_height(c->col, UI_H - UI_KB_H - (p->arg == 1 ? UI_DOCK_H : 0));
     lv_obj_set_style_pad_bottom(c->col, 0, 0);
-    lv_obj_set_style_pad_top(c->col, p->arg == 1 ? 72 : 0, 0);
+    lv_obj_set_style_pad_top(c->col, p->arg == 1 ? 16 : 0, 0);
     lv_obj_set_hidden(c->plate, true);
     if (c->dots) lv_obj_set_hidden(c->dots, true);
     lv_obj_set_hidden(c->text, true);
-}
-
-static void name_back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
 }
 
 static void name_build(ui_page_t *p)
@@ -267,10 +263,12 @@ static void name_build(ui_page_t *p)
     lv_obj_add_event_cb(c->ta, name_open_kb, LV_EVENT_CLICKED, p);
 
     if (p->arg == 1) {
-        lv_obj_t *b = ui_back_button(p->root, name_back, NULL);
-        lv_obj_set_ignore_layout(b, true);
-        lv_obj_set_pos(b, UI_SPACE_6, 40);
+        /* from the menu: above the dock, Back in it */
+        p->go = UI_GO_HOME;
+        lv_obj_set_height(c->col, UI_H - UI_DOCK_H);
+        lv_obj_set_style_pad_bottom(c->col, UI_PLATE_BAND, 0);
         c->plate = ui_plate(p->root, ui_str(S_KEY_DONE), name_plate, p);
+        ui_above_dock(c->plate, LV_ALIGN_BOTTOM_MID, 0);
     } else {
         c->dots = ui_step_dots(p->root, SETUP_STEPS, 1);
         c->plate = ui_plate(p->root, ui_str(S_CONTINUE), name_plate, p);
@@ -495,12 +493,6 @@ bool ui_wifi_pick_test(const char *ssid)
     return false;
 }
 
-static void wifi_back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
-}
-
 static void wifi_build(ui_page_t *p)
 {
     wifi_ctx_t *c = p->ctx;
@@ -508,22 +500,29 @@ static void wifi_build(ui_page_t *p)
     bool settings = p->arg == 1;
     lv_obj_t *col = flow_column(p->root, 24, 20, true);
     ui_nav_rows(p, col);
-    if (settings) lv_obj_set_style_pad_top(col, UI_TOPBAR_H, 0);
+    if (settings) {
+        /* from the settings: above the dock, Back in it */
+        p->go = UI_GO_HOME;
+        lv_obj_set_style_pad_top(col, UI_TOPBAR_H, 0);
+        lv_obj_set_height(col, UI_H - UI_DOCK_H);
+        lv_obj_set_style_pad_bottom(col, UI_PLATE_BAND, 0);
+    }
     ui_icon(col, &ui_img_lr_wifi_72, 72);
     lv_obj_set_style_align(col, LV_ALIGN_CENTER, 0);
     title(col, ui_str(S_WIFI_TITLE));
     body(col, ui_str(S_WIFI_TEXT));
     c->card = ui_card(col);
     /* at most about five rows: the list scrolls inside the card */
-    lv_obj_set_style_max_height(c->card, settings ? 290 : 360, 0);
+    lv_obj_set_style_max_height(c->card, settings ? 236 : 360, 0);
     ui_scroll_ver(c->card);
     lv_obj_set_style_clip_corner(c->card, false, 0);
     if (settings) {
-        ui_topbar(p->root, ui_str(S_WIFI), wifi_back, NULL);
+        ui_topbar(p->root, ui_str(S_WIFI));
     } else {
         ui_step_dots(p->root, SETUP_STEPS, 3);
     }
     c->plate = ui_plate(p->root, ui_str(S_CONNECT), wifi_connect, p);
+    if (settings) ui_above_dock(c->plate, LV_ALIGN_BOTTOM_MID, 0);
     if (!settings) ui_plate_arrow(c->plate);
     ui_nav_plate(p, c->plate);
     wifi_render(p);
@@ -605,29 +604,22 @@ static void pw_eye(lv_event_t *e)
     lv_image_set_src(lv_obj_get_child(c->eye, 0), c->shown ? &ui_img_eye_off : &ui_img_eye);
 }
 
-static void pw_back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
-}
-
 static void pw_build(ui_page_t *p)
 {
     pw_ctx_t *c = p->ctx;
     const ui_wifi_pick_t *pick = (const ui_wifi_pick_t *)p->arg;
+    /* Phone 17b: the dock with Back below the keyboard; in the setup Back
+     * only */
+    p->go = pick && pick->from_settings ? UI_GO_HOME : UI_GO_BACK;
     ui_setup_glow(p->root, true);
-    /* top 420 px: padding 40px 24px 0, gap 18 */
+    /* top 396 px: padding 40px 24px 0, gap 18 */
     lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_size(col, UI_W, UI_H - UI_KB_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_KB_H - UI_DOCK_H);
     lv_obj_set_style_pad_top(col, 40, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(col, 18, 0);
-    lv_obj_t *top = ui_box(col);
-    lv_obj_set_size(top, lv_pct(100), 48);
-    lv_obj_t *b = ui_back_button(top, pw_back, NULL);
-    lv_obj_align(b, LV_ALIGN_LEFT_MID, 0, 0);
     ui_icon(col, &ui_img_lr_lock_56, 56);
     char t[96];
     snprintf(t, sizeof(t), ui_str(S_PW_TITLE), pick ? pick->ssid : "");
@@ -653,6 +645,7 @@ static void pw_build(ui_page_t *p)
     lv_obj_add_event_cb(c->eye, pw_eye, LV_EVENT_CLICKED, p);
     c->msg = ui_label_center(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, UI_W - 48, "");
     c->kb = ui_kb_create(p->root, c->ta, S_KEY_JOIN, false, pw_join, p);
+    lv_obj_align(c->kb, LV_ALIGN_BOTTOM_MID, 0, -UI_DOCK_H);
     ui_kb_set_action_enabled(c->kb, false);
 }
 

@@ -285,23 +285,13 @@ lv_obj_t *ui_step_dots(lv_obj_t *parent, int n, int active)
     return row;
 }
 
-lv_obj_t *ui_back_button(lv_obj_t *parent, lv_event_cb_t cb, void *user)
+void ui_above_dock(lv_obj_t *obj, lv_align_t align, int32_t x)
 {
-    lv_obj_t *b = ui_box(parent);
-    lv_obj_set_size(b, 48, 48);
-    lv_obj_set_clickable(b, true);
-    lv_obj_set_ext_click_area(b, 12);
-    lv_obj_set_style_radius(b, 24, 0);
-    lv_obj_set_style_bg_color(b, UI_COL(UI_C_SURFACE), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
-    lv_obj_t *i = lv_image_create(b);
-    lv_image_set_src(i, &ui_img_back);
-    lv_obj_center(i);
-    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
-    return b;
+    lv_obj_align(obj, align, x, -UI_PLATE_DOCK_B);
 }
 
-lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title, lv_event_cb_t back_cb, void *user)
+/* Phone 17b: the title only; Back is in the GO dock */
+lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title)
 {
     lv_obj_t *t = ui_box(parent);
     lv_obj_set_size(t, UI_W, UI_TOPBAR_H);
@@ -312,8 +302,7 @@ lv_obj_t *ui_topbar(lv_obj_t *parent, const char *title, lv_event_cb_t back_cb, 
     lv_obj_set_style_border_side(t, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(t, 1, 0);
     lv_obj_set_style_border_color(t, UI_COL(UI_C_LINE), 0);
-    lv_obj_t *b = ui_back_button(t, back_cb, user);
-    lv_obj_align(b, LV_ALIGN_LEFT_MID, UI_SPACE_4, 0);
+    /* the width leaves room for a button at the right (edit, save) */
     lv_obj_t *h = ui_label(t, UI_F_TITLE, UI_C_TEXT, 28, title);
     lv_obj_set_width(h, UI_W - 2 * (UI_SPACE_4 + 48 + UI_SPACE_2));
     ui_label_one_line(h);

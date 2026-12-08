@@ -36,12 +36,6 @@ static const char *TAG = "UI_VAULT";
 
 static uint32_t s_serial;
 
-static void back(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_pop();
-}
-
 static void lock_now(lv_event_t *e)
 {
     (void)e;
@@ -162,11 +156,11 @@ static void vault_build(ui_page_t *p)
     c->serial = ++s_serial;
     bool avail = sg_vault_available();
     bool calc = sg_profile_calc_enabled();
-    ui_topbar(p->root, ui_str(S_VAULT), back, NULL);
+    ui_topbar(p->root, ui_str(S_VAULT));
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    /* padding 24 24 32, gap 18; the plates below */
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - (avail ? 32 + 58 + 18 : 0));
+    /* padding 24 24 32, gap 18; the plates below, above the dock */
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H - (avail ? 16 + 58 + 18 : 0));
     lv_obj_set_style_pad_top(col, 24, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_style_pad_bottom(col, avail ? 0 : 32, 0);
@@ -231,13 +225,14 @@ static void vault_build(ui_page_t *p)
     lv_image_set_src(plus, &ui_img_plus_dark);
     lv_obj_move_to_index(plus, 0);
     lv_obj_set_style_pad_column(row, 8, 0);
+    ui_above_dock(add, LV_ALIGN_BOTTOM_MID, 0);
     if (calc) {
         int w = (UI_W - 48 - 12) / 2;
         lv_obj_set_width(add, w);
-        lv_obj_align(add, LV_ALIGN_BOTTOM_RIGHT, -24, -32);
+        ui_above_dock(add, LV_ALIGN_BOTTOM_RIGHT, -24);
         lv_obj_t *lk = ui_plate_outline(p->root, ui_str(S_LOCK_NOW), lock_now, NULL);
         lv_obj_set_width(lk, w);
-        lv_obj_align(lk, LV_ALIGN_BOTTOM_LEFT, 24, -32);
+        ui_above_dock(lk, LV_ALIGN_BOTTOM_LEFT, 24);
     }
     vault_list(p);
 }
@@ -249,6 +244,7 @@ static void vault_shown(ui_page_t *p)
 
 const ui_page_def_t ui_pg_vault = {
     .name = "vault",
+    .go = UI_GO_HOME,
     .build = vault_build,
     .shown = vault_shown,
     .ctx_size = sizeof(vault_ctx_t),
@@ -379,8 +375,8 @@ static void note_build(ui_page_t *p)
 {
     note_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
-    lv_obj_t *bar = ui_topbar(p->root, "", back, NULL);
-    c->bar_title = lv_obj_get_child(bar, 1);
+    lv_obj_t *bar = ui_topbar(p->root, "");
+    c->bar_title = lv_obj_get_child(bar, 0);
     lv_obj_t *ed = ui_box(bar);
     lv_obj_set_size(ed, 48, 48);
     lv_obj_align(ed, LV_ALIGN_RIGHT_MID, -UI_SPACE_4, 0);
@@ -393,7 +389,7 @@ static void note_build(ui_page_t *p)
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
     /* padding 24 28 32, gap 16; the plate below */
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - 32 - 58 - 16);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_DOCK_H - UI_PLATE_BAND);
     lv_obj_set_style_pad_top(col, 24, 0);
     lv_obj_set_style_pad_hor(col, 28, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
@@ -408,6 +404,7 @@ static void note_build(ui_page_t *p)
 
     lv_obj_t *del = ui_plate_outline(p->root, ui_str(S_DELETE_NOTE), note_delete, p);
     lv_obj_set_style_text_color(del, UI_COL(UI_C_WARNING), 0);
+    ui_above_dock(del, LV_ALIGN_BOTTOM_MID, 0);
     note_load(p);
 }
 
@@ -425,6 +422,7 @@ static void note_destroy(ui_page_t *p)
 
 const ui_page_def_t ui_pg_note = {
     .name = "note",
+    .go = UI_GO_HOME,
     .build = note_build,
     .destroy = note_destroy,
     .shown = note_shown,
@@ -594,7 +592,7 @@ static void edit_build(ui_page_t *p)
 {
     edit_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
-    lv_obj_t *bar = ui_topbar(p->root, ui_str(p->arg ? S_EDIT_NOTE : S_NEW_NOTE), back, NULL);
+    lv_obj_t *bar = ui_topbar(p->root, ui_str(p->arg ? S_EDIT_NOTE : S_NEW_NOTE));
     lv_obj_t *sv = ui_box(bar);
     lv_obj_set_size(sv, LV_SIZE_CONTENT, 48);
     lv_obj_set_style_pad_hor(sv, 6, 0);
@@ -607,7 +605,7 @@ static void edit_build(ui_page_t *p)
     /* NoteEdit.dc.html: top 88, height 412, padding 20 24 0, gap 14 */
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_KB_H);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - UI_KB_H - UI_DOCK_H);
     lv_obj_set_style_pad_top(col, 20, 0);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_style_pad_bottom(col, 12, 0);
@@ -628,6 +626,7 @@ static void edit_build(ui_page_t *p)
     lv_obj_add_event_cb(c->text, tap_text, LV_EVENT_CLICKED, p);
 
     c->kb = ui_kb_create(p->root, c->title, S_RETURN, true, kb_return, p);
+    lv_obj_align(c->kb, LV_ALIGN_BOTTOM_MID, 0, -UI_DOCK_H);
     field_focus(c, p->arg != 0);
 
     if (p->arg) {
@@ -650,6 +649,7 @@ static void edit_destroy(ui_page_t *p)
 
 const ui_page_def_t ui_pg_note_edit = {
     .name = "note_edit",
+    .go = UI_GO_HOME,
     .build = edit_build,
     .destroy = edit_destroy,
     .ctx_size = sizeof(edit_ctx_t),

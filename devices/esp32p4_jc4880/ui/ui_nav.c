@@ -2770,8 +2770,14 @@ static bool fade_setup(void)
  * ====================================================================*/
 
 #define SLIDE_E(t)  ui_bezier((t), 0.22f, 0.72f, 0.25f, 1.0f)
+#define SHEET_E(t)  ui_bezier((t), 0.0f, 0.0f, 0.58f, 1.0f)        /* ease-out */
 #define TILE_DY     9
 #define TILE_MS     400
+/* a sheet's elements (ui_nav_sheet) */
+#define EL_SHEET_IN     100     /* the panel rises from below the screen */
+#define EL_SHEET_OUT    101     /* it goes down */
+#define EL_SHEET_ROW    102     /* a part from the right (delay: its stagger) */
+#define EL_SHEET_ROW_L  103     /* from the left */
 
 static struct {
     ui_band_t band[UI_BAND_MAX];
@@ -2780,6 +2786,7 @@ static struct {
     ui_page_t *page;
     bool hooked;
     bool q;                     /* queued blends: the CPU scales messages meanwhile */
+    bool dock_back;             /* a sheet went: the page's dock shows when it ends */
 } s_sl;
 
 static bool el_is_msg(const el_t *el)
@@ -2812,7 +2819,9 @@ static void slide_release(void)
     if (s_sl.page) {
         lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
         lv_obj_invalidate(s_sl.page->root);
+        if (s_sl.dock_back) ui_go_set_mode(s_sl.page->go);
     }
+    s_sl.dock_back = false;
     s_sl.page = NULL;
 }
 
@@ -2826,15 +2835,39 @@ static void slide_stop(void)
     render_full(false);
 }
 
+/* a sheet's element at time v: false when it does not show */
+static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, int32_t *y, uint32_t *opa)
+{
+    *x = el->x;
+    *y = el->y;
+    *opa = 255;
+    if (el->kind == EL_SHEET_IN || el->kind == EL_SHEET_OUT) {
+        /* from (to) the snapshot's top at the screen's bottom edge */
+        int32_t k = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
+        int32_t way = UI_H - el->y;
+        *panel_dy = el->kind == EL_SHEET_IN ? way * (1024 - k) / 1024 : way * k / 1024;
+        *y += *panel_dy;
+        return true;
+    }
+    int32_t t = v - (int32_t)ui_ms(el->delay);
+    if (t <= 0) return false;
+    int32_t r = t >= (int32_t)ui_ms(ROW_WAY) ? 1024 : ui_spring_at(UI_SPRING_ITEM, t);
+    *x += (el->kind == EL_SHEET_ROW_L ? -ROW_DX : ROW_DX) * (1024 - r) / 1024;
+    *y += *panel_dy;
+    *opa = (uint32_t)(255 * EASE(prog(v, el->delay, ROW_FADE)) / 1024);
+    return *opa > 0;
+}
+
 static void slide_layers(int32_t v)
 {
     int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
+    int32_t ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
     int32_t km = ui_spring_at(UI_SPRING_MSG, v);
     int32_t r0 = s_row0, r1 = s_row1;
     for (int i = 0; i < s_sl.n; i++) {
         const ui_band_t *b = &s_sl.band[i];
         const lv_draw_buf_t *src = b->from_new ? s_tr.buf_over : s_tr.buf_under;
-        int32_t k = b->curve == UI_BAND_MSG ? km : ks;
+        int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : ks;
         int32_t dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
@@ -2860,8 +2893,15 @@ static void slide_layers(int32_t v)
         if (fabsf(sc - el->qs) * span < 0.1f) continue;
         el_scale_draw(el, sc);
     }
+    int32_t panel_dy = 0;
     for (int i = 0; i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
+        if (el->kind >= EL_SHEET_IN) {
+            int32_t x, y;
+            uint32_t o;
+            if (sheet_el(el, v, &panel_dy, &x, &y, &o)) ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, x, y, o);
+            continue;
+        }
         if (el_is_msg(el)) {
             uint32_t o = (uint32_t)(255 * LV_CLAMP(0, mopa[i], 1024) / 1024);
             if (!o) continue;
@@ -2914,6 +2954,7 @@ static lv_draw_buf_t *snap_live(ui_page_t *p)
 
 static void live_stop(void);
 static bool wait_pending(void);
+static bool slide_go(ui_page_t *p, uint32_t total, int64_t t);
 
 bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
                   lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms)
@@ -2971,15 +3012,7 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     }
     /* queued blends, so the CPU scales the messages and LVGL draws the
      * dock while they run */
-    bool q = q_ready();
-    s_sl.q = msgs && q && scale_ready();
-    lv_obj_t *dock = ui_go_dock();
-    if (q && dock && !lv_obj_is_hidden(dock)) {
-        dock_rows();
-    } else {
-        s_tr.dock_y = UI_H;
-        memset(s_tr.spill, 0, sizeof(s_tr.spill));
-    }
+    s_sl.q = msgs && q_ready() && scale_ready();
     for (int i = 0; s_sl.q && i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
         if (!el_is_msg(el)) continue;
@@ -2992,6 +3025,20 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     memcpy(s_sl.band, bands, sizeof(ui_band_t) * (size_t)n);
     s_sl.n = n;
     s_sl.ms = ms;
+    return slide_go(p, total, t);
+}
+
+/* the slide set up in s_tr and s_sl starts: total ms at normal speed,
+ * t its trigger */
+static bool slide_go(ui_page_t *p, uint32_t total, int64_t t)
+{
+    lv_obj_t *dock = ui_go_dock();
+    if (q_ready() && dock && !lv_obj_is_hidden(dock)) {
+        dock_rows();
+    } else {
+        s_tr.dock_y = UI_H;
+        memset(s_tr.spill, 0, sizeof(s_tr.spill));
+    }
     s_sl.page = p;
     s_tr.total = ui_ms(total);
     /* the layer draws the frame; the page under it takes the touches */
@@ -3019,6 +3066,123 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     ESP_LOGI(TAG, "transition slide: snapshots %d ms, %d element(s)",
              (int)((s_tr.t0 - t) / 1000), s_tr.n_el);
     return true;
+}
+
+static void sheet_cover(ui_page_t *p, bool on)
+{
+    if (on) {
+        if (p->sheets++ == 0) {
+            p->go_under = p->go;
+            p->go = UI_GO_OFF;
+        }
+    } else if (p->sheets && --p->sheets == 0) {
+        p->go = p->go_under;
+    }
+}
+
+ui_page_t *ui_nav_page_of(const lv_obj_t *root)
+{
+    for (int i = 0; root && i < s_depth; i++) {
+        if (s_stack[i]->root == root) return s_stack[i];
+    }
+    return NULL;
+}
+
+void ui_nav_sheet_gone(ui_page_t *p)
+{
+    if (!p) return;
+    sheet_cover(p, false);
+    if (p == ui_nav_top() && !s_tr.on) ui_go_set_mode(p->go);
+}
+
+/* the page under a sheet: with its dock (at rest) if it has one */
+static lv_draw_buf_t *sheet_under(ui_page_t *p, bool dock)
+{
+    if (!dock) return snap_live(p);
+    lv_draw_buf_t *b = snap(p, true, false, false);
+    lv_obj_set_hidden(p->root, false);
+    return b;
+}
+
+bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, bool in, uint32_t ms)
+{
+    live_stop();
+    bool can = p && p == ui_nav_top() && bd && pn && !s_tr.on && !wait_pending() && n >= 0 && n < UI_RISE_MAX &&
+               !lv_obj_is_hidden(p->root) && ppa_ready();
+    /* the sheet covers the page's dock too: the dock is in the page's
+     * picture under the dim, and off while the sheet shows */
+    if (p && !in) sheet_cover(p, false);
+    bool top = p && p == ui_nav_top();
+    bool dock = top && has_dock(p);
+    if (!can) {
+        if (bd) lv_obj_set_hidden(bd, !in);
+        if (p && in) sheet_cover(p, true);
+        if (top) ui_go_set_mode(p->go);
+        return false;
+    }
+    int64_t t = esp_timer_get_time();
+    memset(&s_tr, 0, sizeof(s_tr));
+    s_tr.trig = t;
+    s_tr.tr = UI_TR_SLIDE;
+    s_tr.show = p;
+    s_tr.dock_live = true;
+    el_t *panel = &s_tr.el[0];
+    memset(panel, 0, sizeof(*panel));
+    bool ok;
+    uint32_t total = ms;
+    if (in) {
+        /* the page without the sheet; the panel without its parts, then
+         * the parts */
+        lv_obj_set_hidden(bd, true);
+        s_tr.buf_under = sheet_under(p, dock);
+        lv_obj_set_hidden(bd, false);
+        sheet_cover(p, true);
+        ui_go_set_mode(p->go);
+        lv_obj_update_layout(p->root);
+        for (int i = 0; i < n; i++) lv_obj_set_style_opa(parts[i], LV_OPA_TRANSP, 0);
+        ok = s_tr.buf_under && snap_el(pn, panel);
+        for (int i = 0; i < n; i++) lv_obj_remove_local_style_prop(parts[i], LV_STYLE_OPA, 0);
+        if (ok) {
+            panel->kind = EL_SHEET_IN;
+            s_tr.n_el = 1;
+            for (int i = 0; i < n; i++) {
+                el_t *el = &s_tr.el[s_tr.n_el];
+                memset(el, 0, sizeof(*el));
+                if (!snap_el(parts[i], el)) continue;
+                el->kind = (s_tr.n_el - 1) & 1 ? EL_SHEET_ROW_L : EL_SHEET_ROW;
+                el->delay = (uint16_t)((s_tr.n_el - 1) * ROW_STAGGER);
+                total = LV_MAX(total, (uint32_t)el->delay + ROW_WAY);
+                s_tr.n_el++;
+            }
+        }
+    } else {
+        /* the panel as it is, then the page without the sheet */
+        ok = snap_el(pn, panel);
+        lv_obj_set_hidden(bd, true);
+        if (ok) {
+            panel->kind = EL_SHEET_OUT;
+            s_tr.n_el = 1;
+            s_tr.buf_under = sheet_under(p, dock);
+            ok = s_tr.buf_under != NULL;
+        }
+    }
+    if (!ok) {
+        tr_free();
+        ui_go_set_mode(p->go);
+        return false;
+    }
+    /* the dim: the page's picture veiled towards UI_C_DIM */
+    s_sl.band[0] = (ui_band_t){
+        .y0 = 0, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H,
+        .veil0 = in ? 0 : UI_C_DIM_OPA, .veil1 = in ? UI_C_DIM_OPA : 0,
+        .curve = UI_BAND_OUT,
+    };
+    s_sl.n = 1;
+    s_sl.ms = ms;
+    s_sl.q = false;
+    bool go = slide_go(p, total, t);
+    s_sl.dock_back = !in && dock;
+    return go;
 }
 
 /* a slide or the rows end where they are (the stack changes) */

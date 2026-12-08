@@ -114,6 +114,10 @@ struct ui_page {
      * GO's look with it (a conversation's field) */
     ui_go_mode_t go;
     ui_go_look_t go_look;
+    /* sheets showing over it (ui_nav_sheet): they cover its dock too, go
+     * is UI_GO_OFF meanwhile and go_under the page's own */
+    uint8_t sheets;
+    ui_go_mode_t go_under;
 };
 
 void ui_nav_init(lv_obj_t *screen);
@@ -168,6 +172,8 @@ void ui_nav_ready(ui_page_t *p);
 void ui_nav_plate(ui_page_t *p, lv_obj_t *plate);
 
 ui_page_t *ui_nav_top(void);
+/** The page in the stack whose root is root, or NULL */
+ui_page_t *ui_nav_page_of(const lv_obj_t *root);
 ui_page_t *ui_nav_find(const ui_page_def_t *def);
 bool ui_nav_busy(void);
 
@@ -212,6 +218,7 @@ typedef struct {
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
 #define UI_BAND_MSG     1       /* the message spring (220 / 0.78) */
+#define UI_BAND_OUT     2       /* ease-out over the slide's ms (a sheet's dim) */
 
 /** Part of the top page p moves (the keyboard, the emoji palette and the
  *  attachment tiles of a conversation, a message coming in): the page as
@@ -229,6 +236,22 @@ typedef struct {
  *  change() has run all the same. LVGL task. */
 bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
                   lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms);
+
+/** A sheet over the top page p moves in the composer (ms: its rise).
+ *  in: the backdrop bd (laid out with the panel pn at rest) shows: the
+ *  page dims to UI_C_DIM_OPA, pn rises from below the screen with its
+ *  shadow (ease-out), its parts (n, children of pn, in order) come in
+ *  meanwhile from the right and the left in turn, 40 ms apart (the item
+ *  spring from 60 px, a 200 ms fade). out: bd is hidden at once (the
+ *  caller deletes it), pn goes down with its parts and the dim fades.
+ *  The page is live under the composition: a press ends it at once and
+ *  goes through. False when it does not move (bd shown or hidden all
+ *  the same). LVGL task. */
+bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, bool in, uint32_t ms);
+
+/** A sheet that showed over p is gone without going down (deleted with
+ *  its page's content): p's dock is back */
+void ui_nav_sheet_gone(ui_page_t *p);
 
 /** Rebuild one page now (its data changed) */
 void ui_nav_rebuild(ui_page_t *p);

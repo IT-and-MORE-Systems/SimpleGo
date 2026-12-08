@@ -129,9 +129,6 @@ typedef struct {
     void *user;
     lv_obj_t *title, *text, *main, *cancel;
     bool closing;
-    int64_t t0;                 /* opened (us), and the frame count then */
-    uint32_t frames0;
-    int rows;                   /* parts still coming in */
 } sheet_t;
 
 typedef struct {
@@ -140,44 +137,34 @@ typedef struct {
     void *user;
 } sheet_opt_t;
 
-static void sheet_closed_anim(lv_anim_t *a)
+/* Phone 17: the sheet rises in the composer (ui_nav_sheet): the dim, the
+ * panel with its shadow, its parts one by one from the right and the left
+ * in turn (Phone 15b) */
+#define SHEET_MS            320
+
+/* the page the sheet is on */
+static ui_page_t *sheet_page(lv_obj_t *backdrop)
 {
-    lv_obj_delete(a->var);
+    return ui_nav_page_of(lv_obj_get_parent(backdrop));
 }
 
-static void sheet_y(void *var, int32_t v)
+static void sheet_free(void *arg)
 {
-    lv_obj_t *backdrop = var;
-    lv_obj_t *panel = lv_obj_get_child(backdrop, 0);
-    lv_obj_set_y(panel, v);
-    int32_t h = lv_obj_get_height(panel);
-    int32_t top = UI_H - h + UI_RADIUS_SHEET;
-    int32_t span = UI_H - top;
-    lv_opa_t o = span > 0 ? (lv_opa_t)(UI_C_DIM_OPA * (UI_H - v) / span) : UI_C_DIM_OPA;
-    lv_obj_set_style_bg_opa(backdrop, LV_MIN(o, UI_C_DIM_OPA), 0);
-}
-
-static void sheet_anim(lv_obj_t *backdrop, int32_t from, int32_t to, bool close)
-{
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, backdrop);
-    lv_anim_set_values(&a, from, to);
-    lv_anim_set_duration(&a, 320);
-    lv_anim_set_exec_cb(&a, sheet_y);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    if (close) lv_anim_set_completed_cb(&a, sheet_closed_anim);
-    lv_anim_start(&a);
+    lv_obj_delete(arg);
 }
 
 void ui_sheet_close(lv_obj_t *sheet)
 {
     if (!sheet) return;
-    lv_obj_t *panel = lv_obj_get_child(sheet, 0);
     sheet_t *s = lv_obj_get_user_data(sheet);
+    if (s->closing) return;
     s->closing = true;
     lv_obj_set_clickable(sheet, false);
-    sheet_anim(sheet, lv_obj_get_y(panel), UI_H, true);
+    if (!lv_obj_is_hidden(sheet))
+        ui_nav_sheet(sheet_page(sheet), sheet, lv_obj_get_child(sheet, 0), NULL, 0, false, SHEET_MS);
+    lv_obj_set_hidden(sheet, true);
+    /* not now: the press that closes it may be one of its own */
+    lv_async_call(sheet_free, sheet);
 }
 
 static void sheet_main(lv_event_t *e)
@@ -199,80 +186,43 @@ static void sheet_cancel(lv_event_t *e)
     ui_sheet_close(backdrop);
 }
 
-/* Phone 15b: the sheet's parts come in one by one while it rises, from
- * the right and the left in turn, with the item spring and a fade, 40 ms
- * apart (the list rows of ui_nav_rows; the panel is LVGL's, so are they) */
-#define SHEET_ROW_DX        60
-#define SHEET_ROW_STAGGER   40
-#define SHEET_ROW_FADE      200
-#define SHEET_ROW_WAY       400
-
-static void sheet_row_step(lv_anim_t *a, int32_t v)
-{
-    lv_obj_t *o = a->var;
-    int32_t dir = (int32_t)(intptr_t)lv_anim_get_user_data(a);
-    int32_t r = v >= (int32_t)ui_ms(SHEET_ROW_WAY) ? 1024 : ui_spring_at(UI_SPRING_ITEM, v);
-    int32_t f = v >= (int32_t)ui_ms(SHEET_ROW_FADE) ? 1024 : v * 1024 / (int32_t)ui_ms(SHEET_ROW_FADE);
-    lv_obj_set_style_translate_x(o, dir * SHEET_ROW_DX * (1024 - r) / 1024, 0);
-    lv_obj_set_style_opa(o, (lv_opa_t)(255 * ui_bezier(f, 0.25f, 0.1f, 0.25f, 1.0f) / 1024), 0);
-}
-
-static void sheet_row_end(lv_anim_t *a)
-{
-    lv_obj_t *o = a->var;
-    lv_obj_remove_local_style_prop(o, LV_STYLE_TRANSLATE_X, 0);
-    lv_obj_remove_local_style_prop(o, LV_STYLE_OPA, 0);
-    sheet_t *s = lv_obj_get_user_data(lv_obj_get_parent(lv_obj_get_parent(o)));
-    if (s && --s->rows == 0) {
-        uint32_t ms = (uint32_t)((esp_timer_get_time() - s->t0) / 1000);
-        uint32_t n = ui_fps_frames() - s->frames0;
-        ESP_LOGI(TAG, "sheet: in, %lu frames in %lu ms (%lu fps)", (unsigned long)n, (unsigned long)ms,
-                 (unsigned long)(ms ? n * 1000 / ms : 0));
-    }
-}
-
-/* after the options of the same call are in */
-static void sheet_rows(void *arg)
+/* after the options of the same call are in: it shows, rising */
+static void sheet_open(void *arg)
 {
     lv_obj_t *bd = arg;
+    sheet_t *s = lv_obj_get_user_data(bd);
+    if (s->closing) return;
     lv_obj_t *pn = lv_obj_get_child(bd, 0);
-    int k = 0;
-    /* the grabber stays with the panel */
-    for (uint32_t i = 1; pn && i < lv_obj_get_child_count(pn); i++) {
+    lv_obj_set_hidden(bd, false);
+    lv_obj_update_layout(bd);
+    lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
+    lv_obj_update_layout(bd);
+    /* its parts; the grabber stays with the panel */
+    lv_obj_t *parts[UI_RISE_MAX - 1];
+    int n = 0;
+    for (uint32_t i = 1; i < lv_obj_get_child_count(pn) && n < (int)LV_ARRAYLEN(parts); i++) {
         lv_obj_t *o = lv_obj_get_child(pn, (int32_t)i);
         if (lv_obj_is_hidden(o) || lv_obj_get_height(o) <= 1) continue;
-        int32_t dir = (k & 1) ? -1 : 1;
-        lv_anim_t a;
-        lv_anim_init(&a);
-        lv_anim_set_var(&a, o);
-        lv_anim_set_user_data(&a, (void *)(intptr_t)dir);
-        lv_anim_set_values(&a, 0, (int32_t)ui_ms(SHEET_ROW_WAY));
-        lv_anim_set_duration(&a, ui_ms(SHEET_ROW_WAY));
-        lv_anim_set_delay(&a, ui_ms((uint32_t)(k * SHEET_ROW_STAGGER)));
-        lv_anim_set_early_apply(&a, true);
-        lv_anim_set_custom_exec_cb(&a, sheet_row_step);
-        lv_anim_set_completed_cb(&a, sheet_row_end);
-        lv_anim_start(&a);
-        k++;
+        parts[n++] = o;
     }
-    sheet_t *s = lv_obj_get_user_data(bd);
-    s->rows = k;
+    ui_nav_sheet(sheet_page(bd), bd, pn, parts, n, true, SHEET_MS);
 }
 
 static void sheet_deleted(lv_event_t *e)
 {
     lv_obj_t *backdrop = lv_event_get_current_target(e);
-    lv_anim_delete(backdrop, NULL);
-    lv_async_call_cancel(sheet_rows, backdrop);
-    lv_free(lv_obj_get_user_data(backdrop));
+    sheet_t *s = lv_obj_get_user_data(backdrop);
+    lv_async_call_cancel(sheet_open, backdrop);
+    lv_async_call_cancel(sheet_free, backdrop);
+    /* gone while it showed (its page rebuilt): the dock it covered is back */
+    if (s && !s->closing && !lv_obj_is_hidden(backdrop)) ui_nav_sheet_gone(sheet_page(backdrop));
+    lv_free(s);
 }
 
 lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *title, const char *text,
                    const char *main_label, bool danger, ui_sheet_cb_t on_main, void *user)
 {
     sheet_t *s = lv_malloc_zeroed(sizeof(*s));
-    s->t0 = esp_timer_get_time();
-    s->frames0 = ui_fps_frames();
     s->on_main = on_main;
     s->user = user;
     /* the dim over the page takes every touch */
@@ -282,9 +232,11 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
     lv_obj_set_size(bd, UI_W, UI_H);
     lv_obj_set_pos(bd, 0, 0);
     lv_obj_set_style_bg_color(bd, UI_COL(UI_C_DIM), 0);
-    lv_obj_set_style_bg_opa(bd, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(bd, UI_C_DIM_OPA, 0);
     lv_obj_set_user_data(bd, s);
     lv_obj_add_event_cb(bd, sheet_deleted, LV_EVENT_DELETE, NULL);
+    /* hidden until it rises (sheet_open) */
+    lv_obj_set_hidden(bd, true);
 
     /* the panel: sheet colour, radius 32 (its lower corners below the
      * screen edge), the sheet shadow 0 -12px 48px */
@@ -333,11 +285,7 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
     lv_obj_set_width(cancel, lv_pct(100));
     s->cancel = cancel;
 
-    lv_obj_update_layout(bd);
-    int32_t h = lv_obj_get_height(pn);
-    lv_obj_set_y(pn, UI_H);
-    sheet_anim(bd, UI_H, UI_H - h + UI_RADIUS_SHEET, false);
-    lv_async_call(sheet_rows, bd);
+    lv_async_call(sheet_open, bd);
     return bd;
 }
 
@@ -357,23 +305,15 @@ static void sheet_opt_deleted(lv_event_t *e)
     lv_free(lv_event_get_user_data(e));
 }
 
-/* the sheet's height changed: its bottom stays at the screen edge. An
- * opening animation goes on from where it is to the new top (it was
- * started with the old height); a closing one is left alone */
+/* the sheet's height changed: its bottom stays at the screen edge (a
+ * sheet that has not risen yet is placed when it does) */
 static void sheet_relayout(lv_obj_t *sheet)
 {
     sheet_t *s = lv_obj_get_user_data(sheet);
+    if (s->closing || lv_obj_is_hidden(sheet)) return;
     lv_obj_t *pn = lv_obj_get_child(sheet, 0);
     lv_obj_update_layout(sheet);
-    if (s->closing) return;
-    int32_t top = UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET;
-    if (lv_anim_get(sheet, NULL)) {
-        int32_t y = lv_obj_get_y(pn);
-        lv_anim_delete(sheet, NULL);
-        sheet_anim(sheet, y, top, false);
-    } else {
-        lv_obj_set_y(pn, top);
-    }
+    lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
 }
 
 lv_obj_t *ui_sheet_option(lv_obj_t *sheet, const char *label, ui_sheet_style_t style, ui_sheet_cb_t cb, void *user)
@@ -430,9 +370,7 @@ void ui_sheet_update(lv_obj_t *sheet, const char *title, const char *text, const
         lv_obj_set_hidden(s->main, true);
     }
     /* keep the panel's bottom at the screen edge */
-    lv_obj_t *pn = lv_obj_get_child(sheet, 0);
-    lv_obj_update_layout(sheet);
-    if (!lv_anim_get(sheet, NULL)) lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
+    sheet_relayout(sheet);
 }
 
 /* ======================================================================

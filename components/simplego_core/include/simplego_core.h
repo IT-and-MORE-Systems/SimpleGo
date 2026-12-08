@@ -463,6 +463,22 @@ const char *smp_relay_status_text(char *buf, size_t cap);
  *  text for it. */
 bool smp_relay_transport_not_ready(void);
 
+/** The home relay's link as a device shows it (Phone 17b: GO's rim). */
+typedef enum {
+    SG_RELAY_LINK_ONLINE = 0,   /* connected */
+    SG_RELAY_LINK_TRYING,       /* an attempt runs, or the transport of the
+                                 * mode is coming up (Tor bootstrapping, a
+                                 * clock for Tor, a mode change) */
+    SG_RELAY_LINK_WAITING,      /* no attempt now: the last one failed and
+                                 * the next waits (back-off), or no network */
+    SG_RELAY_LINK_BLOCKED,      /* the transport of the mode cannot come up
+                                 * by itself (Tor failed, TOR_STRICT without
+                                 * a Tor transport) */
+} sg_relay_link_t;
+
+/** The home relay's link now; any task, cheap (no network). */
+sg_relay_link_t smp_relay_link(void);
+
 typedef enum {
     SG_PROBE_REACHABLE = 0,     /* a TCP stream to the relay opened */
     SG_PROBE_UNREACHABLE,       /* it did not (name, refused, timeout) */

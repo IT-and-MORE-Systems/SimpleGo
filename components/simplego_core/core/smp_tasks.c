@@ -956,6 +956,31 @@ bool smp_relay_transport_not_ready(void)
     return s_relay_state == SMP_RELAY_NOT_READY;
 }
 
+sg_relay_link_t smp_relay_link(void)
+{
+    switch (s_relay_state) {
+    case SMP_RELAY_ONLINE:     return SG_RELAY_LINK_ONLINE;
+    case SMP_RELAY_CONNECTING: return SG_RELAY_LINK_TRYING;
+    case SMP_RELAY_WAITING:    return SG_RELAY_LINK_WAITING;
+    case SMP_RELAY_NOT_READY:  break;
+    }
+    /* the relay waits for the transport: why */
+    sg_transport_status_t st;
+    if (sg_core_transport_ready(&st)) return SG_RELAY_LINK_TRYING;     /* the next attempt within 1 s */
+    switch (st.state) {
+    case SG_TRANSPORT_STATE_STARTING:
+    case SG_TRANSPORT_STATE_WAITING_TIME:
+    case SG_TRANSPORT_STATE_READY:
+        return SG_RELAY_LINK_TRYING;
+    case SG_TRANSPORT_STATE_WAITING_NETWORK:
+        return SG_RELAY_LINK_WAITING;
+    case SG_TRANSPORT_STATE_OFF:
+    case SG_TRANSPORT_STATE_FAILED:
+    default:
+        return SG_RELAY_LINK_BLOCKED;
+    }
+}
+
 /* sg_entropy_fatal(): the UI hears of it on the failing task, right
  * before the system stops (the handler copies events and returns). */
 void smp_notify_entropy_failed(void)

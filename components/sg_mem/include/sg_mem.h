@@ -14,6 +14,7 @@
 #define SG_MEM_H
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -56,6 +57,88 @@ size_t sg_mem_release_all(void);
  * zstd back to what the program loaded: only while no task runs their
  * code and after their kernel objects are deleted. Returns the bytes. */
 size_t sg_mem_state_reset(void);
+
+/* ---- The shared block (the P4, Phone 17b) ----
+ *
+ * One fixed PSRAM block, reserved once at start and never freed, that
+ * the large passing users take in turn behind one latch: Argon2id's 9 MB
+ * (every check and change of a calculation), the composer's page images
+ * during a page change, and later the image decoding. The block is all
+ * zero whenever no one holds it: each holder hands it back with the
+ * bytes it wrote, sg_mem_arena_give() zeroes them (in PSRAM, not only in
+ * the cache) before the latch opens. sg_mem_arena_wipe() zeroes all of
+ * it (the lock). Without sg_mem_arena_reserve() (the T-Deck) every take
+ * fails and the users fall back to the heap. */
+
+typedef enum {
+    SG_ARENA_NONE = 0,
+    SG_ARENA_ARGON2,    /* the calculation's Argon2id (sg_profile.c) */
+    SG_ARENA_UI,        /* the page images of a page change (ui_nav.c) */
+    SG_ARENA_DECODE,    /* image decoding (Phone 18) */
+    SG_ARENA_WIPE,      /* sg_mem_arena_wipe() itself */
+    SG_ARENA_USERS
+} sg_arena_user_t;
+
+/* Reserve the block (bytes, 128-aligned). Once, early at start, while the
+ * PSRAM is still in one piece. zero_free: all free RAM was zeroed already
+ * (the P4's start), so the block is not zeroed again. False: no block. */
+bool sg_mem_arena_reserve(size_t bytes, bool zero_free);
+
+/* The block's size (0: not reserved) */
+size_t sg_mem_arena_size(void);
+
+/* Take the block for who: its base, or NULL. wait_ms 0: only if it is
+ * free and nobody waits for it. Otherwise who waits up to wait_ms and is
+ * marked as waiting (sg_mem_arena_wanted()), so the holder hands it back
+ * at its next chance and takes nothing new. Never from a task the holder
+ * needs to hand it back (the UI's from the LVGL task). */
+void *sg_mem_arena_take(sg_arena_user_t who, uint32_t wait_ms);
+
+/* Hand the block back: the first dirty bytes are zeroed first (the rest
+ * is zero already). Only by its holder. */
+void sg_mem_arena_give(sg_arena_user_t who, size_t dirty);
+
+/* p lies in the block */
+bool sg_mem_arena_owns(const void *p);
+
+/* Someone waits for the block: its holder hands it back soon */
+bool sg_mem_arena_wanted(void);
+
+/* Who holds the block now */
+sg_arena_user_t sg_mem_arena_holder(void);
+
+/* A user's name for the log ("none", "Argon2id", "page change", ...) */
+const char *sg_mem_arena_user_name(sg_arena_user_t u);
+
+/* How a holder is asked for the block, on the asking task (it only starts
+ * the release, e.g. on the LVGL task): now false, a take waits for it (hand
+ * it back once done with it); now true, sg_mem_arena_reclaim() (hand it back
+ * at once, ending what uses it) */
+typedef void (*sg_arena_reclaim_cb_t)(bool now);
+void sg_mem_arena_on_reclaim(sg_arena_user_t holder, sg_arena_reclaim_cb_t cb);
+
+/* Clear the block for who: its holder is asked to hand it back at once
+ * (its reclaim callback), then up to wait_ms for it. True: free now. */
+bool sg_mem_arena_reclaim(sg_arena_user_t who, uint32_t wait_ms);
+
+/* The lock: the whole block zeroed (waits up to wait_ms for a holder to
+ * hand it back first). Returns the microseconds the zeroing took, or -1
+ * if the block was still held (then it is not touched). */
+int64_t sg_mem_arena_wipe(uint32_t wait_ms);
+
+typedef struct {
+    size_t size;                    /* the block */
+    sg_arena_user_t holder;
+    uint32_t takes[SG_ARENA_USERS]; /* per user since the start */
+    uint32_t busy[SG_ARENA_USERS];  /* takes that found it held */
+    uint32_t waited_ms_max;         /* the longest wait of a take */
+    uint32_t reclaims;              /* sg_mem_arena_reclaim() calls */
+    size_t zero_bytes_last;         /* the last give's zeroing */
+    uint32_t zero_us_last, zero_us_max;
+    size_t dirty_max;               /* the most bytes one holder wrote */
+} sg_mem_arena_stats_t;
+
+void sg_mem_arena_stats(sg_mem_arena_stats_t *out);
 
 #ifdef __cplusplus
 }

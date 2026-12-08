@@ -86,11 +86,58 @@ static size_t round64(size_t n)
     return (n + 63) & ~(size_t)63;
 }
 
-/* a new image of px (its pixels follow its descriptor, 64-aligned) */
-static lv_image_dsc_t *img_new(int px)
+/* The derived images of a size lie in a few large blocks (ARENA_CHUNK
+ * each, PSRAM), taken in turn and only ever freed together (the images
+ * for texts at the lock). One heap block per image made thousands: every
+ * walk of the heap went through them, and the lock's clearing of the
+ * free RAM walks it once per 64 KB with the interrupts off (17 s and
+ * passes of 25 ms instead of 0.3 s). */
+#define ARENA_CHUNK     (256 * 1024)
+#define ARENA_MAX       48
+
+typedef struct {
+    uint8_t *chunk[ARENA_MAX];
+    int n;
+    size_t used;                /* of the last chunk */
+} arena_t;
+
+static arena_t s_arena[SZ_N];
+
+/* n bytes (a multiple of 64), 64-aligned; NULL: no memory */
+static void *arena_get(arena_t *a, size_t n)
+{
+    if (n > ARENA_CHUNK) return NULL;
+    if (!a->n || a->used + n > ARENA_CHUNK) {
+        if (a->n == ARENA_MAX) return NULL;
+        uint8_t *c = heap_caps_aligned_alloc(64, ARENA_CHUNK, MALLOC_CAP_SPIRAM);
+        if (!c) return NULL;
+        a->chunk[a->n++] = c;
+        a->used = 0;
+    }
+    void *p = a->chunk[a->n - 1] + a->used;
+    a->used += n;
+    return p;
+}
+
+/* every image of the arena zeroed and freed */
+static void arena_wipe(arena_t *a)
+{
+    for (int i = 0; i < a->n; i++) {
+        memset(a->chunk[i], 0, i == a->n - 1 ? a->used : ARENA_CHUNK);
+        heap_caps_free(a->chunk[i]);
+        a->chunk[i] = NULL;
+    }
+    a->n = 0;
+    a->used = 0;
+}
+
+/* a new image of px (its pixels follow its descriptor, 64-aligned), in
+ * arena a (NULL: a heap block of its own) */
+static lv_image_dsc_t *img_new(int px, arena_t *a)
 {
     size_t data = (size_t)px * px * 3;
-    uint8_t *m = heap_caps_aligned_alloc(64, 64 + round64(data), MALLOC_CAP_SPIRAM);
+    size_t n = 64 + round64(data);
+    uint8_t *m = a ? arena_get(a, n) : heap_caps_aligned_alloc(64, n, MALLOC_CAP_SPIRAM);
     if (!m) return NULL;
     lv_image_dsc_t *d = (lv_image_dsc_t *)m;
     memset(d, 0, sizeof(*d));
@@ -196,7 +243,7 @@ static const lv_image_dsc_t *derive(uint16_t idx, int sz)
         if (sz != SZ_TEXT && s_img[SZ_TEXT]) return derive(idx, SZ_TEXT);
         px = src;
     }
-    lv_image_dsc_t *d = img_new(px);
+    lv_image_dsc_t *d = img_new(px, &s_arena[sz]);
     if (!d) return NULL;
     uint8_t *out = (uint8_t *)d->data;
     if (src == px) memcpy(out, s_src, d->data_size);
@@ -213,7 +260,7 @@ static const lv_image_dsc_t *derive(uint16_t idx, int sz)
 static void ph_make(int sz)
 {
     int px = s_px[sz];
-    lv_image_dsc_t *d = img_new(px);
+    lv_image_dsc_t *d = img_new(px, NULL);
     if (!d) return;
     uint8_t *alpha = (uint8_t *)d->data + px * px * 2;
     memset((void *)d->data, 0xFF, (size_t)px * px * 2);
@@ -936,13 +983,8 @@ void ui_emoji_profile_close(void)
     if (s_warm) lv_timer_pause(s_warm);
     /* the images derived for texts tell which emoji were used */
     if (s_img[SZ_TEXT]) {
-        for (uint32_t i = 0; i < s_n; i++) {
-            lv_image_dsc_t *d = s_img[SZ_TEXT][i];
-            if (!d) continue;
-            s_img[SZ_TEXT][i] = NULL;
-            memset((void *)d->data, 0, d->data_size);
-            heap_caps_free(d);
-        }
+        memset(s_img[SZ_TEXT], 0, s_n * sizeof(lv_image_dsc_t *));
+        arena_wipe(&s_arena[SZ_TEXT]);
         s_img_bytes[SZ_TEXT] = 0;
         s_img_count[SZ_TEXT] = 0;
     }

@@ -16,13 +16,21 @@
 # sectors used in turn, so a replaced key store is physically erased
 # (docs/security/profiles-and-keys.md). Its subtype is an application one.
 #
+# Phone 17 (layout L1 of the Phone 16 XFTP research, 2.3.5): the release
+# image had grown to 4.5 MB of the 5 MB app slots, so both slots grow to
+# 5.25 MB; c6_fw shrinks to 1.5 MB (the C6's own OTA slot size, the image
+# is 1.1 MB) and moves to 0xba0000; nvs, nvs_keys and sg_keys keep their
+# places and contents. The unused storage partition becomes "emoji": the
+# Fluent Emoji 3D images, prescaled at build time. Its subtype is an
+# application one.
+#
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x11000,  0x100000,
 otadata,  data, ota,      0x111000, 0x2000,
 phy_init, data, phy,      0x113000, 0x1000,
 nvs_keys, data, nvs_keys, 0x114000, 0x1000,
-ota_0,    app,  ota_0,    0x120000, 0x500000,
-ota_1,    app,  ota_1,    0x620000, 0x500000,
-c6_fw,    data, 0x40,     0xb20000, 0x200000,
+ota_0,    app,  ota_0,    0x120000, 0x540000,
+ota_1,    app,  ota_1,    0x660000, 0x540000,
+c6_fw,    data, 0x40,     0xba0000, 0x180000,
 sg_keys,  data, 0x41,     0xd20000, 0x2000,
-storage,  data, spiffs,   0xd22000, 0x2de000,
+emoji,    data, 0x42,     0xd22000, 0x2de000,

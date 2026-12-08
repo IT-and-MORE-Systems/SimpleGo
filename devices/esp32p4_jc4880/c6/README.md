@@ -24,14 +24,14 @@ component registry instead of the example's relative `override_path`:
 Defaults of the example for the C6: co-processor for an MCU host, RPC V2,
 Wi-Fi only (Bluetooth off), SDIO transport, 160 MHz, -O2. The result,
 `eh_cp_ota_coprocessor_ota.bin`, is 1 163 040 bytes; the C6's OTA slots
-(2.3.2 partition table) hold up to 1.5 MB.
+(2.3.2 partition table) hold up to 1.5 MB, and so does `c6_fw`.
 
 ## Putting the image on the P4
 
-Write it into `c6_fw` (0xb20000) with the P4 in download mode, once after
+Write it into `c6_fw` (0xba0000 since Phone 17; 0xb20000 before) with the P4 in download mode, once after
 the partition table is on the board:
 
-    python -m esptool --chip esp32p4 -p <port> write-flash 0xb20000 eh_cp_ota_coprocessor_ota.bin
+    python -m esptool --chip esp32p4 -p <port> write-flash 0xba0000 eh_cp_ota_coprocessor_ota.bin
 
 The image is not in the repository. A product build would carry it with the
 P4 firmware update.

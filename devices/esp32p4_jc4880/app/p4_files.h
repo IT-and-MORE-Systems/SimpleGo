@@ -112,6 +112,7 @@ typedef enum {
     P4_PIC_BUBBLE = 0,      /* the file, 300 x 200, cover */
     P4_PIC_PREVIEW,         /* the preview of the message, 300 x 200, cover */
     P4_PIC_VIEWER,          /* the file, 480 x 800, fit */
+    P4_PIC_CHIP,            /* the preview, 44 x 44, cover (the unknown server's warning) */
     P4_PIC_KINDS
 } p4_pic_t;
 

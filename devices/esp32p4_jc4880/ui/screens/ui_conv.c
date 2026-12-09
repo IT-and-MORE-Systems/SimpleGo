@@ -22,6 +22,7 @@
 #include "widgets/ui_emoji_pal.h"
 #include "ui_spring.h"
 #include "p4_memwatch.h"
+#include "p4_files.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -1047,6 +1048,11 @@ static void files_cb(lv_timer_t *t)
     if (!c->list || ui_nav_busy()) return;
     bool bottom = lv_obj_get_scroll_bottom(c->list) <= 1;
     if (ui_files_tick(c->list) && bottom) scroll_bottom(c);
+    /* a file of this chat on a server not known: the warning comes up by
+     * itself, once (Phone 18 addendum) */
+    char id[SG_XFTP_MSGID_MAX + 1];
+    if (ui_nav_top() == p && ui_nav_calm() && !c->sheet && p4_files_take_ask(c->idx, id))
+        ui_files_warn(c->idx, id, c->name);
 }
 
 /* ======================================================================

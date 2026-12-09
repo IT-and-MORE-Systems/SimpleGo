@@ -51,6 +51,14 @@ bool ui_files_tick(lv_obj_t *list);
 void ui_files_wipe(void);
 extern const ui_page_def_t ui_pg_viewer;
 
+/* Phone 18 addendum (ui_fileserver.c): the warning for a file on a server
+ * the profile does not know (it comes up over the conversation), its info
+ * page */
+void ui_files_warn(int slot, const char *msg_id, const char *contact);
+void ui_fileserver_wipe(void);
+extern const ui_page_def_t ui_pg_unknown;
+extern const ui_page_def_t ui_pg_unknown_info;
+
 /* Settings and its pages */
 extern const ui_page_def_t ui_pg_settings;
 extern const ui_page_def_t ui_pg_set_relays;

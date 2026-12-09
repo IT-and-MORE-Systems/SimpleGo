@@ -230,10 +230,14 @@ static void fb_tapped(lv_event_t *e)
     case P4_FILE_QUEUED:
         if (is_picture(f)) p4_files_cancel(f->slot, f->id);
         break;
+    case P4_FILE_ASK:
+        ui_files_warn(f->slot, f->id, f->contact);
+        break;
     case P4_FILE_DECLINED:
     case P4_FILE_TAP:
     case P4_FILE_FAILED:
-        p4_files_load(f->slot, f->id, P4_LOAD_TAP);
+        /* a server not known: the warning first */
+        if (p4_files_load(f->slot, f->id, P4_LOAD_TAP) == 1) ui_files_warn(f->slot, f->id, f->contact);
         break;
     default:
         break;

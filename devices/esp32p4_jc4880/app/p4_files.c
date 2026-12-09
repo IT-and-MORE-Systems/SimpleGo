@@ -803,7 +803,7 @@ static bool pic_data(int slot, const char *id, p4_pic_t which, uint8_t **buf, si
     *buf = NULL;
     *len = 0;
     *store_buf = false;
-    if (which == P4_PIC_PREVIEW) {
+    if (which == P4_PIC_PREVIEW || which == P4_PIC_CHIP) {
         if (sg_files_ready() && sg_files_chat_preview(slot, id, buf, len) == SG_FILES_OK) {
             *store_buf = true;
             return true;
@@ -876,14 +876,16 @@ static void decode_one(pic_t *p)
             size_t used = 0;
             sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
                                       .pool_used = &used };
-            bool viewer = which == P4_PIC_VIEWER;
-            rc = sg_image_decode_ex(buf, len, viewer ? P4_PIC_VIEWER_W : P4_PIC_BUBBLE_W,
-                                    viewer ? P4_PIC_VIEWER_H : P4_PIC_BUBBLE_H, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER,
-                                    SG_IMAGE_BGR888, &lim, &img);
+            bool viewer = which == P4_PIC_VIEWER, chip = which == P4_PIC_CHIP;
+            uint16_t bw = viewer ? P4_PIC_VIEWER_W : chip ? 44 : P4_PIC_BUBBLE_W;
+            uint16_t bh = viewer ? P4_PIC_VIEWER_H : chip ? 44 : P4_PIC_BUBBLE_H;
+            rc = sg_image_decode_ex(buf, len, bw, bh, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888, &lim,
+                                    &img);
             sg_mem_arena_give(SG_ARENA_DECODE, used);
             int64_t t2 = esp_timer_get_time();
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s in %lld ms (waited %lld ms for the block, %u KB "
-                     "of it used)", which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" : "bubble",
+                     "of it used)", which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" :
+                     which == P4_PIC_CHIP ? "chip" : "bubble",
                      (unsigned)len, sg_image_strerror(rc), img.width, img.height,
                      img.scale_denom > 1 ? " (from a reduced DCT)" : "", (long long)((t2 - t1) / 1000),
                      (long long)((t1 - t0) / 1000), (unsigned)(used / 1024));

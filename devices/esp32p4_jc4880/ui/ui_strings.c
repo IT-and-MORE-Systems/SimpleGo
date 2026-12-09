@@ -527,6 +527,79 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_FILE_VOICE]      = { "Voice message", "Sprachnachricht" },
     [S_FILE_FILE]       = { "File", "Datei" },
     [S_FILE_VIDEO]      = { "Video", "Video" },
+    /* Phone 18 addendum: English as drawn, German as given (2026-12-09) */
+    [S_US_ATTENTION]    = { "ATTENTION", "ACHTUNG" },
+    [S_US_TITLE]        = { "Unknown file server", "Unbekannter Dateiserver" },
+    [S_US_LIES_PIC]     = { "%s picture lies on a file server you have never used.",
+                            "%s Bild liegt auf einem Dateiserver, den du noch nie genutzt hast." },
+    [S_US_LIES_FILE]    = { "%s file lies on a file server you have never used.",
+                            "%s Datei liegt auf einem Dateiserver, den du noch nie genutzt hast." },
+    [S_US_LIES_VOICE]   = { "%s voice message lies on a file server you have never used.",
+                            "%s Sprachnachricht liegt auf einem Dateiserver, den du noch nie genutzt hast." },
+    [S_US_SEES]         = { "Without Tor, this server sees your device's address and when you load.",
+                            "Ohne Tor sieht dieser Server die Adresse deines Geräts und wann du lädst." },
+    [S_US_CANNOT_PIC]   = { "It cannot see the picture: the file stays end-to-end encrypted.",
+                            "Das Bild selbst sieht er nicht: Die Datei bleibt Ende-zu-Ende-verschlüsselt." },
+    [S_US_CANNOT_FILE]  = { "It cannot see the file: it stays end-to-end encrypted.",
+                            "Die Datei selbst sieht er nicht: Sie bleibt Ende-zu-Ende-verschlüsselt." },
+    [S_US_CANNOT_VOICE] = { "It cannot hear the voice message: the file stays end-to-end encrypted.",
+                            "Die Sprachnachricht selbst hört er nicht: Die Datei bleibt Ende-zu-Ende-verschlüsselt." },
+    [S_US_CHIP_PIC]     = { "Picture from %s · %s", "Bild von %s · %s" },
+    [S_US_CHIP_FILE]    = { "File from %s · %s", "Datei von %s · %s" },
+    [S_US_CHIP_VOICE]   = { "Voice message from %s · %s", "Sprachnachricht von %s · %s" },
+    [S_US_ALWAYS]       = { "Always load from this server", "Von diesem Server immer laden" },
+    [S_US_ALWAYS_SUB]   = { "Remembered, you will not be asked again", "Wird gemerkt, du wirst nicht mehr gefragt" },
+    [S_US_ONCE]         = { "Load this time only", "Nur dieses Mal laden" },
+    [S_US_NOT_NOW]      = { "Not now", "Jetzt nicht" },
+    [S_USI_TITLE]       = { "About file servers", "Über Dateiserver" },
+    [S_USI_WHAT]        = { "What is a file server?", "Was ist ein Dateiserver?" },
+    [S_USI_WHAT_TEXT]   = { "Pictures, files and voice messages do not travel inside the message. The sender puts them, "
+                            "encrypted, on a file server; your phone fetches them from there. The sender chooses the "
+                            "server, not you.",
+                            "Bilder, Dateien und Sprachnachrichten reisen nicht in der Nachricht selbst. Der Absender "
+                            "legt sie verschlüsselt auf einen Dateiserver, dein Phone holt sie dort ab. Den Server "
+                            "wählt der Absender, nicht du." },
+    [S_USI_SEES]        = { "What the server sees", "Was der Server sieht" },
+    [S_USI_SEES_1]      = { "The picture or file itself: never. It is end-to-end encrypted.",
+                            "Das Bild oder die Datei selbst nie, sie ist Ende-zu-Ende-verschlüsselt." },
+    [S_USI_SEES_2]      = { "Who you are, your contacts, your messages.",
+                            "Wer du bist, deine Kontakte, deine Nachrichten: nein." },
+    [S_USI_SEES_3]      = { "Without Tor: your device's address (and so roughly where you are) and when you load.",
+                            "Ohne Tor: die Adresse deines Geräts (und damit ungefähr, wo du bist) und wann du lädst." },
+    [S_USI_SEES_4]      = { "The size of the file and how many parts it has.",
+                            "Die Größe der Datei und aus wie vielen Teilen sie besteht." },
+    [S_USI_RISK]        = { "The risk", "Das Risiko" },
+    [S_USI_RISK_TEXT]   = { "Anyone who can send you a file can run their own file server. If you load from it without "
+                            "Tor, they learn your address at that moment. This is how a stranger could try to find out "
+                            "where you are.",
+                            "Wer dir eine Datei schicken kann, kann auch einen eigenen Dateiserver betreiben. Lädst du "
+                            "ohne Tor von dort, erfährt er in diesem Moment deine Adresse. So könnte ein Fremder "
+                            "versuchen herauszufinden, wo du bist." },
+    [S_USI_CHOICES]     = { "Your three choices", "Deine drei Möglichkeiten" },
+    [S_USI_ALWAYS_B]    = { "Always load from this server:", "Von diesem Server immer laden:" },
+    [S_USI_ALWAYS_T]    = { " remembered for this profile. Every later file from it loads at once and shows your "
+                            "address to it each time.",
+                            " für dieses Profil gemerkt; jede weitere Datei von dort lädt sofort und zeigt ihm jedes "
+                            "Mal deine Adresse." },
+    [S_USI_ONCE_B]      = { "Load this time only:", "Nur dieses Mal laden:" },
+    [S_USI_ONCE_T]      = { " this one file. The next file from this server asks again.",
+                            " nur diese eine Datei; bei der nächsten wird wieder gefragt." },
+    [S_USI_NOT_NOW_B]   = { "Not now:", "Jetzt nicht:" },
+    [S_USI_NOT_NOW_T]   = { " nothing is loaded and the server learns nothing. The small preview stays, it came inside "
+                            "the message.",
+                            " nichts wird geladen, der Server erfährt nichts; die kleine Vorschau bleibt, sie kam in "
+                            "der Nachricht mit." },
+    [S_USI_PRACTICE]    = { "Good practice", "Gute Praxis" },
+    [S_USI_PRACTICE_1]  = { "Trust a server only when you trust the contact who uses it.",
+                            "Vertraue einem Server nur, wenn du dem Kontakt vertraust, der ihn nutzt." },
+    [S_USI_PRACTICE_2]  = { "With Tor on, the server never sees your address; the phone then does not ask.",
+                            "Mit Tor sieht der Server deine Adresse nie; dann fragt das Phone gar nicht." },
+    [S_USI_PRACTICE_3]  = { "Unexpected file from someone new: choose Not now and ask them first.",
+                            "Unerwartete Datei von jemand Neuem: Jetzt nicht wählen und erst nachfragen." },
+    [S_USI_PRACTICE_4]  = { "Remove trusted servers in Settings > Relays.",
+                            "Vertrauenswürdige Server entfernst du unter Einstellungen > Relays." },
+    [S_USI_PRACTICE_5]  = { "Files are checked when they arrive: a changed file is refused, not shown.",
+                            "Dateien werden beim Empfang geprüft: Eine veränderte Datei wird abgelehnt, nicht angezeigt." },
     [S_SCAN_QR]         = { "Scan QR", "QR-Code scannen" },
 };
 

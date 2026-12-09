@@ -429,6 +429,71 @@ typedef enum {
     S_USI_PRACTICE_3,
     S_USI_PRACTICE_4,
     S_USI_PRACTICE_5,
+    /* Phone 18: the vault's areas and folders, the attachment sheet, the
+     * file page, Settings */
+    S_N_PHOTOS_1, S_N_PHOTOS,       /* "1 photo", "%d photos" */
+    S_N_NOTES_1, S_N_NOTES,
+    S_N_FILES_1, S_N_FILES,
+    S_N_VOICE_1, S_N_VOICE,
+    S_N_ITEMS_1, S_N_ITEMS,
+    S_CAP_RECENT,
+    S_CAP_CONTACTS,
+    S_CAP_MY_FOLDERS,
+    S_CAP_FOLDERS,
+    S_CAP_LOOSE,                    /* %d */
+    S_CAP_TODAY,
+    S_CAP_YESTERDAY,
+    S_CAP_WEEK,
+    S_CAP_EARLIER,
+    S_SELECT,
+    S_NEW_FOLDER,
+    S_ALL,
+    S_N_SELECTED,                   /* %d */
+    S_MOVE,
+    S_COPY,
+    S_RENAME,
+    S_FROM_CHAT,                    /* %s: "Photos · from the chat" */
+    S_FROM_CHAT_N,                  /* %s: "From the chat · 24 photos" */
+    S_IN_FOLDER,                    /* %s: "In My folders" */
+    S_MOVE_TITLE,                   /* %s: "Move 3 photos" */
+    S_COPY_TITLE,
+    S_SAVE_TITLE,
+    S_MOVE_TO,                      /* %s: the folder */
+    S_COPY_TO,
+    S_SAVE_TO,
+    S_FOLDER_NAME,
+    S_FILE_NAME,
+    S_DEL_ITEMS,                    /* %d */
+    S_DEL_ITEM_TITLE,
+    S_DEL_ITEM_TEXT,
+    S_DEL_FOLDER,
+    S_DEL_FOLDER_N,                 /* %d */
+    S_DEL_CONTACT_FOLDER_TEXT,
+    S_VAULT_FULL,
+    S_VAULT_TOO_DEEP,
+    S_FS_SHOW,
+    S_FS_SAVE,
+    S_FS_SAVE_SUB,                  /* %s: the area */
+    S_FS_DETAILS,
+    S_FS_DETAILS_SUB,
+    S_FS_DELETE,
+    S_FS_DELETE_SUB,
+    S_FS_FROM,                      /* %s */
+    S_FD_FROM,
+    S_FD_RECEIVED,
+    S_FD_IN_VAULT,
+    S_FD_CANNOT,                    /* %s: the type */
+    S_FD_CANNOT_VOICE,
+    S_FD_NOT_KEPT,
+    S_SET_COPY,
+    S_SET_COPY_SUB,
+    S_CAP_TRUSTED,
+    S_TRUSTED_SINCE,                /* %s: the day */
+    S_REMOVE,
+    S_REMOVE_SERVER,
+    S_REMOVE_SERVER_TEXT,
+    S_VAULT_ROW_SUB_18,
+    S_MY_FOLDERS,
     S_COUNT
 } ui_str_t;
 

@@ -260,7 +260,7 @@ static void vault_row(lv_obj_t *list)
     lv_obj_set_style_pad_row(col, 4, 0);
     ui_label(col, UI_F_HEAD, UI_C_TEXT, 22, ui_str(S_VAULT));
     lv_obj_t *s = ui_label(col, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 20,
-                           ui_str(sg_vault_available() ? S_VAULT_ROW_SUB : S_VAULT_NO_SD));
+                           ui_str(sg_vault_available() ? S_VAULT_ROW_SUB_18 : S_VAULT_NO_SD));
     lv_obj_set_width(s, lv_pct(100));
     ui_label_one_line(s);
 }

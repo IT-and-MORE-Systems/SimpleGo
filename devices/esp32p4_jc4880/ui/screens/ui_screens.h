@@ -55,6 +55,26 @@ extern const ui_page_def_t ui_pg_viewer;
  * the profile does not know (it comes up over the conversation), its info
  * page */
 void ui_files_warn(int slot, const char *msg_id, const char *contact);
+/* the viewer for a vault photo */
+void ui_files_view_item(uint32_t item, int64_t ts);
+
+/* Phone 18: the vault's areas and folders (ui_vault_files.c). Area page
+ * (arg: sg_area_t), folder page (arg: folder id), selection, the folder
+ * picker, a file's page, the name page. */
+extern const ui_page_def_t ui_pg_vault_area;
+extern const ui_page_def_t ui_pg_vault_folder;
+extern const ui_page_def_t ui_pg_vault_select;
+extern const ui_page_def_t ui_pg_vault_move;
+extern const ui_page_def_t ui_pg_vault_name;
+extern const ui_page_def_t ui_pg_file_detail;
+const char *ui_vault_area_name(int area);
+void ui_vault_count(int area, int n, char *out, size_t cap);
+/* "Save to another folder": the folder picker for an attachment */
+void ui_vault_save_chat(int slot, const char *msg_id, int area);
+/* a file's page: a vault item, or an attachment only in the chat (item 0) */
+void ui_vault_file_detail(uint32_t item, int slot, const char *msg_id, const char *from);
+void ui_vault_open_item(uint32_t id);
+void ui_vault_files_wipe(void);
 void ui_fileserver_wipe(void);
 extern const ui_page_def_t ui_pg_unknown;
 extern const ui_page_def_t ui_pg_unknown_info;

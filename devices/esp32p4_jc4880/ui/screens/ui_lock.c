@@ -370,6 +370,7 @@ static void wipe_async(void *arg)
     ui_settings_wipe();
     ui_files_wipe();                /* Phone 18: the picture the viewer showed */
     ui_fileserver_wipe();           /* the file the warning was about */
+    ui_vault_files_wipe();          /* the vault pages' selection and names */
     ui_accent_release();
     lv_image_cache_drop(NULL);
     lv_image_header_cache_drop(NULL);

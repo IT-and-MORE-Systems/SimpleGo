@@ -196,7 +196,8 @@ static void time_meta(fb_t *f, lv_obj_t *parent)
 typedef struct {
     int8_t slot;
     char id[ID_MAX];
-    char contact[40];
+    uint32_t item;              /* a vault photo (slot -1) */
+    char contact[SG_FILES_NAME_MAX];    /* the contact, or the photo's name */
     char caption[SG_INFO_CAPTION_MAX];
     int64_t ts;
 } viewer_arg_t;
@@ -215,6 +216,153 @@ static void open_viewer(fb_t *f)
     snprintf(a->caption, sizeof(a->caption), "%s", f->caption);
     a->ts = f->ts;
     ui_nav_push(&ui_pg_viewer, 0, UI_TR_PUSH);
+}
+
+void ui_files_view_item(uint32_t item, int64_t ts)
+{
+    viewer_arg_t *a = &s_view;
+    sodium_memzero(a, sizeof(*a));
+    a->slot = -1;
+    a->item = item;
+    snprintf(a->id, sizeof(a->id), "-");
+    sg_files_node_t n;
+    if (sg_files_get(item, &n) == SG_FILES_OK) snprintf(a->contact, sizeof(a->contact), "%s", n.name);
+    a->ts = ts;
+    ui_nav_push(&ui_pg_viewer, 0, UI_TR_PUSH);
+}
+
+/* ======================================================================
+ * ConvFileSheet: held, an attachment offers the vault, another folder,
+ * its details and "Delete from this chat" (the vault copy stays)
+ * ====================================================================*/
+
+static struct {
+    int8_t slot;
+    char id[ID_MAX];
+    char contact[40];
+    uint32_t item;
+    int area;
+    lv_obj_t *sheet;
+} s_fs;
+
+static void fs_close(void)
+{
+    if (s_fs.sheet) ui_sheet_close(s_fs.sheet);
+    s_fs.sheet = NULL;
+}
+
+static void fs_show(lv_event_t *e)
+{
+    (void)e;
+    uint32_t item = s_fs.item;
+    fs_close();
+    sg_files_node_t n;
+    if (!item || sg_files_get(item, &n) != SG_FILES_OK) return;
+    if (n.parent) ui_nav_push(&ui_pg_vault_folder, (intptr_t)n.parent, UI_TR_PUSH);
+    else ui_nav_push(&ui_pg_vault_area, n.area, UI_TR_PUSH);
+}
+
+static void fs_save(lv_event_t *e)
+{
+    (void)e;
+    fs_close();
+    ui_vault_save_chat(s_fs.slot, s_fs.id, s_fs.area);
+}
+
+static void fs_details(lv_event_t *e)
+{
+    (void)e;
+    fs_close();
+    ui_vault_file_detail(s_fs.item, s_fs.slot, s_fs.id, s_fs.contact);
+}
+
+static void fs_delete(lv_event_t *e)
+{
+    (void)e;
+    fs_close();
+    p4_files_remove(s_fs.slot, s_fs.id);
+}
+
+static lv_obj_t *fs_row(lv_obj_t *card, const lv_image_dsc_t *icon, const char *title, const char *sub, bool chev,
+                        lv_event_cb_t cb)
+{
+    lv_obj_t *r = ui_box(card);
+    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(r, 72, 0);
+    lv_obj_set_style_pad_hor(r, 16, 0);
+    lv_obj_set_style_pad_ver(r, 12, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 14, 0);
+    lv_obj_set_clickable(r, true);
+    ui_style_pressable(r, UI_C_LINE);
+    ui_overflow(r, 16);
+    lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, NULL);
+    ui_icon(r, icon, 44);
+    lv_obj_t *col = ui_box(r);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 3, 0);
+    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, title);
+    lv_obj_set_width(t, lv_pct(100));
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_t *s = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
+    lv_obj_set_width(s, lv_pct(100));
+    lv_label_set_long_mode(s, LV_LABEL_LONG_MODE_DOTS);
+    if (chev) lv_image_set_src(lv_image_create(r), &ui_img_chevron_row);
+    return r;
+}
+
+static void fb_held(lv_event_t *e)
+{
+    fb_t *f = lv_event_get_user_data(e);
+    ui_page_t *p = ui_nav_top();
+    if (!f || !p || p->def != &ui_pg_conv || ui_nav_busy()) return;
+    p4_file_t st;
+    if (!p4_files_get(f->slot, f->id, &st) || st.state == P4_FILE_REMOVED) return;
+    lv_indev_wait_release(lv_indev_active());
+    sodium_memzero(&s_fs, sizeof(s_fs));
+    s_fs.slot = f->slot;
+    snprintf(s_fs.id, sizeof(s_fs.id), "%s", f->id);
+    snprintf(s_fs.contact, sizeof(s_fs.contact), "%s", f->contact);
+    s_fs.item = st.item;
+    s_fs.area = sg_files_area_of(st.kind);
+    /* the title: the name; "PDF · 1.2 MB · from Anna" */
+    const char *name = st.kind == SG_XFTP_KIND_VOICE ? ui_str(S_FILE_VOICE) : st.name;
+    char ty[12], sz[16], from[64], text[128];
+    type_of(st.name, ty, sizeof(ty));
+    ui_size_text(st.size, sz, sizeof(sz));
+    snprintf(from, sizeof(from), ui_str(S_FS_FROM), f->contact);
+    snprintf(text, sizeof(text), "%s · %s · %s", ty, sz, from);
+    lv_obj_t *s = ui_sheet(p->root, NULL, name, text, NULL, false, NULL, NULL);
+    s_fs.sheet = s;
+    lv_obj_t *pn = lv_obj_get_child(s, 0);
+    uint32_t at = lv_obj_get_child_count(pn) - 1;          /* before Cancel */
+    bool stored = st.state == P4_FILE_STORED;
+    lv_obj_t *card = ui_card(pn);
+    lv_obj_set_width(card, lv_pct(100));
+    lv_obj_move_to_index(card, (int32_t)at);
+    char sub[96];
+    if (st.item) {
+        sg_files_node_t n;
+        char path[80] = "";
+        if (sg_files_get(st.item, &n) == SG_FILES_OK) sg_files_folder_path(st.item, path, sizeof(path));
+        if (path[0]) snprintf(sub, sizeof(sub), "%s / %s", ui_vault_area_name(s_fs.area), path);
+        else snprintf(sub, sizeof(sub), "%s", ui_vault_area_name(s_fs.area));
+        fs_row(card, &ui_img_lr_vault_44, ui_str(S_FS_SHOW), sub, true, fs_show);
+    }
+    if (stored) {
+        snprintf(sub, sizeof(sub), ui_str(S_FS_SAVE_SUB), ui_vault_area_name(s_fs.area));
+        fs_row(card, &ui_img_lr_folder_44, ui_str(S_FS_SAVE), sub, true, fs_save);
+    }
+    fs_row(card, &ui_img_lr_info_44, ui_str(S_FS_DETAILS), ui_str(S_FS_DETAILS_SUB), true, fs_details);
+    if (st.state != P4_FILE_LOADING) {
+        lv_obj_t *c2 = ui_card(pn);
+        lv_obj_set_width(c2, lv_pct(100));
+        lv_obj_move_to_index(c2, (int32_t)at + 1);
+        fs_row(c2, &ui_img_lr_trash_44, ui_str(S_FS_DELETE), ui_str(S_FS_DELETE_SUB), false, fs_delete);
+    }
 }
 
 static void fb_tapped(lv_event_t *e)
@@ -298,6 +446,7 @@ static void picture_body(fb_t *f, lv_obj_t *b)
     lv_obj_set_style_bg_color(box, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     lv_obj_set_clickable(box, true);
+    lv_obj_set_event_bubble(box, true);     /* held: the bubble opens its sheet */
     lv_obj_add_event_cb(box, fb_tapped, LV_EVENT_CLICKED, f);
     f->img = lv_image_create(box);
     lv_obj_center(f->img);
@@ -504,6 +653,7 @@ lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const ch
     /* ConvPicture: padding 8 10 8, #1C1C1F; ConvFiles: 10 12 */
     lv_obj_t *b = ui_box(row);
     bool pic = is_picture(f);
+    lv_obj_add_event_cb(b, fb_held, LV_EVENT_LONG_PRESSED, f);
     lv_obj_set_size(b, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_hor(b, pic ? 10 : 12, 0);
     lv_obj_set_style_pad_ver(b, pic ? 8 : 10, 0);
@@ -663,7 +813,8 @@ static void viewer_build(ui_page_t *p)
                                             c->a->caption);
             lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -28);
         }
-        c->pic = p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER);
+        c->pic = c->a->item ? p4_files_pic_item(c->a->item, P4_PIC_VIEWER)
+                            : p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER);
     }
     c->t = lv_timer_create(viewer_poll, 30, p);
     viewer_poll(c->t);
@@ -683,6 +834,7 @@ static void viewer_destroy(ui_page_t *p)
 void ui_files_wipe(void)
 {
     sodium_memzero(&s_view, sizeof(s_view));
+    sodium_memzero(&s_fs, sizeof(s_fs));
 }
 
 const ui_page_def_t ui_pg_viewer = {

@@ -87,18 +87,6 @@ static void copy_clean(char *dst, size_t cap, const char *src)
     dst[o] = '\0';
 }
 
-static void format_size(char *out, size_t cap, uint64_t size)
-{
-    if (size < 1024) {
-        snprintf(out, cap, "%u bytes", (unsigned)size);
-    } else if (size < 1024ULL * 1024) {
-        snprintf(out, cap, "%u KB", (unsigned)((size + 512) / 1024));
-    } else {
-        uint64_t tenths = (size * 10 + 512 * 1024) / (1024 * 1024);
-        snprintf(out, cap, "%u.%u MB", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
-    }
-}
-
 /* ============================================================
  * Info records (simplego_core.h, "INFO RECORDS")
  * ============================================================ */
@@ -183,6 +171,7 @@ bool sg_info_parse(const char *text, size_t len, sg_info_t *out)
     len = strnlen(text, len);
     if (len == 0 || (len > 1 && text[1] != INFO_SEP)) return false;
     memset(out, 0, sizeof(*out));
+    out->duration = -1;
     for (size_t i = 0; i < sizeof(s_info_tags) / sizeof(s_info_tags[0]); i++) {
         if (s_info_tags[i].tag == text[0]) out->type = s_info_tags[i].type;
     }
@@ -195,6 +184,17 @@ bool sg_info_parse(const char *text, size_t len, sg_info_t *out)
             for (size_t i = 0; i < n && f[i] >= '0' && f[i] <= '9'; i++) out->size = out->size * 10 + (uint64_t)(f[i] - '0');
         }
         if (info_field(text, len, 2, &f, &n)) info_copy(out->caption, sizeof(out->caption), f, n);
+        if (info_field(text, len, 3, &f, &n)) {
+            if (n == 5 && memcmp(f, "image", 5) == 0) out->kind = SG_INFO_KIND_PICTURE;
+            else if (n == 5 && memcmp(f, "voice", 5) == 0) out->kind = SG_INFO_KIND_VOICE;
+            else if (n == 5 && memcmp(f, "video", 5) == 0) out->kind = SG_INFO_KIND_VIDEO;
+        }
+        if (info_field(text, len, 4, &f, &n) && n > 0 && n < 10) {
+            int32_t d = 0;
+            size_t i = 0;
+            for (; i < n && f[i] >= '0' && f[i] <= '9'; i++) d = d * 10 + (f[i] - '0');
+            if (i == n) out->duration = d;
+        }
         break;
     case SG_INFO_GROUP_INV:
         if (info_field(text, len, 0, &f, &n)) info_copy(out->name, sizeof(out->name), f, n);
@@ -212,10 +212,10 @@ void sg_info_format_en(const sg_info_t *info, char *out, size_t cap)
     if (!info) return;
     switch (info->type) {
     case SG_INFO_FILE: {
-        char size[24];
-        format_size(size, sizeof(size), info->size);
-        int n = snprintf(out, cap, "File received: %s, %s. Files are not supported on this device yet.",
-                         info->name[0] ? info->name : "file", size);
+        /* Phone 18: shown and kept on SimpleGo Phone; elsewhere one line */
+        static const char *const what[] = { "File", "Picture", "Voice message", "Video" };
+        unsigned k = (unsigned)info->kind < 4 ? (unsigned)info->kind : 0;
+        int n = snprintf(out, cap, "%s, on SimpleGo Phone only", what[k]);
         if (info->caption[0] && n > 0 && (size_t)n < cap - 2) snprintf(&out[n], cap - (size_t)n, "\n%s", info->caption);
         break;
     }
@@ -446,11 +446,20 @@ static void on_event(const chat_event_t *ev, void *vctx)
         if (!line) break;
         copy_clean(name, sizeof(name), ev->name[0] ? ev->name : "file");
         snprintf(size, sizeof(size), "%llu", (unsigned long long)ev->size);
-        /* the caption stays with the record */
+        const char *ct = ev->content_type ? ev->content_type : "";
+        const char *kind = strcmp(ct, "image") == 0 || strcmp(ct, "voice") == 0 || strcmp(ct, "video") == 0
+                               ? ct : "file";
+        char dur[12] = "";
+        if (ev->duration >= 0 && strcmp(kind, "file") != 0 && strcmp(kind, "image") != 0)
+            snprintf(dur, sizeof(dur), "%ld", (long)ev->duration);
+        /* the caption stays with the record; kind and duration after it
+         * (older firmware reads the first three) */
         line[0] = 'F';
         size_t n = info_param(line, 1, HISTORY_MAX_TEXT, name, false);
         n = info_param(line, n, HISTORY_MAX_TEXT, size, false);
-        info_param(line, n, HISTORY_MAX_TEXT, ev->text, true);
+        n = info_param(line, n, HISTORY_MAX_TEXT, ev->text, true);
+        n = info_param(line, n, HISTORY_MAX_TEXT, kind, false);
+        info_param(line, n, HISTORY_MAX_TEXT, dur, false);
         ESP_LOGI(TAG, "File offered by contact [%d]", idx);
         store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC);
         sodium_memzero(line, HISTORY_MAX_TEXT);

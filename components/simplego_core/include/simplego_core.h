@@ -338,7 +338,9 @@ void sg_history_set_live(bool on);
  * batches carry the English line instead, and SG_EVT_MESSAGE always does.
  *
  * Record text: one type letter, then each parameter after a 0x1F byte.
- *   'F' file:  name, size in bytes (decimal), caption ("" if none)
+ *   'F' file:  name, size in bytes (decimal), caption ("" if none), kind
+ *              ("image", "voice", "video", "file"; missing in older
+ *              records: a file), duration in seconds ("" if none)
  *   'C' call declined (no parameters)
  *   'G' group invitation: the inviting contact's name
  *   'R' encryption renegotiated
@@ -357,8 +359,17 @@ typedef enum {
 #define SG_INFO_NAME_MAX    64
 #define SG_INFO_CAPTION_MAX 256
 
+typedef enum {
+    SG_INFO_KIND_FILE = 0,
+    SG_INFO_KIND_PICTURE,
+    SG_INFO_KIND_VOICE,
+    SG_INFO_KIND_VIDEO,
+} sg_info_kind_t;
+
 typedef struct {
     sg_info_type_t type;
+    sg_info_kind_t kind;                /* SG_INFO_FILE */
+    int32_t duration;                   /* SG_INFO_FILE, voice and video: seconds; -1 */
     uint64_t size;                      /* SG_INFO_FILE: bytes */
     char name[SG_INFO_NAME_MAX];        /* SG_INFO_FILE: file name; SG_INFO_GROUP_INV: who */
     char caption[SG_INFO_CAPTION_MAX];  /* SG_INFO_FILE: the caption, "" if none */

@@ -43,8 +43,9 @@
 extern "C" {
 #endif
 
-/* the largest chunk this build stages in PSRAM (files with 4 MB chunks
- * need the SD card staging of Phone 18 step 2) */
+/* the largest chunk staged in PSRAM before it goes on; larger chunks (4
+ * MB, files over about 3 MB) are streamed on and checked at their end, and
+ * a failed one ends the download instead of trying another replica */
 #define XFTP_STAGE_MAX            (1u << 20)
 #define XFTP_TLS_HANDSHAKE_MS     15000u    /* one wait in the TLS handshake */
 #define XFTP_TLS_STEP_MS          500u      /* one read wait afterwards (cancel checks) */

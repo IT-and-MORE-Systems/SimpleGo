@@ -326,6 +326,10 @@ static int conn_open(xconn_t *c, const xftp_descr_t *d, int si, const xftp_get_o
  * FGET of one chunk replica into the staging buffer
  * ------------------------------------------------------------------- */
 
+typedef struct filedec filedec_t;
+static int file_chunk(filedec_t *f, uint8_t *c, size_t n, const sg_xftp_sink_t *sink,
+                      const xftp_get_opts_t *o);
+
 typedef struct {
     uint8_t *block;             /* the response block */
     size_t block_len;
@@ -336,10 +340,22 @@ typedef struct {
     int resp_err;               /* SG_XFTP_ERR_* from the response block */
     bool file;                  /* FILE received: the body follows */
     sbx_t sb;
-    uint8_t *stage;
+    uint8_t *stage;             /* NULL: the chunk is streamed (below) */
     uint32_t chunk_size;
     size_t body;                /* body bytes received */
     uint8_t tag[16];
+    /* Phone 18: a chunk over XFTP_STAGE_MAX (the 4 MB chunks of files over
+     * about 3 MB) goes on to the file layer as it arrives, through the
+     * block buffer; its SHA-256 is summed meanwhile. Its transit tag and
+     * SHA-256 are checked at its end as for a staged chunk, but a failure
+     * then ends the download (the file layer has moved on: no other
+     * replica). Nothing counts before the file's SHA-512 and tag anyway. */
+    crypto_hash_sha256_state sha;
+    filedec_t *fd;
+    const sg_xftp_sink_t *sink;
+    const xftp_get_opts_t *o;
+    int file_err;               /* the file layer's error while streaming */
+    bool fed;                   /* bytes went on to the file layer */
 } fget_t;
 
 static int fget_cb(const uint8_t *d, size_t n, void *ctx)
@@ -383,8 +399,26 @@ static int fget_cb(const uint8_t *d, size_t n, void *ctx)
         if (f->body < f->chunk_size) {
             ct = f->chunk_size - f->body;
             if (ct > n) ct = n;
-            memcpy(f->stage + f->body, d, ct);
-            sbx_decrypt(&f->sb, f->stage + f->body, ct);
+            if (f->stage) {
+                memcpy(f->stage + f->body, d, ct);
+                sbx_decrypt(&f->sb, f->stage + f->body, ct);
+            } else {
+                /* streamed: through the block buffer, on to the file layer */
+                for (size_t off = 0; off < ct;) {
+                    size_t k = ct - off < XFTP_BLOCK_SIZE ? ct - off : XFTP_BLOCK_SIZE;
+                    memcpy(f->block, d + off, k);
+                    sbx_decrypt(&f->sb, f->block, k);
+                    crypto_hash_sha256_update(&f->sha, f->block, k);
+                    f->fed = true;
+                    int e = file_chunk(f->fd, f->block, k, f->sink, f->o);
+                    sodium_memzero(f->block, k);
+                    if (e != SG_XFTP_OK) {
+                        f->file_err = e;
+                        return 1;
+                    }
+                    off += k;
+                }
+            }
             f->body += ct;
         }
         for (size_t i = ct; i < n; i++) f->tag[f->body++ - f->chunk_size] = d[i];
@@ -393,8 +427,11 @@ static int fget_cb(const uint8_t *d, size_t n, void *ctx)
     return 0;
 }
 
+/* One replica of a chunk: into stage, or with stage NULL streamed on to
+ * fd (*fed: bytes went on, so no other replica can follow) */
 static int fget(xconn_t *c, const xftp_replica_t *rep, const xftp_chunk_t *ch, uint8_t *block,
-                uint8_t *stage, sg_xftp_stats_t *st)
+                uint8_t *stage, filedec_t *fd, const sg_xftp_sink_t *sink, const xftp_get_opts_t *o,
+                bool *fed, sg_xftp_stats_t *st)
 {
     uint8_t ed_pk[32], ed_sk[64], x_pk[32], x_sk[32];
     crypto_sign_ed25519_seed_keypair(ed_pk, ed_sk, rep->key_seed);
@@ -422,6 +459,10 @@ static int fget(xconn_t *c, const xftp_replica_t *rep, const xftp_chunk_t *ch, u
     f.eph_sk = x_sk;
     f.stage = stage;
     f.chunk_size = ch->size;
+    f.fd = fd;
+    f.sink = sink;
+    f.o = o;
+    crypto_hash_sha256_init(&f.sha);
     /* a generous deadline (Tor, a slow link); a stall ends it sooner */
     uint64_t t = 60000u + (uint64_t)ch->size / 2u;   /* 2 KB/s at least */
     if (t > 900000u) t = 900000u;
@@ -432,20 +473,23 @@ static int fget(xconn_t *c, const xftp_replica_t *rep, const xftp_chunk_t *ch, u
     st->bytes_in += f.body;
 
     int res = SG_XFTP_OK;
-    if (f.resp_err) res = f.resp_err;
+    if (f.file_err) res = f.file_err;
+    else if (f.resp_err) res = f.resp_err;
     else if (hr != H2_OK) res = map_h2(hr);
     else if (f.block_len != XFTP_BLOCK_SIZE || !f.file) res = SG_XFTP_ERR_PROTOCOL;
     else if (f.body != (size_t)ch->size + 16) res = SG_XFTP_ERR_PROTOCOL;
     else if (!sbx_verify(&f.sb, f.tag)) res = SG_XFTP_ERR_TRANSIT_TAG;
     else {
         uint8_t h[32];
-        crypto_hash_sha256(h, stage, ch->size);
+        if (stage) crypto_hash_sha256(h, stage, ch->size);
+        else crypto_hash_sha256_final(&f.sha, h);
         if (sodium_memcmp(h, ch->digest, 32) != 0) res = SG_XFTP_ERR_CHUNK_DIGEST;
         sodium_memzero(h, sizeof(h));
     }
+    if (fed) *fed = f.fed;
     sbx_wipe(&f.sb);
     sodium_memzero(&f, sizeof(f));
-    if (res != SG_XFTP_OK) sodium_memzero(stage, ch->size);   /* nothing unverified stays */
+    if (res != SG_XFTP_OK && stage) sodium_memzero(stage, ch->size);   /* nothing unverified stays */
     return res;
 }
 
@@ -453,7 +497,7 @@ static int fget(xconn_t *c, const xftp_replica_t *rep, const xftp_chunk_t *ch, u
  * The file layer
  * ------------------------------------------------------------------- */
 
-typedef struct {
+struct filedec {
     sbx_t sb;
     crypto_hash_sha512_state sha;
     uint64_t enc_pos;           /* encrypted file bytes processed */
@@ -466,7 +510,7 @@ typedef struct {
     uint64_t content_left;      /* content bytes still to hand to the sink */
     uint64_t content_len;
     bool begun;
-} filedec_t;
+};
 
 /* Plaintext p of length n: header first, then content to the sink, then
  * padding (ignored; the tag covers it). */
@@ -550,10 +594,10 @@ int xftp_download(const xftp_descr_t *d, const xftp_get_opts_t *o, const sg_xftp
     memset(st, 0, sizeof(*st));
     if (!d || !o || !o->tr || !sink || !d->nchunks || d->size < 16 + 8) return SG_XFTP_ERR_ARG;
     if (o->max_size && d->size > o->max_size) return SG_XFTP_ERR_TOO_LARGE;
+    /* chunks up to XFTP_STAGE_MAX are staged, larger ones streamed */
     uint32_t stage_cap = 0;
     for (unsigned i = 0; i < d->nchunks; i++)
-        if (d->chunks[i].size > stage_cap) stage_cap = d->chunks[i].size;
-    if (stage_cap > XFTP_STAGE_MAX) return SG_XFTP_ERR_TOO_LARGE;
+        if (d->chunks[i].size <= XFTP_STAGE_MAX && d->chunks[i].size > stage_cap) stage_cap = d->chunks[i].size;
 
     bool (*allowed)(const xftp_server_t *, bool, void *) = o->allowed ? o->allowed : default_allowed;
     /* every chunk needs at least one allowed server before anything opens */
@@ -569,11 +613,11 @@ int xftp_download(const xftp_descr_t *d, const xftp_get_opts_t *o, const sg_xftp
     int64_t t0 = now_ms();
     cancel_ctx_t cc = { .o = o };
     uint8_t *block = xftp_alloc(XFTP_BLOCK_SIZE);
-    uint8_t *stage = xftp_alloc(stage_cap);
+    uint8_t *stage = stage_cap ? xftp_alloc(stage_cap) : NULL;
     filedec_t *fd = xftp_alloc(sizeof(filedec_t));
     xconn_t conn = { .server = -1 };
     int res = SG_XFTP_OK;
-    if (!block || !stage || !fd) {
+    if (!block || (stage_cap && !stage) || !fd) {
         res = SG_XFTP_ERR_NOMEM;
         goto done;
     }
@@ -586,8 +630,9 @@ int xftp_download(const xftp_descr_t *d, const xftp_get_opts_t *o, const sg_xftp
 
     for (unsigned i = 0; i < d->nchunks && res == SG_XFTP_OK; i++) {
         const xftp_chunk_t *ch = &d->chunks[i];
+        uint8_t *cs = ch->size <= XFTP_STAGE_MAX ? stage : NULL;    /* NULL: streamed */
         int err = SG_XFTP_ERR_CONNECT;
-        bool got = false;
+        bool got = false, fed = false;
         for (unsigned r = 0; r < ch->nreplicas && !got; r++) {
             if (is_cancelled(&cc)) { err = SG_XFTP_ERR_CANCELLED; break; }
             const xftp_replica_t *rep = &d->replicas[ch->first + r];
@@ -600,19 +645,21 @@ int xftp_download(const xftp_descr_t *d, const xftp_get_opts_t *o, const sg_xftp
                 conn_close(&conn);
                 e = conn_open(&conn, d, rep->server, o, &cc, block, st);
             }
-            if (e == SG_XFTP_OK) e = fget(&conn, rep, ch, block, stage, st);
+            if (e == SG_XFTP_OK) e = fget(&conn, rep, ch, block, cs, fd, sink, o, &fed, st);
             if (e == SG_XFTP_OK) { got = true; break; }
             st->last_error = e;
             err = e;
             XLOGW("chunk %u, replica %u: %s", i + 1, r + 1, sg_xftp_strerror(e));
             /* a broken or doubtful connection is not used again */
             conn_close(&conn);
-            if (e == SG_XFTP_ERR_CANCELLED || e == SG_XFTP_ERR_NOMEM) break;
+            if (e == SG_XFTP_ERR_CANCELLED || e == SG_XFTP_ERR_NOMEM || fed) break;
         }
         if (!got) { res = err; break; }
         st->chunks++;
-        res = file_chunk(fd, stage, ch->size, sink, o);
-        sodium_memzero(stage, ch->size);
+        if (cs) {
+            res = file_chunk(fd, cs, ch->size, sink, o);
+            sodium_memzero(cs, ch->size);
+        }
     }
 
     if (res == SG_XFTP_OK) {

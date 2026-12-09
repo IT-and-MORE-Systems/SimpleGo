@@ -56,6 +56,7 @@ typedef struct {
     p4_file_state_t state;
     p4_load_t how;
     bool asked;                     /* its warning was shown */
+    bool user_stop;                 /* the user stopped its download */
     uint8_t tries;
     int error;
     int64_t not_before;             /* a retry waits until then (us) */
@@ -324,6 +325,21 @@ void p4_files_decline(int slot, const char *msg_id)
     unlock();
 }
 
+void p4_files_cancel(int slot, const char *msg_id)
+{
+    if (!s_mx || !id_ok(slot, msg_id)) return;
+    lock();
+    ent_t *e = ent_find(slot, msg_id);
+    if (e && e->state == P4_FILE_LOADING) {
+        int h = sg_xftp_rx_find(slot, msg_id);
+        e->user_stop = true;
+        if (h >= 0) sg_xftp_rx_cancel(h);
+    } else if (e && e->state == P4_FILE_QUEUED) {
+        ent_set(e, P4_FILE_DECLINED);
+    }
+    unlock();
+}
+
 bool p4_files_unknown_host(int slot, const char *msg_id, char *out, size_t cap)
 {
     if (!s_mx || !id_ok(slot, msg_id) || !out || cap == 0) return false;
@@ -581,6 +597,10 @@ static void load_one(int slot, const char *id, p4_load_t how)
         e->error = rc;
         if (!s_run) {
             ent_set(e, P4_FILE_QUEUED);                 /* the lock: again after the unlock */
+        } else if (rc == SG_XFTP_ERR_CANCELLED && e->user_stop) {
+            e->user_stop = false;
+            e->error = 0;
+            ent_set(e, P4_FILE_DECLINED);               /* the Load plate again */
         } else if (rc == SG_XFTP_ERR_AUTH || rc == SG_XFTP_ERR_NO_FILE || rc == SG_XFTP_ERR_CANCELLED) {
             ent_set(e, P4_FILE_GONE);
         } else if (rc == SG_XFTP_ERR_NOT_APPROVED) {

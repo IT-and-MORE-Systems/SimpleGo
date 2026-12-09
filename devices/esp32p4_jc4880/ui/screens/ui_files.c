@@ -1,0 +1,690 @@
+/**
+ * SimpleGo - ui_files.c
+ * Pictures, files and voice messages in the conversation (Phone 18)
+ *
+ *  ConvPicture   a received picture: the preview of the message at once,
+ *                the ring with the cancel cross and "0.4 of 1.2 MB" while
+ *                it loads, then the picture (300 x 200, cover)
+ *  ConvFiles     a file or voice message: icon, name, type, size, time,
+ *                the ring with the percentage while it loads; "In the
+ *                vault: Area / Contact" once it is filed
+ *  PictureViewer the picture full screen (480 x 800, fit), with the
+ *                contact, the day and the caption
+ *
+ * What a file does comes from p4_files.h; the bubbles follow it: the
+ * conversation calls ui_files_tick() ten times a second, which redraws a
+ * bubble only when its file changed. Pictures are decoded on the file
+ * service's task in the shared block; a bubble holds its picture while
+ * it exists (the rows on screen), the viewer its own.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "ui_screens.h"
+#include "widgets/ui_emoji.h"
+#include "p4_files.h"
+#include "sg_files.h"
+
+#include <string.h>
+#include <stdio.h>
+#include <ctype.h>
+#include "sodium.h"
+
+#define PIC_W           P4_PIC_BUBBLE_W
+#define PIC_H           P4_PIC_BUBBLE_H
+#define FILE_W          330
+#define RING_PIC        64
+#define RING_FILE       52
+#define ID_MAX          (SG_XFTP_MSGID_MAX + 1)
+
+typedef struct fb fb_t;
+struct fb {
+    fb_t *next;                 /* the live bubbles */
+    lv_obj_t *list, *b;
+    int8_t slot;
+    char id[ID_MAX];
+    char contact[40];
+    char caption[SG_INFO_CAPTION_MAX];
+    int64_t ts;
+    sg_info_kind_t rec_kind;    /* from the record (before the core knows it) */
+    uint64_t rec_size;
+    char rec_name[SG_INFO_NAME_MAX];
+    /* what is drawn */
+    p4_file_t f;
+    bool known;
+    int pic, prev;              /* picture handles: the file, the preview */
+    p4_pic_state_t pic_st, prev_st;
+    lv_obj_t *img, *arc, *chip, *pct, *sub;
+};
+
+static fb_t *s_live;
+static uint32_t s_gen;
+
+static void fb_draw(fb_t *f);
+
+/* ======================================================================
+ * small pieces
+ * ====================================================================*/
+
+static bool is_picture(const fb_t *f)
+{
+    return f->known ? f->f.kind == SG_XFTP_KIND_IMAGE : f->rec_kind == SG_INFO_KIND_PICTURE;
+}
+
+static bool is_voice(const fb_t *f)
+{
+    return f->known ? f->f.kind == SG_XFTP_KIND_VOICE : f->rec_kind == SG_INFO_KIND_VOICE;
+}
+
+/* "PDF" from "Contract.pdf"; the kind's word without an extension */
+static void type_of(const char *name, char *out, size_t cap)
+{
+    const char *dot = strrchr(name, '.');
+    if (!dot || !dot[1] || strlen(dot + 1) > 5) {
+        snprintf(out, cap, "%s", ui_str(S_FILE_FILE));
+        return;
+    }
+    size_t n = 0;
+    for (const char *s = dot + 1; *s && n + 1 < cap; s++) out[n++] = (char)toupper((unsigned char)*s);
+    out[n] = '\0';
+}
+
+static void duration_text(int32_t s, char *out, size_t cap)
+{
+    if (s < 0) s = 0;
+    snprintf(out, cap, "%ld:%02ld", (long)(s / 60), (long)(s % 60));
+}
+
+static lv_obj_t *pill(lv_obj_t *parent, uint32_t bg, lv_opa_t opa)
+{
+    lv_obj_t *o = ui_box(parent);
+    lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(o, UI_RADIUS_PILL, 0);
+    lv_obj_set_style_bg_color(o, UI_COL(bg), 0);
+    lv_obj_set_style_bg_opa(o, opa, 0);
+    return o;
+}
+
+/* the gold Load plate (44 px) */
+static lv_obj_t *load_plate(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *p = pill(parent, UI_C_ACC, LV_OPA_COVER);
+    lv_obj_set_height(p, 44);
+    lv_obj_set_style_pad_hor(p, 22, 0);
+    lv_obj_t *l = ui_label(p, UI_F_LABEL, UI_C_ON_GOLD, 20, text);
+    lv_obj_center(l);
+    return p;
+}
+
+/* a ring: track and progress (0..1000) */
+static lv_obj_t *ring(lv_obj_t *parent, int d, int w, uint32_t track, lv_opa_t track_opa, bool round)
+{
+    lv_obj_t *a = lv_arc_create(parent);
+    lv_obj_remove_style_all(a);
+    lv_obj_set_size(a, d, d);
+    lv_arc_set_rotation(a, 270);
+    lv_arc_set_bg_angles(a, 0, 360);
+    lv_arc_set_range(a, 0, 1000);
+    lv_arc_set_value(a, 0);
+    lv_obj_set_style_arc_width(a, w, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(a, UI_COL(track), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(a, track_opa, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(a, false, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, w, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(a, UI_COL(UI_C_ACC), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(a, round, LV_PART_INDICATOR);
+    lv_obj_set_clickable(a, false);
+    return a;
+}
+
+static int32_t permille(const p4_file_t *f)
+{
+    if (!f->size) return 0;
+    uint64_t v = f->done * 1000 / f->size;
+    return v > 1000 ? 1000 : (int32_t)v;
+}
+
+/* "In the vault: Photos / Anna" */
+static void vault_line(fb_t *f, lv_obj_t *parent)
+{
+    if (!f->f.item) return;
+    sg_files_node_t n;
+    if (sg_files_get(f->f.item, &n) != SG_FILES_OK) return;
+    static const ui_str_t area[] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE };
+    char path[96], where[128], line[160];
+    sg_files_folder_path(f->f.item, path, sizeof(path));
+    if (path[0]) snprintf(where, sizeof(where), "%s / %s", ui_str(area[n.area < 4 ? n.area : 2]), path);
+    else snprintf(where, sizeof(where), "%s", ui_str(area[n.area < 4 ? n.area : 2]));
+    snprintf(line, sizeof(line), ui_str(S_FILE_IN_VAULT), where);
+    lv_obj_t *r = ui_box(parent);
+    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 6, 0);
+    lv_obj_set_style_pad_top(r, 6, 0);
+    lv_obj_set_style_pad_hor(r, 4, 0);
+    lv_image_set_src(lv_image_create(r), &ui_img_vault_15);
+    lv_obj_t *l = ui_label(r, UI_F_SMALL, 0xB8A56A, 16, line);
+    lv_obj_set_flex_grow(l, 1);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+}
+
+static void status_line(lv_obj_t *parent, ui_str_t s)
+{
+    lv_obj_t *l = ui_label(parent, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, ui_str(s));
+    lv_obj_set_width(l, lv_pct(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_pad_top(l, 6, 0);
+    lv_obj_set_style_pad_hor(l, 4, 0);
+}
+
+static void time_meta(fb_t *f, lv_obj_t *parent)
+{
+    char tm[8] = "";
+    if (f->ts > 0) ui_time_clock(f->ts, tm, sizeof(tm));
+    lv_obj_t *m = ui_label(parent, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, tm);
+    lv_obj_set_width(m, lv_pct(100));
+    lv_obj_set_style_text_align(m, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_pad_top(m, 6, 0);
+    lv_obj_set_style_pad_hor(m, 4, 0);
+}
+
+/* ======================================================================
+ * taps
+ * ====================================================================*/
+
+typedef struct {
+    int8_t slot;
+    char id[ID_MAX];
+    char contact[40];
+    char caption[SG_INFO_CAPTION_MAX];
+    int64_t ts;
+} viewer_arg_t;
+
+/* the picture the viewer shows (one viewer at a time; kept for a rebuild
+ * of the page, wiped by the lock) */
+static viewer_arg_t s_view;
+
+static void open_viewer(fb_t *f)
+{
+    viewer_arg_t *a = &s_view;
+    sodium_memzero(a, sizeof(*a));
+    a->slot = f->slot;
+    snprintf(a->id, sizeof(a->id), "%s", f->id);
+    snprintf(a->contact, sizeof(a->contact), "%s", f->contact);
+    snprintf(a->caption, sizeof(a->caption), "%s", f->caption);
+    a->ts = f->ts;
+    ui_nav_push(&ui_pg_viewer, 0, UI_TR_PUSH);
+}
+
+static void fb_tapped(lv_event_t *e)
+{
+    fb_t *f = lv_event_get_user_data(e);
+    if (!f || ui_nav_busy()) return;
+    switch (f->f.state) {
+    case P4_FILE_STORED:
+    case P4_FILE_RAM:
+        if (is_picture(f) && f->pic_st == P4_PIC_READY) open_viewer(f);
+        break;
+    case P4_FILE_LOADING:
+    case P4_FILE_QUEUED:
+        if (is_picture(f)) p4_files_cancel(f->slot, f->id);
+        break;
+    case P4_FILE_DECLINED:
+    case P4_FILE_TAP:
+    case P4_FILE_FAILED:
+        p4_files_load(f->slot, f->id, P4_LOAD_TAP);
+        break;
+    default:
+        break;
+    }
+}
+
+/* ======================================================================
+ * the bubble
+ * ====================================================================*/
+
+static void fb_release_pics(fb_t *f)
+{
+    if (f->pic) p4_files_pic_release(f->pic);
+    if (f->prev) p4_files_pic_release(f->prev);
+    f->pic = f->prev = 0;
+    f->pic_st = f->prev_st = P4_PIC_WAIT;
+}
+
+static void fb_deleted(lv_event_t *e)
+{
+    fb_t *f = lv_event_get_user_data(e);
+    if (!f) return;
+    fb_release_pics(f);
+    for (fb_t **pp = &s_live; *pp; pp = &(*pp)->next) {
+        if (*pp == f) {
+            *pp = f->next;
+            break;
+        }
+    }
+    sodium_memzero(f, sizeof(*f));
+    lv_free(f);
+}
+
+/* the image the picture area shows now: the picture, else the preview */
+static const lv_image_dsc_t *fb_image(fb_t *f)
+{
+    const lv_image_dsc_t *img = NULL;
+    bool file = f->f.state == P4_FILE_STORED || f->f.state == P4_FILE_RAM;
+    if (file && !f->pic) f->pic = p4_files_pic_get(f->slot, f->id, P4_PIC_BUBBLE);
+    if (f->pic) {
+        f->pic_st = p4_files_pic_state(f->pic, &img);
+        if (img) return img;
+    }
+    if (f->f.has_preview && !f->prev) f->prev = p4_files_pic_get(f->slot, f->id, P4_PIC_PREVIEW);
+    if (f->prev) {
+        f->prev_st = p4_files_pic_state(f->prev, &img);
+        if (img) return img;
+    }
+    return NULL;
+}
+
+static void picture_body(fb_t *f, lv_obj_t *b)
+{
+    lv_obj_t *box = ui_box(b);
+    lv_obj_set_size(box, PIC_W, PIC_H);
+    lv_obj_set_style_radius(box, 14, 0);
+    lv_obj_set_style_clip_corner(box, true, 0);
+    lv_obj_set_style_bg_color(box, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(box, true);
+    lv_obj_add_event_cb(box, fb_tapped, LV_EVENT_CLICKED, f);
+    f->img = lv_image_create(box);
+    lv_obj_center(f->img);
+    const lv_image_dsc_t *img = fb_image(f);
+    if (img) lv_image_set_src(f->img, img);
+    p4_file_state_t st = f->f.state;
+    bool shown = st == P4_FILE_STORED || st == P4_FILE_RAM;
+    if (shown && f->pic_st == P4_PIC_READY) return;
+    /* the preview under a veil (ConvPicture: rgba(10,10,11,.15)) */
+    lv_obj_t *veil = ui_box(box);
+    lv_obj_set_size(veil, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_color(veil, UI_COL(UI_C_ON_GOLD), 0);
+    lv_obj_set_style_bg_opa(veil, 38, 0);
+    lv_obj_set_clickable(veil, false);
+    if (st == P4_FILE_LOADING || st == P4_FILE_QUEUED || st == P4_FILE_WAITING || (shown && f->pic_st == P4_PIC_WAIT)) {
+        /* the ring: 64 px, rgba(10,10,11,.55), track rgba(255,243,196,.18) */
+        lv_obj_t *c = pill(box, UI_C_ON_GOLD, 140);
+        lv_obj_set_size(c, RING_PIC, RING_PIC);
+        lv_obj_center(c);
+        lv_obj_set_clickable(c, false);
+        f->arc = ring(c, 58, 4, UI_C_GOLD_LIGHT, 46, true);
+        lv_obj_center(f->arc);
+        lv_arc_set_value(f->arc, st == P4_FILE_LOADING ? permille(&f->f) : 0);
+        if (st == P4_FILE_LOADING || st == P4_FILE_QUEUED) {
+            lv_obj_t *x = lv_image_create(c);
+            lv_image_set_src(x, &ui_img_x_22);
+            lv_obj_center(x);
+        }
+        if (st == P4_FILE_LOADING) {
+            char a[16], s[16], t[48];
+            ui_size_text(f->f.done, a, sizeof(a));
+            ui_size_text(f->f.size, s, sizeof(s));
+            snprintf(t, sizeof(t), ui_str(S_FILE_OF), a, s);
+            lv_obj_t *ch = pill(box, UI_C_ON_GOLD, 153);
+            lv_obj_set_style_pad_hor(ch, 9, 0);
+            lv_obj_set_style_pad_ver(ch, 3, 0);
+            f->chip = ui_label(ch, UI_F_CAPTION, UI_C_TEXT, 16, t);
+            lv_obj_align(ch, LV_ALIGN_BOTTOM_LEFT, 10, -10);
+        }
+    } else if (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED ||
+               st == P4_FILE_NONE) {
+        if (st != P4_FILE_NONE) {
+            char sz[16], t[32];
+            ui_size_text(f->f.size, sz, sizeof(sz));
+            snprintf(t, sizeof(t), ui_str(S_FILE_LOAD_SIZE), sz);
+            lv_obj_t *p = load_plate(box, st == P4_FILE_TAP ? t : ui_str(S_FILE_LOAD));
+            lv_obj_center(p);
+            lv_obj_set_clickable(p, false);
+        }
+    }
+}
+
+static void file_body(fb_t *f, lv_obj_t *b)
+{
+    lv_obj_set_width(b, FILE_W);
+    lv_obj_set_clickable(b, true);
+    lv_obj_add_event_cb(b, fb_tapped, LV_EVENT_CLICKED, f);
+    lv_obj_t *row = ui_box(b);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_set_clickable(row, false);
+    p4_file_state_t st = f->f.state;
+    bool voice = is_voice(f);
+    if (st == P4_FILE_LOADING) {
+        /* conic ring 52 (#2A2A2E), inner 44 (#1C1C1F) with "65%" */
+        lv_obj_t *c = ui_box(row);
+        lv_obj_set_size(c, RING_FILE, RING_FILE);
+        f->arc = ring(c, RING_FILE, 4, 0x2A2A2E, LV_OPA_COVER, false);
+        lv_obj_center(f->arc);
+        lv_arc_set_value(f->arc, permille(&f->f));
+        char t[8];
+        snprintf(t, sizeof(t), "%d%%", (int)(permille(&f->f) / 10));
+        f->pct = ui_label(c, UI_F_CAP, UI_C_ACC, 16, t);
+        lv_obj_center(f->pct);
+    } else {
+        lv_obj_t *tile = ui_box(row);
+        lv_obj_set_size(tile, RING_FILE, RING_FILE);
+        lv_obj_set_style_radius(tile, 14, 0);
+        lv_obj_set_style_bg_color(tile, UI_COL(UI_C_DISC), 0);
+        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+        lv_obj_t *ic = lv_image_create(tile);
+        lv_image_set_src(ic, voice ? &ui_img_mic_26 : &ui_img_doc_26);
+        lv_obj_center(ic);
+    }
+    lv_obj_t *col = ui_box(row);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 3, 0);
+    const char *name = voice ? ui_str(S_FILE_VOICE) : (f->known ? f->f.name : f->rec_name);
+    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, name[0] ? name : ui_str(S_FILE_FILE));
+    lv_obj_set_width(t, lv_pct(100));
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    char sub[96], sz[16], tm[8] = "";
+    uint64_t size = f->known ? f->f.size : f->rec_size;
+    ui_size_text(size, sz, sizeof(sz));
+    if (f->ts > 0) ui_time_clock(f->ts, tm, sizeof(tm));
+    if (st == P4_FILE_LOADING) {
+        char a[16];
+        ui_size_text(f->f.done, a, sizeof(a));
+        snprintf(sub, sizeof(sub), ui_str(S_FILE_LOADING), a, sz);
+    } else if (voice && f->f.duration >= 0) {
+        char d[12];
+        duration_text(f->f.duration, d, sizeof(d));
+        snprintf(sub, sizeof(sub), "%s · %s", d, tm);
+    } else {
+        char ty[12];
+        type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
+        snprintf(sub, sizeof(sub), "%s · %s · %s", ty, sz, tm);
+    }
+    f->sub = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
+    lv_obj_set_width(f->sub, lv_pct(100));
+    lv_label_set_long_mode(f->sub, LV_LABEL_LONG_MODE_DOTS);
+    if (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED) {
+        lv_obj_t *p = load_plate(row, ui_str(S_FILE_LOAD));
+        lv_obj_set_height(p, 36);
+        lv_obj_set_style_pad_hor(p, 16, 0);
+        lv_obj_set_clickable(p, false);
+    }
+}
+
+/* the bubble's content, as the file is now */
+static void fb_draw(fb_t *f)
+{
+    lv_obj_t *b = f->b;
+    lv_obj_clean(b);
+    f->img = f->arc = f->chip = f->pct = f->sub = NULL;
+    /* the received bubble's corner: 18 18 18 6 */
+    lv_obj_t *k = ui_box(b);
+    lv_obj_set_ignore_layout(k, true);
+    lv_obj_set_size(k, 18, 18);
+    lv_obj_set_style_radius(k, 6, 0);
+    lv_obj_set_style_bg_color(k, UI_COL(UI_C_RECEIVED_BUBBLE), 0);
+    lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
+    lv_obj_align(k, LV_ALIGN_BOTTOM_LEFT, -10, 8);
+    lv_obj_set_clickable(k, false);
+    if (is_picture(f)) picture_body(f, b);
+    else file_body(f, b);
+    if (f->caption[0]) {
+        lv_obj_t *c = ui_label(b, ui_emoji_font(UI_F_BODY), UI_C_TEXT, 22, f->caption);
+        lv_obj_set_width(c, lv_pct(100));
+        lv_label_set_long_mode(c, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_pad_top(c, 8, 0);
+        lv_obj_set_style_pad_hor(c, 4, 0);
+    }
+    switch (f->f.state) {
+    case P4_FILE_NO_CARD: status_line(b, S_FILE_NO_CARD); break;
+    case P4_FILE_GONE: status_line(b, S_FILE_GONE); break;
+    case P4_FILE_FAILED: status_line(b, S_FILE_FAILED); break;
+    case P4_FILE_REMOVED: status_line(b, S_FILE_REMOVED); break;
+    case P4_FILE_WAITING: status_line(b, S_FILE_ARRIVING); break;
+    case P4_FILE_QUEUED: if (!is_picture(f)) status_line(b, S_FILE_QUEUED); break;
+    default: break;
+    }
+    if (is_picture(f) && f->pic && f->pic_st == P4_PIC_TOO_LARGE) status_line(b, S_FILE_TOO_LARGE);
+    vault_line(f, b);
+    if (is_picture(f)) time_meta(f, b);
+}
+
+static bool fb_read(fb_t *f, p4_file_t *out)
+{
+    bool known = p4_files_get(f->slot, f->id, out);
+    if (!known) {
+        memset(out, 0, sizeof(*out));
+        out->duration = -1;
+    }
+    return known;
+}
+
+lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
+                         size_t len, int64_t ts)
+{
+    if (!list || !msg_id || strlen(msg_id) > SG_XFTP_MSGID_MAX) return NULL;
+    fb_t *f = lv_malloc_zeroed(sizeof(*f));
+    if (!f) return NULL;
+    sg_info_t *info = lv_malloc_zeroed(sizeof(*info));
+    if (info && sg_info_parse(record, len, info)) {
+        f->rec_kind = info->kind;
+        f->rec_size = info->size;
+        snprintf(f->rec_name, sizeof(f->rec_name), "%s", info->name);
+        snprintf(f->caption, sizeof(f->caption), "%s", info->caption);
+    }
+    if (info) {
+        sodium_memzero(info, sizeof(*info));
+        lv_free(info);
+    }
+    f->list = list;
+    f->slot = (int8_t)slot;
+    snprintf(f->id, sizeof(f->id), "%s", msg_id);
+    snprintf(f->contact, sizeof(f->contact), "%s", contact ? contact : "");
+    f->ts = ts;
+    f->known = fb_read(f, &f->f);
+    if (!f->known) {
+        f->f.size = f->rec_size;
+        f->f.duration = -1;
+    }
+
+    lv_obj_t *row = ui_box(list);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    /* ConvPicture: padding 8 10 8, #1C1C1F; ConvFiles: 10 12 */
+    lv_obj_t *b = ui_box(row);
+    bool pic = is_picture(f);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(b, pic ? 10 : 12, 0);
+    lv_obj_set_style_pad_ver(b, pic ? 8 : 10, 0);
+    lv_obj_set_style_radius(b, 18, 0);
+    lv_obj_set_style_bg_color(b, UI_COL(UI_C_RECEIVED_BUBBLE), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
+    ui_overflow(b, 0);
+    f->b = b;
+    lv_obj_add_event_cb(b, fb_deleted, LV_EVENT_DELETE, f);
+    f->next = s_live;
+    s_live = f;
+    fb_draw(f);
+    return row;
+}
+
+/* what changed since it was drawn: 0 nothing, 1 progress only, 2 all */
+static int fb_changed(fb_t *f, const p4_file_t *n, bool known)
+{
+    if (known != f->known || n->state != f->f.state || n->item != f->f.item || n->has_preview != f->f.has_preview)
+        return 2;
+    if (is_picture(f)) {
+        const lv_image_dsc_t *img = NULL;
+        p4_pic_state_t ps = f->pic ? p4_files_pic_state(f->pic, &img) : P4_PIC_WAIT;
+        p4_pic_state_t vs = f->prev ? p4_files_pic_state(f->prev, &img) : P4_PIC_WAIT;
+        if (ps != f->pic_st || vs != f->prev_st) return 2;
+    }
+    return n->done != f->f.done ? 1 : 0;
+}
+
+static void fb_progress(fb_t *f)
+{
+    if (f->arc) lv_arc_set_value(f->arc, permille(&f->f));
+    char a[16], s[16], t[48];
+    ui_size_text(f->f.done, a, sizeof(a));
+    ui_size_text(f->f.size, s, sizeof(s));
+    if (f->chip) {
+        snprintf(t, sizeof(t), ui_str(S_FILE_OF), a, s);
+        lv_label_set_text(f->chip, t);
+    }
+    if (f->pct) {
+        snprintf(t, sizeof(t), "%d%%", (int)(permille(&f->f) / 10));
+        lv_label_set_text(f->pct, t);
+    }
+    if (f->sub && f->f.state == P4_FILE_LOADING) {
+        snprintf(t, sizeof(t), ui_str(S_FILE_LOADING), a, s);
+        lv_label_set_text(f->sub, t);
+    }
+}
+
+bool ui_files_tick(lv_obj_t *list)
+{
+    uint32_t gen = p4_files_gen();
+    bool busy = false;
+    for (fb_t *f = s_live; f; f = f->next) {
+        if (f->list != list) continue;
+        if (f->f.state == P4_FILE_LOADING || (f->pic && f->pic_st == P4_PIC_WAIT) ||
+            (f->prev && f->prev_st == P4_PIC_WAIT))
+            busy = true;
+    }
+    if (gen == s_gen && !busy) return false;
+    s_gen = gen;
+    bool grew = false;
+    for (fb_t *f = s_live; f; f = f->next) {
+        if (f->list != list) continue;
+        p4_file_t n;
+        bool known = fb_read(f, &n);
+        if (!known) {
+            n.size = f->rec_size;
+            n.duration = -1;
+        }
+        int ch = fb_changed(f, &n, known);
+        if (!ch) continue;
+        f->f = n;
+        f->known = known;
+        if (ch == 1) {
+            fb_progress(f);
+        } else {
+            fb_draw(f);
+            grew = true;
+        }
+    }
+    return grew;
+}
+
+/* ======================================================================
+ * PictureViewer
+ * ====================================================================*/
+
+typedef struct {
+    viewer_arg_t *a;
+    int pic;
+    lv_obj_t *img, *wait;
+    lv_timer_t *t;
+    bool ready;
+} viewer_ctx_t;
+
+static void viewer_back(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_pop();
+}
+
+static void viewer_poll(lv_timer_t *t)
+{
+    ui_page_t *p = lv_timer_get_user_data(t);
+    viewer_ctx_t *c = p->ctx;
+    const lv_image_dsc_t *img = NULL;
+    p4_pic_state_t st = c->pic ? p4_files_pic_state(c->pic, &img) : P4_PIC_BAD;
+    if (st == P4_PIC_WAIT) return;
+    lv_timer_pause(t);
+    if (img) {
+        lv_image_set_src(c->img, img);
+        lv_obj_center(c->img);
+    }
+    if (st != P4_PIC_READY) lv_obj_set_hidden(c->wait, false);
+    if (!c->ready) {
+        c->ready = true;
+        ui_nav_ready(p);
+    }
+}
+
+static void viewer_build(ui_page_t *p)
+{
+    viewer_ctx_t *c = p->ctx;
+    c->a = s_view.id[0] ? &s_view : NULL;
+    lv_obj_set_style_bg_color(p->root, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
+    c->img = lv_image_create(p->root);
+    lv_obj_center(c->img);
+    c->wait = ui_label_center(p->root, UI_F_BODY, UI_C_TEXT_SECONDARY, 22, UI_W - 48, ui_str(S_FILE_TOO_LARGE));
+    lv_obj_center(c->wait);
+    lv_obj_set_hidden(c->wait, true);
+    /* the header: Back, the contact, the day and time */
+    lv_obj_t *back = ui_back_button(p->root, viewer_back, NULL);
+    lv_obj_align(back, LV_ALIGN_TOP_LEFT, 6, 14);
+    lv_obj_t *hd = ui_box(p->root);
+    lv_obj_set_size(hd, UI_W - 2 * 76, LV_SIZE_CONTENT);
+    lv_obj_align(hd, LV_ALIGN_TOP_MID, 0, 24);
+    lv_obj_set_flex_flow(hd, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(hd, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(hd, 2, 0);
+    lv_obj_set_clickable(hd, false);
+    if (c->a) {
+        lv_obj_t *n = ui_label(hd, UI_F_HEAD, UI_C_TEXT, 22, c->a->contact);
+        lv_label_set_long_mode(n, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_max_width(n, UI_W - 2 * 76, 0);
+        char d[40] = "", tm[8] = "", line[56];
+        if (c->a->ts > 0) {
+            ui_time_day(c->a->ts, d, sizeof(d));
+            ui_time_clock(c->a->ts, tm, sizeof(tm));
+        }
+        snprintf(line, sizeof(line), "%s, %s", d, tm);
+        ui_label(hd, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, line);
+        if (c->a->caption[0]) {
+            lv_obj_t *cap = ui_label_center(p->root, ui_emoji_font(UI_F_BODY), UI_C_TEXT, 22, UI_W - 48,
+                                            c->a->caption);
+            lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -28);
+        }
+        c->pic = p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER);
+    }
+    c->t = lv_timer_create(viewer_poll, 30, p);
+    viewer_poll(c->t);
+}
+
+static void viewer_destroy(ui_page_t *p)
+{
+    viewer_ctx_t *c = p->ctx;
+    if (c->t) lv_timer_delete(c->t);
+    c->t = NULL;
+    lv_image_set_src(c->img, NULL);
+    if (c->pic) p4_files_pic_release(c->pic);
+    c->pic = 0;
+    c->a = NULL;
+}
+
+void ui_files_wipe(void)
+{
+    sodium_memzero(&s_view, sizeof(s_view));
+}
+
+const ui_page_def_t ui_pg_viewer = {
+    .name = "picture",
+    .build = viewer_build,
+    .destroy = viewer_destroy,
+    .ctx_size = sizeof(viewer_ctx_t),
+    .wait_ready = true,
+};

@@ -105,6 +105,7 @@ typedef struct {
     track_t track[TRACK_MAX];
     int32_t last_day;
     lv_timer_t *reload;
+    lv_timer_t *files;          /* Phone 18: the attachment bubbles follow their files */
     bool can_send;
     /* what the last batch showed: a later batch animates what is new */
     bool rendered;
@@ -963,8 +964,16 @@ static void render_rows(ui_page_t *p)
             const history_message_t *h = &m[reversed ? n - 1 - k : k];
             bool out = h->direction == HISTORY_DIR_SENT;
             lv_obj_t *row;
-            bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
-                   h->reactions, &row);
+            if (!out && (h->flags & HISTORY_FLAG_INFO_REC) && h->text[0] == 'F' && h->msg_id[0] &&
+                !(h->flags & HISTORY_FLAG_DELETED)) {
+                /* Phone 18: a picture, file or voice message */
+                if (h->timestamp > 0) day_separator(c, h->timestamp);
+                row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp);
+                if (row) lv_obj_set_user_data(row, ROW_MSG);
+            } else {
+                bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
+                       h->reactions, &row);
+            }
             if (!row) continue;
             /* what is new since the last batch: a received message enters
              * (own ones entered when they were sent), a reaction pops in */
@@ -1027,6 +1036,17 @@ static void reload_soon(conv_ctx_t *c)
 {
     lv_timer_reset(c->reload);
     lv_timer_resume(c->reload);
+}
+
+/* Phone 18: the attachment bubbles as their files load (a bubble that
+ * grows keeps the list at its end if it was there) */
+static void files_cb(lv_timer_t *t)
+{
+    ui_page_t *p = lv_timer_get_user_data(t);
+    conv_ctx_t *c = p->ctx;
+    if (!c->list || ui_nav_busy()) return;
+    bool bottom = lv_obj_get_scroll_bottom(c->list) <= 1;
+    if (ui_files_tick(c->list) && bottom) scroll_bottom(c);
 }
 
 /* ======================================================================
@@ -1871,6 +1891,7 @@ static void conv_build(ui_page_t *p)
     lay_out(p);
 
     c->reload = lv_timer_create(reload_cb, 250, p);
+    c->files = lv_timer_create(files_cb, 100, p);
     lv_timer_pause(c->reload);
     state_note(c);
     smp_set_active_contact(c->idx);
@@ -1882,6 +1903,8 @@ static void conv_destroy(ui_page_t *p)
     conv_ctx_t *c = p->ctx;
     if (c->reload) lv_timer_delete(c->reload);
     c->reload = NULL;
+    if (c->files) lv_timer_delete(c->files);
+    c->files = NULL;
     if (c->go_hold) lv_timer_delete(c->go_hold);
     if (c->go_tap) lv_timer_delete(c->go_tap);
     c->go_hold = c->go_tap = NULL;

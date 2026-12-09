@@ -160,7 +160,7 @@ typedef enum {
     S_VERSION,
     S_BUILD,
     /* the core's info records (sg_info_t) */
-    S_INFO_FILE,                /* %s %s: file name, size */
+    S_INFO_FILE,                /* %s %s: kind, file name */
     S_INFO_CALL,
     S_INFO_GROUP,               /* %s: who */
     S_INFO_RENEG,
@@ -368,6 +368,27 @@ typedef enum {
     S_KB_SMILEY,
     S_KB_SMILEY_SUB,
     S_SCAN_QR,                  /* Phone 17c: the scanner's header */
+    /* Phone 18: files in the chat (ConvPicture, ConvFiles) */
+    S_AREA_PHOTOS,
+    S_AREA_NOTES,
+    S_AREA_FILES,
+    S_AREA_VOICE,
+    S_FILE_IN_VAULT,            /* %s: "Photos / Anna" */
+    S_FILE_LOAD,
+    S_FILE_LOAD_SIZE,           /* %s: the size */
+    S_FILE_OF,                  /* %s %s: done, size */
+    S_FILE_LOADING,             /* %s %s: done, size */
+    S_FILE_ARRIVING,
+    S_FILE_QUEUED,
+    S_FILE_NO_CARD,
+    S_FILE_TOO_LARGE,
+    S_FILE_GONE,
+    S_FILE_FAILED,
+    S_FILE_REMOVED,
+    S_FILE_PICTURE,
+    S_FILE_VOICE,
+    S_FILE_FILE,
+    S_FILE_VIDEO,
     S_COUNT
 } ui_str_t;
 

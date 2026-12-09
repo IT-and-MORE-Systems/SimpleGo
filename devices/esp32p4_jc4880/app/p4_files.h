@@ -92,6 +92,9 @@ uint32_t p4_files_gen(void);
 /* A choice of the user (the LVGL task). P4_LOAD_TAP returns 1 when the
  * server needs the warning first (nothing is loaded), else 0 or < 0. */
 int p4_files_load(int slot, const char *msg_id, p4_load_t how);
+/* The cancel cross of a loading file: it stops, the Load plate comes
+ * back (nothing is kept). */
+void p4_files_cancel(int slot, const char *msg_id);
 /* "Not now": nothing loads, no connection. */
 void p4_files_decline(int slot, const char *msg_id);
 /* The host the warning names (shown, never logged). */

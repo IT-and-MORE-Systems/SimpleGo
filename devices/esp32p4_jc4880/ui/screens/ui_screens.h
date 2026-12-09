@@ -41,6 +41,16 @@ void ui_conv_go(ui_page_t *p, ui_go_gesture_t g);
 bool ui_conv_test_in(const char *text, bool out);
 #endif
 
+/* Phone 18: attachments in the conversation (ui_files.c). A picture, file
+ * or voice message (its 'F' record) as a bubble in list; ui_files_tick
+ * redraws the bubbles of list whose files changed (true: one grew). The
+ * viewer shows the picture tapped. */
+lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
+                         size_t len, int64_t ts);
+bool ui_files_tick(lv_obj_t *list);
+void ui_files_wipe(void);
+extern const ui_page_def_t ui_pg_viewer;
+
 /* Settings and its pages */
 extern const ui_page_def_t ui_pg_settings;
 extern const ui_page_def_t ui_pg_set_relays;

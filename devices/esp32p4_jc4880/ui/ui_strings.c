@@ -179,8 +179,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_VERSION]         = { "Version", "Version" },
     [S_BUILD]           = { "Build", "Build" },
     /* the core's info records */
-    [S_INFO_FILE]       = { "File received: %s, %s. Files are not supported on this device yet.",
-                            "Datei empfangen: %s, %s. Dateien gehen auf diesem Gerät noch nicht." },
+    [S_INFO_FILE]       = { "%s: %s", "%s: %s" },       /* Phone 18: "File: name" (the chat list) */
     [S_INFO_CALL]       = { "Call not supported on this device",
                             "Anrufe gehen auf diesem Gerät nicht" },
     [S_INFO_GROUP]      = { "Group invitation from %s. Groups are not supported on this device yet.",
@@ -508,6 +507,26 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_KB_SMILEY]       = { "Tap the smiley in the field", "Smiley im Feld antippen" },
     [S_KB_SMILEY_SUB]   = { "Emojis, also without text. Or hold GO while you type.",
                             "Emojis, auch ohne Text. Oder GO beim Tippen halten." },
+    [S_AREA_PHOTOS]     = { "Photos", "Fotos" },
+    [S_AREA_NOTES]      = { "Notes", "Notizen" },
+    [S_AREA_FILES]      = { "Files", "Dateien" },
+    [S_AREA_VOICE]      = { "Voice messages", "Sprachnachrichten" },
+    [S_FILE_IN_VAULT]   = { "In the vault: %s", "Im Tresor: %s" },
+    [S_FILE_LOAD]       = { "Load", "Laden" },
+    [S_FILE_LOAD_SIZE]  = { "Load · %s", "Laden · %s" },
+    [S_FILE_OF]         = { "%s of %s", "%s von %s" },
+    [S_FILE_LOADING]    = { "Loading · %s of %s", "Lädt · %s von %s" },
+    [S_FILE_ARRIVING]   = { "Arriving", "Kommt an" },
+    [S_FILE_QUEUED]     = { "Waiting to load", "Wartet aufs Laden" },
+    [S_FILE_NO_CARD]    = { "Insert an SD card to keep files", "Für Dateien eine SD-Karte einlegen" },
+    [S_FILE_TOO_LARGE]  = { "Too large to show here", "Zu groß, um es hier zu zeigen" },
+    [S_FILE_GONE]       = { "No longer on the server", "Nicht mehr auf dem Server" },
+    [S_FILE_FAILED]     = { "Not loaded. Tap to try again.", "Nicht geladen. Tippe für einen neuen Versuch." },
+    [S_FILE_REMOVED]    = { "Deleted from this chat", "Aus diesem Chat gelöscht" },
+    [S_FILE_PICTURE]    = { "Picture", "Bild" },
+    [S_FILE_VOICE]      = { "Voice message", "Sprachnachricht" },
+    [S_FILE_FILE]       = { "File", "Datei" },
+    [S_FILE_VIDEO]      = { "Video", "Video" },
     [S_SCAN_QR]         = { "Scan QR", "QR-Code scannen" },
 };
 
@@ -599,11 +618,16 @@ bool ui_info_text(uint8_t flags, const char *text, size_t len, char *out, size_t
     if (ok) {
         switch (info->type) {
         case SG_INFO_FILE: {
-            char size[24];
-            ui_size_text(info->size, size, sizeof(size));
-            int n = snprintf(out, cap, ui_str(S_INFO_FILE), info->name[0] ? info->name : "?", size);
+            /* Phone 18: the attachment shows as a bubble; here the words of
+             * the chat list: "Picture", "Voice message", "File: name" */
+            int n;
+            if (info->kind == SG_INFO_KIND_PICTURE) n = snprintf(out, cap, "%s", ui_str(S_FILE_PICTURE));
+            else if (info->kind == SG_INFO_KIND_VOICE) n = snprintf(out, cap, "%s", ui_str(S_FILE_VOICE));
+            else n = snprintf(out, cap, ui_str(S_INFO_FILE),
+                              ui_str(info->kind == SG_INFO_KIND_VIDEO ? S_FILE_VIDEO : S_FILE_FILE),
+                              info->name[0] ? info->name : "?");
             if (info->caption[0] && n > 0 && (size_t)n < cap - 2) {
-                snprintf(&out[n], cap - (size_t)n, "\n%s", info->caption);
+                snprintf(&out[n], cap - (size_t)n, " · %s", info->caption);
             }
             break;
         }

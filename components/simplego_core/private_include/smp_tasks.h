@@ -130,6 +130,9 @@ void smp_notify_ui_status(const char *status_text);
  *  smp_tasks_init. text NULL or progress -1: unchanged. */
 void smp_notify_boot_status(const char *text, int progress);
 
+/** SG_EVT_FILE for the device (xftp_rx.c), any task. */
+void smp_notify_file(int slot, const char *msg_id);
+
 /* A queue of contact idx is gone or blocked: set the flag (one of
  * CONTACT_HS_PEER_GONE, _BLOCKED, _CQ_GONE, _RQ_GONE), log it and tell the
  * user, once per flag. err may be NULL (BLOCKED: reason and ttl). Any task. */

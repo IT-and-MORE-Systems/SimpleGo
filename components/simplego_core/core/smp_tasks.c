@@ -163,6 +163,16 @@ static void core_emit(const sg_event_t *evt)
     if (s_events_on && h) h(evt, s_evt_ctx);
 }
 
+void smp_notify_file(int slot, const char *msg_id)
+{
+    if (!core_events_on() || !msg_id) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_FILE;
+    evt.contact_idx = slot;
+    snprintf(evt.text, sizeof(evt.text), "%s", msg_id);
+    core_emit(&evt);
+}
+
 /* Boot progress: delivered at once, before the app tasks exist */
 void smp_notify_boot_status(const char *text, int progress)
 {

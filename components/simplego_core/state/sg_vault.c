@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "sg_vault.h"
+#include "sg_files.h"
 #include "sg_profile.h"
 #include "sg_profile_keys.h"
 #include "smp_storage.h"
@@ -287,6 +288,10 @@ int sg_vault_write(uint32_t *id, const char *title, const char *text)
         }
         rc = note_store(*id, title, text);
         if (rc == 0) ESP_LOGI(TAG, "note saved");
+#if CONFIG_SIMPLEGO_FILES
+        /* its item in the vault's Notes (a new note at the top) */
+        if (rc == 0) sg_files_note_put(*id, title, (int64_t)time(NULL), 0);
+#endif
     }
 out:
     free(x);
@@ -325,6 +330,9 @@ int sg_vault_delete(uint32_t id)
         x->count = (uint16_t)j;
         rc = idx_save(x) ? 0 : -1;
         if (rc == 0) ESP_LOGI(TAG, "note deleted");
+#if CONFIG_SIMPLEGO_FILES
+        if (rc == 0) sg_files_note_gone(id);
+#endif
     }
     free(x);
     return rc;

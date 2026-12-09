@@ -193,6 +193,10 @@ static void handle(const sg_event_t *e)
         break;
     case SG_EVT_ENTROPY_FAILED:
         break;                          /* handled on the core's task */
+    case SG_EVT_FILE:
+        /* the message id is not logged */
+        ESP_LOGI(TAG, "file of contact [%d]: description complete or cancelled", e->contact_idx);
+        break;
     }
 }
 

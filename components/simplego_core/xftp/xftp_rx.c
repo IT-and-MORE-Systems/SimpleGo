@@ -19,7 +19,11 @@
 #include "freertos/semphr.h"
 #include "sg_transport_core.h"
 #include "simplego_core.h"
+#include "smp_tasks.h"
 #include "esp_log.h"
+#if CONFIG_SIMPLEGO_FILES
+#include "sg_files.h"
+#endif
 static const char *TAG = "XFTP_RX";
 #define RLOGI(...) ESP_LOGI(TAG, __VA_ARGS__)
 #define RLOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
@@ -64,6 +68,7 @@ typedef struct {
     xftp_descr_t d;
     volatile bool cancel;       /* the sender cancelled, or forgotten while loading */
     bool forget;                /* free it when the download returns */
+    bool keep_text;             /* complete: the text waits to be kept (sg_files) */
 } rx_file_t;
 
 static rx_file_t *s_rx[SG_XFTP_RX_MAX];
@@ -214,10 +219,15 @@ static void add_part(rx_file_t *f, const char *text, int32_t no, bool complete)
     if (!complete) return;
 
     int r = xftp_descr_parse(f->descr, f->descr_len, &f->d);
-    /* the text holds the keys: gone once parsed */
-    xftp_free(f->descr, f->descr_cap);
-    f->descr = NULL;
-    f->descr_len = f->descr_cap = 0;
+    if (r == XFTP_D_OK && f->keep_text) {
+        /* the caller hands the text to the file store and wipes it */
+    } else {
+        /* the text holds the keys: gone once parsed */
+        xftp_free(f->descr, f->descr_cap);
+        f->descr = NULL;
+        f->descr_len = f->descr_cap = 0;
+        f->keep_text = false;
+    }
     if (r != XFTP_D_OK) {
         RLOGW("%s: file refused", xftp_descr_strerror(r));
         fail(f, SG_XFTP_ERR_DESCR);
@@ -252,6 +262,9 @@ int xftp_rx_on_chat_event(int contact, const chat_event_t *ev)
         f->info.duration = ev->duration;
         copy_name(f->info.name, sizeof(f->info.name), ev->name ? ev->name : "");
         f->part_no = -1;
+#if CONFIG_SIMPLEGO_FILES
+        f->keep_text = true;
+#endif
         if (f->info.kind == SG_XFTP_KIND_IMAGE || f->info.kind == SG_XFTP_KIND_VIDEO)
             set_preview(f, ev->image);
         /* the x.msg.new carries part 0 (normally empty) */
@@ -283,6 +296,95 @@ int xftp_rx_on_chat_event(int contact, const chat_event_t *ev)
         break;
     default:
         break;
+    }
+    /* what the device hears of, and what the file store keeps, after the
+     * lock: the store writes to the card */
+    char mid[SG_XFTP_MSGID_MAX + 1] = "";
+    bool notify = false;
+    sg_xftp_rx_info_t info;
+    char *text = NULL;
+    size_t text_len = 0, text_cap = 0;
+    uint8_t *prev = NULL;
+    size_t prev_len = 0;
+    if (h >= 0 && s_rx[h]) {
+        rx_file_t *f = s_rx[h];
+        notify = f->info.state != SG_XFTP_RX_WAITING || ev->type == CHAT_EV_FILE_CANCEL;
+        memcpy(mid, f->info.msg_id, sizeof(mid));
+        info = f->info;
+        if (f->keep_text && f->parsed && f->descr) {
+            text = f->descr;
+            text_len = f->descr_len;
+            text_cap = f->descr_cap;
+            f->descr = NULL;
+            f->descr_len = f->descr_cap = 0;
+            f->keep_text = false;
+            if (f->preview_len && (prev = xftp_alloc(f->preview_len)) != NULL) {
+                memcpy(prev, f->preview, f->preview_len);
+                prev_len = f->preview_len;
+            }
+        }
+    }
+    rx_unlock();
+    if (text) {
+#if CONFIG_SIMPLEGO_FILES
+        if (sg_files_ready() &&
+            sg_files_chat_offer(contact, mid, &info, text, text_len, prev, prev_len) != SG_FILES_OK)
+            RLOGW("file not kept for later (no card or the store refused)");
+#else
+        (void)text_len;
+#endif
+        xftp_free(text, text_cap);
+        xftp_free(prev, prev_len);
+    }
+#ifdef ESP_PLATFORM
+    if (notify) smp_notify_file(contact, mid);
+#else
+    (void)notify;
+    (void)info;
+#endif
+    return h;
+}
+
+int sg_xftp_rx_restore(int contact, const char *msg_id, sg_xftp_kind_t kind, uint64_t size, int32_t duration,
+                       const char *name, const char *descr, size_t descr_len, const uint8_t *preview,
+                       size_t preview_len)
+{
+    if (contact < 0 || !msg_id_ok(msg_id) || !descr || !descr_len || descr_len > XFTP_DESCR_TEXT_MAX)
+        return -1;
+    rx_lock();
+    int h = find_locked(contact, msg_id);
+    if (h >= 0) {
+        rx_unlock();
+        return h;
+    }
+    h = slot_locked();
+    rx_file_t *f = h >= 0 ? xftp_alloc(sizeof(rx_file_t)) : NULL;
+    if (!f) {
+        rx_unlock();
+        return -1;
+    }
+    s_rx[h] = f;
+    f->seq = ++s_seq;
+    f->info.contact = contact;
+    memcpy(f->info.msg_id, msg_id, strlen(msg_id) + 1);
+    f->info.kind = kind;
+    f->info.size = size;
+    f->info.duration = duration;
+    copy_name(f->info.name, sizeof(f->info.name), name ? name : "");
+    if (preview && preview_len && preview_len <= XFTP_RX_PREVIEW_MAX &&
+        (f->preview = xftp_alloc(preview_len)) != NULL) {
+        memcpy(f->preview, preview, preview_len);
+        f->preview_cap = f->preview_len = preview_len;
+        f->info.has_preview = true;
+        f->info.preview_png = preview_len > 4 && preview[0] == 0x89 && preview[1] == 'P';
+    }
+    int r = xftp_descr_parse(descr, descr_len, &f->d);
+    if (r != XFTP_D_OK) {
+        fail(f, SG_XFTP_ERR_DESCR);
+    } else {
+        f->parsed = true;
+        f->complete = true;
+        f->info.state = SG_XFTP_RX_READY;
     }
     rx_unlock();
     return h;

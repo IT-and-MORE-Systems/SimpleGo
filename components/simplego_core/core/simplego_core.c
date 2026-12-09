@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
+#include "sg_files.h"
 #include "simplego_core.h"
 #include "sg_profile.h"
 #include "core_platform.h"
@@ -233,6 +234,10 @@ int simplego_core_reset(void)
         ESP_LOGE(TAG, "reset: a file download did not stop");
         return -1;
     }
+#if CONFIG_SIMPLEGO_FILES
+    /* the file index (wiped; its blocks go with the rest below) */
+    sg_files_close();
+#endif
     if (pq_crypto_task_deinit() != ESP_OK) return -1;
     if (!sg_profile_stop_cleanup(5000)) {
         ESP_LOGE(TAG, "reset: the profile cleanup did not stop");
@@ -291,6 +296,12 @@ int simplego_core_load(void)
     /* transport mode and contact slot generations from NVS; tells the
      * device the stored mode (sg_platform_t.transport_mode_changed) */
     sg_core_transport_load();
+
+#if CONFIG_SIMPLEGO_FILES
+    /* the profile's received files and vault folders (SD card) */
+    int frc = sg_files_open();
+    if (frc != SG_FILES_OK) ESP_LOGW(TAG, "file index not opened (%d)", frc);
+#endif
 
     return 0;
 }
@@ -469,6 +480,13 @@ void sg_contact_delete(int idx)
 {
     if (!contact_at(idx)) return;
     ESP_LOGW(TAG, "DELETE [%d]", idx);
+#if CONFIG_SIMPLEGO_FILES
+    /* its chat's files go (a vault copy stays); its folders keep the name */
+    char last[SG_FILES_NAME_MAX];
+    snprintf(last, sizeof(last), "%s", sg_contact_name(idx));
+    sg_files_contact_gone(idx, last);
+    sodium_memzero(last, sizeof(last));
+#endif
 
     sodium_memzero(&contacts_db.contacts[idx], sizeof(contact_t));
 

@@ -31,6 +31,18 @@ menu "SimpleGo core"
             asking; any other server needs the user's approval once (in
             Tor mode no server does). Empty: none.
 
+    config SIMPLEGO_FILES
+        bool "Keep received files (encrypted store on the SD card, vault areas)"
+        default y if SIMPLEGO_DEVICE_ESP32P4_JC4880
+        default n
+        help
+            Received pictures, files and voice messages are stored on the
+            SD card, encrypted per profile, and filed in the vault
+            (sg_files.h). The core opens the profile's file index with
+            the profile and closes it with the lock, removes a deleted
+            contact's chat references and keeps the notes' items. Off
+            (the T-Deck): none of it is linked.
+
 endmenu
 
 menu "Debug Options"

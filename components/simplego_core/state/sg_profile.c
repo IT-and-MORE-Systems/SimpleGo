@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "sg_profile.h"
+#include "sg_files.h"
 #include "sg_profile_keys.h"
 #include "smp_storage.h"
 #include "sg_crypto.h"
@@ -1022,7 +1023,7 @@ static void cleanup_files(void)
     if (!smp_storage_sd_available()) return;
     /* the directory first, then the names that are ours: a file made in
      * between is ours and comes after its name exists */
-    enum { MAX_FILES = 1024 };
+    enum { MAX_FILES = 8192 };
     char (*files)[13] = heap_caps_calloc(MAX_FILES, 13, MALLOC_CAP_SPIRAM);
     if (!files) return;
     int n = 0;
@@ -1037,8 +1038,9 @@ static void cleanup_files(void)
         if (d) closedir(d);
         sg_platform_storage_unlock();
     }
-    /* ours: the history files of every contact slot and the vault's notes */
-    enum { MAX_OWN = 128 * 3 + 256 };
+    /* ours: the history files of every contact slot, the vault's notes,
+     * the file index and every stored file */
+    enum { MAX_OWN = 128 * 3 + 256 + 3 + SG_FILES_BLOBS_MAX };
     char (*own)[13] = heap_caps_calloc(MAX_OWN, 13, MALLOC_CAP_SPIRAM);
     int n_own = 0;
     static const char *const ext[] = { "bin", "old", "tmp" };
@@ -1050,6 +1052,9 @@ static void cleanup_files(void)
         }
     }
     if (own) n_own += sg_vault_own_files(own + n_own, MAX_OWN - n_own);
+#if CONFIG_SIMPLEGO_FILES
+    if (own) n_own += sg_files_own_files(own + n_own, MAX_OWN - n_own);
+#endif
     if (!own) {
         heap_caps_free(files);
         return;

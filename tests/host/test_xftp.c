@@ -1417,13 +1417,30 @@ static void test_chat_rx(void)
     }
     CHECK(first >= 0 && sg_xftp_rx_find(1, "aWQx") < 0 && sg_xftp_rx_find(2, "ZmlsZ15") >= 0, "rx: 17th file evicts the oldest");
     xftp_rx_clear();
+    /* after a lock: a kept description and preview back into the table */
+    h = sg_xftp_rx_restore(3, "bXNnMDAwMDAwMDAx", SG_XFTP_KIND_IMAGE, 120000, -1, "IMG_1.jpg", t, strlen(t), img,
+                           sizeof(img));
+    dd = xftp_rx_descr(h);
+    pv = sg_xftp_rx_preview(h, &pl);
+    CHECK(h >= 0 && sg_xftp_rx_info(h, &info) == 0 && info.state == SG_XFTP_RX_READY && dd && dd->nchunks == 2 &&
+              info.has_preview && pv && pl == 50 && memcmp(pv, img, 50) == 0 && info.size == 120000 &&
+              strcmp(info.name, "IMG_1.jpg") == 0 && sg_xftp_rx_find(3, "bXNnMDAwMDAwMDAx") == h,
+          "rx: restored after a lock, ready to load");
+    CHECK(sg_xftp_rx_restore(3, "bXNnMDAwMDAwMDAx", SG_XFTP_KIND_IMAGE, 1, -1, "x", t, strlen(t), NULL, 0) == h,
+          "rx: restored twice, kept once");
+    int hb = sg_xftp_rx_restore(3, "YmFk", SG_XFTP_KIND_FILE, 1, -1, "x", "not a description", 17, NULL, 0);
+    CHECK(hb >= 0 && sg_xftp_rx_info(hb, &info) == 0 && info.state == SG_XFTP_RX_FAILED &&
+              info.error == SG_XFTP_ERR_DESCR && sg_xftp_rx_restore(3, "a b", SG_XFTP_KIND_FILE, 1, -1, "x", t,
+                                                                      strlen(t), NULL, 0) < 0,
+          "rx: a bad kept description fails, a bad id is refused");
+    xftp_rx_clear();
     CHECK(s_blocks == blocks0, "rx: every block freed");
 }
 
 /* =====================================================================
  * Server policy
  * =================================================================== */
-static uint8_t s_store[4096];
+static uint8_t s_store[8192];
 static size_t s_store_len;
 static int s_saves;
 static bool st_load(uint8_t *b, size_t cap, size_t *len)

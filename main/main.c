@@ -361,6 +361,8 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;  /* the T-Deck does not load the chat summaries */
             case SG_EVT_ENTROPY_FAILED:
                 break;  /* handled in core_event_handler, never queued */
+            case SG_EVT_FILE:
+                break;  /* no file store on the T-Deck */
         }
     }
 }

@@ -49,6 +49,9 @@ typedef enum {
     SG_EVT_CHATS_CHANGED,   /* the chat summaries were read again (sg_chat_summary) */
     SG_EVT_ENTROPY_FAILED,  /* the entropy source failed (sg_entropy.h): the system
                              * stops right after this event, on the failing task */
+    SG_EVT_FILE,            /* a received file changed (description complete,
+                             * cancelled, refused): contact_idx, text = its
+                             * message id (sg_xftp.h) */
 } sg_event_type_t;
 
 /** Delivery status of an outgoing message */

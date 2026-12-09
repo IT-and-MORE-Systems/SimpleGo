@@ -168,6 +168,13 @@ int sg_xftp_rx_approve(int handle);
 int sg_xftp_rx_download(int handle, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats);
 /* Forget it (and wipe its description). */
 void sg_xftp_rx_forget(int handle);
+/* A file kept by the file store (sg_files.h) back into the table after a
+ * lock or a restart: its description (NUL not needed) and preview.
+ * Returns the handle (READY, or FAILED for a description that does not
+ * parse) or -1. */
+int sg_xftp_rx_restore(int contact, const char *msg_id, sg_xftp_kind_t kind, uint64_t size, int32_t duration,
+                       const char *name, const char *descr, size_t descr_len, const uint8_t *preview,
+                       size_t preview_len);
 
 /* Stop every download (any task); later ones run again after
  * sg_xftp_resume(). The lock calls it. */

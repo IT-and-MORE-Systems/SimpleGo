@@ -369,10 +369,11 @@ static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
     };
     /* the whole base is made again in 8 frames (the dock), 32 (a chat, of
      * its 10 a second) or 4 (a preview): the nebula changes by less than a
-     * level in that time; the aurora's clouds wander faster (up to about
-     * 20 px/s): its base in 5, 8 or 2 frames, a step of a level or two at
-     * the band's edge */
-    static const int BAND[2][3] = { { 8, 32, 4 }, { 5, 8, 2 } };
+     * level in that time. The aurora's clouds wander faster (up to about
+     * 20 px/s): its whole base for every picture shown (a chat: half of it
+     * in each of the two frames before; base_rows makes a line for every
+     * 4th row) */
+    static const int BAND[2][3] = { { 8, 32, 4 }, { 1, 1, 1 } };
     int parts = BAND[kind == UI_BG_AURORA][v->role];
     v->band_rows = (int)(v->h + parts - 1) / parts;
     v->band = 0;
@@ -440,96 +441,173 @@ static int blobs_now(const bg_view_t *v, blob_t *b)
  * internal RAM and written once into the base and once into the picture
  * (no PSRAM to PSRAM copy). The clouds are smooth over hundreds of
  * pixels: they are worked out at every 4th pixel and the pixels between
- * are interpolated. */
+ * are interpolated. The aurora's clouds are taller than the screen: they
+ * are worked out at every 16th row, a line is interpolated for every 4th
+ * row and shown on four (it changes by less than a level over them), so
+ * its whole base is made again for every picture shown (Phone 17b, Sascha on the device: made a
+ * band at a time, its fast clouds left a step at the band's edge that
+ * ran down the screen, "a board sliding over the next"). */
 #define SUB 4
+#define SUBY 16
+#define REPY 4
+#define NS_MAX (480 / SUB + 2)
+
+/* the clouds' sum at every SUB-th pixel of the row at yc (8.8, from the
+ * ground); false: no cloud reaches the row (acc untouched) */
+static bool sample_row(const bg_view_t *v, float yc, const blob_t *b, int nb, const uint8_t g[3], int32_t *acc,
+                       int ns)
+{
+    bool any = false;
+    for (int k = 0; k < nb; k++) {
+        float dy = (yc - b[k].cy) / b[k].ry;
+        float qy = dy * dy;
+        if (qy >= 0.49f) continue;
+        float half = b[k].rx * sqrtf(0.49f - qy);
+        int i0 = (int)ceilf((b[k].cx - half - 0.5f) / SUB), i1 = (int)floorf((b[k].cx + half - 0.5f) / SUB);
+        if (i0 < 0) i0 = 0;
+        if (i1 > ns - 1) i1 = ns - 1;
+        if (i0 > i1) continue;
+        if (!any) memset(acc, 0, sizeof(int32_t) * 3 * ns);
+        any = true;
+        /* d^2 in 1024ths of 0.49 */
+        float sx = 1024.0f / 0.49f / (b[k].rx * b[k].rx);
+        int iqy = (int)(qy * (1024.0f / 0.49f));
+        int amp = (int)(b[k].a * v->strength + 0.5f);          /* of 256 */
+        int dc0 = b[k].col[0] - g[0], dc1 = b[k].col[1] - g[1], dc2 = b[k].col[2] - g[2];
+        float dx = i0 * SUB + 0.5f - b[k].cx;
+        int32_t *p = &acc[i0 * 3];
+        for (int i = i0; i <= i1; i++, dx += SUB, p += 3) {
+            int q = iqy + (int)(dx * dx * sx);
+            if (q >= 1024) continue;
+            int f = s_lut[q] * amp;                             /* of 65536 */
+            p[0] += (dc0 * f) >> 8;
+            p[1] += (dc1 * f) >> 8;
+            p[2] += (dc2 * f) >> 8;
+        }
+    }
+    return any;
+}
+
+/* a row out of the sums (any false: the bare ground) into line; plain:
+ * line holds the bare ground */
+static void build_line(const bg_view_t *v, const int32_t *acc, bool any, const uint8_t g[3], uint8_t *line,
+                       bool *plain)
+{
+    int w = (int)v->w;
+    if (any) {
+        /* span by span, in 8.8: additions only; a span whose ends are in
+         * 0..255 needs no clamping */
+        uint8_t *o = line;
+        const int G0 = g[0] << 8, G1 = g[1] << 8, G2 = g[2] << 8, TOP = 255 << 8;
+        for (int x = 0; x < w; x += SUB) {
+            const int32_t *p = &acc[(x / SUB) * 3];
+            int m = w - x < SUB ? w - x : SUB;
+            int e0 = G0 + p[0], e1 = G1 + p[1], e2 = G2 + p[2];
+            int f0 = G0 + p[3], f1 = G1 + p[4], f2 = G2 + p[5];
+            if (e0 >= 0 && e1 >= 0 && e2 >= 0 && f0 >= 0 && f1 >= 0 && f2 >= 0 && e0 <= TOP && e1 <= TOP &&
+                e2 <= TOP && f0 <= TOP && f1 <= TOP && f2 <= TOP) {
+                int d0 = (f0 - e0) / SUB, d1 = (f1 - e1) / SUB, d2 = (f2 - e2) / SUB;
+                for (int k = 0; k < m; k++, o += 3) {
+                    o[0] = (uint8_t)(e0 >> 8);
+                    o[1] = (uint8_t)(e1 >> 8);
+                    o[2] = (uint8_t)(e2 >> 8);
+                    e0 += d0;
+                    e1 += d1;
+                    e2 += d2;
+                }
+            } else {
+                for (int k = 0; k < m; k++, o += 3) {
+                    int c0 = (e0 + (f0 - e0) * k / SUB) >> 8, c1 = (e1 + (f1 - e1) * k / SUB) >> 8,
+                        c2 = (e2 + (f2 - e2) * k / SUB) >> 8;
+                    o[0] = (uint8_t)(c0 < 0 ? 0 : c0 > 255 ? 255 : c0);
+                    o[1] = (uint8_t)(c1 < 0 ? 0 : c1 > 255 ? 255 : c1);
+                    o[2] = (uint8_t)(c2 < 0 ? 0 : c2 > 255 ? 255 : c2);
+                }
+            }
+        }
+        *plain = false;
+    } else if (!*plain) {
+        for (int x = 0; x < w; x++) {
+            line[x * 3] = g[0];
+            line[x * 3 + 1] = g[1];
+            line[x * 3 + 2] = g[2];
+        }
+        *plain = true;
+    }
+}
+
+/* the base is read only to put back what a light or a shooting star
+ * covered, and a preview's corners: the aurora has no lights, so its
+ * base is kept only while a shooting star crosses it (written once whole
+ * when one starts: meteor_start) */
+static bool base_live(const bg_view_t *v)
+{
+    return v->kind != UI_BG_AURORA || v->role == ROLE_TILE || v->met.on;
+}
+
+/* line into row y of the picture (and the base) */
+static void put_row(bg_view_t *v, int y, const uint8_t *line)
+{
+    size_t bytes = (size_t)v->w * 3;
+    int64_t t = s_m.on ? esp_timer_get_time() : 0;
+    if (base_live(v)) memcpy(v->base + (size_t)y * v->stride, line, bytes);
+    memcpy(v->px + (size_t)y * v->stride, line, bytes);
+    if (s_m.on) s_m.write_us += (uint64_t)(esp_timer_get_time() - t);
+}
+
 static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
 {
-    static int32_t acc[(480 / SUB + 2) * 3];    /* 8.8: the steps stay off the 4 px grid */
+    static int32_t acc[NS_MAX * 3], sa[NS_MAX * 3], sb[NS_MAX * 3];     /* 8.8: off the 4 px grid */
     static uint8_t line[480 * 3];
     uint8_t g[3];
     bgr(v->ground, g);
     int w = (int)v->w;
     int ns = (w + SUB - 1) / SUB + 1;           /* samples at 0, 4, .. past the end */
-    size_t bytes = (size_t)w * 3;
     for (int x = 0; x < w; x++) {
         line[x * 3] = g[0];
         line[x * 3 + 1] = g[1];
         line[x * 3 + 2] = g[2];
     }
     bool plain = true;          /* the line holds the bare ground */
-    for (int y = y0; y < y0 + n; y++) {
-        bool any = false;
-        for (int k = 0; k < nb; k++) {
-            float dy = (y + 0.5f - b[k].cy) / b[k].ry;
-            float qy = dy * dy;
-            if (qy >= 0.49f) continue;
-            float half = b[k].rx * sqrtf(0.49f - qy);
-            int i0 = (int)ceilf((b[k].cx - half - 0.5f) / SUB), i1 = (int)floorf((b[k].cx + half - 0.5f) / SUB);
-            if (i0 < 0) i0 = 0;
-            if (i1 > ns - 1) i1 = ns - 1;
-            if (i0 > i1) continue;
-            if (!any) memset(acc, 0, sizeof(int32_t) * 3 * ns);
-            any = true;
-            /* d^2 in 1024ths of 0.49 */
-            float sx = 1024.0f / 0.49f / (b[k].rx * b[k].rx);
-            int iqy = (int)(qy * (1024.0f / 0.49f));
-            int amp = (int)(b[k].a * v->strength + 0.5f);          /* of 256 */
-            int dc0 = b[k].col[0] - g[0], dc1 = b[k].col[1] - g[1], dc2 = b[k].col[2] - g[2];
-            float dx = i0 * SUB + 0.5f - b[k].cx;
-            int32_t *p = &acc[i0 * 3];
-            for (int i = i0; i <= i1; i++, dx += SUB, p += 3) {
-                int q = iqy + (int)(dx * dx * sx);
-                if (q >= 1024) continue;
-                int f = s_lut[q] * amp;                             /* of 65536 */
-                p[0] += (dc0 * f) >> 8;
-                p[1] += (dc1 * f) >> 8;
-                p[2] += (dc2 * f) >> 8;
-            }
+    if (v->kind != UI_BG_AURORA) {
+        for (int y = y0; y < y0 + n; y++) {
+            bool any = sample_row(v, y + 0.5f, b, nb, g, acc, ns);
+            build_line(v, acc, any, g, line, &plain);
+            put_row(v, y, line);
         }
+        return;
+    }
+    /* the aurora: rows s and s + SUBY worked out, a line made between
+     * them for every REPY rows and put on all of them (the grid is the
+     * view's, so two parts of a base fit) */
+    int32_t *a = sa, *c = sb;
+    int ya = INT32_MIN;
+    bool any_a = false, any_c = false;
+    for (int y = y0; y < y0 + n;) {
+        int gy = (y / REPY) * REPY;
+        int s = (gy / SUBY) * SUBY;
+        if (s != ya) {
+            if (s == ya + SUBY) {
+                int32_t *t = a;
+                a = c;
+                c = t;
+                any_a = any_c;
+            } else {
+                any_a = sample_row(v, s + 0.5f, b, nb, g, a, ns);
+                if (!any_a) memset(a, 0, sizeof(int32_t) * 3 * ns);
+            }
+            any_c = sample_row(v, s + SUBY + 0.5f, b, nb, g, c, ns);
+            if (!any_c) memset(c, 0, sizeof(int32_t) * 3 * ns);
+            ya = s;
+        }
+        bool any = any_a || any_c;
         if (any) {
-            /* span by span, in 8.8: additions only; a span whose ends
-             * are in 0..255 needs no clamping */
-            uint8_t *o = line;
-            const int G0 = g[0] << 8, G1 = g[1] << 8, G2 = g[2] << 8, TOP = 255 << 8;
-            for (int x = 0; x < w; x += SUB) {
-                const int32_t *p = &acc[(x / SUB) * 3];
-                int m = w - x < SUB ? w - x : SUB;
-                int e0 = G0 + p[0], e1 = G1 + p[1], e2 = G2 + p[2];
-                int f0 = G0 + p[3], f1 = G1 + p[4], f2 = G2 + p[5];
-                if (e0 >= 0 && e1 >= 0 && e2 >= 0 && f0 >= 0 && f1 >= 0 && f2 >= 0 && e0 <= TOP && e1 <= TOP &&
-                    e2 <= TOP && f0 <= TOP && f1 <= TOP && f2 <= TOP) {
-                    int d0 = (f0 - e0) / SUB, d1 = (f1 - e1) / SUB, d2 = (f2 - e2) / SUB;
-                    for (int k = 0; k < m; k++, o += 3) {
-                        o[0] = (uint8_t)(e0 >> 8);
-                        o[1] = (uint8_t)(e1 >> 8);
-                        o[2] = (uint8_t)(e2 >> 8);
-                        e0 += d0;
-                        e1 += d1;
-                        e2 += d2;
-                    }
-                } else {
-                    for (int k = 0; k < m; k++, o += 3) {
-                        int c0 = (e0 + (f0 - e0) * k / SUB) >> 8, c1 = (e1 + (f1 - e1) * k / SUB) >> 8,
-                            c2 = (e2 + (f2 - e2) * k / SUB) >> 8;
-                        o[0] = (uint8_t)(c0 < 0 ? 0 : c0 > 255 ? 255 : c0);
-                        o[1] = (uint8_t)(c1 < 0 ? 0 : c1 > 255 ? 255 : c1);
-                        o[2] = (uint8_t)(c2 < 0 ? 0 : c2 > 255 ? 255 : c2);
-                    }
-                }
-            }
-            plain = false;
-        } else if (!plain) {
-            for (int x = 0; x < w; x++) {
-                line[x * 3] = g[0];
-                line[x * 3 + 1] = g[1];
-                line[x * 3 + 2] = g[2];
-            }
-            plain = true;
+            int f = (gy + REPY / 2 - s) * 256 / SUBY;
+            for (int i = 0; i < 3 * ns; i++) acc[i] = a[i] + (((c[i] - a[i]) * f) >> 8);
         }
-        int64_t t = s_m.on ? esp_timer_get_time() : 0;
-        memcpy(v->base + (size_t)y * v->stride, line, bytes);
-        memcpy(v->px + (size_t)y * v->stride, line, bytes);
-        if (s_m.on) s_m.write_us += (uint64_t)(esp_timer_get_time() - t);
+        build_line(v, acc, any, g, line, &plain);
+        int end = gy + REPY < y0 + n ? gy + REPY : y0 + n;
+        for (; y < end; y++) put_row(v, y, line);
     }
 }
 
@@ -701,6 +779,8 @@ static void meteor_start(bg_view_t *v)
     m->max = urand(900, 1400);
     m->len = v->role == ROLE_CHAT ? 100 : 60;
     m->gold = p->colour == UI_BG_METEOR_GOLD || (p->colour == UI_BG_METEOR_BOTH && urand(0, 1) < 0.4f);
+    /* the aurora's base is kept from now on (base_live): the picture as it is */
+    if (!base_live(v)) memcpy(v->base, v->px, v->stride * v->h);
     m->on = true;
     if (s_m.on) {
         s_m.meteors++;

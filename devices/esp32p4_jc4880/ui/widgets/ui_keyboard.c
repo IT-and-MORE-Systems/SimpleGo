@@ -15,6 +15,13 @@
 #define KEY_GAP     6
 #define KEY_RADIUS  10
 #define KEY_PRESSED 0x3A3A40
+/* Phone 17c (KbMain): the small grey second character centred at the
+ * top of a letter key (12/600, 4 px from the top), the letter centred
+ * below it (margin-top 12: 6 px under the key's centre) */
+#define SECOND_C    0x8A8A92
+#define SECOND_TOP  4
+#define SECOND_LH   14
+#define LETTER_DY   6
 
 typedef enum { LAYER_LETTERS, LAYER_NUMBERS, LAYER_SYMBOLS } layer_t;
 
@@ -43,6 +50,13 @@ static lv_obj_t *s_last;    /* the keyboard created last (test typing) */
 
 static const char *const EN_ROWS[3] = { "qwertyuiop", "asdfghjkl", "zxcvbnm" };
 static const char *const DE_ROWS[3] = { "qwertzuiop", "asdfghjkl", "yxcvbnm" };
+/* the second characters by place, the same in both layouts (QWERTZ as
+ * drawn): digits on the top row, then @ # € % & - + ( ), then ! ? ; : / ' " */
+static const char *const SECOND[3][10] = {
+    { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" },
+    { "@", "#", "€", "%", "&", "-", "+", "(", ")" },
+    { "!", "?", ";", ":", "/", "'", "\"" },
+};
 /* numbers and symbols, one UTF-8 character per entry */
 static const char *const NUM_R1[] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", NULL };
 static const char *const NUM_R2[] = { "-", "/", ":", ";", "(", ")", "€", "&", "@", "\"", NULL };
@@ -109,7 +123,8 @@ static void key_event(lv_event_t *e)
     lv_obj_t *kb = lv_event_get_user_data(e);
     kb_t *k = lv_obj_get_user_data(kb);
     key_kind_t kind = (key_kind_t)(intptr_t)lv_obj_get_user_data(key);
-    lv_obj_t *lbl = lv_obj_get_child(key, 0);
+    /* a letter key's letter is its last child (the second character first) */
+    lv_obj_t *lbl = lv_obj_get_child(key, -1);
 
     if (code == LV_EVENT_LONG_PRESSED) {
         if (kind == K_CHAR && k->layer == LAYER_LETTERS && lbl && lv_obj_check_type(lbl, &lv_label_class)) {
@@ -259,14 +274,19 @@ static void char_keys(lv_obj_t *kb, lv_obj_t *row, const char *const *chars)
     }
 }
 
-static void letter_keys(lv_obj_t *kb, kb_t *k, lv_obj_t *row, const char *letters)
+static void letter_keys(lv_obj_t *kb, kb_t *k, lv_obj_t *row, const char *letters, int r)
 {
     bool upper = k->shift != 0;
-    for (const char *c = letters; *c; c++) {
+    int i = 0;
+    for (const char *c = letters; *c; c++, i++) {
         char s[4] = { upper ? (char)(*c - 0x20) : *c, 0 };
         const char *u = k->umlaut ? umlaut_of(*c, upper) : NULL;
         lv_obj_t *key = key_new(kb, row, K_CHAR, 10, UI_C_KEY);
-        key_text(key, u ? u : s, true, u ? UI_C_ACC : UI_C_TEXT);
+        /* the second character first (child 0), the letter (child 1) */
+        lv_obj_t *sc = ui_label(key, &ui_font_inter_600_12, SECOND_C, SECOND_LH, SECOND[r][i]);
+        lv_obj_align(sc, LV_ALIGN_TOP_MID, 0, SECOND_TOP);
+        lv_obj_t *l = ui_label(key, UI_F_KEY, u ? UI_C_ACC : UI_C_TEXT, 0, u ? u : s);
+        lv_obj_align(l, LV_ALIGN_CENTER, 0, LETTER_DY);
     }
 }
 
@@ -280,9 +300,9 @@ static void build_rows(lv_obj_t *kb)
     lv_obj_t *r3 = row_new(kb, k->rows);
     lv_obj_t *r4 = row_new(kb, k->rows);
     if (k->layer == LAYER_LETTERS) {
-        letter_keys(kb, k, r1, rows[0]);
+        letter_keys(kb, k, r1, rows[0], 0);
         spacer(kb, r2, 5);
-        letter_keys(kb, k, r2, rows[1]);
+        letter_keys(kb, k, r2, rows[1], 1);
         spacer(kb, r2, 5);
         lv_obj_t *sh = key_new(kb, r3, K_SHIFT, 15, k->shift ? UI_C_KEY : UI_C_KEY_SPECIAL);
         key_icon(sh, k->shift ? &ui_img_key_shift_on : &ui_img_key_shift);
@@ -290,7 +310,7 @@ static void build_rows(lv_obj_t *kb)
             lv_obj_set_style_border_width(sh, 2, 0);
             lv_obj_set_style_border_color(sh, UI_COL(UI_C_ACC), 0);
         }
-        letter_keys(kb, k, r3, rows[2]);
+        letter_keys(kb, k, r3, rows[2], 2);
     } else {
         char_keys(kb, r1, k->layer == LAYER_NUMBERS ? NUM_R1 : SYM_R1);
         char_keys(kb, r2, k->layer == LAYER_NUMBERS ? NUM_R2 : SYM_R2);

@@ -30,8 +30,9 @@
 
 static const char *TAG = "UI_BIG";
 
-#define BIG_MIN     (128 * 1024)        /* smaller ones stay in the heap */
-#define BIG_N       24                  /* ranges at once */
+#define BIG_MIN     (16 * 1024)         /* smaller ones stay in the heap */
+#define BIG_N       64                  /* ranges at once: a transition's
+                                         * page, element and message images */
 #define SLICE       (64 * 1024)         /* the zeroing task's step */
 #define ZERO_STACK  2048
 

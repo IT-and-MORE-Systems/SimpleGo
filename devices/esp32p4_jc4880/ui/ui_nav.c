@@ -525,7 +525,7 @@ static lv_draw_buf_t *snap(ui_page_t *p, bool with_dock, bool bare, bool no_plat
 /* An element of a shown page as an ARGB8888 image at its screen place */
 static bool snap_el(lv_obj_t *obj, el_t *el)
 {
-    lv_draw_buf_t *b = lv_snapshot_take(obj, LV_COLOR_FORMAT_ARGB8888);
+    lv_draw_buf_t *b = ui_big_snap(obj, LV_COLOR_FORMAT_ARGB8888);
     if (!b) return false;
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
@@ -1180,9 +1180,9 @@ static void push_plate(ui_page_t *dest, ui_page_t *other)
     lv_obj_set_hidden(dest->root, false);
     lv_obj_update_layout(dest->root);
     lv_obj_set_hidden(label, true);
-    s_tr.buf_plate = lv_snapshot_take(dest->plate, LV_COLOR_FORMAT_ARGB8888);
+    s_tr.buf_plate = ui_big_snap(dest->plate, LV_COLOR_FORMAT_ARGB8888);
     lv_obj_set_hidden(label, false);
-    s_tr.buf_plabel = lv_snapshot_take(label, LV_COLOR_FORMAT_ARGB8888);
+    s_tr.buf_plabel = ui_big_snap(label, LV_COLOR_FORMAT_ARGB8888);
     lv_area_t pa, la;
     lv_obj_get_coords(dest->plate, &pa);
     lv_obj_get_coords(label, &la);
@@ -1212,7 +1212,7 @@ static bool push_setup(ui_page_t *under, ui_page_t *over)
         el_t *el = &s_tr.el[i];
         if (el->kind != UI_RISE_MSG && el->kind != UI_RISE_MSG_OUT) continue;
         /* a little larger: the spring overshoots */
-        el->sbuf = lv_draw_buf_create((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888, 0);
+        el->sbuf = ui_big_buf((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888);
         if (!el->sbuf) continue;
         el->qs = 0.0f;
         el_bleed(el);
@@ -3050,7 +3050,7 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
         el_t *el = &s_tr.el[i];
         if (!el_is_msg(el)) continue;
         /* a little larger: the spring overshoots */
-        el->sbuf = lv_draw_buf_create((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888, 0);
+        el->sbuf = ui_big_buf((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888);
         if (!el->sbuf) continue;
         el->qs = 0.0f;
         el_bleed(el);

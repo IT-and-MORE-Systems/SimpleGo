@@ -128,6 +128,23 @@ void smp_tls_shutdown(smp_tls_t *t);
 void smp_tls_set_smp_version(smp_tls_t *t, uint16_t version);
 uint16_t smp_tls_smp_version(const smp_tls_t *t);
 
+/* The leaf certificate's public key (Phone 18: the XFTP server hello's
+ * signed X25519 key is verified with it, as upstream verifies it with the
+ * TLS peer's leaf key). */
+#define SMP_TLS_KEY_ED25519    1
+#define SMP_TLS_KEY_ED448      2
+#define SMP_TLS_LEAF_KEY_MAX   57
+
+/* The key of the leaf the handshake verified: *alg one of the above, len
+ * 32 (Ed25519) or 57 (Ed448). SMP_TLS_OK or SMP_TLS_ERR_ARG (no key). */
+int smp_tls_peer_key(const smp_tls_t *t, int *alg, uint8_t key[SMP_TLS_LEAF_KEY_MAX], size_t *len);
+
+/* The Ed25519 or Ed448 public key of a certificate (DER): its
+ * SubjectPublicKeyInfo. SMP_TLS_OK, or SMP_TLS_ERR_ARG for any other key
+ * type or a malformed certificate. Exposed for the tests. */
+int smp_tls_cert_key(const uint8_t *der, size_t der_len, int *alg, uint8_t key[SMP_TLS_LEAF_KEY_MAX],
+                     size_t *len);
+
 /* Send close_notify, free everything and close the stream. NULL is fine. */
 void smp_tls_close(smp_tls_t *t);
 

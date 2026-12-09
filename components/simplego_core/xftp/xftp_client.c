@@ -13,6 +13,9 @@
 #include "xftp_proto.h"
 #include "smp_tls.h"
 
+_Static_assert(SMP_TLS_KEY_ED25519 == XFTP_LEAF_ED25519 && SMP_TLS_KEY_ED448 == XFTP_LEAF_ED448,
+               "leaf key types of smp_tls.h and xftp_proto.h");
+
 #include <string.h>
 #include "sodium.h"
 
@@ -276,6 +279,18 @@ static int conn_open(xconn_t *c, const xftp_descr_t *d, int si, const xftp_get_o
         res = SG_XFTP_ERR_PROTOCOL;
     else {
         int pr = xftp_check_server_hello(m, &sh, binding, srv->key_hash, &c->version);
+        /* Phone 18: the hello's X25519 key must be signed by the TLS
+         * leaf's key (upstream: C.verifyX509 with the peer's leaf key) */
+        if (pr == XFTP_E_OK) {
+            int alg = 0;
+            size_t kl = 0;
+            uint8_t lk[SMP_TLS_LEAF_KEY_MAX];
+            if (smp_tls_peer_key(c->tls, &alg, lk, &kl) != SMP_TLS_OK)
+                pr = XFTP_E_SIGNED_KEY;
+            else
+                pr = xftp_check_signed_key(m, &sh, alg, lk, kl, NULL);
+            sodium_memzero(lk, sizeof(lk));
+        }
         if (pr != XFTP_E_OK) {
             XLOGW("server hello refused: %s", xftp_proto_strerror(pr));
             res = SG_XFTP_ERR_HANDSHAKE;

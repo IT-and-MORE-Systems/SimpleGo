@@ -9,15 +9,18 @@
  *  - server hello: version range (2 x Word16), session id (short), the
  *    certificate chain (count, then Large DER each), the signed X25519
  *    key (Large), web identity proof (short), from v4 server info ('0' or
- *    '1' + Large JSON); anything after the chain is not needed here and
- *    trailing bytes are ignored;
+ *    '1' + Large JSON); the server info and trailing bytes are ignored;
+ *  - the signed X25519 key is an X.509 SignedExact of the key's
+ *    SubjectPublicKeyInfo, signed with the TLS leaf certificate's key
+ *    (Ed25519 or Ed448); Client.hs xftpClientHandshakeV1 verifies it with
+ *    C.verifyX509 and the TLS peer's leaf key (Phone 18);
  *  - client hello: version (Word16), key hash (short), from v4 '0' (no
  *    entitlement proof);
  *  - transmission: 0x01 || Large( short(auth) || short(sessionId) ||
  *    short(corrId) || short(entityId) || command ); the Ed25519 signature
  *    covers everything after the auth field.
  *
- * Pure C apart from libsodium (Ed25519, SHA-256).
+ * Pure C apart from libsodium (Ed25519, SHA-256) and wolfCrypt (Ed448).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -52,6 +55,8 @@ typedef enum {
     XFTP_E_VERSION = -4,         /* no common version in 2..4 */
     XFTP_E_TOO_LARGE = -5,       /* does not fit the block */
     XFTP_E_UNEXPECTED = -6,      /* a valid response, not the one expected */
+    XFTP_E_SIGNED_KEY = -7,      /* the hello's X25519 key is not signed by the
+                                  * TLS leaf's key, or not an X25519 key */
     XFTP_E_SRV_AUTH = -20,       /* ERR AUTH: unknown id (expired after 48 h and
                                   * deleted, or deleted) or a wrong key */
     XFTP_E_SRV_NO_FILE = -21,    /* ERR NO_FILE: created, never uploaded */
@@ -72,6 +77,7 @@ typedef struct {
     uint8_t session_id[XFTP_SESSION_ID_LEN];
     uint8_t ncerts;
     size_t ca_off, ca_len;       /* the second certificate in the hello */
+    size_t key_off, key_len;     /* the signed X25519 key (DER) */
     bool has_server_info;        /* v4 server info present (not read) */
 } xftp_server_hello_t;
 
@@ -85,6 +91,18 @@ int xftp_parse_server_hello(const uint8_t *msg, size_t len, xftp_server_hello_t 
 int xftp_check_server_hello(const uint8_t *msg, const xftp_server_hello_t *h,
                             const uint8_t tls_unique[XFTP_SESSION_ID_LEN],
                             const uint8_t key_hash[XFTP_KEY_HASH_LEN], uint16_t *version);
+
+/* Key types of the TLS leaf (the values of smp_tls.h SMP_TLS_KEY_*) */
+#define XFTP_LEAF_ED25519   1
+#define XFTP_LEAF_ED448     2
+
+/* Verify the hello's signed X25519 key with the TLS leaf's key (alg, key
+ * of key_len bytes): the signature algorithm must be the leaf key's type,
+ * the signature must verify over the signed object's exact bytes, and the
+ * object must be an X25519 SubjectPublicKeyInfo (its key into x25519, may
+ * be NULL). XFTP_E_OK or XFTP_E_SIGNED_KEY. */
+int xftp_check_signed_key(const uint8_t *msg, const xftp_server_hello_t *h, int alg,
+                          const uint8_t *key, size_t key_len, uint8_t x25519[32]);
 
 /* The client hello message (unpadded). Returns its length or -1. */
 int xftp_client_hello(uint16_t version, const uint8_t key_hash[XFTP_KEY_HASH_LEN],

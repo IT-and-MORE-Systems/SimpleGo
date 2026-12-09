@@ -10,6 +10,8 @@
 
 #include <string.h>
 #include "sodium.h"
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/ed448.h>
 
 /* DER prefixes of the keys the protocol carries */
 static const uint8_t X25519_SPKI[12] = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00 };
@@ -102,9 +104,11 @@ int xftp_parse_server_hello(const uint8_t *msg, size_t len, xftp_server_hello_t 
         }
     }
     size_t kl, wl;
-    (void)large_str(&r, &kl);            /* signed X25519 key */
+    const uint8_t *k = large_str(&r, &kl);   /* signed X25519 key */
     (void)short_str(&r, &wl);            /* web identity proof */
     if (r.bad) return XFTP_E_MALFORMED;
+    out->key_off = (size_t)(k - msg);
+    out->key_len = kl;
     if (out->vmax >= 4) {
         const uint8_t *f = take(&r, 1);
         if (f && *f == '1') out->has_server_info = true;
@@ -129,6 +133,76 @@ int xftp_check_server_hello(const uint8_t *msg, const xftp_server_hello_t *h,
     uint16_t hi = h->vmax < XFTP_VERSION_MAX ? h->vmax : XFTP_VERSION_MAX;
     if (lo > hi) return XFTP_E_VERSION;
     *version = hi;
+    return XFTP_E_OK;
+}
+
+/* One DER element at *pos (inside [0, end)): its tag and content. */
+static bool der_next(const uint8_t *d, size_t end, size_t *pos, uint8_t *tag, size_t *c_off, size_t *c_len)
+{
+    size_t p = *pos;
+    if (p + 2 > end) return false;
+    *tag = d[p++];
+    size_t n = d[p++];
+    if (n & 0x80) {
+        size_t k = n & 0x7f;
+        if (k == 0 || k > 2 || p + k > end) return false;
+        n = 0;
+        for (size_t i = 0; i < k; i++) n = (n << 8) | d[p++];
+    }
+    if (n > end - p) return false;
+    *c_off = p;
+    *c_len = n;
+    *pos = p + n;
+    return true;
+}
+
+int xftp_check_signed_key(const uint8_t *msg, const xftp_server_hello_t *h, int alg,
+                          const uint8_t *key, size_t key_len, uint8_t x25519[32])
+{
+    static const uint8_t ALG_ED25519[] = { 0x06, 0x03, 0x2b, 0x65, 0x70 };
+    static const uint8_t ALG_ED448[] = { 0x06, 0x03, 0x2b, 0x65, 0x71 };
+    if (!msg || !h || !key || h->key_len == 0) return XFTP_E_SIGNED_KEY;
+    const uint8_t *d = msg + h->key_off;
+    size_t len = h->key_len, pos = 0, off, n;
+    uint8_t tag;
+    /* SignedExact ::= SEQUENCE { object, AlgorithmIdentifier, BIT STRING },
+     * the whole of the key field */
+    if (!der_next(d, len, &pos, &tag, &off, &n) || tag != 0x30 || pos != len) return XFTP_E_SIGNED_KEY;
+    size_t end = off + n;
+    pos = off;
+    /* the object: SEQUENCE { X25519 SubjectPublicKeyInfo }, as the servers
+     * write it; its exact bytes are signed */
+    size_t obj = pos;
+    if (!der_next(d, end, &pos, &tag, &off, &n) || tag != 0x30) return XFTP_E_SIGNED_KEY;
+    size_t obj_len = pos - obj;
+    if (obj_len != 2 + sizeof(X25519_SPKI) + 32 || d[obj + 1] != sizeof(X25519_SPKI) + 32 ||
+        memcmp(d + obj + 2, X25519_SPKI, sizeof(X25519_SPKI)) != 0)
+        return XFTP_E_SIGNED_KEY;
+    /* the signature algorithm: the leaf key's type, no parameters */
+    if (!der_next(d, end, &pos, &tag, &off, &n) || tag != 0x30) return XFTP_E_SIGNED_KEY;
+    const uint8_t *want = alg == XFTP_LEAF_ED25519 ? ALG_ED25519 : alg == XFTP_LEAF_ED448 ? ALG_ED448 : NULL;
+    if (!want || n != sizeof(ALG_ED25519) || memcmp(d + off, want, n) != 0) return XFTP_E_SIGNED_KEY;
+    /* the signature: a BIT STRING without unused bits */
+    if (!der_next(d, end, &pos, &tag, &off, &n) || tag != 0x03 || n < 1 || d[off] != 0 || pos != end)
+        return XFTP_E_SIGNED_KEY;
+    const uint8_t *sig = d + off + 1;
+    size_t sig_len = n - 1;
+    int ok = 0;
+    if (alg == XFTP_LEAF_ED25519) {
+        ok = key_len == crypto_sign_ed25519_PUBLICKEYBYTES && sig_len == crypto_sign_ed25519_BYTES &&
+             crypto_sign_ed25519_verify_detached(sig, d + obj, obj_len, key) == 0;
+    } else {
+        ed448_key k;
+        int res = 0;
+        if (key_len == ED448_PUB_KEY_SIZE && sig_len == ED448_SIG_SIZE && wc_ed448_init(&k) == 0) {
+            if (wc_ed448_import_public(key, (word32)key_len, &k) == 0 &&
+                wc_ed448_verify_msg(sig, (word32)sig_len, d + obj, (word32)obj_len, &res, &k, NULL, 0) == 0)
+                ok = res == 1;
+            wc_ed448_free(&k);
+        }
+    }
+    if (!ok) return XFTP_E_SIGNED_KEY;
+    if (x25519) memcpy(x25519, d + obj + 2 + sizeof(X25519_SPKI), 32);
     return XFTP_E_OK;
 }
 
@@ -293,6 +367,7 @@ const char *xftp_proto_strerror(int rc)
     case XFTP_E_MALFORMED:   return "malformed XFTP data";
     case XFTP_E_SESSION:     return "session id is not this TLS connection's";
     case XFTP_E_IDENTITY:    return "server hello names another server";
+    case XFTP_E_SIGNED_KEY:  return "server hello key not signed by the server's certificate";
     case XFTP_E_VERSION:     return "no common XFTP version";
     case XFTP_E_TOO_LARGE:   return "too large for a block";
     case XFTP_E_UNEXPECTED:  return "unexpected response";

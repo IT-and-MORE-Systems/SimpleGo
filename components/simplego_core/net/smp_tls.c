@@ -93,6 +93,9 @@ struct smp_tls {
     uint8_t key_hash[SMP_TLS_KEY_HASH_LEN];
     bool ca_pinned;          /* the verify callback accepted the CA */
     bool leaf_verified;      /* wolfSSL verified the leaf against it */
+    int leaf_alg;            /* SMP_TLS_KEY_*: the leaf's key (0: none read) */
+    size_t leaf_key_len;
+    uint8_t leaf_key[SMP_TLS_LEAF_KEY_MAX];
     smp_tls_reason_t reason;
     uint16_t smp_version;    /* SMP version agreed on this connection */
     char alpn[SMP_TLS_ALPN_MAX + 1];  /* the protocol the server must select */
@@ -184,6 +187,81 @@ const char *smp_tls_reason_str(smp_tls_reason_t r) {
     return "?";
 }
 
+/* ---- the leaf's public key (DER, X.509) ---- */
+
+/* One DER element at *pos: its tag and the content's place. */
+static bool der_next(const uint8_t *d, size_t len, size_t *pos, uint8_t *tag, size_t *c_off, size_t *c_len) {
+    size_t p = *pos;
+    if (p + 2 > len) return false;
+    *tag = d[p++];
+    size_t n = d[p++];
+    if (n & 0x80) {
+        size_t k = n & 0x7f;
+        if (k == 0 || k > 3 || p + k > len) return false;
+        n = 0;
+        for (size_t i = 0; i < k; i++) n = (n << 8) | d[p++];
+    }
+    if (n > len - p) return false;
+    *c_off = p;
+    *c_len = n;
+    *pos = p + n;
+    return true;
+}
+
+int smp_tls_cert_key(const uint8_t *der, size_t der_len, int *alg, uint8_t key[SMP_TLS_LEAF_KEY_MAX],
+                     size_t *len) {
+    static const uint8_t OID_ED25519[] = { 0x2b, 0x65, 0x70 }, OID_ED448[] = { 0x2b, 0x65, 0x71 };
+    if (!der || !alg || !key || !len) return SMP_TLS_ERR_ARG;
+    uint8_t tag;
+    size_t pos = 0, off, n;
+    /* Certificate ::= SEQUENCE { tbsCertificate SEQUENCE { ... } ... } */
+    if (!der_next(der, der_len, &pos, &tag, &off, &n) || tag != 0x30) return SMP_TLS_ERR_ARG;
+    size_t end = off + n;
+    pos = off;
+    if (!der_next(der, end, &pos, &tag, &off, &n) || tag != 0x30) return SMP_TLS_ERR_ARG;
+    end = off + n;
+    pos = off;
+    /* [0] version (optional), serial, signature, issuer, validity, subject */
+    if (!der_next(der, end, &pos, &tag, &off, &n)) return SMP_TLS_ERR_ARG;
+    if (tag == 0xa0 && !der_next(der, end, &pos, &tag, &off, &n)) return SMP_TLS_ERR_ARG;
+    if (tag != 0x02) return SMP_TLS_ERR_ARG;
+    for (int i = 0; i < 4; i++) {
+        if (!der_next(der, end, &pos, &tag, &off, &n) || tag != 0x30) return SMP_TLS_ERR_ARG;
+    }
+    /* subjectPublicKeyInfo ::= SEQUENCE { SEQUENCE { OID }, BIT STRING } */
+    if (!der_next(der, end, &pos, &tag, &off, &n) || tag != 0x30) return SMP_TLS_ERR_ARG;
+    size_t spki_end = off + n;
+    pos = off;
+    if (!der_next(der, spki_end, &pos, &tag, &off, &n) || tag != 0x30) return SMP_TLS_ERR_ARG;
+    size_t ap = off, alg_end = off + n;
+    if (!der_next(der, alg_end, &ap, &tag, &off, &n) || tag != 0x06 || n != 3 || ap != alg_end)
+        return SMP_TLS_ERR_ARG;
+    size_t want;
+    if (memcmp(der + off, OID_ED25519, 3) == 0) {
+        *alg = SMP_TLS_KEY_ED25519;
+        want = 32;
+    } else if (memcmp(der + off, OID_ED448, 3) == 0) {
+        *alg = SMP_TLS_KEY_ED448;
+        want = 57;
+    } else {
+        return SMP_TLS_ERR_ARG;
+    }
+    if (!der_next(der, spki_end, &pos, &tag, &off, &n) || tag != 0x03 || n != want + 1 || der[off] != 0 ||
+        pos != spki_end)
+        return SMP_TLS_ERR_ARG;
+    memcpy(key, der + off + 1, want);
+    *len = want;
+    return SMP_TLS_OK;
+}
+
+int smp_tls_peer_key(const smp_tls_t *t, int *alg, uint8_t key[SMP_TLS_LEAF_KEY_MAX], size_t *len) {
+    if (!t || !alg || !key || !len || !t->leaf_alg) return SMP_TLS_ERR_ARG;
+    *alg = t->leaf_alg;
+    *len = t->leaf_key_len;
+    memcpy(key, t->leaf_key, t->leaf_key_len);
+    return SMP_TLS_OK;
+}
+
 static int fail(smp_tls_t *t, smp_tls_reason_t r) {
     if (t->reason == SMP_TLS_REASON_NONE) t->reason = r;
     return 0;
@@ -229,6 +307,13 @@ static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     /* depth 0: the leaf. wolfSSL can only have verified it against the CA
      * accepted above: this context holds no other CA. */
     if (!t->ca_pinned) return fail(t, SMP_TLS_REASON_CA_MISMATCH);
+    /* its key, for a protocol that signs with it (XFTP's hello) */
+    const WOLFSSL_BUFFER_INFO *leaf = &store->certs[0];
+    if (leaf->buffer && smp_tls_cert_key(leaf->buffer, leaf->length, &t->leaf_alg, t->leaf_key,
+                                         &t->leaf_key_len) != SMP_TLS_OK) {
+        t->leaf_alg = 0;
+        t->leaf_key_len = 0;
+    }
     if (preverify) {
         t->leaf_verified = true;
         return 1;

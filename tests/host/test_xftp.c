@@ -24,6 +24,9 @@
 #include "xftp_rx.h"
 #include "xftp_client.h"
 #include "smp_chat.h"
+#include "smp_tls.h"
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/ed448.h>
 
 static int g_fail;
 #define CHECK(cond, name) do { \
@@ -627,6 +630,10 @@ static size_t put_large(uint8_t *o, const void *p, size_t n)
     return 2 + n;
 }
 
+/* the signed key the next server_hello carries (NULL: a dummy) */
+static const uint8_t *s_skey;
+static size_t s_skey_len;
+
 static size_t server_hello(uint8_t *o, uint16_t vmin, uint16_t vmax, const uint8_t sess[32], int ncerts,
                            const uint8_t *ca, size_t ca_len, bool v4info)
 {
@@ -638,7 +645,8 @@ static size_t server_hello(uint8_t *o, uint16_t vmin, uint16_t vmax, const uint8
     if (ncerts >= 1) n += put_large(o + n, "leaf certificate", 16);
     if (ncerts >= 2) n += put_large(o + n, ca, ca_len);
     for (int i = 2; i < ncerts; i++) n += put_large(o + n, "extra", 5);
-    n += put_large(o + n, "signed x25519 key", 17);
+    if (s_skey) n += put_large(o + n, s_skey, s_skey_len);
+    else n += put_large(o + n, "signed x25519 key", 17);
     o[n++] = 0;                    /* no web proof */
     if (v4info) {
         o[n++] = '1';
@@ -664,6 +672,202 @@ static size_t resp_block(uint8_t *blk, const uint8_t sess[32], const uint8_t *en
     ml += put_large(m + ml, t, tl);
     xftp_pad(m, ml, blk);
     return XFTP_BLOCK_SIZE;
+}
+
+/* DER: tag, length (short or long form), content */
+static size_t der(uint8_t *o, uint8_t tag, const uint8_t *c, size_t n)
+{
+    size_t k = 0;
+    o[k++] = tag;
+    if (n < 128) {
+        o[k++] = (uint8_t)n;
+    } else if (n < 256) {
+        o[k++] = 0x81;
+        o[k++] = (uint8_t)n;
+    } else {
+        o[k++] = 0x82;
+        o[k++] = (uint8_t)(n >> 8);
+        o[k++] = (uint8_t)n;
+    }
+    memmove(o + k, c, n);
+    return k + n;
+}
+
+/* SignedExact of an X25519 SubjectPublicKeyInfo: alg 1 Ed25519, 2 Ed448;
+ * the signature from sign (64 or 114 bytes) */
+static size_t signed_key(uint8_t *o, const uint8_t x[32], int alg, const uint8_t *sig, size_t sig_len,
+                         uint8_t *obj_out, size_t *obj_len)
+{
+    static const uint8_t spki_hdr[12] = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00 };
+    /* the object as the servers write it: SEQUENCE { X25519 SPKI } */
+    uint8_t body[400], spki[44];
+    memcpy(spki, spki_hdr, 12);
+    memcpy(spki + 12, x, 32);
+    size_t b = der(body, 0x30, spki, 44);
+    if (obj_out) {
+        memcpy(obj_out, body, b);
+        *obj_len = b;
+    }
+    uint8_t oid[5] = { 0x06, 0x03, 0x2b, 0x65, (uint8_t)(alg == 2 ? 0x71 : 0x70) };
+    b += der(body + b, 0x30, oid, 5);
+    uint8_t bs[130];
+    bs[0] = 0;
+    memcpy(bs + 1, sig, sig_len);
+    b += der(body + b, 0x03, bs, sig_len + 1);
+    return der(o, 0x30, body, b);
+}
+
+/* a certificate's shape: SEQ { SEQ { [0] v3, serial, 4 x SEQ, SPKI }, alg, sig } */
+static size_t cert_with_key(uint8_t *o, int alg, const uint8_t *key, size_t kl)
+{
+    uint8_t tbs[400], t[300];
+    size_t n = 0;
+    static const uint8_t ver[] = { 0xa0, 0x03, 0x02, 0x01, 0x02 };
+    memcpy(tbs, ver, 5);
+    n = 5;
+    uint8_t one = 1;
+    n += der(tbs + n, 0x02, &one, 1);
+    for (int i = 0; i < 4; i++) n += der(tbs + n, 0x30, (const uint8_t *)"\x05\x00", 2);
+    uint8_t oid[5] = { 0x06, 0x03, 0x2b, 0x65, (uint8_t)(alg == 2 ? 0x71 : alg == 1 ? 0x70 : 0x6e) };
+    size_t sp = der(t, 0x30, oid, 5);
+    uint8_t bs[60];
+    bs[0] = 0;
+    memcpy(bs + 1, key, kl);
+    sp += der(t + sp, 0x03, bs, kl + 1);
+    n += der(tbs + n, 0x30, t, sp);
+    uint8_t whole[600];
+    size_t w = der(whole, 0x30, tbs, n);
+    w += der(whole + w, 0x30, oid, 5);
+    uint8_t sig[65] = { 0 };
+    w += der(whole + w, 0x03, sig, 65);
+    return der(o, 0x30, whole, w);
+}
+
+/* Phone 18: the hello's X25519 key signed by the TLS leaf's key */
+static void test_signed_key(void)
+{
+    static uint8_t msg[2000], sk_der[400];
+    uint8_t sess[32], ca[300], hk[32], x[32], obj[46], sig[114];
+    size_t obj_len = 0;
+    randombytes_buf(sess, 32);
+    randombytes_buf(ca, sizeof(ca));
+    randombytes_buf(x, 32);
+    crypto_hash_sha256(hk, ca, sizeof(ca));
+    xftp_server_hello_t sh;
+    uint16_t ver;
+    uint8_t got[32];
+
+    /* Ed25519 (the lab server and Flux: Ed448; Ed25519 as the protocol allows) */
+    uint8_t pk[32], sk[64], pk2[32], sk2[64];
+    crypto_sign_ed25519_keypair(pk, sk);
+    crypto_sign_ed25519_keypair(pk2, sk2);
+    signed_key(sk_der, x, 1, sig, 64, obj, &obj_len);       /* the object's bytes first */
+    crypto_sign_ed25519_detached(sig, NULL, obj, obj_len, sk);
+    s_skey_len = signed_key(sk_der, x, 1, sig, 64, NULL, NULL);
+    s_skey = sk_der;
+    size_t ln = server_hello(msg, 1, 4, sess, 2, ca, sizeof(ca), true);
+    CHECK(xftp_parse_server_hello(msg, ln, &sh) == 0 && xftp_check_server_hello(msg, &sh, sess, hk, &ver) == 0 &&
+          sh.key_len == s_skey_len && xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk, 32, got) == 0 &&
+          memcmp(got, x, 32) == 0, "signed key: Ed25519 signature by the leaf key verifies, X25519 key read");
+    CHECK(xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk2, 32, got) == XFTP_E_SIGNED_KEY,
+          "signed key: another leaf key refused");
+    CHECK(xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED448, pk, 32, got) == XFTP_E_SIGNED_KEY,
+          "signed key: Ed25519 signature with an Ed448 leaf refused");
+    /* tampered: every byte of the field flipped in turn */
+    bool all = true;
+    for (size_t i = 0; i < sh.key_len; i++) {
+        msg[sh.key_off + i] ^= 0x01;
+        if (xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk, 32, got) == 0) all = false;
+        msg[sh.key_off + i] ^= 0x01;
+    }
+    CHECK(all, "signed key: a hello tampered at any byte of the key field refused");
+    /* the X25519 key replaced by another, signature kept (an attacker's key) */
+    uint8_t x2[32];
+    randombytes_buf(x2, 32);
+    s_skey_len = signed_key(sk_der, x2, 1, sig, 64, NULL, NULL);
+    ln = server_hello(msg, 1, 4, sess, 2, ca, sizeof(ca), true);
+    CHECK(xftp_parse_server_hello(msg, ln, &sh) == 0 &&
+          xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk, 32, got) == XFTP_E_SIGNED_KEY,
+          "signed key: another X25519 key under the old signature refused");
+    /* a bare SubjectPublicKeyInfo as the object, signed: not the servers'
+     * form, refused */
+    {
+        static const uint8_t hdr[12] = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00 };
+        static const uint8_t ed[5] = { 0x06, 0x03, 0x2b, 0x65, 0x70 };
+        uint8_t body[200], bs[65];
+        memcpy(body, hdr, 12);
+        memcpy(body + 12, x, 32);
+        crypto_sign_ed25519_detached(bs + 1, NULL, body, 44, sk);
+        bs[0] = 0;
+        size_t b = 44;
+        b += der(body + b, 0x30, ed, 5);
+        b += der(body + b, 0x03, bs, 65);
+        s_skey_len = der(sk_der, 0x30, body, b);
+        ln = server_hello(msg, 1, 4, sess, 2, ca, sizeof(ca), true);
+        CHECK(xftp_parse_server_hello(msg, ln, &sh) == 0 &&
+              xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk, 32, got) == XFTP_E_SIGNED_KEY,
+              "signed key: a bare key info as the object refused");
+    }
+    /* a key signed by the attacker's own key */
+    signed_key(sk_der, x2, 1, sig, 64, obj, &obj_len);
+    crypto_sign_ed25519_detached(sig, NULL, obj, obj_len, sk2);
+    s_skey_len = signed_key(sk_der, x2, 1, sig, 64, NULL, NULL);
+    ln = server_hello(msg, 1, 4, sess, 2, ca, sizeof(ca), true);
+    CHECK(xftp_parse_server_hello(msg, ln, &sh) == 0 &&
+          xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk, 32, got) == XFTP_E_SIGNED_KEY,
+          "signed key: a key signed by another key than the leaf's refused");
+    /* the dummy of the older tests: refused */
+    s_skey = NULL;
+    ln = server_hello(msg, 1, 4, sess, 2, ca, sizeof(ca), true);
+    CHECK(xftp_parse_server_hello(msg, ln, &sh) == 0 &&
+          xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED25519, pk, 32, got) == XFTP_E_SIGNED_KEY,
+          "signed key: a field that is no signed key refused");
+
+    /* Ed448, as the preset and lab servers sign */
+    ed448_key k448;
+    uint8_t priv[57], pub[57];
+    randombytes_buf(priv, sizeof(priv));
+    word32 pl = sizeof(pub), sl = sizeof(sig);
+    bool made = wc_ed448_init(&k448) == 0 && wc_ed448_import_private_only(priv, 57, &k448) == 0 &&
+                wc_ed448_make_public(&k448, pub, pl) == 0 && wc_ed448_import_private_key(priv, 57, pub, 57, &k448) == 0;
+    signed_key(sk_der, x, 2, sig, 114, obj, &obj_len);
+    made = made && wc_ed448_sign_msg(obj, (word32)obj_len, sig, &sl, &k448, NULL, 0) == 0 && sl == 114;
+    wc_ed448_free(&k448);
+    s_skey_len = signed_key(sk_der, x, 2, sig, 114, NULL, NULL);
+    s_skey = sk_der;
+    ln = server_hello(msg, 1, 4, sess, 2, ca, sizeof(ca), true);
+    CHECK(made && xftp_parse_server_hello(msg, ln, &sh) == 0 &&
+          xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED448, pub, 57, got) == 0 && memcmp(got, x, 32) == 0,
+          "signed key: Ed448 signature by the leaf key verifies");
+    msg[sh.key_off + sh.key_len - 3] ^= 0x40;
+    CHECK(xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED448, pub, 57, got) == XFTP_E_SIGNED_KEY,
+          "signed key: tampered Ed448 signature refused");
+    msg[sh.key_off + sh.key_len - 3] ^= 0x40;
+    pub[3] ^= 1;
+    CHECK(xftp_check_signed_key(msg, &sh, XFTP_LEAF_ED448, pub, 57, got) == XFTP_E_SIGNED_KEY,
+          "signed key: another Ed448 leaf key refused");
+    s_skey = NULL;
+    s_skey_len = 0;
+
+    /* the leaf's key from a certificate (smp_tls_cert_key) */
+    static uint8_t cert[800];
+    int alg = 0;
+    uint8_t key[SMP_TLS_LEAF_KEY_MAX];
+    size_t kl = 0;
+    size_t cl = cert_with_key(cert, 2, pub, 57);
+    CHECK(smp_tls_cert_key(cert, cl, &alg, key, &kl) == SMP_TLS_OK && alg == SMP_TLS_KEY_ED448 && kl == 57 &&
+          memcmp(key, pub, 57) == 0, "leaf key: Ed448 from a certificate");
+    cl = cert_with_key(cert, 1, pk, 32);
+    CHECK(smp_tls_cert_key(cert, cl, &alg, key, &kl) == SMP_TLS_OK && alg == SMP_TLS_KEY_ED25519 && kl == 32 &&
+          memcmp(key, pk, 32) == 0, "leaf key: Ed25519 from a certificate");
+    cl = cert_with_key(cert, 0, pk, 32);
+    CHECK(smp_tls_cert_key(cert, cl, &alg, key, &kl) != SMP_TLS_OK, "leaf key: an X25519 certificate key refused");
+    cl = cert_with_key(cert, 1, pk, 32);
+    bool cuts = true;
+    for (size_t i = 0; i < cl; i++) {
+        if (smp_tls_cert_key(cert, i, &alg, key, &kl) == SMP_TLS_OK) cuts = false;
+    }
+    CHECK(cuts, "leaf key: a certificate cut at every byte refused");
 }
 
 static void test_proto(void)
@@ -1290,6 +1494,7 @@ int main(void)
     test_hpack();
     test_h2();
     test_proto();
+    test_signed_key();
     test_descr();
     test_chat_rx();
     test_policy();

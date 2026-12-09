@@ -113,6 +113,8 @@ typedef enum {
     P4_PIC_PREVIEW,         /* the preview of the message, 300 x 200, cover */
     P4_PIC_VIEWER,          /* the file, 480 x 800, fit */
     P4_PIC_CHIP,            /* the preview, 44 x 44, cover (the unknown server's warning) */
+    P4_PIC_THUMB,           /* a vault item, 136 x 136, cover (the grid) */
+    P4_PIC_ROW,             /* a vault item, 44 x 44, cover (a row) */
     P4_PIC_KINDS
 } p4_pic_t;
 
@@ -132,6 +134,8 @@ typedef enum {
  * it, or 0. Its state and, once READY, the image to show. Release the
  * handle when the image object goes; the pixels go with the last one. */
 int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which);
+/* The same for a vault item (THUMB, ROW or VIEWER), from its stored file. */
+int p4_files_pic_item(uint32_t item, p4_pic_t which);
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /* test builds: the last file loaded, again runs times into a counting
  * sink from the same server; pending: the newest file over 25 MB, its

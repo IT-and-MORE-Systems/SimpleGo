@@ -67,8 +67,9 @@ typedef struct {
 
 typedef struct {
     bool used;
-    int8_t slot;
+    int8_t slot;                    /* -1: a vault item */
     char id[SG_XFTP_MSGID_MAX + 1];
+    uint32_t item;
     p4_pic_t which;
     p4_pic_state_t state;
     bool busy;                      /* being decoded */
@@ -740,14 +741,13 @@ static void pic_clear(pic_t *p)
     memset(p, 0, sizeof(*p));
 }
 
-int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which)
+static int pic_get(int slot, const char *msg_id, uint32_t item, p4_pic_t which)
 {
-    if (!s_mx || !s_run || !s_pic || !id_ok(slot, msg_id) || which >= P4_PIC_KINDS) return 0;
     lock();
     pic_t *p = NULL;
     for (int i = 0; i < PIC_MAX; i++) {
         pic_t *c = &s_pic[i];
-        if (c->used && c->slot == slot && c->which == which && strcmp(c->id, msg_id) == 0) {
+        if (c->used && c->slot == slot && c->which == which && c->item == item && strcmp(c->id, msg_id) == 0) {
             p = c;
             break;
         }
@@ -760,6 +760,7 @@ int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which)
             p->used = true;
             p->slot = (int8_t)slot;
             snprintf(p->id, sizeof(p->id), "%s", msg_id);
+            p->item = item;
             p->which = which;
             p->state = P4_PIC_WAIT;
             if (++s_handles == 0) s_handles = 1;
@@ -774,6 +775,18 @@ int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which)
     }
     unlock();
     return h;
+}
+
+int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which)
+{
+    if (!s_mx || !s_run || !s_pic || !id_ok(slot, msg_id) || which >= P4_PIC_KINDS) return 0;
+    return pic_get(slot, msg_id, 0, which);
+}
+
+int p4_files_pic_item(uint32_t item, p4_pic_t which)
+{
+    if (!s_mx || !s_run || !s_pic || !item || which >= P4_PIC_KINDS) return 0;
+    return pic_get(-1, "", item, which);
 }
 
 p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img)
@@ -798,11 +811,20 @@ void p4_files_pic_release(int handle)
 }
 
 /* the bytes of a picture to decode (a copy the caller frees) */
-static bool pic_data(int slot, const char *id, p4_pic_t which, uint8_t **buf, size_t *len, bool *store_buf)
+static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, uint8_t **buf, size_t *len,
+                     bool *store_buf)
 {
     *buf = NULL;
     *len = 0;
     *store_buf = false;
+    if (slot < 0) {
+        /* a vault item: its stored file */
+        if (sg_files_ready() && sg_files_load(item, LOAD_MAX, buf, len) == SG_FILES_OK) {
+            *store_buf = true;
+            return true;
+        }
+        return false;
+    }
     if (which == P4_PIC_PREVIEW || which == P4_PIC_CHIP) {
         if (sg_files_ready() && sg_files_chat_preview(slot, id, buf, len) == SG_FILES_OK) {
             *store_buf = true;
@@ -856,6 +878,7 @@ static void decode_one(pic_t *p)
     int slot = p->slot;
     char id[SG_XFTP_MSGID_MAX + 1];
     snprintf(id, sizeof(id), "%s", p->id);
+    uint32_t item = p->item;
     p4_pic_t which = p->which;
     unlock();
 
@@ -866,7 +889,7 @@ static void decode_one(pic_t *p)
     sg_image_t img;
     memset(&img, 0, sizeof(img));
     bool retry = false;
-    if (pic_data(slot, id, which, &buf, &len, &store_buf)) {
+    if (pic_data(slot, id, item, which, &buf, &len, &store_buf)) {
         int64_t t0 = esp_timer_get_time();
         uint8_t *block = sg_mem_arena_take(SG_ARENA_DECODE, ARENA_WAIT_MS);
         int64_t t1 = esp_timer_get_time();
@@ -876,16 +899,18 @@ static void decode_one(pic_t *p)
             size_t used = 0;
             sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
                                       .pool_used = &used };
-            bool viewer = which == P4_PIC_VIEWER, chip = which == P4_PIC_CHIP;
-            uint16_t bw = viewer ? P4_PIC_VIEWER_W : chip ? 44 : P4_PIC_BUBBLE_W;
-            uint16_t bh = viewer ? P4_PIC_VIEWER_H : chip ? 44 : P4_PIC_BUBBLE_H;
+            bool viewer = which == P4_PIC_VIEWER;
+            bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
+            uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_W;
+            uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_H;
             rc = sg_image_decode_ex(buf, len, bw, bh, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888, &lim,
                                     &img);
             sg_mem_arena_give(SG_ARENA_DECODE, used);
             int64_t t2 = esp_timer_get_time();
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s in %lld ms (waited %lld ms for the block, %u KB "
                      "of it used)", which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" :
-                     which == P4_PIC_CHIP ? "chip" : "bubble",
+                     which == P4_PIC_CHIP ? "chip" : which == P4_PIC_THUMB ? "thumbnail" :
+                     which == P4_PIC_ROW ? "row" : "bubble",
                      (unsigned)len, sg_image_strerror(rc), img.width, img.height,
                      img.scale_denom > 1 ? " (from a reduced DCT)" : "", (long long)((t2 - t1) / 1000),
                      (long long)((t1 - t0) / 1000), (unsigned)(used / 1024));

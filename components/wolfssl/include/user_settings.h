@@ -94,10 +94,22 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 #define WOLFSSL_SHA3              /* SHAKE256 for Ed448 */
 #define WOLFSSL_SHAKE256
 
+#if defined(ESP_PLATFORM) && defined(__has_include)
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+#endif
+
 #define HAVE_CURVE448             /* X448: E2E ratchet, TLS key share */
-#define CURVE448_SMALL
 #define HAVE_ED448                /* relay certificates (simplex.im) */
+/* Phone 18: the P4 (16 MB flash, the code runs from PSRAM) takes the
+ * table-driven Curve448 and Ed448: a TLS connection to an Ed448 server
+ * and the XFTP hello's Ed448 signature cost seconds with the small code.
+ * The T-Deck keeps the small code (its app slot). */
+#if !defined(CONFIG_IDF_TARGET_ESP32P4)
+#define CURVE448_SMALL
 #define ED448_SMALL
+#endif
 #define HAVE_CURVE25519           /* TLS key share */
 #define CURVE25519_SMALL
 #define HAVE_ED25519              /* relay certificates */

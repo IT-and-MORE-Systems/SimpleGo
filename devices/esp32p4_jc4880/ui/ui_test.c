@@ -919,6 +919,13 @@ static bool do_open(const char *s)
             return true;
         }
     }
+    /* Phone 18: "open chat N" opens the conversation of contact slot N
+     * (tests open their own test contacts without the list on screen) */
+    int idx;
+    if (sscanf(s, "chat %d", &idx) == 1 && idx >= 0 && sg_contact_state(idx) != SG_CONTACT_NONE) {
+        ui_nav_push(&ui_pg_conv, idx, UI_TR_PUSH);
+        return true;
+    }
     return false;
 }
 

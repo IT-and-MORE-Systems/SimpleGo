@@ -81,7 +81,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_GESTURE_HINT]    = { "Swipe down: search\nRight: scan code\nLeft: create link",
                             "Nach unten wischen: Suche\nRechts: Code scannen\nLinks: Link erstellen" },
     /* scan (no camera yet) */
-    [S_SCAN_TITLE]      = { "Scan code", "Code scannen" },
+    [S_SCAN_HINT]       = { "Hold the QR code inside the frame", "Halte den QR-Code in den Rahmen" },
     [S_SCAN_CAMERA]     = { "Camera not\nconnected yet", "Kamera noch\nnicht verbunden" },
     [S_SCAN_TEXT]       = { "The camera module comes with a later update.\nUntil then, push GO to the left for a link.",
                             "Das Kameramodul kommt mit einem späteren Update.\nBis dahin: GO nach links schieben für einen Link." },

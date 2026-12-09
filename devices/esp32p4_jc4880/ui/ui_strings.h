@@ -75,7 +75,7 @@ typedef enum {
     S_TILE_SCAN,
     S_GESTURE_HINT,
     /* scan */
-    S_SCAN_TITLE,
+    S_SCAN_HINT,
     S_SCAN_CAMERA,
     S_SCAN_TEXT,
     /* entropy safe state */

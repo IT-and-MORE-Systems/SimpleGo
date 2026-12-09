@@ -99,8 +99,13 @@ static void scan_build(ui_page_t *p)
     lv_obj_set_style_pad_row(col, 28, 0);
     ui_overflow(col, 32);
 
-    lv_obj_t *title = ui_label(col, UI_F_SCREEN, UI_C_TEXT, 30, ui_str(S_SCAN_TITLE));
+    /* Phone 17c (Sascha): the title sits in the header; here, in the old
+     * title's slot, a hint in secondary text, one line in both languages.
+     * The slot keeps its 30 px, the text at its foot, so the frame stays
+     * where it was */
+    lv_obj_t *title = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ui_str(S_SCAN_HINT));
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_top(title, 30 - 19, 0);
 
     lv_obj_t *frame = ui_box(col);
     lv_obj_set_size(frame, FRAME, FRAME);

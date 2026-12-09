@@ -72,10 +72,20 @@ static struct {
 static int s_n_lows;
 static size_t s_low = SIZE_MAX;
 
+/* the PSRAM's lows: a new one 256 KB below the last */
+#define PLOW_STEP       (256 * 1024)
+static struct {
+    uint32_t ms;
+    uint32_t free, block;
+} s_plows[LOWS_MAX];
+static int s_n_plows;
+static size_t s_plow = SIZE_MAX;
+
 #if CONFIG_HEAP_TRACING_STANDALONE
-#define TRACE_RECORDS   1500
+#define TRACE_RECORDS   4000
 static heap_trace_record_t *s_trace_buf;
 static volatile size_t s_trace_below;   /* bytes, 0: not armed */
+static volatile bool s_trace_psram;     /* the mark is on the PSRAM */
 static volatile bool s_trace_frozen;
 static uint32_t s_trace_ms, s_trace_free;
 #endif
@@ -98,13 +108,22 @@ static void watch_task(void *arg)
             s_lows[i].block = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
             s_lows[i].state = (uint8_t)st;
         }
+        size_t pf = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        if (s_plow == SIZE_MAX || pf + PLOW_STEP <= s_plow) {
+            s_plow = pf;
+            int i = s_n_plows < LOWS_MAX ? s_n_plows++ : LOWS_MAX - 1;
+            s_plows[i].ms = (uint32_t)(esp_timer_get_time() / 1000);
+            s_plows[i].free = (uint32_t)pf;
+            s_plows[i].block = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        }
 #if CONFIG_HEAP_TRACING_STANDALONE
-        if (s_trace_below && !s_trace_frozen && f < s_trace_below) {
+        size_t tf = s_trace_psram ? pf : f;
+        if (s_trace_below && !s_trace_frozen && tf < s_trace_below) {
             /* what holds the RAM now stays in the records */
             heap_trace_stop();
             s_trace_frozen = true;
             s_trace_ms = (uint32_t)(esp_timer_get_time() / 1000);
-            s_trace_free = (uint32_t)f;
+            s_trace_free = (uint32_t)tf;
         }
 #endif
         vTaskDelay(1);
@@ -117,7 +136,7 @@ void p4_mem_state(p4_mem_state_t s)
 }
 
 #if CONFIG_HEAP_TRACING_STANDALONE
-void p4_mem_trace(int below_kb)
+void p4_mem_trace(int below_kb, bool psram)
 {
     if (below_kb <= 0) {
         heap_trace_stop();
@@ -133,9 +152,10 @@ void p4_mem_trace(int below_kb)
         }
     }
     s_trace_frozen = false;
+    s_trace_psram = psram;
     s_trace_below = (size_t)below_kb * 1024;
     heap_trace_start(HEAP_TRACE_LEAKS);
-    ESP_LOGI(TAG, "heap trace: on, kept when the internal RAM goes below %d KB", below_kb);
+    ESP_LOGI(TAG, "heap trace: on, kept when the %s goes below %d KB", psram ? "PSRAM" : "internal RAM", below_kb);
 }
 
 typedef struct {
@@ -149,15 +169,15 @@ static int site_cmp(const void *a, const void *b)
     return (x->bytes < y->bytes) - (x->bytes > y->bytes);
 }
 
-/* the internal allocations held at the low, summed by where they were
- * made (the PCs of the call stack: tools addr2line) */
+/* the allocations (internal, or PSRAM) held at the low, summed by where
+ * they were made (the PCs of the call stack: tools addr2line) */
 static void trace_report(void)
 {
     if (!s_trace_frozen) {
         ESP_LOGI(TAG, "heap trace: %s", s_trace_below ? "armed, the RAM did not go below the mark yet" : "off");
         return;
     }
-    enum { SITES = 64 };
+    enum { SITES = 512 };
     site_t *s = heap_caps_calloc(SITES, sizeof(*s), MALLOC_CAP_SPIRAM);
     if (!s) return;
     int n = 0;
@@ -166,7 +186,7 @@ static void trace_report(void)
     for (size_t i = 0; i < count; i++) {
         heap_trace_record_t r;
         if (heap_trace_get(i, &r) != ESP_OK || !r.address || r.freed) continue;
-        if (!esp_ptr_internal(r.address)) continue;
+        if (s_trace_psram ? !esp_ptr_external_ram(r.address) : !esp_ptr_internal(r.address)) continue;
         total += (uint32_t)r.size;
         allocs++;
         int k = 0;
@@ -182,11 +202,12 @@ static void trace_report(void)
         s[k].count++;
     }
     qsort(s, (size_t)n, sizeof(*s), site_cmp);
-    ESP_LOGI(TAG, "heap trace: at %lu ms, %lu KB free: %lu internal allocations made since the start of the "
+    ESP_LOGI(TAG, "heap trace: at %lu ms, %lu KB free: %lu %s allocations made since the start of the "
              "trace still held, %lu bytes, from %d places (the largest first)",
              (unsigned long)s_trace_ms, (unsigned long)(s_trace_free / 1024), (unsigned long)allocs,
+             s_trace_psram ? "PSRAM" : "internal",
              (unsigned long)total, n);
-    for (int k = 0; k < n && k < 30; k++) {
+    for (int k = 0; k < n && k < 40; k++) {
         char pcs[96];
         int o = 0;
         for (int d = 0; d < (int)(sizeof(s[k].by) / sizeof(s[k].by[0])) && o < (int)sizeof(pcs) - 12; d++) {
@@ -197,9 +218,10 @@ static void trace_report(void)
     heap_caps_free(s);
 }
 #else
-void p4_mem_trace(int below_kb)
+void p4_mem_trace(int below_kb, bool psram)
 {
     (void)below_kb;
+    (void)psram;
     ESP_LOGW(TAG, "heap trace: not in this build (CONFIG_HEAP_TRACING_STANDALONE)");
 }
 #endif /* CONFIG_HEAP_TRACING_STANDALONE */
@@ -211,9 +233,10 @@ void p4_mem_state(p4_mem_state_t s)
     (void)s;
 }
 
-void p4_mem_trace(int below_kb)
+void p4_mem_trace(int below_kb, bool psram)
 {
     (void)below_kb;
+    (void)psram;
 }
 
 #endif /* CONFIG_SIMPLEGO_P4_MEM_WATCH */
@@ -274,18 +297,27 @@ static void tasks_report(void)
         for (size_t i = 0; i < TASKS; i++) {
             const task_stat_t *t = &st.stat_arr[i];
             if (!t->heap_stat) continue;
-            size_t cur = 0, peak = 0, n = 0;
+            size_t cur = 0, peak = 0, n = 0, pcur = 0, ppeak = 0, pn = 0;
             for (size_t h = 0; h < t->heap_count; h++) {
                 const heap_stat_t *hs = &t->heap_stat[h];
-                if (!(hs->caps & MALLOC_CAP_INTERNAL) || (hs->caps & MALLOC_CAP_SPIRAM)) continue;
+                if (hs->caps & MALLOC_CAP_SPIRAM) {
+                    pcur += hs->current_usage;
+                    ppeak += hs->peak_usage;
+                    pn += hs->alloc_count;
+                    continue;
+                }
+                if (!(hs->caps & MALLOC_CAP_INTERNAL)) continue;
                 cur += hs->current_usage;
                 peak += hs->peak_usage;
                 n += hs->alloc_count;
             }
-            if (!peak) continue;
             // log-ok: a FreeRTOS task name, not a contact name
-            ESP_LOGI(TAG, "internal RAM of %s%s: %u bytes in %u block(s), at most %u",
-                     t->name, t->is_alive ? "" : " (deleted)", (unsigned)cur, (unsigned)n, (unsigned)peak);
+            if (peak) ESP_LOGI(TAG, "internal RAM of %s%s: %u bytes in %u block(s), at most %u",
+                               t->name, t->is_alive ? "" : " (deleted)", (unsigned)cur, (unsigned)n, (unsigned)peak);
+            // log-ok: a FreeRTOS task name, not a contact name
+            if (ppeak) ESP_LOGI(TAG, "PSRAM of %s%s: %u KB in %u block(s), at most %u KB",
+                                t->name, t->is_alive ? "" : " (deleted)", (unsigned)(pcur / 1024), (unsigned)pn,
+                                (unsigned)(ppeak / 1024));
         }
     }
     heap_caps_free(st.stat_arr);
@@ -321,6 +353,10 @@ void p4_mem_report(void)
         ESP_LOGI(TAG, "new low at %lu ms (%s): %lu KB free, largest block %lu KB", (unsigned long)s_lows[i].ms,
                  s_state_names[s_lows[i].state], (unsigned long)(s_lows[i].free / 1024),
                  (unsigned long)(s_lows[i].block / 1024));
+    }
+    for (int i = 0; i < s_n_plows; i++) {
+        ESP_LOGI(TAG, "PSRAM: new low at %lu ms: %lu KB free, largest block %lu KB", (unsigned long)s_plows[i].ms,
+                 (unsigned long)(s_plows[i].free / 1024), (unsigned long)(s_plows[i].block / 1024));
     }
 #endif
     stacks_report();

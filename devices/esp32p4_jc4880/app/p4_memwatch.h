@@ -12,6 +12,7 @@
 #ifndef P4_MEMWATCH_H
 #define P4_MEMWATCH_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -41,8 +42,8 @@ uint32_t p4_mem_failures(size_t *last_size);
 void p4_mem_report(void);
 
 /** Test builds with heap tracing: trace the allocations from now on and
- *  keep the ones still held when the free internal RAM first goes below
- *  below_kb; logged by p4_mem_report. 0 stops. */
-void p4_mem_trace(int below_kb);
+ *  keep the ones still held when the free internal RAM (psram: the free
+ *  PSRAM) first goes below below_kb; logged by p4_mem_report. 0 stops. */
+void p4_mem_trace(int below_kb, bool psram);
 
 #endif /* P4_MEMWATCH_H */

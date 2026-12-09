@@ -1077,8 +1077,10 @@ bool ui_test_line(const char *line)
         p4_mem_report();
     } else if (strcmp(line, "bigblocks") == 0) {
         big_blocks();
+    } else if (sscanf(line, "htrace psram %d", &a) == 1) {
+        p4_mem_trace(a, true);
     } else if (sscanf(line, "htrace %d", &a) == 1) {
-        p4_mem_trace(a);
+        p4_mem_trace(a, false);
     } else if (strcmp(line, "wifi-drop") == 0) {
         p4_wifi_force_disconnect();
     } else if (strncmp(line, "wifi-off ", 9) == 0) {

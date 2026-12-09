@@ -22,6 +22,10 @@
 #include "ui_screens.h"
 #include "ui_main.h"
 #include "widgets/ui_go.h"
+#include "sg_files.h"
+#include "sg_xftp.h"
+#include "esp_heap_caps.h"
+#include "sodium.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -795,6 +799,53 @@ static void relay_row(relays_ctx_t *c, lv_obj_t *card, int i)
     if (i < RELAY_MAX) c->val[i] = row_value(r, "");
 }
 
+/* Phone 18 addendum: the trusted file servers (approved "Always load
+ * from this server"), each removable with one confirmation */
+static void trusted_remove_yes(void *user)
+{
+    int i = (int)(intptr_t)user;
+    if (sg_xftp_trusted_remove(i) != 0) ui_toast(ui_str(S_ST_FAILED));
+    ui_page_t *p = ui_nav_find(&ui_pg_set_relays);
+    if (p) ui_nav_rebuild(p);
+}
+
+static void trusted_remove(lv_event_t *e)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || ui_nav_busy()) return;
+    ui_sheet(p->root, &ui_img_lr_trash_56, ui_str(S_REMOVE_SERVER), ui_str(S_REMOVE_SERVER_TEXT), ui_str(S_REMOVE),
+             true, trusted_remove_yes, lv_event_get_user_data(e));
+}
+
+static void trusted_servers(lv_obj_t *col)
+{
+    sg_xftp_trusted_t *t = heap_caps_calloc(64, sizeof(*t), MALLOC_CAP_SPIRAM);
+    if (!t) return;
+    int n = sg_xftp_trusted_list(t, 64);
+    if (n > 64) n = 64;
+    if (n > 0) {
+        cap_gap(col, ui_str(S_CAP_TRUSTED), false);
+        lv_obj_t *card = ui_card(col);
+        for (int i = 0; i < n; i++) {
+            char day[40], sub[64];
+            ui_time_day(t[i].since, day, sizeof(day));
+            snprintf(sub, sizeof(sub), ui_str(S_TRUSTED_SINCE), day);
+            lv_obj_t *r = ui_card_row(card, NULL, t[i].host, sub, false, NULL);
+            lv_obj_t *h = lv_obj_get_child(lv_obj_get_child(r, 0), 0);
+            lv_obj_set_style_text_font(h, UI_F_MONO, 0);
+            ui_label_one_line(h);
+            lv_obj_t *rm = ui_box(r);
+            lv_obj_set_size(rm, LV_SIZE_CONTENT, 44);
+            lv_obj_set_style_pad_hor(rm, 8, 0);
+            lv_obj_set_clickable(rm, true);
+            lv_obj_center(ui_label(rm, UI_F_LABEL, UI_C_ACC, 20, ui_str(S_REMOVE)));
+            lv_obj_add_event_cb(rm, trusted_remove, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        }
+    }
+    sodium_memzero(t, 64 * sizeof(*t));
+    heap_caps_free(t);
+}
+
 static void relays_build(ui_page_t *p)
 {
     relays_ctx_t *c = p->ctx;
@@ -818,6 +869,7 @@ static void relays_build(ui_page_t *p)
     lv_obj_set_width(note, lv_pct(100));
     lv_obj_set_style_pad_hor(note, 4, 0);
     lv_obj_set_style_margin_top(note, 4, 0);
+    trusted_servers(col);
     relays_check(true);
     relays_paint(p);
 }
@@ -998,7 +1050,7 @@ const ui_page_def_t ui_pg_set_tz = {
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *sd_sub, *hist_sub;
+    lv_obj_t *sd_sub, *hist_sub, *copy_sw;
 } storage_ctx_t;
 
 static void storage_paint(ui_page_t *p)
@@ -1032,6 +1084,19 @@ static void storage_repaint(void)
     if (p) settings_paint(p);
 }
 
+/* Phone 18: "Copy attachments to the vault", per profile, on by default */
+static void copy_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    storage_ctx_t *c = p->ctx;
+    bool on = !sg_files_auto_copy();
+    if (sg_files_set_auto_copy(on) != SG_FILES_OK) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    ui_switch_set(c->copy_sw, on);
+}
+
 static void storage_build(ui_page_t *p)
 {
     storage_ctx_t *c = p->ctx;
@@ -1039,6 +1104,20 @@ static void storage_build(ui_page_t *p)
     lv_obj_t *card = ui_card(col);
     ui_card_row(card, NULL, ui_str(S_SD_CARD), "", false, &c->sd_sub);
     ui_card_row(card, NULL, ui_str(S_HISTORY_SIZE), "", false, &c->hist_sub);
+    if (sg_files_ready()) {
+        lv_obj_t *vc = ui_card(col);
+        lv_obj_t *r = ui_card_row(vc, NULL, ui_str(S_SET_COPY), ui_str(S_SET_COPY_SUB), false, NULL);
+        lv_obj_t *sub = lv_obj_get_child(lv_obj_get_child(r, 0), 1);
+        if (sub) {
+            /* two balanced lines beside the switch */
+            lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_WRAP);
+            lv_obj_set_height(sub, LV_SIZE_CONTENT);
+            ui_label_balance(sub, UI_W - 48 - 32 - 52 - 14);
+        }
+        c->copy_sw = ui_switch(r, sg_files_auto_copy());
+        lv_obj_set_clickable(r, true);
+        lv_obj_add_event_cb(r, copy_tapped, LV_EVENT_CLICKED, p);
+    }
     storage_check();
     storage_paint(p);
 }

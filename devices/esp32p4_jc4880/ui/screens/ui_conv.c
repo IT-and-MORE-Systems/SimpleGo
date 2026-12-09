@@ -79,6 +79,7 @@ typedef struct {
 typedef struct {
     int idx;
     lv_obj_t *list, *spacer, *ta, *kb, *enc, *sheet, *join_sheet;
+    lv_obj_t *empty;            /* "No messages yet": goes with the first message */
     /* the field (main: field, tray; alternative: dim, bar, pill, go52) */
     lv_obj_t *field, *tray, *tiles, *tile[4], *count, *pal;
     lv_obj_t *dim, *bar, *pill, *row, *go52, *go52_img;
@@ -633,11 +634,19 @@ static void day_separator(conv_ctx_t *c, int64_t ts)
     lv_obj_align(pill, LV_ALIGN_CENTER, 0, 0);
 }
 
-static void info_line(conv_ctx_t *c, const char *text)
+static lv_obj_t *info_line(conv_ctx_t *c, const char *text)
 {
     lv_obj_t *l = ui_label_center(c->list, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, lv_pct(100), text);
     lv_obj_set_user_data(l, ROW_FADE);
     lv_obj_set_style_pad_ver(l, 4, 0);
+    return l;
+}
+
+/* Phone 17c: the hint of an empty chat stays only while it is empty */
+static void empty_gone(conv_ctx_t *c)
+{
+    if (c->empty) lv_obj_delete(c->empty);
+    c->empty = NULL;
 }
 
 /* One message. Returns the meta label (for delivery updates). */
@@ -861,6 +870,7 @@ static void in_add(conv_ctx_t *c, lv_obj_t *row, bool out)
 static void clear_list(conv_ctx_t *c)
 {
     lv_obj_clean(c->list);
+    c->empty = NULL;
     c->spacer = ui_box(c->list);
     lv_obj_set_width(c->spacer, 1);
     lv_obj_set_flex_grow(c->spacer, 1);
@@ -946,7 +956,7 @@ static void render_rows(ui_page_t *p)
     int n_seen = 0;
     int64_t newest_in = c->newest_in;
     if (!m || n <= 0) {
-        if (sg_contact_state(c->idx) == SG_CONTACT_READY) info_line(c, ui_str(S_CHAT_EMPTY));
+        if (sg_contact_state(c->idx) == SG_CONTACT_READY) c->empty = info_line(c, ui_str(S_CHAT_EMPTY));
     } else {
         bool reversed = n > 1 && m[0].timestamp > m[n - 1].timestamp;
         for (int k = 0; k < n; k++) {
@@ -1318,6 +1328,7 @@ static void cs_set(ui_page_t *p, cs_t to)
 static void send_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
+    empty_gone(c);
     lv_obj_t *row;
     lv_obj_t *meta = bubble(c, c->send_text, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, &row);
     for (int i = 0; i < TRACK_MAX; i++) {
@@ -1340,6 +1351,7 @@ static bool s_test_out;
 static void test_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
+    empty_gone(c);
     lv_obj_t *row;
     bubble(c, s_test_text, s_test_out, (int64_t)time(NULL), s_test_out ? ui_str(S_ST_SENDING) : NULL, 0, NULL, &row);
     scroll_bottom(c);
@@ -1352,6 +1364,7 @@ bool ui_conv_test_in(const char *text, bool out)
     if (!p || p->def != &ui_pg_conv || !text) return false;
     s_test_text = text;
     s_test_out = out;
+    empty_gone(p->ctx);         /* before the page as it was is taken */
     in_slide(p, test_build);
     return true;
 }
@@ -1375,6 +1388,7 @@ static bool send_now(ui_page_t *p, const char *t, bool clear)
     c->send_text = t;
     c->send_seq = seq;
     c->send_clear = clear;
+    empty_gone(p->ctx);         /* before the page as it was is taken */
     in_slide(p, send_build);
     c->send_text = NULL;
     return true;

@@ -117,7 +117,7 @@ static bool s_open;
 static int s_entry = -1;               /* the entry the profile was opened from */
 static uint8_t s_entry_flags;
 static uint8_t s_pmk[32];
-static uint8_t s_kname[32], s_krec[32], s_kfile[32];
+static uint8_t s_kname[32], s_krec[32], s_kfile[32], s_kstore[32];
 
 static uint8_t s_dsec[32];
 static bool s_dsec_ok;
@@ -436,7 +436,8 @@ static int profile_open(const uint8_t pmk[32], int entry, uint8_t flags)
     memcpy(s_pmk, pmk, 32);
     if (hkdf(s_pmk, "simplego-profile-name-v1", s_kname) != 0 ||
         hkdf(s_pmk, "simplego-profile-record-v1", s_krec) != 0 ||
-        hkdf(s_pmk, "simplego-profile-file-v1", s_kfile) != 0) {
+        hkdf(s_pmk, "simplego-profile-file-v1", s_kfile) != 0 ||
+        hkdf(s_pmk, "simplego-profile-store-v1", s_kstore) != 0) {
         sg_profile_wipe();
         return -1;
     }
@@ -460,6 +461,7 @@ void sg_profile_wipe(void)
     sodium_memzero(s_kname, sizeof(s_kname));
     sodium_memzero(s_krec, sizeof(s_krec));
     sodium_memzero(s_kfile, sizeof(s_kfile));
+    sodium_memzero(s_kstore, sizeof(s_kstore));
     sodium_memzero(s_dsec, sizeof(s_dsec));
     s_dsec_ok = false;
     s_entry = -1;
@@ -556,6 +558,15 @@ int sg_profile_file_seal(const char *name83, const void *pt, size_t len, uint8_t
 int sg_profile_file_open(const char *name83, const uint8_t *in, size_t in_len, void *pt)
 {
     return s_open ? open_with(s_kfile, name83, in, in_len, pt) : -1;
+}
+
+int sg_profile_store_key(uint64_t id, uint8_t key[32])
+{
+    if (!s_open || !key) return -1;
+    uint8_t in[5 + 8];
+    memcpy(in, "blob:", 5);
+    for (int i = 0; i < 8; i++) in[5 + i] = (uint8_t)(id >> (8 * i));
+    return hmac(s_kstore, in, sizeof(in), key);
 }
 
 /* A record of another profile (pmk), written while this one is open: the

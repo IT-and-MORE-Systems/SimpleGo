@@ -1,0 +1,208 @@
+/**
+ * SimpleGo - sg_files.h
+ * Received files and the vault's areas and folders, per profile
+ *
+ * Every received file is stored once, encrypted, on the SD card (the
+ * store, sg_store.c). Who uses it is counted: the chat message that
+ * brought it holds one reference, each vault item showing it holds one
+ * more (a copy in the vault is a second reference, not a second file).
+ * The file is overwritten and removed when its last reference goes, so a
+ * vault copy stays when the message, the chat or the contact is deleted.
+ *
+ * The vault has four areas (Photos, Notes, Files, Voice messages), each
+ * a tree of folders, at most SG_FILES_DEPTH_MAX deep. Folders that
+ * attachments are filed into automatically are bound to the contact's
+ * slot and marked as contact folders; they show the contact's current
+ * name and keep the last one after the contact is deleted. Notes stay in
+ * their own files (sg_vault.h); the Notes area holds an item for each.
+ *
+ * All of it is in one index per profile, sealed with the profile's file
+ * key, written as a whole after each change (.tmp, then .bin, the former
+ * kept as .old until the new one is in place). The index and the stored
+ * files carry keyed names, look like the chat history's files and are
+ * padded to 4 KB.
+ *
+ * A file offered in a chat is kept as "pending" (its XFTP description
+ * and preview, both encrypted in the store) until it is downloaded, so a
+ * download can start again after a lock or a restart.
+ *
+ * Any task; calls are serialised. Nothing works without an open profile,
+ * an SD card and sg_files_open().
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef SG_FILES_H
+#define SG_FILES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "sg_xftp.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SG_FILES_NAME_MAX     64      /* bytes with the NUL, UTF-8 */
+#define SG_FILES_DEPTH_MAX    8       /* folder levels in an area */
+#define SG_FILES_NODES_MAX    4096    /* folders and items */
+#define SG_FILES_BLOBS_MAX    4096    /* stored files (with descriptions, previews) */
+#define SG_FILES_REFS_MAX     2048    /* chat references */
+
+typedef enum {
+    SG_FILES_OK = 0,
+    SG_FILES_ERR_ARG = -1,
+    SG_FILES_ERR_NOMEM = -2,
+    SG_FILES_ERR_IO = -3,          /* the card */
+    SG_FILES_ERR_CLOSED = -4,      /* no profile, no card or not opened */
+    SG_FILES_ERR_NOT_FOUND = -5,
+    SG_FILES_ERR_FULL = -6,        /* one of the limits above */
+    SG_FILES_ERR_DEPTH = -7,       /* deeper than SG_FILES_DEPTH_MAX, or into itself */
+    SG_FILES_ERR_AUTH = -8,        /* a stored file is damaged */
+    SG_FILES_ERR_TOO_LARGE = -9,
+} sg_files_err_t;
+
+typedef enum {
+    SG_AREA_PHOTOS = 0,
+    SG_AREA_NOTES,
+    SG_AREA_FILES,
+    SG_AREA_VOICE,
+    SG_AREA_COUNT
+} sg_area_t;
+
+/* The area a kind of attachment is filed in. */
+sg_area_t sg_files_area_of(sg_xftp_kind_t kind);
+
+/*----------------------------------------------------------------------------
+ * Opening (the device: after an unlock, before a lock)
+ *--------------------------------------------------------------------------*/
+
+/** Load the index of the open profile (a new one on the first use, the
+ *  notes taken into the Notes area). Files left half-written by a lock or
+ *  a power cut are removed. */
+int sg_files_open(void);
+/** Drop the index from RAM (wiped). The lock calls it. */
+void sg_files_close(void);
+bool sg_files_ready(void);
+
+/** Settings > Storage: copy attachments to the vault (default on). */
+bool sg_files_auto_copy(void);
+int sg_files_set_auto_copy(bool on);
+
+/*----------------------------------------------------------------------------
+ * The vault
+ *--------------------------------------------------------------------------*/
+
+#define SG_FILES_FOLDER_CONTACT  0x01   /* filed into automatically */
+
+typedef struct {
+    uint32_t id;               /* never 0 */
+    uint32_t parent;           /* 0: the area's top */
+    uint8_t area;              /* sg_area_t */
+    bool folder;
+    uint8_t flags;             /* folders: SG_FILES_FOLDER_* */
+    int8_t contact;            /* contact folders: the contact's slot, -1 when gone */
+    sg_xftp_kind_t kind;       /* items */
+    uint32_t note;             /* Notes items: the note's id (sg_vault.h) */
+    uint64_t size;             /* items: bytes */
+    int64_t added;             /* Unix seconds */
+    int32_t duration;          /* voice items: seconds, -1 */
+    char name[SG_FILES_NAME_MAX];
+} sg_files_node_t;
+
+/** The children of parent (0: the area's top): contact folders by name,
+ *  own folders by name, then items, newest first. Returns how many there
+ *  are (out gets at most cap), or < 0. */
+int sg_files_list(sg_area_t area, uint32_t parent, sg_files_node_t *out, int cap);
+int sg_files_get(uint32_t id, sg_files_node_t *out);
+/** Items in an area (all folders), or in a folder and its subfolders. */
+int sg_files_count_area(sg_area_t area);
+int sg_files_count_in(uint32_t folder);
+/** The newest items of all areas, newest first. */
+int sg_files_recent(sg_files_node_t *out, int cap);
+/** "Folder / Sub" of a node's folder ("" at the top). */
+int sg_files_folder_path(uint32_t id, char *out, size_t cap);
+/** The levels above a folder plus one (a top folder: 1). */
+int sg_files_depth(uint32_t id);
+
+int sg_files_folder_new(sg_area_t area, uint32_t parent, const char *name, uint32_t *id);
+int sg_files_rename(uint32_t id, const char *name);
+/** Into another folder of the same area (0: the top). A folder not into
+ *  itself or below, nor deeper than the limit. */
+int sg_files_move(uint32_t id, uint32_t parent);
+/** A copy (folders with what is inside): new references, no new files. */
+int sg_files_copy(uint32_t id, uint32_t parent, uint32_t *new_id);
+/** An item, or a folder with everything inside. */
+int sg_files_delete(uint32_t id);
+
+/** The content of an item's file (free with sg_files_free). */
+int sg_files_load(uint32_t id, size_t max, uint8_t **buf, size_t *len);
+void sg_files_free(uint8_t *buf, size_t len);
+
+/* Notes (sg_vault.c): an item per note, in parent when it is new. */
+int sg_files_note_put(uint32_t note, const char *title, int64_t edited, uint32_t parent);
+void sg_files_note_gone(uint32_t note);
+
+/*----------------------------------------------------------------------------
+ * Attachments in chats
+ *--------------------------------------------------------------------------*/
+
+typedef enum {
+    SG_FILES_CHAT_NONE = 0,     /* not known (no card, never kept) */
+    SG_FILES_CHAT_PENDING,      /* offered, not downloaded */
+    SG_FILES_CHAT_STORED,       /* downloaded and stored */
+    SG_FILES_CHAT_REMOVED,      /* deleted from this chat */
+} sg_files_chat_state_t;
+
+typedef struct {
+    sg_files_chat_state_t state;
+    sg_xftp_kind_t kind;
+    uint64_t size;
+    int32_t duration;
+    char name[SG_FILES_NAME_MAX];
+    bool has_preview;
+    uint32_t item;              /* the vault item it was filed as, 0 */
+} sg_files_chat_t;
+
+/** Keep an offered file (its description and preview) so it can be
+ *  downloaded later; nothing when it is known already. */
+int sg_files_chat_offer(int slot, const char *msg_id, const sg_xftp_rx_info_t *info, const char *descr,
+                        size_t descr_len, const uint8_t *preview, size_t preview_len);
+int sg_files_chat_get(int slot, const char *msg_id, sg_files_chat_t *out);
+/** A pending file's description (NUL-terminated) and preview: free both
+ *  with sg_files_free. preview may be NULL. */
+int sg_files_chat_pending_data(int slot, const char *msg_id, char **descr, size_t *descr_len, uint8_t **preview,
+                               size_t *preview_len);
+/** The pending files of a slot (-1: all): message ids into out (each
+ *  SG_XFTP_MSGID_MAX + 1), slots into slots (may be NULL). */
+int sg_files_chat_pending_list(int slot, char (*out)[SG_XFTP_MSGID_MAX + 1], int *slots, int cap);
+/** A stored file's content. */
+int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, size_t *len);
+/** The preview kept with it (pending or stored). */
+int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len);
+/** "Delete from this chat": the chat's reference goes, a vault copy stays. */
+int sg_files_chat_remove(int slot, const char *msg_id);
+/** "Save to another folder": a new vault item for it in folder (of the
+ *  file's area). */
+int sg_files_chat_save(int slot, const char *msg_id, uint32_t folder, uint32_t *item);
+/** The contact of slot is deleted: its chat references go, its folders
+ *  keep last_name and are no longer bound. */
+void sg_files_contact_gone(int slot, const char *last_name);
+
+/** A download into the store: the sink commits the file, references it
+ *  from the chat and, with auto copy on, files it under the contact's
+ *  folder (contact_name for a new folder). Release with
+ *  sg_files_download_end after sg_xftp_rx_download returned. */
+typedef struct sg_files_dl sg_files_dl_t;
+int sg_files_download_begin(int slot, const char *msg_id, const char *contact_name, sg_files_dl_t **dl,
+                            sg_xftp_sink_t *sink);
+/** Bytes written so far (for the progress ring), any task. */
+uint64_t sg_files_download_written(const sg_files_dl_t *dl);
+void sg_files_download_end(sg_files_dl_t *dl);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SG_FILES_H */

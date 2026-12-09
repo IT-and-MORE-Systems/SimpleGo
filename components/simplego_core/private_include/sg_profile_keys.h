@@ -1,8 +1,9 @@
 /**
  * SimpleGo - sg_profile_keys.h
  * The open profile's keys for the storage layer (smp_storage.c), the chat
- * history (smp_history.c) and the vault (sg_vault.c). Nothing here hands a
- * key out: names and seals are computed inside sg_profile.c.
+ * history (smp_history.c), the vault (sg_vault.c) and the file store
+ * (sg_store.c). Nothing here hands a key out but one stored file's own
+ * key (sg_profile_store_key): names and seals are computed in sg_profile.c.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -41,6 +42,16 @@ bool sg_profile_file_name(const char *logical, char out[13]);
 /** Seal and open a file's content (associated data: its 8.3 name). */
 int sg_profile_file_seal(const char *name83, const void *pt, size_t len, uint8_t *out);
 int sg_profile_file_open(const char *name83, const uint8_t *in, size_t in_len, void *pt);
+
+/** The key of one file of the store (sg_store.c): HMAC-SHA256 of its id
+ *  under the profile's store key (HKDF of the master key,
+ *  "simplego-profile-store-v1"). The caller wipes it after use. 0 or -1
+ *  (no profile open). */
+int sg_profile_store_key(uint64_t id, uint8_t key[32]);
+
+/** The store's and the file index's own files (8.3 names) into out, at
+ *  most cap; returns the count (sg_files.c, for the cleanup). */
+int sg_files_own_files(char (*out)[13], int cap);
 
 /** Migration of plaintext state into the open profile (smp_storage.c and
  *  smp_history.c call it): legacy history file names to keyed names. */

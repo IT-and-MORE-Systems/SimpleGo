@@ -1,0 +1,86 @@
+/**
+ * SimpleGo - sg_store.h
+ * The open profile's encrypted file store on the SD card (sg_store.c)
+ *
+ * One stored file ("blob") per received file, its id a random 64-bit
+ * number. On the card: SG_PROFILE_DATA_DIR/<8.3 name>, the name keyed
+ * from the id (sg_profile_file_name("b<16 hex>.bin")), the content a
+ * libsodium secretstream (XChaCha20-Poly1305) under the blob's own key
+ * (sg_profile_store_key). Every file is a whole number of 4,096-byte
+ * blocks, each block one secretstream message:
+ *
+ *   block 0:  stream header (24) | message (4,072)
+ *   block n:  message (4,096)
+ *   message:  ciphertext of [length (u16 LE) | data | zero padding],
+ *             the last one tagged FINAL
+ *
+ * so a file shows its size only to the next 4 KB, and nothing plain
+ * (name, type, size) is outside the encryption. A file is written in
+ * order and read in order; a cut-off, reordered, swapped or damaged file
+ * is refused. Deleting overwrites every block with random bytes first.
+ *
+ * Every buffer comes from the core's heap (PSRAM, tracked by sg_mem on
+ * the P4) and is wiped before it is freed. Any task; the SD card is
+ * taken through sg_platform_storage_lock for each access.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef SG_STORE_H
+#define SG_STORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define SG_STORE_BLOCK       4096u
+#define SG_STORE_HEADER      24u      /* crypto_secretstream_xchacha20poly1305_HEADERBYTES */
+#define SG_STORE_ABYTES      17u      /* crypto_secretstream_xchacha20poly1305_ABYTES */
+/* data in block 0 and in the others */
+#define SG_STORE_DATA0       (SG_STORE_BLOCK - SG_STORE_HEADER - SG_STORE_ABYTES - 2u)
+#define SG_STORE_DATA        (SG_STORE_BLOCK - SG_STORE_ABYTES - 2u)
+
+enum {
+    SG_STORE_OK = 0,
+    SG_STORE_ERR_ARG = -1,
+    SG_STORE_ERR_NOMEM = -2,
+    SG_STORE_ERR_IO = -3,       /* no card, a write or read failed */
+    SG_STORE_ERR_NOKEY = -4,    /* no profile open */
+    SG_STORE_ERR_AUTH = -5,     /* damaged, cut off or not this profile's */
+    SG_STORE_ERR_TOO_LARGE = -6,
+};
+
+/** Bytes a file of len bytes takes on the card. */
+uint64_t sg_store_disk_size(uint64_t len);
+
+/** The 8.3 name of blob id (false: no profile open). */
+bool sg_store_name(uint64_t id, char out[13]);
+
+/* Writing: create, write in order, finish (or abort: overwritten and
+ * removed). Nothing of it is readable before finish. */
+typedef struct sg_store_w sg_store_w_t;
+int sg_store_create(uint64_t *id, sg_store_w_t **w);
+int sg_store_write(sg_store_w_t *w, const uint8_t *data, size_t len);
+int sg_store_finish(sg_store_w_t *w, uint64_t *len);
+void sg_store_abort(sg_store_w_t *w);
+
+/* Reading in order: open, read until 0 bytes come back, close. */
+typedef struct sg_store_r sg_store_r_t;
+int sg_store_open(uint64_t id, sg_store_r_t **r);
+/** Up to cap bytes into buf; *got 0 at the end, which is only reached
+ *  after the FINAL message verified. */
+int sg_store_read(sg_store_r_t *r, uint8_t *buf, size_t cap, size_t *got);
+void sg_store_close(sg_store_r_t *r);
+
+/** The whole file into a new buffer (free with sg_store_free): refused
+ *  when it is longer than max. */
+int sg_store_load(uint64_t id, size_t max, uint8_t **buf, size_t *len);
+void sg_store_free(uint8_t *buf, size_t len);
+
+/** Overwrite and remove. SG_STORE_OK also when it was not there. */
+int sg_store_delete(uint64_t id);
+
+/** A whole buffer as a new blob (descriptions, previews). */
+int sg_store_put(const uint8_t *data, size_t len, uint64_t *id);
+
+#endif /* SG_STORE_H */

@@ -1,0 +1,1658 @@
+/**
+ * SimpleGo - sg_files.c
+ * Received files and the vault's areas and folders (sg_files.h)
+ *
+ * The index (sealed, logical name "files.bin", .tmp and .old beside it):
+ *   "SGF1" | version (1) | flags (1) | next id (u32) |
+ *   blob count (u32) | node count (u32) | chat count (u32) |
+ *   blobs:  id (u64) | size (u64) | refs (u16) | state (1) | kind (1)
+ *   nodes:  id (u32) | parent (u32) | area (1) | folder (1) | flags (1) |
+ *           contact (i8) | kind (1) | note (u32) | size (u64) |
+ *           added (i64) | duration (i32) | blob (u64) | name (u8 + bytes)
+ *   chats:  slot (1) | state (1) | kind (1) | msg id (u8 + bytes) |
+ *           blob (u64) | descr (u64) | preview (u64) | item (u32) |
+ *           size (u64) | duration (i32) | name (u8 + bytes)
+ * all little-endian. Sealed with the profile's file key under the name of
+ * the .bin file (so .old opens the same way).
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "sg_files.h"
+#include "sg_store.h"
+#include "sg_vault.h"
+#include "sg_profile.h"
+#include "sg_profile_keys.h"
+#include "smp_storage.h"
+#include "core_platform.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/stat.h>
+#include "sodium.h"
+
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "esp_log.h"
+static const char *TAG = "SG_FILES";
+#define FLOGI(...) ESP_LOGI(TAG, __VA_ARGS__)
+#define FLOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
+/* the mutex: its memory is static (the P4's lock resets the core's
+ * statics, and the first caller after that makes it again) */
+static StaticSemaphore_t s_mx_buf;
+static SemaphoreHandle_t volatile s_mx;
+static bool s_mx_claimed;
+static portMUX_TYPE s_mx_mux = portMUX_INITIALIZER_UNLOCKED;
+static void mx_take(void)
+{
+    if (!s_mx) {
+        taskENTER_CRITICAL(&s_mx_mux);
+        bool mine = !s_mx_claimed;
+        s_mx_claimed = true;
+        taskEXIT_CRITICAL(&s_mx_mux);
+        if (mine) s_mx = xSemaphoreCreateRecursiveMutexStatic(&s_mx_buf);
+        while (!s_mx) vTaskDelay(1);
+    }
+    xSemaphoreTakeRecursive(s_mx, portMAX_DELAY);
+}
+static void mx_give(void) { xSemaphoreGiveRecursive(s_mx); }
+#else
+#define FLOGI(...) do { printf("I SG_FILES: " __VA_ARGS__); printf("\n"); } while (0)
+#define FLOGW(...) do { printf("W SG_FILES: " __VA_ARGS__); printf("\n"); } while (0)
+static void mx_take(void) {}
+static void mx_give(void) {}
+#endif
+
+#ifndef SG_STORE_DIR
+#define SG_STORE_DIR SG_PROFILE_DATA_DIR
+#endif
+
+#define IDX_MAGIC     "SGF1"
+#define IDX_VERSION   1
+#define IDX_NO_COPY   0x01          /* flags: auto copy off */
+#define IDX_MAX_BYTES (4u * 1024u * 1024u)
+
+enum { BLOB_WRITING = 0, BLOB_OK = 1 };
+
+typedef struct {
+    uint64_t id;
+    uint64_t size;
+    uint16_t refs;
+    uint8_t state;
+    uint8_t kind;
+} blob_t;
+
+typedef struct {
+    uint32_t id, parent;
+    uint8_t area;
+    uint8_t folder;
+    uint8_t flags;
+    int8_t contact;
+    uint8_t kind;
+    uint32_t note;
+    uint64_t size;
+    int64_t added;
+    int32_t duration;
+    uint64_t blob;
+    char name[SG_FILES_NAME_MAX];
+} node_t;
+
+typedef struct {
+    uint8_t slot;
+    uint8_t state;
+    uint8_t kind;
+    char msg_id[SG_XFTP_MSGID_MAX + 1];
+    uint64_t blob, descr, preview;
+    uint32_t item;
+    uint64_t size;
+    int32_t duration;
+    char name[SG_FILES_NAME_MAX];
+} cref_t;
+
+typedef struct {
+    uint8_t flags;
+    uint32_t next_id;
+    uint32_t nblobs, nnodes, nrefs;
+    blob_t *blobs;
+    node_t *nodes;
+    cref_t *refs;
+} idx_t;
+
+static idx_t *s_x;
+
+struct sg_files_dl {
+    int slot;
+    char msg_id[SG_XFTP_MSGID_MAX + 1];
+    char contact[SG_FILES_NAME_MAX];
+    sg_store_w_t *w;
+    uint64_t blob;
+    uint64_t size;
+    volatile uint64_t written;
+    bool committed;
+};
+
+/* ---------------------------------------------------------------------
+ * Small things
+ * ------------------------------------------------------------------- */
+
+sg_area_t sg_files_area_of(sg_xftp_kind_t kind)
+{
+    switch (kind) {
+    case SG_XFTP_KIND_IMAGE: return SG_AREA_PHOTOS;
+    case SG_XFTP_KIND_VOICE: return SG_AREA_VOICE;
+    default: return SG_AREA_FILES;
+    }
+}
+
+static void copy_name(char *out, const char *s)
+{
+    size_t n = s ? strlen(s) : 0;
+    if (n > SG_FILES_NAME_MAX - 1) {
+        n = SG_FILES_NAME_MAX - 1;
+        while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
+    }
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = (uint8_t)s[i];
+        out[i] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
+    }
+    out[n] = '\0';
+}
+
+static bool name_ok(const char *s)
+{
+    if (!s) return false;
+    for (const char *p = s; *p; p++) {
+        if (*p != ' ') return true;
+    }
+    return false;
+}
+
+static int64_t now_s(void)
+{
+    return (int64_t)time(NULL);
+}
+
+static bool idx_name(const char *ext, char out[13])
+{
+    char logical[16];
+    snprintf(logical, sizeof(logical), "files.%s", ext);
+    return sg_profile_file_name(logical, out);
+}
+
+/* ---------------------------------------------------------------------
+ * Serialising
+ * ------------------------------------------------------------------- */
+
+typedef struct {
+    uint8_t *b;
+    size_t len, cap;
+    bool bad;
+} wbuf_t;
+
+static void put(wbuf_t *w, const void *d, size_t n)
+{
+    if (w->bad) return;
+    if (w->len + n > w->cap) {
+        size_t nc = w->cap ? w->cap * 2 : 4096;
+        while (nc < w->len + n) nc *= 2;
+        uint8_t *nb = malloc(nc);
+        if (!nb) {
+            w->bad = true;
+            return;
+        }
+        if (w->b) {
+            memcpy(nb, w->b, w->len);
+            sodium_memzero(w->b, w->cap);
+            free(w->b);
+        }
+        w->b = nb;
+        w->cap = nc;
+    }
+    memcpy(w->b + w->len, d, n);
+    w->len += n;
+}
+
+static void put_le(wbuf_t *w, uint64_t v, int n)
+{
+    uint8_t t[8];
+    for (int i = 0; i < n; i++) t[i] = (uint8_t)(v >> (8 * i));
+    put(w, t, (size_t)n);
+}
+
+static void put_str(wbuf_t *w, const char *s, size_t max)
+{
+    size_t n = strnlen(s, max - 1);
+    put_le(w, n, 1);
+    put(w, s, n);
+}
+
+typedef struct {
+    const uint8_t *b;
+    size_t len, pos;
+    bool bad;
+} rbuf_t;
+
+static uint64_t get_le(rbuf_t *r, int n)
+{
+    if (r->bad || r->pos + (size_t)n > r->len) {
+        r->bad = true;
+        return 0;
+    }
+    uint64_t v = 0;
+    for (int i = n - 1; i >= 0; i--) v = (v << 8) | r->b[r->pos + (size_t)i];
+    r->pos += (size_t)n;
+    return v;
+}
+
+static void get_str(rbuf_t *r, char *out, size_t max)
+{
+    size_t n = (size_t)get_le(r, 1);
+    if (r->bad || n > max - 1 || r->pos + n > r->len) {
+        r->bad = true;
+        out[0] = '\0';
+        return;
+    }
+    memcpy(out, r->b + r->pos, n);
+    out[n] = '\0';
+    r->pos += n;
+}
+
+static void idx_free(idx_t *x)
+{
+    if (!x) return;
+    if (x->blobs) {
+        sodium_memzero(x->blobs, SG_FILES_BLOBS_MAX * sizeof(blob_t));
+        free(x->blobs);
+    }
+    if (x->nodes) {
+        sodium_memzero(x->nodes, SG_FILES_NODES_MAX * sizeof(node_t));
+        free(x->nodes);
+    }
+    if (x->refs) {
+        sodium_memzero(x->refs, SG_FILES_REFS_MAX * sizeof(cref_t));
+        free(x->refs);
+    }
+    sodium_memzero(x, sizeof(*x));
+    free(x);
+}
+
+static idx_t *idx_new(void)
+{
+    idx_t *x = calloc(1, sizeof(*x));
+    if (!x) return NULL;
+    x->blobs = calloc(SG_FILES_BLOBS_MAX, sizeof(blob_t));
+    x->nodes = calloc(SG_FILES_NODES_MAX, sizeof(node_t));
+    x->refs = calloc(SG_FILES_REFS_MAX, sizeof(cref_t));
+    if (!x->blobs || !x->nodes || !x->refs) {
+        idx_free(x);
+        return NULL;
+    }
+    x->next_id = 1;
+    return x;
+}
+
+static void serialise(const idx_t *x, wbuf_t *w)
+{
+    put(w, IDX_MAGIC, 4);
+    put_le(w, IDX_VERSION, 1);
+    put_le(w, x->flags, 1);
+    put_le(w, x->next_id, 4);
+    put_le(w, x->nblobs, 4);
+    put_le(w, x->nnodes, 4);
+    put_le(w, x->nrefs, 4);
+    for (uint32_t i = 0; i < x->nblobs; i++) {
+        const blob_t *b = &x->blobs[i];
+        put_le(w, b->id, 8);
+        put_le(w, b->size, 8);
+        put_le(w, b->refs, 2);
+        put_le(w, b->state, 1);
+        put_le(w, b->kind, 1);
+    }
+    for (uint32_t i = 0; i < x->nnodes; i++) {
+        const node_t *n = &x->nodes[i];
+        put_le(w, n->id, 4);
+        put_le(w, n->parent, 4);
+        put_le(w, n->area, 1);
+        put_le(w, n->folder, 1);
+        put_le(w, n->flags, 1);
+        put_le(w, (uint8_t)n->contact, 1);
+        put_le(w, n->kind, 1);
+        put_le(w, n->note, 4);
+        put_le(w, n->size, 8);
+        put_le(w, (uint64_t)n->added, 8);
+        put_le(w, (uint32_t)n->duration, 4);
+        put_le(w, n->blob, 8);
+        put_str(w, n->name, sizeof(n->name));
+    }
+    for (uint32_t i = 0; i < x->nrefs; i++) {
+        const cref_t *c = &x->refs[i];
+        put_le(w, c->slot, 1);
+        put_le(w, c->state, 1);
+        put_le(w, c->kind, 1);
+        put_str(w, c->msg_id, sizeof(c->msg_id));
+        put_le(w, c->blob, 8);
+        put_le(w, c->descr, 8);
+        put_le(w, c->preview, 8);
+        put_le(w, c->item, 4);
+        put_le(w, c->size, 8);
+        put_le(w, (uint32_t)c->duration, 4);
+        put_str(w, c->name, sizeof(c->name));
+    }
+}
+
+static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
+{
+    rbuf_t r = { .b = b, .len = len };
+    if (len < 4 || memcmp(b, IDX_MAGIC, 4) != 0) return false;
+    r.pos = 4;
+    if (get_le(&r, 1) != IDX_VERSION) return false;
+    x->flags = (uint8_t)get_le(&r, 1);
+    x->next_id = (uint32_t)get_le(&r, 4);
+    x->nblobs = (uint32_t)get_le(&r, 4);
+    x->nnodes = (uint32_t)get_le(&r, 4);
+    x->nrefs = (uint32_t)get_le(&r, 4);
+    if (r.bad || x->nblobs > SG_FILES_BLOBS_MAX || x->nnodes > SG_FILES_NODES_MAX || x->nrefs > SG_FILES_REFS_MAX)
+        return false;
+    for (uint32_t i = 0; i < x->nblobs; i++) {
+        blob_t *bl = &x->blobs[i];
+        bl->id = get_le(&r, 8);
+        bl->size = get_le(&r, 8);
+        bl->refs = (uint16_t)get_le(&r, 2);
+        bl->state = (uint8_t)get_le(&r, 1);
+        bl->kind = (uint8_t)get_le(&r, 1);
+    }
+    for (uint32_t i = 0; i < x->nnodes; i++) {
+        node_t *n = &x->nodes[i];
+        n->id = (uint32_t)get_le(&r, 4);
+        n->parent = (uint32_t)get_le(&r, 4);
+        n->area = (uint8_t)get_le(&r, 1);
+        n->folder = (uint8_t)get_le(&r, 1);
+        n->flags = (uint8_t)get_le(&r, 1);
+        n->contact = (int8_t)(uint8_t)get_le(&r, 1);
+        n->kind = (uint8_t)get_le(&r, 1);
+        n->note = (uint32_t)get_le(&r, 4);
+        n->size = get_le(&r, 8);
+        n->added = (int64_t)get_le(&r, 8);
+        n->duration = (int32_t)(uint32_t)get_le(&r, 4);
+        n->blob = get_le(&r, 8);
+        get_str(&r, n->name, sizeof(n->name));
+        if (n->area >= SG_AREA_COUNT || n->id == 0) r.bad = true;
+    }
+    for (uint32_t i = 0; i < x->nrefs; i++) {
+        cref_t *c = &x->refs[i];
+        c->slot = (uint8_t)get_le(&r, 1);
+        c->state = (uint8_t)get_le(&r, 1);
+        c->kind = (uint8_t)get_le(&r, 1);
+        get_str(&r, c->msg_id, sizeof(c->msg_id));
+        c->blob = get_le(&r, 8);
+        c->descr = get_le(&r, 8);
+        c->preview = get_le(&r, 8);
+        c->item = (uint32_t)get_le(&r, 4);
+        c->size = get_le(&r, 8);
+        c->duration = (int32_t)(uint32_t)get_le(&r, 4);
+        get_str(&r, c->name, sizeof(c->name));
+    }
+    return !r.bad && r.pos == len;
+}
+
+/* ---------------------------------------------------------------------
+ * The index on the card
+ * ------------------------------------------------------------------- */
+
+static int read_whole(const char *path, uint8_t **out, size_t *len)
+{
+    *out = NULL;
+    *len = 0;
+    if (!sg_platform_storage_lock(5000)) return -1;
+    FILE *f = fopen(path, "rb");
+    int rc = -1;
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (size > SG_SEAL_OVERHEAD && (unsigned long)size <= IDX_MAX_BYTES + 4096) {
+            uint8_t *b = malloc((size_t)size);
+            if (b && fread(b, 1, (size_t)size, f) == (size_t)size) {
+                *out = b;
+                *len = (size_t)size;
+                rc = 0;
+            } else {
+                free(b);
+            }
+        }
+        fclose(f);
+    }
+    sg_platform_storage_unlock();
+    return rc;
+}
+
+/* opens a sealed index file: 1 ok, 0 not there, -1 damaged */
+static int idx_load_one(const char *ext, const char *bin83, idx_t *x)
+{
+    char n83[13], path[64];
+    if (!idx_name(ext, n83)) return -1;
+    snprintf(path, sizeof(path), "%s/%s", SG_STORE_DIR, n83);
+    struct stat st;
+    if (!sg_platform_storage_lock(5000)) return -1;
+    bool there = stat(path, &st) == 0;
+    sg_platform_storage_unlock();
+    if (!there) return 0;
+    uint8_t *raw = NULL;
+    size_t rl = 0;
+    if (read_whole(path, &raw, &rl) != 0) return -1;
+    /* the padding (to 4 KB) follows the sealed part: its length first */
+    int rc = -1;
+    if (rl >= 4 + SG_SEAL_OVERHEAD) {
+        size_t sl = (size_t)raw[0] | ((size_t)raw[1] << 8) | ((size_t)raw[2] << 16) | ((size_t)raw[3] << 24);
+        if (sl >= SG_SEAL_OVERHEAD && sl <= rl - 4) {
+            size_t pl = sl - SG_SEAL_OVERHEAD;
+            uint8_t *pt = malloc(pl ? pl : 1);
+            if (pt && sg_profile_file_open(bin83, raw + 4, sl, pt) == 0) rc = deserialise(x, pt, pl) ? 1 : -1;
+            if (pt) {
+                sodium_memzero(pt, pl);
+                free(pt);
+            }
+        }
+    }
+    free(raw);
+    return rc;
+}
+
+static int idx_save(void)
+{
+    idx_t *x = s_x;
+    char bin83[13], tmp83[13], old83[13];
+    if (!idx_name("bin", bin83) || !idx_name("tmp", tmp83) || !idx_name("old", old83)) return SG_FILES_ERR_CLOSED;
+    wbuf_t w = { 0 };
+    serialise(x, &w);
+    if (w.bad || w.len > IDX_MAX_BYTES) {
+        if (w.b) {
+            sodium_memzero(w.b, w.cap);
+            free(w.b);
+        }
+        return SG_FILES_ERR_NOMEM;
+    }
+    size_t sl = w.len + SG_SEAL_OVERHEAD;
+    size_t total = ((4 + sl + 4095) / 4096) * 4096;
+    uint8_t *out = calloc(1, total);
+    int rc = SG_FILES_ERR_NOMEM;
+    if (out) {
+        out[0] = (uint8_t)sl;
+        out[1] = (uint8_t)(sl >> 8);
+        out[2] = (uint8_t)(sl >> 16);
+        out[3] = (uint8_t)(sl >> 24);
+        if (sg_profile_file_seal(bin83, w.b, w.len, out + 4) != 0) {
+            rc = SG_FILES_ERR_CLOSED;
+        } else {
+            randombytes_buf(out + 4 + sl, total - 4 - sl);
+            char tp[64], bp[64], op[64];
+            snprintf(tp, sizeof(tp), "%s/%s", SG_STORE_DIR, tmp83);
+            snprintf(bp, sizeof(bp), "%s/%s", SG_STORE_DIR, bin83);
+            snprintf(op, sizeof(op), "%s/%s", SG_STORE_DIR, old83);
+            rc = SG_FILES_ERR_IO;
+            if (sg_platform_storage_lock(5000)) {
+                FILE *f = fopen(tp, "wb");
+                bool ok = f && fwrite(out, 1, total, f) == total;
+                if (f && fclose(f) != 0) ok = false;
+                if (ok) {
+                    remove(op);
+                    struct stat st;
+                    bool had = stat(bp, &st) == 0;
+                    if (!had || rename(bp, op) == 0) {
+                        if (rename(tp, bp) == 0) {
+                            remove(op);
+                            rc = SG_FILES_OK;
+                        } else if (had) {
+                            rename(op, bp);
+                        }
+                    }
+                }
+                if (rc != SG_FILES_OK) remove(tp);
+                sg_platform_storage_unlock();
+            }
+        }
+        sodium_memzero(out, total);
+        free(out);
+    }
+    sodium_memzero(w.b, w.cap);
+    free(w.b);
+    if (rc != SG_FILES_OK) FLOGW("index not saved (%d)", rc);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------
+ * Lookups
+ * ------------------------------------------------------------------- */
+
+static node_t *node_find(uint32_t id)
+{
+    if (!id) return NULL;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        if (s_x->nodes[i].id == id) return &s_x->nodes[i];
+    }
+    return NULL;
+}
+
+static blob_t *blob_find(uint64_t id)
+{
+    if (!id) return NULL;
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        if (s_x->blobs[i].id == id) return &s_x->blobs[i];
+    }
+    return NULL;
+}
+
+static cref_t *cref_find(int slot, const char *msg_id)
+{
+    if (!msg_id || slot < 0 || slot > 255) return NULL;
+    for (uint32_t i = 0; i < s_x->nrefs; i++) {
+        cref_t *c = &s_x->refs[i];
+        if (c->slot == (uint8_t)slot && strcmp(c->msg_id, msg_id) == 0) return c;
+    }
+    return NULL;
+}
+
+static uint32_t new_id(void)
+{
+    uint32_t id = s_x->next_id++;
+    if (s_x->next_id == 0) s_x->next_id = 1;
+    while (id == 0 || node_find(id)) id = s_x->next_id++;
+    return id;
+}
+
+static blob_t *blob_add(uint64_t id, uint64_t size, uint8_t kind, uint8_t state)
+{
+    if (s_x->nblobs >= SG_FILES_BLOBS_MAX) return NULL;
+    blob_t *b = &s_x->blobs[s_x->nblobs++];
+    memset(b, 0, sizeof(*b));
+    b->id = id;
+    b->size = size;
+    b->kind = kind;
+    b->state = state;
+    return b;
+}
+
+static void blob_remove_at(uint32_t i)
+{
+    s_x->blobs[i] = s_x->blobs[s_x->nblobs - 1];
+    memset(&s_x->blobs[--s_x->nblobs], 0, sizeof(blob_t));
+}
+
+/* one reference less; the file goes with the last (the index is saved
+ * by the caller) */
+static void blob_unref(uint64_t id)
+{
+    if (!id) return;
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        blob_t *b = &s_x->blobs[i];
+        if (b->id != id) continue;
+        if (b->refs > 1) {
+            b->refs--;
+            return;
+        }
+        sg_store_delete(b->id);
+        blob_remove_at(i);
+        return;
+    }
+}
+
+static void blob_ref(uint64_t id)
+{
+    blob_t *b = blob_find(id);
+    if (b && b->refs < UINT16_MAX) b->refs++;
+}
+
+static int depth_of(uint32_t id)
+{
+    int d = 0;
+    for (node_t *n = node_find(id); n && d <= SG_FILES_DEPTH_MAX + 1; n = node_find(n->parent)) d++;
+    return d;
+}
+
+/* levels of folders below a folder (itself: 1) */
+static int height_of(uint32_t id)
+{
+    int h = 1;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (n->parent == id && n->folder) {
+            int c = 1 + height_of(n->id);
+            if (c > h) h = c;
+        }
+    }
+    return h;
+}
+
+static void to_pub(const node_t *n, sg_files_node_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->id = n->id;
+    o->parent = n->parent;
+    o->area = n->area;
+    o->folder = n->folder != 0;
+    o->flags = n->flags;
+    o->contact = n->contact;
+    o->kind = (sg_xftp_kind_t)n->kind;
+    o->note = n->note;
+    o->size = n->size;
+    o->added = n->added;
+    o->duration = n->duration;
+    memcpy(o->name, n->name, sizeof(o->name));
+}
+
+/* ---------------------------------------------------------------------
+ * Opening
+ * ------------------------------------------------------------------- */
+
+static void migrate_notes(void)
+{
+    sg_note_info_t *notes = calloc(SG_VAULT_MAX_NOTES, sizeof(*notes));
+    if (!notes) return;
+    int n = sg_vault_list(notes, SG_VAULT_MAX_NOTES);
+    for (int i = 0; i < n && s_x->nnodes < SG_FILES_NODES_MAX; i++) {
+        node_t *nd = &s_x->nodes[s_x->nnodes++];
+        memset(nd, 0, sizeof(*nd));
+        nd->id = new_id();
+        nd->area = SG_AREA_NOTES;
+        nd->contact = -1;
+        nd->note = notes[i].id;
+        nd->added = notes[i].edited;
+        nd->duration = -1;
+        copy_name(nd->name, notes[i].title);
+    }
+    if (n > 0) FLOGI("%d note(s) taken into the vault's Notes", n);
+    sodium_memzero(notes, SG_VAULT_MAX_NOTES * sizeof(*notes));
+    free(notes);
+}
+
+int sg_files_open(void)
+{
+    mx_take();
+    if (s_x) {
+        mx_give();
+        return SG_FILES_OK;
+    }
+    if (!sg_profile_is_open() || !smp_storage_sd_available()) {
+        mx_give();
+        return SG_FILES_ERR_CLOSED;
+    }
+    char bin83[13];
+    if (!idx_name("bin", bin83)) {
+        mx_give();
+        return SG_FILES_ERR_CLOSED;
+    }
+    idx_t *x = idx_new();
+    if (!x) {
+        mx_give();
+        return SG_FILES_ERR_NOMEM;
+    }
+    int rc = idx_load_one("bin", bin83, x);
+    if (rc != 1) {
+        idx_t *y = idx_new();
+        int r2 = y ? idx_load_one("old", bin83, y) : -1;
+        if (r2 == 1) {
+            idx_free(x);
+            x = y;
+            rc = 1;
+        } else {
+            idx_free(y);
+            if (rc == -1 || r2 == -1) {
+                /* damaged: start again rather than lose the device's use
+                 * (the stored files of the old index stay unreachable and
+                 * are removed by the next cleanup) */
+                FLOGW("file index damaged, a new one is started");
+            }
+            idx_free(x);
+            x = idx_new();
+            if (!x) {
+                mx_give();
+                return SG_FILES_ERR_NOMEM;
+            }
+            rc = 0;
+        }
+    }
+    s_x = x;
+    bool dirty = false;
+    if (rc == 0) {
+        migrate_notes();
+        dirty = true;
+    }
+    /* files a lock or a power cut left half-written */
+    for (uint32_t i = 0; i < s_x->nblobs;) {
+        if (s_x->blobs[i].state == BLOB_WRITING) {
+            sg_store_delete(s_x->blobs[i].id);
+            blob_remove_at(i);
+            dirty = true;
+        } else {
+            i++;
+        }
+    }
+    if (dirty) idx_save();
+    mx_give();
+    return SG_FILES_OK;
+}
+
+void sg_files_close(void)
+{
+    mx_take();
+    idx_free(s_x);
+    s_x = NULL;
+    mx_give();
+}
+
+bool sg_files_ready(void)
+{
+    return s_x != NULL;
+}
+
+/* takes the mutex: false (and released) when closed */
+static bool enter(void)
+{
+    mx_take();
+    if (s_x && sg_profile_is_open()) return true;
+    mx_give();
+    return false;
+}
+
+bool sg_files_auto_copy(void)
+{
+    if (!enter()) return true;
+    bool on = !(s_x->flags & IDX_NO_COPY);
+    mx_give();
+    return on;
+}
+
+int sg_files_set_auto_copy(bool on)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    uint8_t old = s_x->flags;
+    if (on) s_x->flags &= (uint8_t)~IDX_NO_COPY;
+    else s_x->flags |= IDX_NO_COPY;
+    int rc = idx_save();
+    if (rc != SG_FILES_OK) s_x->flags = old;
+    mx_give();
+    return rc;
+}
+
+int sg_files_own_files(char (*out)[13], int cap)
+{
+    int n = 0;
+    static const char *const ext[] = { "bin", "old", "tmp" };
+    for (int k = 0; k < 3 && n < cap; k++) {
+        if (idx_name(ext[k], out[n])) n++;
+    }
+    mx_take();
+    bool opened = false;
+    if (!s_x && sg_profile_is_open()) {
+        mx_give();
+        opened = sg_files_open() == SG_FILES_OK;
+        mx_take();
+    }
+    for (uint32_t i = 0; s_x && i < s_x->nblobs && n < cap; i++) {
+        if (sg_store_name(s_x->blobs[i].id, out[n])) n++;
+    }
+    (void)opened;
+    mx_give();
+    return n;
+}
+
+/* ---------------------------------------------------------------------
+ * The vault
+ * ------------------------------------------------------------------- */
+
+static int cmp_name(const node_t *a, const node_t *b)
+{
+    return strcasecmp(a->name, b->name);
+}
+
+/* order: contact folders, own folders (each by name), items newest first */
+static int rank(const node_t *n)
+{
+    if (!n->folder) return 2;
+    return (n->flags & SG_FILES_FOLDER_CONTACT) ? 0 : 1;
+}
+
+static int cmp_nodes(const void *pa, const void *pb)
+{
+    const node_t *a = *(const node_t *const *)pa, *b = *(const node_t *const *)pb;
+    int ra = rank(a), rb = rank(b);
+    if (ra != rb) return ra - rb;
+    if (ra < 2) return cmp_name(a, b);
+    if (a->added != b->added) return a->added > b->added ? -1 : 1;
+    return a->id > b->id ? -1 : 1;
+}
+
+int sg_files_list(sg_area_t area, uint32_t parent, sg_files_node_t *out, int cap)
+{
+    if (area >= SG_AREA_COUNT || (cap > 0 && !out)) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    const node_t **v = malloc(sizeof(*v) * (s_x->nnodes ? s_x->nnodes : 1));
+    if (!v) {
+        mx_give();
+        return SG_FILES_ERR_NOMEM;
+    }
+    int n = 0;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        const node_t *nd = &s_x->nodes[i];
+        if (nd->area == area && nd->parent == parent) v[n++] = nd;
+    }
+    qsort(v, (size_t)n, sizeof(*v), cmp_nodes);
+    for (int i = 0; i < n && i < cap; i++) to_pub(v[i], &out[i]);
+    free(v);
+    mx_give();
+    return n;
+}
+
+int sg_files_get(uint32_t id, sg_files_node_t *out)
+{
+    if (!out) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    if (n) to_pub(n, out);
+    mx_give();
+    return n ? SG_FILES_OK : SG_FILES_ERR_NOT_FOUND;
+}
+
+int sg_files_count_area(sg_area_t area)
+{
+    if (!enter()) return 0;
+    int c = 0;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        if (s_x->nodes[i].area == area && !s_x->nodes[i].folder) c++;
+    }
+    mx_give();
+    return c;
+}
+
+static int count_in(uint32_t folder)
+{
+    int c = 0;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (n->parent != folder) continue;
+        c += n->folder ? count_in(n->id) : 1;
+    }
+    return c;
+}
+
+int sg_files_count_in(uint32_t folder)
+{
+    if (!enter()) return 0;
+    int c = count_in(folder);
+    mx_give();
+    return c;
+}
+
+int sg_files_recent(sg_files_node_t *out, int cap)
+{
+    if (cap > 0 && !out) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    int n = 0;
+    for (int k = 0; k < cap; k++) {
+        const node_t *best = NULL;
+        for (uint32_t i = 0; i < s_x->nnodes; i++) {
+            const node_t *nd = &s_x->nodes[i];
+            if (nd->folder) continue;
+            bool taken = false;
+            for (int j = 0; j < n && !taken; j++) taken = out[j].id == nd->id;
+            if (taken) continue;
+            if (!best || nd->added > best->added || (nd->added == best->added && nd->id > best->id)) best = nd;
+        }
+        if (!best) break;
+        to_pub(best, &out[n++]);
+    }
+    mx_give();
+    return n;
+}
+
+int sg_files_folder_path(uint32_t id, char *out, size_t cap)
+{
+    if (!out || cap == 0) return SG_FILES_ERR_ARG;
+    out[0] = '\0';
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    if (!n) {
+        mx_give();
+        return SG_FILES_ERR_NOT_FOUND;
+    }
+    const node_t *chain[SG_FILES_DEPTH_MAX + 2];
+    int k = 0;
+    for (node_t *p = n->folder ? n : node_find(n->parent); p && k < SG_FILES_DEPTH_MAX + 1; p = node_find(p->parent))
+        chain[k++] = p;
+    size_t len = 0;
+    for (int i = k - 1; i >= 0; i--) {
+        int w = snprintf(out + len, cap - len, "%s%s", len ? " / " : "", chain[i]->name);
+        if (w < 0 || (size_t)w >= cap - len) break;
+        len += (size_t)w;
+    }
+    mx_give();
+    return SG_FILES_OK;
+}
+
+int sg_files_depth(uint32_t id)
+{
+    if (!enter()) return 0;
+    int d = depth_of(id);
+    mx_give();
+    return d;
+}
+
+static node_t *node_add(void)
+{
+    if (s_x->nnodes >= SG_FILES_NODES_MAX) return NULL;
+    node_t *n = &s_x->nodes[s_x->nnodes++];
+    memset(n, 0, sizeof(*n));
+    n->id = new_id();
+    n->contact = -1;
+    n->duration = -1;
+    n->added = now_s();
+    return n;
+}
+
+static int folder_new_locked(uint8_t area, uint32_t parent, const char *name, uint8_t flags, int contact,
+                             uint32_t *id)
+{
+    if (parent) {
+        node_t *p = node_find(parent);
+        if (!p || !p->folder || p->area != area) return SG_FILES_ERR_NOT_FOUND;
+        if (depth_of(parent) + 1 > SG_FILES_DEPTH_MAX) return SG_FILES_ERR_DEPTH;
+    }
+    node_t *n = node_add();
+    if (!n) return SG_FILES_ERR_FULL;
+    n->area = area;
+    n->parent = parent;
+    n->folder = 1;
+    n->flags = flags;
+    n->contact = (int8_t)contact;
+    copy_name(n->name, name);
+    if (id) *id = n->id;
+    return SG_FILES_OK;
+}
+
+int sg_files_folder_new(sg_area_t area, uint32_t parent, const char *name, uint32_t *id)
+{
+    if (area >= SG_AREA_COUNT || !name_ok(name)) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    uint32_t nid = 0;
+    int rc = folder_new_locked((uint8_t)area, parent, name, 0, -1, &nid);
+    if (rc == SG_FILES_OK) {
+        rc = idx_save();
+        if (rc != SG_FILES_OK) {
+            s_x->nnodes--;
+        } else if (id) {
+            *id = nid;
+        }
+    }
+    mx_give();
+    return rc;
+}
+
+int sg_files_rename(uint32_t id, const char *name)
+{
+    if (!name_ok(name)) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    int rc = SG_FILES_ERR_NOT_FOUND;
+    if (n) {
+        char old[SG_FILES_NAME_MAX];
+        memcpy(old, n->name, sizeof(old));
+        copy_name(n->name, name);
+        rc = idx_save();
+        if (rc != SG_FILES_OK) memcpy(n->name, old, sizeof(old));
+    }
+    mx_give();
+    return rc;
+}
+
+static bool is_below(uint32_t id, uint32_t maybe_ancestor)
+{
+    for (node_t *n = node_find(id); n; n = node_find(n->parent)) {
+        if (n->id == maybe_ancestor) return true;
+    }
+    return false;
+}
+
+int sg_files_move(uint32_t id, uint32_t parent)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    int rc = SG_FILES_OK;
+    if (!n) {
+        rc = SG_FILES_ERR_NOT_FOUND;
+    } else if (parent) {
+        node_t *p = node_find(parent);
+        if (!p || !p->folder || p->area != n->area) rc = SG_FILES_ERR_NOT_FOUND;
+        else if (n->folder && is_below(parent, id)) rc = SG_FILES_ERR_DEPTH;
+        else if (n->folder && depth_of(parent) + height_of(id) > SG_FILES_DEPTH_MAX) rc = SG_FILES_ERR_DEPTH;
+    }
+    if (rc == SG_FILES_OK && n->parent != parent) {
+        uint32_t old = n->parent;
+        n->parent = parent;
+        rc = idx_save();
+        if (rc != SG_FILES_OK) n->parent = old;
+    }
+    mx_give();
+    return rc;
+}
+
+/* copies node id under parent; *made counts new nodes (undone on failure) */
+static int copy_locked(uint32_t id, uint32_t parent, uint32_t *new_id_out)
+{
+    node_t *n = node_find(id);
+    if (!n) return SG_FILES_ERR_NOT_FOUND;
+    node_t src = *n;
+    node_t *c = node_add();
+    if (!c) return SG_FILES_ERR_FULL;
+    uint32_t cid = c->id;
+    *c = src;
+    c->id = cid;
+    c->parent = parent;
+    c->added = now_s();
+    if (!src.folder) {
+        if (src.blob) blob_ref(src.blob);
+        if (src.note) {
+            /* a note's copy is an item for the same note */
+        }
+    } else {
+        c->flags &= (uint8_t)~SG_FILES_FOLDER_CONTACT;
+        c->contact = -1;
+        /* the children of the source as they are now (the new folder's id
+         * is not among them) */
+        uint32_t n0 = s_x->nnodes;
+        for (uint32_t i = 0; i < n0; i++) {
+            if (s_x->nodes[i].parent == src.id && s_x->nodes[i].id != cid) {
+                int rc = copy_locked(s_x->nodes[i].id, cid, NULL);
+                if (rc != SG_FILES_OK) return rc;
+            }
+        }
+    }
+    if (new_id_out) *new_id_out = cid;
+    return SG_FILES_OK;
+}
+
+static void delete_locked(uint32_t id);
+
+int sg_files_copy(uint32_t id, uint32_t parent, uint32_t *new_id_out)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    int rc = SG_FILES_OK;
+    if (!n) {
+        rc = SG_FILES_ERR_NOT_FOUND;
+    } else if (parent) {
+        node_t *p = node_find(parent);
+        if (!p || !p->folder || p->area != n->area) rc = SG_FILES_ERR_NOT_FOUND;
+        else if (n->folder && is_below(parent, id)) rc = SG_FILES_ERR_DEPTH;
+        else if (n->folder && depth_of(parent) + height_of(id) > SG_FILES_DEPTH_MAX) rc = SG_FILES_ERR_DEPTH;
+    }
+    uint32_t cid = 0;
+    if (rc == SG_FILES_OK) {
+        rc = copy_locked(id, parent, &cid);
+        if (rc == SG_FILES_OK) rc = idx_save();
+        if (rc != SG_FILES_OK && cid) delete_locked(cid);
+        else if (rc != SG_FILES_OK) {
+            /* the first node could not be made: nothing to undo */
+        }
+    }
+    if (rc == SG_FILES_OK && new_id_out) *new_id_out = cid;
+    mx_give();
+    return rc;
+}
+
+static void node_remove(uint32_t id)
+{
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        if (s_x->nodes[i].id != id) continue;
+        node_t n = s_x->nodes[i];
+        s_x->nodes[i] = s_x->nodes[s_x->nnodes - 1];
+        memset(&s_x->nodes[--s_x->nnodes], 0, sizeof(node_t));
+        if (!n.folder && n.blob) blob_unref(n.blob);
+        /* a chat that showed "In the vault: ..." for it no longer does */
+        for (uint32_t k = 0; k < s_x->nrefs; k++) {
+            if (s_x->refs[k].item == n.id) s_x->refs[k].item = 0;
+        }
+        sodium_memzero(&n, sizeof(n));
+        return;
+    }
+}
+
+static void delete_locked(uint32_t id)
+{
+    node_t *n = node_find(id);
+    if (!n) return;
+    if (n->folder) {
+        for (;;) {
+            uint32_t child = 0;
+            for (uint32_t i = 0; i < s_x->nnodes && !child; i++) {
+                if (s_x->nodes[i].parent == id) child = s_x->nodes[i].id;
+            }
+            if (!child) break;
+            delete_locked(child);
+        }
+    }
+    node_remove(id);
+}
+
+int sg_files_delete(uint32_t id)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    int rc = SG_FILES_ERR_NOT_FOUND;
+    if (node_find(id)) {
+        delete_locked(id);
+        rc = idx_save();
+    }
+    mx_give();
+    return rc;
+}
+
+int sg_files_load(uint32_t id, size_t max, uint8_t **buf, size_t *len)
+{
+    if (!buf || !len) return SG_FILES_ERR_ARG;
+    *buf = NULL;
+    *len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    uint64_t blob = n && !n->folder ? n->blob : 0;
+    mx_give();
+    if (!blob) return SG_FILES_ERR_NOT_FOUND;
+    int rc = sg_store_load(blob, max, buf, len);
+    return rc == SG_STORE_OK ? SG_FILES_OK : rc == SG_STORE_ERR_TOO_LARGE ? SG_FILES_ERR_TOO_LARGE
+                                         : rc == SG_STORE_ERR_AUTH ? SG_FILES_ERR_AUTH : SG_FILES_ERR_IO;
+}
+
+void sg_files_free(uint8_t *buf, size_t len)
+{
+    sg_store_free(buf, len);
+}
+
+int sg_files_note_put(uint32_t note, const char *title, int64_t edited, uint32_t parent)
+{
+    if (!note) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *found = NULL;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (!n->folder && n->area == SG_AREA_NOTES && n->note == note) {
+            /* every copy shows the note's title */
+            copy_name(n->name, title);
+            n->added = edited;
+            found = n;
+        }
+    }
+    int rc = SG_FILES_OK;
+    if (!found) {
+        node_t *p = parent ? node_find(parent) : NULL;
+        if (parent && (!p || !p->folder || p->area != SG_AREA_NOTES)) parent = 0;
+        node_t *n = node_add();
+        if (!n) {
+            rc = SG_FILES_ERR_FULL;
+        } else {
+            n->area = SG_AREA_NOTES;
+            n->parent = parent;
+            n->note = note;
+            n->added = edited;
+            copy_name(n->name, title);
+        }
+    }
+    if (rc == SG_FILES_OK) rc = idx_save();
+    mx_give();
+    return rc;
+}
+
+void sg_files_note_gone(uint32_t note)
+{
+    if (!enter()) return;
+    bool any = false;
+    for (uint32_t i = 0; i < s_x->nnodes;) {
+        node_t *n = &s_x->nodes[i];
+        if (!n->folder && n->area == SG_AREA_NOTES && n->note == note) {
+            node_remove(n->id);
+            any = true;
+        } else {
+            i++;
+        }
+    }
+    if (any) idx_save();
+    mx_give();
+}
+
+/* ---------------------------------------------------------------------
+ * Attachments in chats
+ * ------------------------------------------------------------------- */
+
+static cref_t *cref_add(int slot, const char *msg_id)
+{
+    if (s_x->nrefs >= SG_FILES_REFS_MAX) return NULL;
+    cref_t *c = &s_x->refs[s_x->nrefs++];
+    memset(c, 0, sizeof(*c));
+    c->slot = (uint8_t)slot;
+    c->duration = -1;
+    snprintf(c->msg_id, sizeof(c->msg_id), "%s", msg_id);
+    return c;
+}
+
+static void cref_drop(cref_t *c)
+{
+    blob_unref(c->blob);
+    blob_unref(c->descr);
+    blob_unref(c->preview);
+    uint32_t i = (uint32_t)(c - s_x->refs);
+    s_x->refs[i] = s_x->refs[s_x->nrefs - 1];
+    memset(&s_x->refs[--s_x->nrefs], 0, sizeof(cref_t));
+}
+
+static bool msg_id_ok(const char *id)
+{
+    size_t n = id ? strlen(id) : 0;
+    return n > 0 && n <= SG_XFTP_MSGID_MAX;
+}
+
+int sg_files_chat_offer(int slot, const char *msg_id, const sg_xftp_rx_info_t *info, const char *descr,
+                        size_t descr_len, const uint8_t *preview, size_t preview_len)
+{
+    if (slot < 0 || slot > 255 || !msg_id_ok(msg_id) || !info || !descr || !descr_len) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    if (cref_find(slot, msg_id)) {
+        mx_give();
+        return SG_FILES_OK;
+    }
+    if (s_x->nrefs >= SG_FILES_REFS_MAX || s_x->nblobs + 2 > SG_FILES_BLOBS_MAX) {
+        mx_give();
+        return SG_FILES_ERR_FULL;
+    }
+    mx_give();
+    /* the store's writes without the mutex */
+    uint64_t d = 0, p = 0;
+    int rc = sg_store_put((const uint8_t *)descr, descr_len, &d);
+    if (rc == SG_STORE_OK && preview && preview_len) rc = sg_store_put(preview, preview_len, &p);
+    if (rc != SG_STORE_OK) {
+        if (d) sg_store_delete(d);
+        return rc == SG_STORE_ERR_NOKEY ? SG_FILES_ERR_CLOSED : SG_FILES_ERR_IO;
+    }
+    if (!enter()) {
+        sg_store_delete(d);
+        if (p) sg_store_delete(p);
+        return SG_FILES_ERR_CLOSED;
+    }
+    rc = SG_FILES_OK;
+    cref_t *c = cref_find(slot, msg_id) ? NULL : cref_add(slot, msg_id);
+    blob_t *bd = c ? blob_add(d, descr_len, 0, BLOB_OK) : NULL;
+    blob_t *bp = (bd && p) ? blob_add(p, preview_len, 0, BLOB_OK) : NULL;
+    if (!c || !bd || (p && !bp)) {
+        if (c) s_x->nrefs--;
+        if (bd) s_x->nblobs--;
+        sg_store_delete(d);
+        if (p) sg_store_delete(p);
+        rc = c ? SG_FILES_ERR_FULL : SG_FILES_OK;
+    } else {
+        bd->refs = 1;
+        if (bp) bp->refs = 1;
+        c->state = SG_FILES_CHAT_PENDING;
+        c->kind = (uint8_t)info->kind;
+        c->size = info->size;
+        c->duration = info->duration;
+        copy_name(c->name, info->name);
+        c->descr = d;
+        c->preview = p;
+        rc = idx_save();
+        if (rc != SG_FILES_OK) cref_drop(c);
+    }
+    mx_give();
+    return rc;
+}
+
+int sg_files_chat_get(int slot, const char *msg_id, sg_files_chat_t *out)
+{
+    if (!out) return SG_FILES_ERR_ARG;
+    memset(out, 0, sizeof(*out));
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    if (c) {
+        out->state = (sg_files_chat_state_t)c->state;
+        out->kind = (sg_xftp_kind_t)c->kind;
+        out->size = c->size;
+        out->duration = c->duration;
+        memcpy(out->name, c->name, sizeof(out->name));
+        out->has_preview = c->preview != 0;
+        out->item = c->item;
+    }
+    mx_give();
+    return c ? SG_FILES_OK : SG_FILES_ERR_NOT_FOUND;
+}
+
+int sg_files_chat_pending_data(int slot, const char *msg_id, char **descr, size_t *descr_len, uint8_t **preview,
+                               size_t *preview_len)
+{
+    if (!descr || !descr_len) return SG_FILES_ERR_ARG;
+    *descr = NULL;
+    *descr_len = 0;
+    if (preview) *preview = NULL;
+    if (preview_len) *preview_len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    uint64_t d = c && c->state == SG_FILES_CHAT_PENDING ? c->descr : 0;
+    uint64_t p = c ? c->preview : 0;
+    mx_give();
+    if (!d) return SG_FILES_ERR_NOT_FOUND;
+    uint8_t *b = NULL;
+    size_t l = 0;
+    int rc = sg_store_load(d, 1024 * 1024, &b, &l);
+    if (rc != SG_STORE_OK) return SG_FILES_ERR_IO;
+    char *t = malloc(l + 1);
+    if (!t) {
+        sg_store_free(b, l);
+        return SG_FILES_ERR_NOMEM;
+    }
+    memcpy(t, b, l);
+    t[l] = '\0';
+    sg_store_free(b, l);
+    *descr = t;
+    *descr_len = l;
+    if (p && preview && preview_len && sg_store_load(p, 64 * 1024, preview, preview_len) != SG_STORE_OK) {
+        *preview = NULL;
+        *preview_len = 0;
+    }
+    return SG_FILES_OK;
+}
+
+int sg_files_chat_pending_list(int slot, char (*out)[SG_XFTP_MSGID_MAX + 1], int *slots, int cap)
+{
+    if (cap > 0 && !out) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    int n = 0;
+    for (uint32_t i = 0; i < s_x->nrefs && n < cap; i++) {
+        cref_t *c = &s_x->refs[i];
+        if (c->state != SG_FILES_CHAT_PENDING || (slot >= 0 && c->slot != (uint8_t)slot)) continue;
+        memcpy(out[n], c->msg_id, sizeof(c->msg_id));
+        if (slots) slots[n] = c->slot;
+        n++;
+    }
+    mx_give();
+    return n;
+}
+
+int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, size_t *len)
+{
+    if (!buf || !len) return SG_FILES_ERR_ARG;
+    *buf = NULL;
+    *len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    uint64_t b = c && c->state == SG_FILES_CHAT_STORED ? c->blob : 0;
+    mx_give();
+    if (!b) return SG_FILES_ERR_NOT_FOUND;
+    int rc = sg_store_load(b, max, buf, len);
+    return rc == SG_STORE_OK ? SG_FILES_OK : rc == SG_STORE_ERR_TOO_LARGE ? SG_FILES_ERR_TOO_LARGE
+                                         : rc == SG_STORE_ERR_AUTH ? SG_FILES_ERR_AUTH : SG_FILES_ERR_IO;
+}
+
+int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len)
+{
+    if (!buf || !len) return SG_FILES_ERR_ARG;
+    *buf = NULL;
+    *len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    uint64_t p = c ? c->preview : 0;
+    mx_give();
+    if (!p) return SG_FILES_ERR_NOT_FOUND;
+    return sg_store_load(p, 64 * 1024, buf, len) == SG_STORE_OK ? SG_FILES_OK : SG_FILES_ERR_IO;
+}
+
+int sg_files_chat_remove(int slot, const char *msg_id)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    int rc = SG_FILES_ERR_NOT_FOUND;
+    if (c) {
+        /* the reference goes; the entry stays as "removed" so the chat
+         * does not offer the file again */
+        blob_unref(c->blob);
+        blob_unref(c->descr);
+        blob_unref(c->preview);
+        c->blob = c->descr = c->preview = 0;
+        c->item = 0;
+        c->state = SG_FILES_CHAT_REMOVED;
+        rc = idx_save();
+    }
+    mx_give();
+    return rc;
+}
+
+/* a new item for blob in folder (0: the area's top) */
+static node_t *item_add(const cref_t *c, uint32_t folder)
+{
+    node_t *n = node_add();
+    if (!n) return NULL;
+    n->area = (uint8_t)sg_files_area_of((sg_xftp_kind_t)c->kind);
+    n->parent = folder;
+    n->kind = c->kind;
+    n->size = c->size;
+    n->duration = c->duration;
+    n->blob = c->blob;
+    copy_name(n->name, c->name);
+    blob_ref(c->blob);
+    return n;
+}
+
+int sg_files_chat_save(int slot, const char *msg_id, uint32_t folder, uint32_t *item)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    int rc = SG_FILES_OK;
+    if (!c || c->state != SG_FILES_CHAT_STORED || !c->blob) {
+        rc = SG_FILES_ERR_NOT_FOUND;
+    } else if (folder) {
+        node_t *p = node_find(folder);
+        if (!p || !p->folder || p->area != sg_files_area_of((sg_xftp_kind_t)c->kind)) rc = SG_FILES_ERR_NOT_FOUND;
+    }
+    if (rc == SG_FILES_OK) {
+        node_t *n = item_add(c, folder);
+        if (!n) {
+            rc = SG_FILES_ERR_FULL;
+        } else {
+            uint32_t id = n->id;
+            if (!c->item) c->item = id;
+            rc = idx_save();
+            if (rc != SG_FILES_OK) {
+                node_remove(id);
+            } else if (item) {
+                *item = id;
+            }
+        }
+    }
+    mx_give();
+    return rc;
+}
+
+void sg_files_contact_gone(int slot, const char *last_name)
+{
+    if (!enter()) return;
+    for (uint32_t i = 0; i < s_x->nrefs;) {
+        if (s_x->refs[i].slot == (uint8_t)slot) cref_drop(&s_x->refs[i]);
+        else i++;
+    }
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (n->folder && n->contact == slot) {
+            n->contact = -1;
+            if (name_ok(last_name)) copy_name(n->name, last_name);
+        }
+    }
+    idx_save();
+    mx_give();
+}
+
+/* the contact folder of slot in area, made when there is none */
+static uint32_t contact_folder(uint8_t area, int slot, const char *name)
+{
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (n->folder && n->area == area && n->contact == slot && (n->flags & SG_FILES_FOLDER_CONTACT)) {
+            if (name_ok(name)) copy_name(n->name, name);
+            return n->id;
+        }
+    }
+    uint32_t id = 0;
+    if (folder_new_locked(area, 0, name_ok(name) ? name : "?", SG_FILES_FOLDER_CONTACT, slot, &id) != SG_FILES_OK)
+        return 0;
+    return id;
+}
+
+static int dl_begin(void *ctx, uint64_t size, const char *name)
+{
+    (void)name;
+    sg_files_dl_t *dl = ctx;
+    if (dl->w) return -1;
+    if (!enter()) return -1;
+    if (s_x->nblobs >= SG_FILES_BLOBS_MAX) {
+        mx_give();
+        return -1;
+    }
+    mx_give();
+    uint64_t id = 0;
+    if (sg_store_create(&id, &dl->w) != SG_STORE_OK) return -1;
+    /* in the index before anything is written: a lock or a power cut in
+     * between leaves a file the next open removes */
+    if (!enter()) {
+        sg_store_abort(dl->w);
+        dl->w = NULL;
+        return -1;
+    }
+    blob_t *b = blob_add(id, size, 0, BLOB_WRITING);
+    int rc = b ? idx_save() : SG_FILES_ERR_FULL;
+    if (rc != SG_FILES_OK) {
+        if (b) s_x->nblobs--;
+        mx_give();
+        sg_store_abort(dl->w);
+        dl->w = NULL;
+        return -1;
+    }
+    mx_give();
+    dl->blob = id;
+    dl->size = size;
+    dl->written = 0;
+    return 0;
+}
+
+static int dl_write(void *ctx, const uint8_t *d, size_t n)
+{
+    sg_files_dl_t *dl = ctx;
+    if (!dl->w || dl->written + n > dl->size) return -1;
+    if (sg_store_write(dl->w, d, n) != SG_STORE_OK) return -1;
+    dl->written += n;
+    return 0;
+}
+
+static void dl_forget_blob(sg_files_dl_t *dl)
+{
+    if (!dl->blob || !enter()) return;
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        if (s_x->blobs[i].id == dl->blob) {
+            blob_remove_at(i);
+            idx_save();
+            break;
+        }
+    }
+    mx_give();
+    dl->blob = 0;
+}
+
+static int dl_commit(void *ctx)
+{
+    sg_files_dl_t *dl = ctx;
+    if (!dl->w || dl->written != dl->size) return -1;
+    uint64_t len = 0;
+    int src = sg_store_finish(dl->w, &len);
+    dl->w = NULL;
+    if (src != SG_STORE_OK || len != dl->size) {
+        if (src == SG_STORE_OK) sg_store_delete(dl->blob);
+        dl_forget_blob(dl);
+        return -1;
+    }
+    if (!enter()) {
+        /* the profile went: the file stays half-known and the next open
+         * of the index removes it */
+        return -1;
+    }
+    int rc = -1;
+    blob_t *b = blob_find(dl->blob);
+    cref_t *c = cref_find(dl->slot, dl->msg_id);
+    if (b && c) {
+        b->state = BLOB_OK;
+        b->kind = c->kind;
+        b->refs = 1;
+        blob_unref(c->descr);
+        c->descr = 0;
+        c->blob = dl->blob;
+        c->state = SG_FILES_CHAT_STORED;
+        c->size = dl->size;
+        if (!(s_x->flags & IDX_NO_COPY)) {
+            uint8_t area = (uint8_t)sg_files_area_of((sg_xftp_kind_t)c->kind);
+            uint32_t folder = contact_folder(area, dl->slot, dl->contact);
+            node_t *n = folder ? item_add(c, folder) : NULL;
+            if (n) c->item = n->id;
+        }
+        rc = idx_save() == SG_FILES_OK ? 0 : -1;
+        dl->committed = rc == 0;
+    } else if (b) {
+        /* the chat's entry went meanwhile (the contact was deleted) */
+        uint32_t i = (uint32_t)(b - s_x->blobs);
+        sg_store_delete(b->id);
+        blob_remove_at(i);
+        idx_save();
+    }
+    mx_give();
+    return rc;
+}
+
+static void dl_abort(void *ctx)
+{
+    sg_files_dl_t *dl = ctx;
+    if (dl->w) {
+        sg_store_abort(dl->w);
+        dl->w = NULL;
+    }
+    if (!dl->committed) dl_forget_blob(dl);
+    dl->written = 0;
+}
+
+int sg_files_download_begin(int slot, const char *msg_id, const char *contact_name, sg_files_dl_t **out,
+                            sg_xftp_sink_t *sink)
+{
+    if (!out || !sink || !msg_id_ok(msg_id) || slot < 0 || slot > 255) return SG_FILES_ERR_ARG;
+    *out = NULL;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    bool ok = c && c->state == SG_FILES_CHAT_PENDING;
+    mx_give();
+    if (!ok) return SG_FILES_ERR_NOT_FOUND;
+    sg_files_dl_t *dl = calloc(1, sizeof(*dl));
+    if (!dl) return SG_FILES_ERR_NOMEM;
+    dl->slot = slot;
+    snprintf(dl->msg_id, sizeof(dl->msg_id), "%s", msg_id);
+    copy_name(dl->contact, contact_name);
+    sink->begin = dl_begin;
+    sink->write = dl_write;
+    sink->commit = dl_commit;
+    sink->abort = dl_abort;
+    sink->ctx = dl;
+    *out = dl;
+    return SG_FILES_OK;
+}
+
+uint64_t sg_files_download_written(const sg_files_dl_t *dl)
+{
+    return dl ? dl->written : 0;
+}
+
+void sg_files_download_end(sg_files_dl_t *dl)
+{
+    if (!dl) return;
+    if (dl->w) dl_abort(dl);
+    sodium_memzero(dl, sizeof(*dl));
+    free(dl);
+}

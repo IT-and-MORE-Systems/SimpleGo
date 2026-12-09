@@ -34,6 +34,8 @@
 # test_sg_image   picture decoding (components/sg_image): JPEG and PNG
 #                 into a box, orientations, pixel formats, refusals, every
 #                 cut, damaged copies, cancel (vectors: gen_image_vectors.py)
+# test_sg_files   the encrypted file store and the vault's index: blocks,
+#                 tampering, references, folders, contacts, reopening
 # test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
 #                 X25519, TLS random) draw only from the installed source
 #
@@ -116,7 +118,9 @@ for f in crypto_auth/hmacsha512/auth_hmacsha512 crypto_auth/hmacsha256/auth_hmac
          crypto_sign/ed25519/ref10/sign crypto_stream/salsa20/ref/salsa20_ref \
          crypto_stream/salsa20/stream_salsa20 crypto_stream/xsalsa20/stream_xsalsa20 \
          crypto_verify/verify randombytes/internal/randombytes_internal_random \
-         randombytes/randombytes sodium/codecs sodium/core sodium/runtime sodium/utils; do
+         randombytes/randombytes sodium/codecs sodium/core sodium/runtime sodium/utils \
+         crypto_secretstream/xchacha20poly1305/secretstream_xchacha20poly1305 \
+         crypto_aead/xchacha20poly1305/aead_xchacha20poly1305 crypto_core/hchacha20/core_hchacha20; do
     # shellcheck disable=SC2086
     gcc -c -O1 -w -DSODIUM_STATIC -DCONFIGURED -DNATIVE_LITTLE_ENDIAN -DHAVE_INLINE_ASM=0 \
         $SI "$SS/$f.c" -o "$OUT/sodium/$(echo "$f" | tr / _).o"
@@ -215,6 +219,12 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" \
     -o "$OUT/test_xftp" -lws2_32 -lcrypt32 -ladvapi32
 
+# The file store and the vault's index (state/sg_store.c, state/sg_files.c)
+# on a host directory; the profile's keys are stubbed in the test
+mkdir -p "$OUT/store"
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
+
 # Picture decoding (components/sg_image): the libjpeg-turbo decoder in 8 bits,
 # LodePNG's decoder, sg_image; every heap block counted (sg_image_host_alloc)
 IMG="$R/components/sg_image"
@@ -249,4 +259,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_sg_files $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

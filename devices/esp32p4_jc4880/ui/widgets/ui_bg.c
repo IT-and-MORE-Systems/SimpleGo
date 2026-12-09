@@ -538,8 +538,8 @@ static void build_line(const bg_view_t *v, const int32_t *acc, bool any, const u
 
 /* the base is read only to put back what a light or a shooting star
  * covered, and a preview's corners: the aurora has no lights, so its
- * base is kept only while a shooting star crosses it (written once whole
- * when one starts: meteor_start) */
+ * base is kept only while a shooting star crosses it (the star shows
+ * once the base is whole again: meteor_start) */
 static bool base_live(const bg_view_t *v)
 {
     return v->kind != UI_BG_AURORA || v->role == ROLE_TILE || v->met.on;
@@ -678,7 +678,7 @@ static void meteor_draw(bg_view_t *v, rect_t *out)
 {
     meteor_t *m = &v->met;
     rect_none(out);
-    if (!m->on) return;
+    if (!m->on || m->life < 0) return;
     float life = m->life / m->max;
     if (life >= 1.0f) {
         m->on = false;
@@ -779,8 +779,9 @@ static void meteor_start(bg_view_t *v)
     m->max = urand(900, 1400);
     m->len = v->role == ROLE_CHAT ? 100 : 60;
     m->gold = p->colour == UI_BG_METEOR_GOLD || (p->colour == UI_BG_METEOR_BOTH && urand(0, 1) < 0.4f);
-    /* the aurora's base is kept from now on (base_live): the picture as it is */
-    if (!base_live(v)) memcpy(v->base, v->px, v->stride * v->h);
+    /* the aurora's base is kept from now on (base_live) and is whole
+     * again after 100 ms (a chat's two halves): the star waits for it */
+    if (!base_live(v)) m->life = -100.0f;
     m->on = true;
     if (s_m.on) {
         s_m.meteors++;
@@ -1100,8 +1101,8 @@ static void frame_cb(lv_timer_t *t)
         if (k == UI_BG_OFF || !v->px || !shown(v->obj)) continue;
         any = true;
         meteor_t *m = &v->met;
-        if (m->on) {
-            m->life += dt;
+        /* it flies once it shows (an aurora's waits for its base) */
+        if (m->on && (m->life += dt) > 0) {
             m->x += m->vx * dt;
             m->y += m->vy * dt;
         }

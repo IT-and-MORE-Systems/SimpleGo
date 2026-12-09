@@ -2,10 +2,16 @@
  * SimpleGo - ui_keyboard.h
  * The on-screen keyboard of Setup3bPassword.dc.html: 300 px panel, 52 px
  * keys. QWERTZ in German, QWERTY in English; shift (tap: one letter,
- * double tap: caps lock), a numbers layer (123) and a symbols layer
- * (#+=), umlauts (the "ä ö ü" key for the next letter, or a long press
- * on a, o, u, s), delete (held: repeats), space and an action key named
- * for the context (Join, Done, Send, Continue).
+ * twice: caps lock), a numbers layer (123) and a symbols layer (#+=),
+ * umlauts (the "ä ö ü" key for the next letter), delete (held: repeats),
+ * space and an action key named for the context (Join, Done, Send,
+ * Continue).
+ *
+ * Phone 17c: each letter key shows its second character at the top and
+ * knows gestures: slide up (the capital), slide down (the second
+ * character), hold (the accent row); a slide along space moves the
+ * cursor, a slide left from delete takes whole words, space twice after
+ * a word is a full stop (see ui_keyboard.c).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -41,5 +47,21 @@ bool ui_kb_type_test(const char *utf8);
 
 /** Test builds: press the visible keyboard's action key */
 bool ui_kb_action_test(void);
+
+/** Test builds: compare the visible keyboard's text with expect: -1 the
+ *  same, -2 no keyboard, else the first character that differs; *len
+ *  its length in characters */
+int ui_kb_text_test(const char *expect, uint32_t *len);
+
+/** Test builds: empty the visible keyboard's text */
+bool ui_kb_clear_test(void);
+
+/** Test builds: set a gesture threshold (value > 0) and log it; name
+ *  NULL logs them all */
+bool ui_kb_tune_test(const char *name, int value);
+
+/** Test builds: log where the visible keyboard's keys are: a letter key
+ *  by row and place, the others by kind, each with its centre */
+bool ui_kb_keys_test(void);
 
 #endif /* UI_KEYBOARD_H */

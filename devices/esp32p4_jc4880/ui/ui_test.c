@@ -24,6 +24,11 @@
  *   typepass                 type the test Wi-Fi password (the overlay's)
  *   wifipick                 choose the test network in the network list
  *   action                   the keyboard's action key (Join, Done, Send)
+ *   kbtext TEXT              whether the keyboard's text is TEXT (and where
+ *                            it differs; the text itself is not logged)
+ *   kbclear                  empty the keyboard's text
+ *   kbtune [NAME VALUE]      a gesture threshold (no NAME: all of them)
+ *   kbkeys                   where the keyboard's keys are (row, place, centre)
  *   shot                     a screenshot (tools/p4_screenshot.py)
  *   lang en|de               the language
  *   page                     the name of the top page
@@ -804,6 +809,37 @@ static bool do_etype(const char *s)
     return ui_kb_type_test(d);
 }
 
+/* Phone 17c: the typed text against what a test meant to type; only
+ * whether it matches and where it differs is logged */
+static int s_kb_diff;
+static uint32_t s_kb_len;
+
+static bool do_kbtext(const char *s)
+{
+    s_kb_diff = ui_kb_text_test(s, &s_kb_len);
+    return s_kb_diff != -2;
+}
+
+static bool do_kbclear(const char *s)
+{
+    (void)s;
+    return ui_kb_clear_test();
+}
+
+static bool do_kbtune(const char *s)
+{
+    char name[24] = "";
+    int v = 0;
+    if (!s || sscanf(s, "%23s %d", name, &v) < 1) return ui_kb_tune_test(NULL, 0);
+    return ui_kb_tune_test(name, v);
+}
+
+static bool do_kbkeys(const char *s)
+{
+    (void)s;
+    return ui_kb_keys_test();
+}
+
 static bool do_action(const char *s)
 {
     (void)s;
@@ -1029,6 +1065,20 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "wifipick") == 0) {
         ok = locked(do_pick, p4_wifi_test_default_ssid());
         ESP_LOGI(TAG, "wifipick: %s", ok ? "chosen" : "not in the list");
+    } else if (strncmp(line, "kbtext ", 7) == 0) {
+        ok = locked(do_kbtext, line + 7);
+        if (!ok) ESP_LOGI(TAG, "kbtext: no keyboard");
+        else if (s_kb_diff < 0) ESP_LOGI(TAG, "kbtext: same (%lu characters)", (unsigned long)s_kb_len);
+        else ESP_LOGI(TAG, "kbtext: differs at character %d of %lu", s_kb_diff, (unsigned long)s_kb_len);
+    } else if (strcmp(line, "kbclear") == 0) {
+        ok = locked(do_kbclear, NULL);
+        ESP_LOGI(TAG, "kbclear%s", ok ? "" : ": no keyboard");
+    } else if (strncmp(line, "kbtune", 6) == 0) {
+        ok = locked(do_kbtune, line[6] == ' ' ? line + 7 : NULL);
+        if (!ok) ESP_LOGI(TAG, "kbtune: no such threshold");
+    } else if (strcmp(line, "kbkeys") == 0) {
+        ok = locked(do_kbkeys, NULL);
+        if (!ok) ESP_LOGI(TAG, "kbkeys: no keyboard");
     } else if (strcmp(line, "action") == 0) {
         ok = locked(do_action, NULL);
         ESP_LOGI(TAG, "action%s", ok ? "" : ": no keyboard or key off");

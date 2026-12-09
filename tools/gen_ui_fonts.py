@@ -38,9 +38,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'fonts')
 
-# Basic Latin, Latin-1 Supplement, and the punctuation messages and the UI
-# strings use: en dash (in user text only), quotes, bullet, ellipsis, euro
-TEXT_RANGES = '0x20-0x7E,0xA0-0xFF,0x2013,0x2018-0x201E,0x2022,0x2026,0x20AC'
+# Basic Latin, Latin-1 Supplement, Latin Extended-A (Phone 17c: the
+# keyboard's accent rows, ā ē ė ę ī į ł ń ō œ ś š ū ź ż ž and their
+# capitals, and the rest of the block for messages in other European
+# languages), and the punctuation messages and the UI strings use: en dash
+# (in user text only), quotes, bullet, ellipsis, euro
+TEXT_RANGES = '0x20-0x7E,0xA0-0x17F,0x2013,0x2018-0x201E,0x2022,0x2026,0x20AC'
 # Initials in large circles: letters and digits only
 INITIAL_RANGES = '0x30-0x39,0x41-0x5A,0x61-0x7A,0xC0-0xD6,0xD8-0xF6,0xF8-0xFF'
 # The calculator: digits, separators, operators, parentheses, percent, and

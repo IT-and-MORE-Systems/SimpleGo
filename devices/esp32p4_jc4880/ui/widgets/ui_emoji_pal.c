@@ -6,7 +6,8 @@
  * padding 12 12 0) holds the sections (title 12/600 gold, letter spacing
  * .08em, padding 0 8 6; rows of 48 in eight columns, emoji 34) and below
  * them the tab row (margin 8, a line #26262A, padding 8, circles 44 with
- * icons 26; the active one on the accent's surface with a 2 px ring).
+ * icons 26; the active one on the accent's surface with a 2 px ring;
+ * Phone 17c: nine tabs with Flags, spread evenly over the row).
  * Alternative (ConvEmoji): the same in the pill's top (14 down, 12 in),
  * titles padded 0 8 4, every section after Recent below a line (margin 6,
  * padding 10).
@@ -51,7 +52,7 @@ typedef struct {
 
 static const ui_str_t s_title[SECS] = {
     S_EMO_RECENT, S_EMO_SMILEYS, S_EMO_PEOPLE, S_EMO_SYMBOLS,
-    S_EMO_OBJECTS, S_EMO_ANIMALS, S_EMO_FOOD, S_EMO_ACTIVITIES,
+    S_EMO_OBJECTS, S_EMO_ANIMALS, S_EMO_FOOD, S_EMO_ACTIVITIES, S_EMO_FLAGS,
 };
 
 static int rows_of(int n)
@@ -249,14 +250,16 @@ static void tabs_new(epal_t *pl, lv_obj_t *root, int w)
     lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(row, 1, 0);
     lv_obj_set_style_border_color(row, UI_COL(LINE_C), 0);
+    /* the tabs' own columns (nine, not the grid's eight), the row centred */
+    int pitch = w / SECS, x0 = (w - pitch * SECS) / 2;
     for (int t = 0; t < SECS; t++) {
         lv_obj_t *o = ui_box(row);
         pl->tab[t] = o;
         lv_obj_set_size(o, TAB_D, TAB_D);
-        lv_obj_set_pos(o, t * pl->cell_w + (pl->cell_w - TAB_D) / 2, 1 + TAB_GAP);
+        lv_obj_set_pos(o, x0 + t * pitch + (pitch - TAB_D) / 2, 1 + TAB_GAP);
         lv_obj_set_style_radius(o, TAB_D / 2, 0);
         lv_obj_set_clickable(o, true);
-        lv_obj_set_ext_click_area(o, (pl->cell_w - TAB_D) / 2);
+        lv_obj_set_ext_click_area(o, (pitch - TAB_D) / 2);
         lv_obj_set_user_data(o, (void *)(intptr_t)t);
         lv_obj_add_event_cb(o, tab_tapped, LV_EVENT_CLICKED, pl);
         tab_paint(pl, t, false);

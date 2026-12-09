@@ -28,7 +28,7 @@ static const char *TAG = "UI_EMOJI";
 
 #define PART_SUBTYPE    0x42
 #define HDR_SIZE        64
-#define FMT_VERSION     1
+#define FMT_VERSION     2               /* Phone 17c: the flags have their own section */
 #define SEQ_MAX         16              /* code points of one sequence */
 #define PX_SRC_MAX      34
 
@@ -905,6 +905,7 @@ void ui_emoji_recent_flush(void)
 static const uint32_t s_tab_cp[1 + UI_EMOJI_SECTIONS][2] = {
     { 0x1F558, 0 }, { 0x1F600, 0 }, { 0x1F44D, 0 }, { 0x2764, 0xFE0F },
     { 0x1F389, 0 }, { 0x1F436, 0 }, { 0x1F355, 0 }, { 0x26BD, 0xFE0F },
+    { 0x1F3C1, 0 },
 };
 
 uint16_t ui_emoji_tab_icon(int t)

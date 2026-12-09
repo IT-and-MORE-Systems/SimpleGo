@@ -40,7 +40,7 @@
 #define UI_EMOJI_PX_TAB     26          /* the palette's tabs */
 #define UI_EMOJI_PX_PAL     34          /* the palette */
 
-#define UI_EMOJI_SECTIONS   7           /* the palette's sections (tabs 1..7) */
+#define UI_EMOJI_SECTIONS   8           /* the palette's sections (tabs 1..8; 17c: Flags) */
 #define UI_EMOJI_RECENT_N   16          /* Recent: the last used, per profile */
 
 /** Map and check the partition (once; the check of its hash runs on the

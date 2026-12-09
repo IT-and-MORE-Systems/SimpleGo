@@ -322,6 +322,7 @@ typedef enum {
     S_EMO_ANIMALS,
     S_EMO_FOOD,
     S_EMO_ACTIVITIES,
+    S_EMO_FLAGS,                /* Phone 17c */
     /* Phone 17b: Settings > Backgrounds */
     S_BACKGROUNDS,
     S_BG_SUB_SAME,

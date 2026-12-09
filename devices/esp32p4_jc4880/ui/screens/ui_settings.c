@@ -1013,6 +1013,7 @@ static const struct {
     { "ST7701 init table", "Apache-2.0" },
     { "Inter, Space Grotesk", "SIL OFL 1.1" },
     { "Fluent Emoji (Microsoft)", "MIT" },
+    { "flag-icons (P. Lipiridis)", "MIT" },
 };
 
 static void info_row(lv_obj_t *card, const char *title, const char *value)

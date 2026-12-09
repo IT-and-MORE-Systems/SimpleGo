@@ -35,6 +35,7 @@
 #include "misc/lv_area_private.h"   /* lv_area_is_point_on */
 #include "misc/lv_text_private.h"   /* the UTF-8 helpers */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -175,7 +176,7 @@ static void rebuild_later(lv_obj_t *kb);
 /* test builds: the gesture's kind and timing; never a key or a character */
 #define GLOG(fmt, ...) ESP_LOGI(TAG, "gesture " fmt, ##__VA_ARGS__)  // log-ok: gesture kinds and timings only
 #else
-#define GLOG(fmt, ...) do { } while (0)
+#define GLOG(fmt, ...) do { if (0) printf(fmt, ##__VA_ARGS__); } while (0)    /* checked, never built in */
 #endif
 
 /* ---- keys ---- */

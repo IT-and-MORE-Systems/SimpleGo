@@ -257,6 +257,50 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
  *  its page's content): p's dock is back */
 void ui_nav_sheet_gone(ui_page_t *p);
 
+/* ---- Phone 17c: a small piece over the live screen (a key's turn) ---- */
+
+typedef enum {
+    UI_PIECE_MOVE = 0,          /* drawn again at the next frame */
+    UI_PIECE_STILL,             /* stays as drawn until ui_nav_piece_poke */
+    UI_PIECE_END,               /* gone (its end callback runs) */
+} ui_piece_st_t;
+
+/* or'ed into MOVE or STILL: the picture is as it was (only its look,
+ * ui_nav_piece_look, changed) */
+#define UI_PIECE_SAME   0x10
+
+/** Draw the piece's picture for time v (ms since it started, slow motion
+ *  included) into px (ARGB8888, w x h, stride w * 4, cleared by the
+ *  callback itself; with UI_PIECE_SAME it is left as it was). */
+typedef ui_piece_st_t (*ui_piece_draw_cb_t)(uint8_t *px, int32_t w, int32_t h, int32_t v, void *user);
+typedef void (*ui_piece_end_cb_t)(void *user);
+
+/** A small picture over everything (the dock too) in the screen area a,
+ *  drawn by draw once per panel frame at the panel's rate while it moves:
+ *  the screen stays as LVGL draws it, only a's rectangle is drawn again
+ *  per frame (the motion of a key's turn is a perspective warp the PPA
+ *  cannot do: its owner works it out on the CPU, a few thousand pixels).
+ *  One piece at a time: a new one ends the one before. A press anywhere
+ *  ends a moving piece at once unless keep is set (the key it belongs
+ *  to is still under the finger); end runs whenever it goes. The picture
+ *  is zeroed when it goes (it can show what was typed). name is a fixed
+ *  string for the log line with its frame rate. LVGL task. */
+bool ui_nav_piece(const char *name, const lv_area_t *a, bool keep, ui_piece_draw_cb_t draw,
+                  ui_piece_end_cb_t end, void *user);
+
+/** The piece draws again (its picture changed, or it moves again) */
+void ui_nav_piece_poke(void);
+
+/** The piece's picture shown dy px lower and at opa (from its draw
+ *  callback: a move LVGL draws, the picture unchanged) */
+void ui_nav_piece_look(int32_t dy, lv_opa_t opa);
+
+/** A press ends the piece from now on (keep off) */
+void ui_nav_piece_release(void);
+
+/** End the piece now (its end callback runs), if user owns it (NULL: any) */
+void ui_nav_piece_stop(void *user);
+
 /** Rebuild one page now (its data changed) */
 void ui_nav_rebuild(ui_page_t *p);
 

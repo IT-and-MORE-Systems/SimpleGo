@@ -327,6 +327,9 @@ void ui_nav_pace_scroll(lv_obj_t *o)
     lv_obj_add_event_cb(o, scroll_pace_ev, LV_EVENT_DELETE, NULL);
 }
 
+/* the piece (Phone 17c, see PIECE below): its frames are counted */
+static void piece_frame(void);
+
 static void frame_cb(lv_event_t *e)
 {
     (void)e;
@@ -342,6 +345,7 @@ static void frame_cb(lv_event_t *e)
         }
         s_tr.frame_last = now;
     }
+    piece_frame();
     /* the touch read (and the throw's next step) before the next frame */
     if (s_scroll_indev) lv_timer_ready(lv_indev_get_read_timer(s_scroll_indev));
     /* the next frame starts at once: the port's task would sleep until
@@ -399,6 +403,8 @@ static void render_cb(lv_event_t *e)
  * then copying the changed areas into the other buffer (direct mode). */
 static void render_full(bool on)
 {
+    /* a whole frame of the composer: a piece over the old screen ends */
+    if (on) ui_nav_piece_stop(NULL);
     lv_display_t *d = lv_display_get_default();
     lv_display_set_render_mode(d, on ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_DIRECT);
     refr_period();
@@ -3464,6 +3470,209 @@ void ui_nav_rows_play(ui_page_t *p, lv_obj_t *box)
     rows_go(bare);
 }
 
+/* ======================================================================
+ * PIECE (Phone 17c): a small picture over the live screen, drawn by its
+ * owner once per panel frame (see ui_nav_piece). It is an image on the
+ * top layer: LVGL stays in direct mode and draws only its rectangle
+ * again, the page and the keys under it as they are, the picture above.
+ * ====================================================================*/
+
+#define PIECE_MAX_PX    (480 * 160)     /* up to an accent row the full width */
+
+static struct {
+    bool on, moving, keep, hooked;
+    const char *name;
+    lv_obj_t *img;
+    lv_image_dsc_t dsc;
+    uint8_t *px;
+    size_t bytes;
+    int32_t w, h;
+    ui_piece_draw_cb_t draw;
+    ui_piece_end_cb_t end;
+    void *user;
+    lv_timer_t *timer;
+    int64_t t0;
+    uint32_t last_frame;        /* ui_fps_frames() at the last drawing */
+    /* its frames while it moves: count, drawing time, gaps */
+    uint32_t n, us, max_us, gap_max, late, mframes;
+    int64_t frame_last, mfirst, mlast;
+} s_pc;
+
+static void piece_frame(void)
+{
+    if (!s_pc.on || !s_pc.moving) {
+        s_pc.frame_last = 0;
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    if (!s_pc.mfirst) s_pc.mfirst = now;
+    s_pc.mlast = now;
+    s_pc.mframes++;
+    if (s_pc.frame_last) {
+        uint32_t gap = (uint32_t)(now - s_pc.frame_last);
+        if (gap > s_pc.gap_max) s_pc.gap_max = gap;
+        if (gap > 20000) s_pc.late++;
+    }
+    s_pc.frame_last = now;
+}
+
+static void piece_press(lv_event_t *e);
+
+static void piece_hook(bool on)
+{
+    if (on == s_pc.hooked) return;
+    s_pc.hooked = on;
+    for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) {
+        if (on) lv_indev_add_event_cb(i, piece_press, LV_EVENT_PRESSED, NULL);
+        else lv_indev_remove_event_cb_with_user_data(i, piece_press, NULL);
+    }
+}
+
+static void piece_moving(bool on)
+{
+    if (on == s_pc.moving) return;
+    s_pc.moving = on;
+    ui_nav_every_frame(on);
+    if (s_pc.timer) {
+        if (on) lv_timer_resume(s_pc.timer);
+        else lv_timer_pause(s_pc.timer);
+    }
+}
+
+/* one drawing of the picture; false: it ended */
+static bool piece_draw(void)
+{
+    int64_t t = esp_timer_get_time();
+    int32_t v = (int32_t)((t - s_pc.t0) / 1000);
+    int st = (int)s_pc.draw(s_pc.px, s_pc.w, s_pc.h, v, s_pc.user);
+    if (st == UI_PIECE_END) return false;
+    if (!(st & UI_PIECE_SAME)) {
+        esp_cache_msync(s_pc.px, s_pc.bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        lv_obj_invalidate(s_pc.img);
+    }
+    st &= ~UI_PIECE_SAME;
+    s_pc.last_frame = ui_fps_frames();
+    uint32_t us = (uint32_t)(esp_timer_get_time() - t);
+    if (s_pc.moving) {
+        s_pc.n++;
+        s_pc.us += us;
+        if (us > s_pc.max_us) s_pc.max_us = us;
+    }
+    piece_moving(st == UI_PIECE_MOVE);
+    return true;
+}
+
+static void piece_tick(lv_timer_t *tm)
+{
+    (void)tm;
+    if (!s_pc.on) return;
+    /* once per panel frame: the last picture is on the panel */
+    if (ui_fps_frames() == s_pc.last_frame) return;
+    if (!piece_draw()) ui_nav_piece_stop(NULL);
+}
+
+void ui_nav_piece_stop(void *user)
+{
+    if (!s_pc.on || (user && user != s_pc.user)) return;
+    /* the frames while it moved (a still piece sends none) */
+    uint32_t frames = s_pc.mframes;
+    uint32_t ms = (uint32_t)((s_pc.mlast - s_pc.mfirst) / 1000);
+    if (s_pc.n) {
+        ESP_LOGI(TAG, "piece %s: %lu frames in %lu ms moving (%lu fps), drawing %lu us per frame (max %lu), "  // log-ok: fixed piece name, timings only
+                 "longest gap between frames %lu us, %lu later than 20 ms",
+                 s_pc.name, (unsigned long)frames, (unsigned long)ms,
+                 (unsigned long)(ms && frames > 1 ? (frames - 1) * 1000 / ms : 0),
+                 (unsigned long)(s_pc.us / s_pc.n), (unsigned long)s_pc.max_us, (unsigned long)s_pc.gap_max,
+                 (unsigned long)s_pc.late);
+    }
+    s_pc.on = false;
+    piece_moving(false);
+    piece_hook(false);
+    if (s_pc.timer) lv_timer_delete(s_pc.timer);
+    s_pc.timer = NULL;
+    if (s_pc.img) lv_obj_delete(s_pc.img);
+    s_pc.img = NULL;
+    /* the picture can show what was typed */
+    if (s_pc.px) {
+        memset(s_pc.px, 0, s_pc.bytes);
+        heap_caps_free(s_pc.px);
+    }
+    s_pc.px = NULL;
+    ui_piece_end_cb_t end = s_pc.end;
+    void *u = s_pc.user;
+    s_pc.end = NULL;
+    s_pc.user = NULL;
+    if (end) end(u);
+}
+
+static void piece_press(lv_event_t *e)
+{
+    (void)e;
+    if (s_pc.on && !s_pc.keep) ui_nav_piece_stop(NULL);
+}
+
+bool ui_nav_piece(const char *name, const lv_area_t *a, bool keep, ui_piece_draw_cb_t draw,
+                  ui_piece_end_cb_t end, void *user)
+{
+    ui_nav_piece_stop(NULL);
+    int32_t w = lv_area_get_width(a), h = lv_area_get_height(a);
+    if (!draw || w <= 0 || h <= 0 || w * h > PIECE_MAX_PX || s_tr.on) return false;
+    size_t bytes = (size_t)w * h * 4;
+    uint8_t *px = heap_caps_aligned_calloc(64, 1, (bytes + 63) & ~(size_t)63, MALLOC_CAP_SPIRAM);
+    if (!px) return false;
+    memset(&s_pc, 0, sizeof(s_pc));
+    s_pc.on = true;
+    s_pc.keep = keep;
+    s_pc.name = name;
+    s_pc.px = px;
+    s_pc.bytes = bytes;
+    s_pc.w = w;
+    s_pc.h = h;
+    s_pc.draw = draw;
+    s_pc.end = end;
+    s_pc.user = user;
+    s_pc.dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_pc.dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    s_pc.dsc.header.w = (uint32_t)w;
+    s_pc.dsc.header.h = (uint32_t)h;
+    s_pc.dsc.header.stride = (uint32_t)w * 4;
+    s_pc.dsc.data = px;
+    s_pc.dsc.data_size = (uint32_t)bytes;
+    s_pc.img = lv_image_create(lv_layer_top());
+    lv_obj_remove_style_all(s_pc.img);
+    lv_obj_set_clickable(s_pc.img, false);
+    lv_obj_set_pos(s_pc.img, a->x1, a->y1);
+    lv_obj_set_size(s_pc.img, w, h);
+    lv_image_set_src(s_pc.img, &s_pc.dsc);
+    s_pc.t0 = esp_timer_get_time();
+    s_pc.timer = lv_timer_create(piece_tick, 1, NULL);
+    lv_timer_pause(s_pc.timer);         /* runs while it moves */
+    piece_hook(true);
+    if (!piece_draw()) {
+        ui_nav_piece_stop(NULL);
+        return false;
+    }
+    return true;
+}
+
+void ui_nav_piece_poke(void)
+{
+    /* drawn now: a still piece has no frames that would draw it */
+    if (s_pc.on && !piece_draw()) ui_nav_piece_stop(NULL);
+}
+
+void ui_nav_piece_look(int32_t dy, lv_opa_t opa)
+{
+    if (!s_pc.on) return;
+    if (lv_obj_get_style_translate_y(s_pc.img, 0) != dy) lv_obj_set_style_translate_y(s_pc.img, dy, 0);
+    if (lv_obj_get_style_opa(s_pc.img, 0) != opa) lv_obj_set_style_opa(s_pc.img, opa, 0);
+}
+
+void ui_nav_piece_release(void)
+{
+    s_pc.keep = false;
+}
+
 /* ---- the calculator lock (ui_lock.c) ---- */
 
 lv_draw_buf_t *ui_nav_snap_obj(lv_obj_t *obj)
@@ -3544,6 +3753,7 @@ bool ui_nav_unlock_push(lv_draw_buf_t *calc, void (*done)(void))
 
 void ui_nav_lock_cut(void)
 {
+    ui_nav_piece_stop(NULL);
     wait_cancel();
     tr_abort();
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
@@ -3553,6 +3763,7 @@ void ui_nav_lock_cut(void)
 
 void ui_nav_wipe(void)
 {
+    ui_nav_piece_stop(NULL);
     wait_cancel();
     s_tr.done = NULL;
     tr_abort();

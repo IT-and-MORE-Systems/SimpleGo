@@ -182,6 +182,46 @@ extern lv_image_dsc_t ui_img_lr_gallery_46;   /* 74x74, attachments: gallery (ac
 extern lv_image_dsc_t ui_img_lr_camera_46;   /* 74x74, attachments: camera (accent) */
 extern lv_image_dsc_t ui_img_lr_file_46;   /* 74x74, attachments: file (accent) */
 extern lv_image_dsc_t ui_img_lr_link_46;   /* 74x74, attachments: one-time link; the link card (accent) */
+extern lv_image_dsc_t ui_img_doc_26;   /* 26x26, file bubble: a file (accent) */
+extern lv_image_dsc_t ui_img_mic_26;   /* 26x26, file bubble: a voice message (accent) */
+extern lv_image_dsc_t ui_img_vault_15;   /* 15x15, file bubble: "In the vault" (accent) */
+extern lv_image_dsc_t ui_img_x_22;   /* 22x22, picture loading: cancel (accent) */
+extern lv_image_dsc_t ui_img_lr_vault_44;   /* 72x72, ConvFileSheet: show in the vault; VaultHome (accent) */
+extern lv_image_dsc_t ui_img_lr_folder_44;   /* 72x72, ConvFileSheet: save to another folder (accent) */
+extern lv_image_dsc_t ui_img_lr_info_44;   /* 72x72, ConvFileSheet: details (accent) */
+extern lv_image_dsc_t ui_img_lr_trash_44;   /* 72x72, ConvFileSheet: delete from this chat (accent) */
+extern lv_image_dsc_t ui_img_doc_48;   /* 48x48, FileDetail: a file (accent) */
+extern lv_image_dsc_t ui_img_mic_48;   /* 48x48, FileDetail: a voice message (accent) */
+extern lv_image_dsc_t ui_img_lr_move_52;   /* 80x80, FileDetail, VaultSelect: move (accent) */
+extern lv_image_dsc_t ui_img_lr_copy_52;   /* 80x80, FileDetail, VaultSelect: copy (accent) */
+extern lv_image_dsc_t ui_img_lr_pencil_52;   /* 80x80, FileDetail: rename (accent) */
+extern lv_image_dsc_t ui_img_lr_trash_52;   /* 80x80, FileDetail, VaultSelect: delete (accent) */
+extern lv_image_dsc_t ui_img_lr_amber_96;   /* 152x152, UnknownServerFull: the warning ring */
+extern lv_image_dsc_t ui_img_amber_halo;   /* 236x236, UnknownServerFull: the glow behind the ring (drawn in amber) */
+extern lv_image_dsc_t ui_img_lr_help_40;   /* 68x68, UnknownServerFull: about file servers (accent) */
+extern lv_image_dsc_t ui_img_server_16;   /* 16x16, UnknownServerFull: a line (accent) */
+extern lv_image_dsc_t ui_img_eye_amber_16;   /* 16x16, UnknownServerFull, Info: what the server sees */
+extern lv_image_dsc_t ui_img_lock_16;   /* 16x16, UnknownServerFull: a line (accent) */
+extern lv_image_dsc_t ui_img_lr_server_44;   /* 72x72, UnknownServerInfo: what is a file server (accent) */
+extern lv_image_dsc_t ui_img_lr_eye_44;   /* 72x72, UnknownServerInfo: what the server sees (accent) */
+extern lv_image_dsc_t ui_img_lr_warning_44;   /* 72x72, UnknownServerInfo: the risk (accent) */
+extern lv_image_dsc_t ui_img_lr_star_44;   /* 72x72, UnknownServerInfo: your three choices (accent) */
+extern lv_image_dsc_t ui_img_lr_shield_check_44;   /* 72x72, UnknownServerInfo: good practice (accent) */
+extern lv_image_dsc_t ui_img_x_16;   /* 16x16, UnknownServerInfo: never (accent) */
+extern lv_image_dsc_t ui_img_star_16;   /* 16x16, UnknownServerInfo: always load (accent) */
+extern lv_image_dsc_t ui_img_clock_16;   /* 16x16, UnknownServerInfo: this time only (accent) */
+extern lv_image_dsc_t ui_img_ban_16;   /* 16x16, UnknownServerInfo: not now (accent) */
+extern lv_image_dsc_t ui_img_check_16;   /* 16x16, UnknownServerInfo: good practice (accent) */
+extern lv_image_dsc_t ui_img_lr_photo_44;   /* 72x72, VaultHome: Photos (accent) */
+extern lv_image_dsc_t ui_img_lr_doc_44;   /* 72x72, VaultHome: Files (accent) */
+extern lv_image_dsc_t ui_img_lr_mic_44;   /* 72x72, VaultHome: Voice messages (accent) */
+extern lv_image_dsc_t ui_img_lr_plus_44;   /* 72x72, VaultMove: new folder (accent) */
+extern lv_image_dsc_t ui_img_doc_20;   /* 20x20, vault rows: a file (accent) */
+extern lv_image_dsc_t ui_img_mic_22;   /* 22x22, vault rows: a voice message (accent) */
+extern lv_image_dsc_t ui_img_folder_22;   /* 22x22, vault rows: a folder (accent) */
+extern lv_image_dsc_t ui_img_folder_14;   /* 14x14, vault rows: a contact folder badge (accent) */
+LV_IMAGE_DECLARE(ui_img_chevron_14);   /* 14x14, VaultMove: the path */
+extern lv_image_dsc_t ui_img_check_dark_16;   /* 16x16, VaultSelect: chosen */
 extern lv_image_dsc_t ui_img_go_lit_cap_l;   /* 36x72, GO, attachments open: left half of the body (accent) */
 extern lv_image_dsc_t ui_img_go_lit_mid;   /* 1x72, GO, attachments open: centre column of the body (accent) */
 extern lv_image_dsc_t ui_img_go_lit_cap_r;   /* 36x72, GO, attachments open: right half of the body (accent) */
@@ -251,7 +291,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 171
+#define UI_IMG_PACKED_N 208
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -260,7 +300,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 110
+#define UI_IMG_ACCENT_N 145
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

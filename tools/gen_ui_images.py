@@ -62,6 +62,9 @@ TEXT = (0xF2, 0xF2, 0xF2)
 SECONDARY = (0x9C, 0x9C, 0xA3)
 CHEVRON = (0x5C, 0x5C, 0x62)
 WARNING = (0xFB, 0x92, 0x3C)       # tokens.json "warning" (dark)
+GOLD_SOFT = (0xEA, 0xCB, 0x6B)     # the file icons' stroke (ConvFiles)
+AMBER = (0xF2, 0xA2, 0x3A)         # Phone 18 addendum: the fixed warning amber
+AMBER_LIGHT = (0xFF, 0xE2, 0xB0)   # its icon stroke
 WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 
 # images without gold: never recoloured for an accent
@@ -71,10 +74,35 @@ NEUTRAL = {
     'ui_img_plus_dark', 'ui_img_calc_del', 'ui_img_lr_warning_72', 'ui_img_check_dark_26',
     'ui_img_key_return', 'ui_img_go_off_cap_l', 'ui_img_go_off_mid', 'ui_img_go_off_cap_r',
     'ui_img_go_label_off',
+    # Phone 18: the amber of the unknown file server is fixed, never the accent
+    'ui_img_lr_amber_96', 'ui_img_eye_amber_16', 'ui_img_chevron_14', 'ui_img_check_dark_16',
 } | {f'ui_img_swatch_{i}_{px}' for px in (64, 56) for i in range(9)}
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
 ICONS = {
+    # Phone 18 (phone-18-design): files in the chat, the vault's areas, the
+    # unknown file server
+    'document': '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>',
+    'mic': '<path d="M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3z"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>',
+    'x': '<path d="M7 7l10 10M17 7L7 17"/>',
+    'folder': '<path d="M3.5 7.5a2 2 0 012-2h4l2 2.5h7a2 2 0 012 2v7.5a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/>',
+    'folder_move': '<path d="M3.5 7.5a2 2 0 012-2h4l2 2.5h7a2 2 0 012 2v7.5a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/>'
+                   '<path d="M9 13.5h6M12.5 11l2.5 2.5-2.5 2.5"/>',
+    'copy': '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/>'
+            '<path d="M15.5 8.5V6a1.5 1.5 0 00-1.5-1.5H6A1.5 1.5 0 004.5 6v8A1.5 1.5 0 006 15.5h2.5"/>',
+    'pencil': '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 00-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    'trash18': '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
+    'info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    'server': '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
+              '<path d="M8 7.5h.01M8 16.5h.01"/>',
+    'help': '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 014.8.9c0 1.7-2.4 2.2-2.4 3.7M12 17.3h.01"/>',
+    'warning18': '<path d="M12 3.5l9 16H3z"/><path d="M12 10v4.5M12 17.5h.01"/>',
+    'star': '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>',
+    'clock18': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>',
+    'ban': '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7"/>',
+    'shield_check': '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
+    'photo': '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/>'
+             '<path d="M20 16l-5-5-8 8"/>',
     'wifi': '<path d="M3 9.5a13 13 0 0118 0M6 13a8.5 8.5 0 0112 0M9 16.5a4 4 0 016 0"/><path d="M12 20h.01"/>',
     'check': '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     'lock': '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7.5a4 4 0 018 0V10"/>',
@@ -689,6 +717,47 @@ def radial_disc(size, cx, cy, d, top, bottom):
             px[x, y] = tuple(int(round(top[i] + (bottom[i] - top[i]) * t)) for i in range(3)) + (255,)
     im.putalpha(down(disc_mask(size, cx, cy, d / 2), size))
     return im
+
+
+def amber_ring():
+    """UnknownServerFull: the 96 px warning ring, 3 px #F2A23A, disc
+    radial-gradient(120% 140% at 50% 0%, #3A2610, #120E0A 72%), glow
+    0 0 28px amber .55, the triangle 44 px #FFE2B0 1.9 with
+    drop-shadow(0 0 6px amber .9)."""
+    d, m = 96, 28
+    size = d + 2 * m
+    c = size / 2
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    sh = down(blur(disc_mask(size, c, c, d / 2), 28 / 2 * SS), size)
+    img = over(img, layer(AMBER, scale_alpha(sh, 0.55)))
+    img = over(img, radial_disc(size, c, c, d, (0x3A, 0x26, 0x10), (0x12, 0x0E, 0x0A)))
+    ring = ImageChops.subtract(disc_mask(size, c, c, d / 2), disc_mask(size, c, c, d / 2 - 3))
+    img = over(img, layer(AMBER, down(ring, size)))
+    strokes, _ = parse_icon(ICONS['warning18'])
+    sm = down(stroke_mask(size, strokes, 44 / 24, c - 22, c - 22, 1.9), size)
+    img = over(img, layer(AMBER, scale_alpha(blur(sm, 3), 0.9)))
+    return over(img, layer(AMBER_LIGHT, sm))
+
+
+def amber_halo():
+    """UnknownServerFull: radial-gradient(circle, amber .30 0%, .08 42%,
+    0 70%) over 236 px (the ring's inset -70px), as A8 (drawn in amber)."""
+    size = 236
+    c = size / 2
+    im = Image.new('L', (size, size), 0)
+    px = im.load()
+    far = c * math.sqrt(2)          # "circle" reaches the farthest corner
+    for y in range(size):
+        for x in range(size):
+            t = math.hypot(x + 0.5 - c, y + 0.5 - c) / far
+            if t < 0.42:
+                a = 0.30 + (0.08 - 0.30) * t / 0.42
+            elif t < 0.70:
+                a = 0.08 * (1 - (t - 0.42) / 0.28)
+            else:
+                a = 0.0
+            px[x, y] = int(round(a * 255))
+    return layer(AMBER, im)
 
 
 def gold_disc(size, cx, cy, d):
@@ -1348,6 +1417,49 @@ def main() -> int:
         ('ui_img_lr_camera_46', leuchtring(46, 2, 'camera_tile', 21, 1.8), 'attachments: camera'),
         ('ui_img_lr_file_46', leuchtring(46, 2, 'file', 21, 1.8), 'attachments: file'),
         ('ui_img_lr_link_46', leuchtring(46, 2, 'link', 21, 1.8), 'attachments: one-time link; the link card'),
+        # Phone 18: files in the chat (ConvFiles, ConvPicture, ConvFileSheet, FileDetail)
+        ('ui_img_doc_26', plain_icon('document', 26, GOLD_SOFT, 1.8), 'file bubble: a file'),
+        ('ui_img_mic_26', plain_icon('mic', 26, GOLD_SOFT, 1.8), 'file bubble: a voice message'),
+        ('ui_img_vault_15', plain_icon('vault', 15, GOLD, 2.0), 'file bubble: "In the vault"'),
+        ('ui_img_x_22', plain_icon('x', 22, GOLD_LIGHT, 2.2), 'picture loading: cancel'),
+        ('ui_img_lr_vault_44', leuchtring(44, 2, 'vault', 20), 'ConvFileSheet: show in the vault; VaultHome'),
+        ('ui_img_lr_folder_44', leuchtring(44, 2, 'folder', 20), 'ConvFileSheet: save to another folder'),
+        ('ui_img_lr_info_44', leuchtring(44, 2, 'info', 20), 'ConvFileSheet: details'),
+        ('ui_img_lr_trash_44', leuchtring(44, 2, 'trash18', 20), 'ConvFileSheet: delete from this chat'),
+        ('ui_img_doc_48', plain_icon('document', 48, GOLD_SOFT, 1.6), 'FileDetail: a file'),
+        ('ui_img_mic_48', plain_icon('mic', 48, GOLD_SOFT, 1.6), 'FileDetail: a voice message'),
+        ('ui_img_lr_move_52', leuchtring(52, 2.5, 'folder_move', 22), 'FileDetail, VaultSelect: move'),
+        ('ui_img_lr_copy_52', leuchtring(52, 2.5, 'copy', 22), 'FileDetail, VaultSelect: copy'),
+        ('ui_img_lr_pencil_52', leuchtring(52, 2.5, 'pencil', 22), 'FileDetail: rename'),
+        ('ui_img_lr_trash_52', leuchtring(52, 2.5, 'trash18', 22), 'FileDetail, VaultSelect: delete'),
+        # Phone 18 addendum: the unknown file server (UnknownServerFull, UnknownServerInfo)
+        ('ui_img_lr_amber_96', amber_ring(), 'UnknownServerFull: the warning ring'),
+        ('ui_img_amber_halo', amber_halo(), 'UnknownServerFull: the glow behind the ring (drawn in amber)', 'A8'),
+        ('ui_img_lr_help_40', leuchtring(40, 2, 'help', 20), 'UnknownServerFull: about file servers'),
+        ('ui_img_server_16', plain_icon('server', 16, GOLD, 2.2), 'UnknownServerFull: a line'),
+        ('ui_img_eye_amber_16', plain_icon('eye', 16, AMBER, 2.2), 'UnknownServerFull, Info: what the server sees'),
+        ('ui_img_lock_16', plain_icon('lock', 16, GOLD, 2.2), 'UnknownServerFull: a line'),
+        ('ui_img_lr_server_44', leuchtring(44, 2, 'server', 20), 'UnknownServerInfo: what is a file server'),
+        ('ui_img_lr_eye_44', leuchtring(44, 2, 'eye', 20), 'UnknownServerInfo: what the server sees'),
+        ('ui_img_lr_warning_44', leuchtring(44, 2, 'warning18', 20), 'UnknownServerInfo: the risk'),
+        ('ui_img_lr_star_44', leuchtring(44, 2, 'star', 20), 'UnknownServerInfo: your three choices'),
+        ('ui_img_lr_shield_check_44', leuchtring(44, 2, 'shield_check', 20), 'UnknownServerInfo: good practice'),
+        ('ui_img_x_16', plain_icon('x', 16, GOLD, 2.2), 'UnknownServerInfo: never'),
+        ('ui_img_star_16', plain_icon('star', 16, GOLD, 2.2), 'UnknownServerInfo: always load'),
+        ('ui_img_clock_16', plain_icon('clock18', 16, GOLD, 2.2), 'UnknownServerInfo: this time only'),
+        ('ui_img_ban_16', plain_icon('ban', 16, GOLD, 2.2), 'UnknownServerInfo: not now'),
+        ('ui_img_check_16', plain_icon('check', 16, GOLD, 2.2), 'UnknownServerInfo: good practice'),
+        # Phone 18: the vault's areas and folders (VaultHome, VaultArea, VaultMove, VaultSelect)
+        ('ui_img_lr_photo_44', leuchtring(44, 2, 'photo', 20), 'VaultHome: Photos'),
+        ('ui_img_lr_doc_44', leuchtring(44, 2, 'document', 20), 'VaultHome: Files'),
+        ('ui_img_lr_mic_44', leuchtring(44, 2, 'mic', 20), 'VaultHome: Voice messages'),
+        ('ui_img_lr_plus_44', leuchtring(44, 2, 'plus', 20), 'VaultMove: new folder'),
+        ('ui_img_doc_20', plain_icon('document', 20, GOLD, 1.8), 'vault rows: a file'),
+        ('ui_img_mic_22', plain_icon('mic', 22, GOLD, 1.8), 'vault rows: a voice message'),
+        ('ui_img_folder_22', plain_icon('folder', 22, GOLD, 1.8), 'vault rows: a folder'),
+        ('ui_img_folder_14', plain_icon('folder', 14, GOLD, 2.2), 'vault rows: a contact folder badge'),
+        ('ui_img_chevron_14', plain_icon('chevron_right', 14, CHEVRON, 2.4), 'VaultMove: the path'),
+        ('ui_img_check_dark_16', plain_icon('check', 16, (0x0A, 0x0A, 0x0B), 3.0), 'VaultSelect: chosen'),
         ('ui_img_go_lit_cap_l', lit[0], 'GO, attachments open: left half of the body'),
         ('ui_img_go_lit_mid', lit[1], 'GO, attachments open: centre column of the body'),
         ('ui_img_go_lit_cap_r', lit[2], 'GO, attachments open: right half of the body'),

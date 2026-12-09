@@ -12,6 +12,7 @@
 #include "ui_screens.h"
 #include <math.h>
 #include "esp_cache.h"
+#include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
 
 #define FRAME       300
 #define CORNER      52
@@ -33,15 +34,27 @@ static lv_obj_t *corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t side
 }
 
 /* Scan.dc.html's ground: radial-gradient(90% 60% at 50% 45%, #16140D 0%,
- * #050506 70%) over the 480 x 800 artboard, down to the dock. Drawn once
- * into PSRAM (RGB888; as an image it took 1 MB of flash) and kept. */
+ * #050506 70%) over the 480 x 800 artboard, down to the dock. Drawn into
+ * PSRAM when the page is built (RGB888; as an image it took 1 MB of flash)
+ * and freed when it goes (Phone 17b: kept, its 1 MB stayed taken until a
+ * restart). */
 #define GROUND_H    (UI_H - DOCK_H)
+
+static lv_draw_buf_t *s_ground;
+
+static void ground_gone(lv_event_t *e)
+{
+    (void)e;
+    if (!s_ground) return;
+    lv_image_cache_drop(s_ground);
+    lv_draw_buf_destroy(s_ground);
+    s_ground = NULL;
+}
 
 static const lv_draw_buf_t *ground(void)
 {
-    static lv_draw_buf_t *g;
-    if (g) return g;
-    g = lv_draw_buf_create(UI_W, GROUND_H, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
+    if (s_ground) return s_ground;
+    lv_draw_buf_t *g = lv_draw_buf_create(UI_W, GROUND_H, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
     if (!g) return NULL;
     static const float c0[3] = { 0x0D, 0x14, 0x16 }, c1[3] = { 0x06, 0x05, 0x05 };    /* blue, green, red */
     for (int32_t y = 0; y < GROUND_H; y++) {
@@ -56,6 +69,7 @@ static const lv_draw_buf_t *ground(void)
     }
     /* the PPA may draw it */
     esp_cache_msync(g->data, g->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    s_ground = g;
     return g;
 }
 
@@ -66,6 +80,7 @@ static void scan_build(ui_page_t *p)
     lv_image_set_src(g, ground());
     lv_obj_set_pos(g, 0, 0);
     lv_obj_set_clickable(g, false);
+    lv_obj_add_event_cb(g, ground_gone, LV_EVENT_DELETE, NULL);
 
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_size(col, UI_W, UI_H - DOCK_H);

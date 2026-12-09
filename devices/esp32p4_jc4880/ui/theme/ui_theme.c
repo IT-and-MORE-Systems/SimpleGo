@@ -63,6 +63,42 @@ void ui_label_one_line(lv_obj_t *l)
     lv_obj_set_height(l, h);
 }
 
+/* the lines text takes at width w */
+static int32_t lines_at(const char *text, const lv_font_t *f, int32_t ls, int32_t lsp, int32_t w)
+{
+    lv_point_t sz;
+    lv_text_get_size(&sz, text, f, ls, lsp, w, LV_TEXT_FLAG_NONE);
+    int32_t lh = lv_font_get_line_height(f) + lsp;
+    return lh > 0 ? (sz.y + lsp) / lh : 1;
+}
+
+int32_t ui_label_balance(lv_obj_t *l, int32_t max_w)
+{
+    /* Phone 18: as CSS text-wrap: balance, the narrowest width that keeps
+     * the number of lines the label takes at max_w, so the lines come out
+     * about equally long and no word stands alone */
+    const char *text = lv_label_get_text(l);
+    const lv_font_t *f = lv_obj_get_style_text_font(l, LV_PART_MAIN);
+    int32_t ls = lv_obj_get_style_text_letter_space(l, LV_PART_MAIN);
+    int32_t lsp = lv_obj_get_style_text_line_space(l, LV_PART_MAIN);
+    if (!text || !text[0] || !f || max_w <= 0) return max_w;
+    int32_t n = lines_at(text, f, ls, lsp, max_w);
+    int32_t lo = max_w / 2, hi = max_w;
+    if (n <= 1) {
+        lv_obj_set_width(l, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_width(l, max_w, 0);
+        return max_w;
+    }
+    while (lo < hi) {
+        int32_t mid = (lo + hi) / 2;
+        if (lines_at(text, f, ls, lsp, mid) > n) lo = mid + 1;
+        else hi = mid;
+    }
+    lv_obj_set_width(l, hi + 2);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    return hi + 2;
+}
+
 lv_obj_t *ui_label_center(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int lh, int w,
                           const char *text)
 {

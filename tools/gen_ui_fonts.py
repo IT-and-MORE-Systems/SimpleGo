@@ -75,6 +75,7 @@ SIZES = {
     'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES)],
     'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, TEXT_RANGES),       # 19: initials, note titles
                (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),
+               (28, TEXT_RANGES),                                  # 28: UnknownServerFull (Phone 18)
                (30, TEXT_RANGES), (38, INITIAL_RANGES), (44, INITIAL_RANGES)],
     'sg_700': [(22, '0x20,0x47,0x4F')],          # "GO"
 }

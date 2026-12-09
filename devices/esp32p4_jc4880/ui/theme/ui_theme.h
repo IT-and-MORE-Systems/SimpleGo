@@ -57,6 +57,9 @@ lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int 
 
 /** One line, cut with dots at the label's width */
 void ui_label_one_line(lv_obj_t *l);
+/* Phone 18: balanced lines (CSS text-wrap: balance): the label as narrow
+ * as it can be without taking more lines than at max_w; its width. */
+int32_t ui_label_balance(lv_obj_t *l, int32_t max_w);
 
 /** A centred multi-line label of width w (the text carries its breaks) */
 lv_obj_t *ui_label_center(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int lh, int w,

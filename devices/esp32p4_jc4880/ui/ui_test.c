@@ -73,6 +73,7 @@
 #include "widgets/ui_go.h"
 #include "widgets/ui_fx.h"
 #include "p4_memwatch.h"
+#include "p4_files.h"
 #include "p4_board.h"
 #include "sodium.h"
 #include "sg_mem.h"
@@ -1126,6 +1127,10 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();
+    } else if (sscanf(line, "files benchp %d", &a) == 1) {
+        p4_files_bench(a, true);
+    } else if (sscanf(line, "files bench %d", &a) == 1) {
+        p4_files_bench(a, false);
     } else if (strcmp(line, "bigblocks") == 0) {
         big_blocks();
     } else if (sscanf(line, "htrace psram %d", &a) == 1) {

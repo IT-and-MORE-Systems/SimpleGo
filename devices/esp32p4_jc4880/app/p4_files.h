@@ -28,6 +28,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 #include "lvgl.h"
 #include "simplego_core.h"
 #include "sg_xftp.h"
@@ -127,6 +128,12 @@ typedef enum {
  * it, or 0. Its state and, once READY, the image to show. Release the
  * handle when the image object goes; the pixels go with the last one. */
 int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* test builds: the last file loaded, again runs times into a counting
+ * sink from the same server; pending: the newest file over 25 MB, its
+ * first 4 MB (throughput measurements) */
+void p4_files_bench(int runs, bool pending);
+#endif
 p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img);
 void p4_files_pic_release(int handle);
 

@@ -85,6 +85,11 @@ static volatile uint32_t s_gen;
 static volatile bool s_run;
 static TaskHandle_t s_dl_task, s_img_task;
 static SemaphoreHandle_t s_dl_gone, s_img_gone;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+static int s_last_slot = -1;                /* the last file loaded (the bench) */
+static char s_last_id[SG_XFTP_MSGID_MAX + 1];
+static volatile int s_bench;                /* runs asked for */
+#endif
 
 static void lock(void) { xSemaphoreTakeRecursive(s_mx, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGiveRecursive(s_mx); }
@@ -532,19 +537,28 @@ static void load_one(int slot, const char *id, p4_load_t how)
 
     sg_xftp_stats_t st;
     memset(&st, 0, sizeof(st));
+    unsigned iram0 = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
     int64_t t0 = esp_timer_get_time();
     int rc = how == P4_LOAD_ONCE ? sg_xftp_rx_download_once(h, &sink, &st) : sg_xftp_rx_download(h, &sink, &st);
     int64_t ms = (esp_timer_get_time() - t0) / 1000;
     unsigned kbps = ms > 0 ? (unsigned)(info.size * 1000 / 1024 / (uint64_t)ms) : 0;
-    ESP_LOGI(TAG, "%s of %llu bytes: %s in %lld ms (%u KB/s), %lu chunk(s), %lu connection(s), %s, internal RAM "
-             "lowest %u KB", kind_name(info.kind), (unsigned long long)info.size, rc == 0 ? "loaded" :
-             sg_xftp_strerror(rc), (long long)ms, kbps, (unsigned long)st.chunks, (unsigned long)st.connections,
-             store ? "into the store" : "into RAM",
+    ESP_LOGI(TAG, "%s of %llu bytes: %s in %lld ms (%u KB/s; connecting %lu ms), %lu chunk(s), %lu connection(s), "
+             "%s; internal RAM %u KB before, %u KB after, lowest ever %u KB", kind_name(info.kind),
+             (unsigned long long)info.size, rc == 0 ? "loaded" : sg_xftp_strerror(rc), (long long)ms, kbps,
+             (unsigned long)st.ms_connect_max, (unsigned long)st.chunks, (unsigned long)st.connections,
+             store ? "into the store" : "into RAM", iram0,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
 
     lock();
     e = ent_find(slot, id);
     if (e) e->dl = NULL;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (rc == SG_XFTP_OK) {
+        s_last_slot = slot;
+        snprintf(s_last_id, sizeof(s_last_id), "%s", id);
+    }
+#endif
     unlock();
     if (dl) sg_files_download_end(dl);
 
@@ -583,12 +597,95 @@ static void load_one(int slot, const char *id, p4_load_t how)
     changed();
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* the bench: the last file loaded again, into a sink that only counts,
+ * from the same server (the throughput before and after a change) */
+typedef struct {
+    uint64_t n, limit;
+} count_t;
+static int cnt_begin(void *c, uint64_t size, const char *name) { (void)name; (void)size; ((count_t *)c)->n = 0; return 0; }
+static int cnt_write(void *c, const uint8_t *d, size_t n)
+{
+    (void)d;
+    count_t *k = c;
+    k->n += n;
+    return k->limit && k->n >= k->limit ? -1 : 0;   /* enough measured */
+}
+static int cnt_commit(void *c) { (void)c; return 0; }
+static void cnt_abort(void *c) { (void)c; }
+
+static void bench(int runs, bool pending)
+{
+    lock();
+    int slot = s_last_slot;
+    char id[SG_XFTP_MSGID_MAX + 1];
+    snprintf(id, sizeof(id), "%s", s_last_id);
+    if (pending) {
+        /* the newest file that waits for a tap (over 25 MB): kept with
+         * its description, the same file on the same servers after a
+         * restart; the first 4 MB are measured */
+        slot = -1;
+        ent_t *best = NULL;
+        for (int i = 0; s_ent && i < ENT_MAX; i++) {
+            if (s_ent[i].used && s_ent[i].state == P4_FILE_TAP && (!best || s_ent[i].seq > best->seq)) best = &s_ent[i];
+        }
+        if (best) {
+            slot = best->slot;
+            snprintf(id, sizeof(id), "%s", best->id);
+        }
+    }
+    unlock();
+    int h = slot >= 0 ? restore(slot, id) : -1;
+    sg_xftp_rx_info_t info;
+    if (h < 0 || sg_xftp_rx_info(h, &info) != 0) {
+        ESP_LOGW(TAG, "bench: no file loaded in this session");
+        return;
+    }
+    for (int i = 0; i < runs && s_run; i++) {
+        count_t c = { 0, pending ? 4u * 1024 * 1024 : 0 };
+        sg_xftp_sink_t sink = { cnt_begin, cnt_write, cnt_commit, cnt_abort, &c };
+        sg_xftp_stats_t st;
+        memset(&st, 0, sizeof(st));
+        size_t lo0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        int64_t t0 = esp_timer_get_time();
+        int rc = sg_xftp_rx_download_once(h, &sink, &st);
+        int64_t ms = (esp_timer_get_time() - t0) / 1000;
+        int64_t data_ms = ms - st.ms_connect_max;
+        ESP_LOGI(TAG, "bench %d/%d: %llu bytes %s in %lld ms (connecting %lu ms; %u KB/s overall, %u KB/s after "
+                 "connecting), %lu chunk(s); internal RAM %u KB before, lowest ever %u KB", i + 1, runs,
+                 (unsigned long long)c.n, rc == 0 || (pending && rc == SG_XFTP_ERR_SINK) ? "loaded" :
+                 sg_xftp_strerror(rc), (long long)ms,
+                 (unsigned long)st.ms_connect_max, ms > 0 ? (unsigned)(c.n * 1000 / 1024 / (uint64_t)ms) : 0,
+                 data_ms > 0 ? (unsigned)(c.n * 1000 / 1024 / (uint64_t)data_ms) : 0, (unsigned long)st.chunks,
+                 (unsigned)(lo0 / 1024), (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+        vTaskDelay(pdMS_TO_TICKS(3000));    /* the server closes the cut connection first */
+    }
+    sodium_memzero(id, sizeof(id));
+}
+
+static volatile bool s_bench_pending;
+
+void p4_files_bench(int runs, bool pending)
+{
+    s_bench_pending = pending;
+    s_bench = runs < 1 ? 1 : runs > 20 ? 20 : runs;
+    if (s_dl_task) xTaskNotifyGive(s_dl_task);
+}
+#endif
+
 static void dl_task(void *arg)
 {
     (void)arg;
     restore_all();
     while (s_run) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        if (s_bench > 0) {
+            int n = s_bench;
+            s_bench = 0;
+            bench(n, s_bench_pending);
+        }
+#endif
         while (s_run) {
             int slot;
             char id[SG_XFTP_MSGID_MAX + 1];

@@ -18,12 +18,21 @@ typedef struct {
     size_t used, peak, budget;
     uint32_t gen;   /* sg_image_cancel_all() generation at the start */
     int libjpeg_err; /* the msg_code libjpeg-turbo failed with */
+    /* a pool (sg_image_limits_t): the decode's blocks are cut from it in
+     * order, the last one freed goes back; nothing from the heap but the
+     * result (img_alloc_out) */
+    uint8_t *pool;
+    size_t pool_size, pool_off, pool_hi;
 } img_mem_t;
 
 /* A block of n bytes in PSRAM, counted against m->budget (NULL when over
  * it or out of memory). m may be NULL for a block that outlives the
  * decode accounting. */
 void *img_alloc(img_mem_t *m, size_t n);
+/* The decode's result: from the heap even with a pool (it outlives the
+ * pool), counted against the budget like any block. */
+void *img_alloc_out(img_mem_t *m, size_t n);
+void img_free_out(img_mem_t *m, void *p);
 void *img_realloc(img_mem_t *m, void *p, size_t n);
 /* Zeroes and frees. */
 void img_free(img_mem_t *m, void *p);

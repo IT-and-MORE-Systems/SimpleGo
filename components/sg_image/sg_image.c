@@ -247,7 +247,7 @@ static int resample(ctx_t *c, const src_t *s, uint8_t orientation)
     uint32_t bpp = c->pixfmt == SG_IMAGE_RGB565 ? 2 : 3;
     uint8_t *dst = NULL;
     if (rc == SG_IMAGE_OK) {
-        dst = img_alloc(m, (size_t)dw * dh * bpp);
+        dst = img_alloc_out(m, (size_t)dw * dh * bpp);
         if (!dst) rc = SG_IMAGE_ERR_NOMEM;
     }
     for (uint32_t y = 0; rc == SG_IMAGE_OK && y < dh; y++) {
@@ -282,7 +282,7 @@ static int resample(ctx_t *c, const src_t *s, uint8_t orientation)
     axis_free(m, &ax);
     axis_free(m, &ay);
     if (rc != SG_IMAGE_OK) {
-        img_free(m, dst);
+        img_free_out(m, dst);
         return rc;
     }
     sg_image_t *o = c->out;
@@ -708,18 +708,25 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
     c.mem.budget = limits && limits->mem_budget ? limits->mem_budget : SG_IMAGE_MEM_BUDGET;
     c.bg = limits ? limits->bg_rgb & 0xFFFFFF : 0xFFFFFF;
     c.out = out;
+    if (limits && limits->pool_used) *limits->pool_used = 0;
+    if (limits && limits->pool) {
+        if (limits->pool_size < 4096) return SG_IMAGE_ERR_ARG;
+        c.mem.pool = limits->pool;
+        c.mem.pool_size = limits->pool_size;
+    }
 
     __atomic_add_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
     c.mem.gen = __atomic_load_n(&s_cancel_gen, __ATOMIC_SEQ_CST);
     int rc = kind == SG_IMAGE_SRC_JPEG ? decode_jpeg(&c) : decode_png(&c);
     if (rc == SG_IMAGE_OK && img_cancelled(&c.mem)) rc = SG_IMAGE_ERR_CANCELLED;
     if (rc != SG_IMAGE_OK) {
-        img_free(&c.mem, out->pixels);
+        img_free_out(&c.mem, out->pixels);
         memset(out, 0, sizeof(*out));
     } else {
         out->peak = c.mem.peak;
         out->coef_bytes = c.coef_bytes;
     }
+    if (limits && limits->pool_used) *limits->pool_used = c.mem.pool_hi;
     __atomic_sub_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
     return rc;
 }

@@ -545,6 +545,49 @@ static void t_cancel(void)
     leak_check("cancel");
 }
 
+/* the P4 decodes in its shared block: the same pixels, nothing from the
+ * heap but the result, what was written reported */
+static void t_pool(void)
+{
+    static const char *const files[] = { "prog_2048.jpg", "rgb_adam7.png", "rgba.png" };
+    static uint8_t pool[12 * 1024 * 1024];
+    for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); f++) {
+        buf_t b = load(files[f]);
+        if (!b.d) continue;
+        sg_image_t ref, im;
+        int rc = sg_image_decode(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &ref);
+        memset(pool, 0, sizeof(pool));
+        size_t used = 0;
+        sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = pool, .pool_size = sizeof(pool), .pool_used = &used };
+        long blocks = s_blocks;
+        size_t bytes = s_bytes;
+        s_peak = s_bytes;
+        int rc2 = sg_image_decode_ex(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &im);
+        bool out_heap = !(im.pixels >= pool && im.pixels < pool + sizeof(pool));
+        bool rest_zero = true;
+        for (size_t i = used; i < sizeof(pool); i += 4096) rest_zero &= pool[i] == 0;
+        char name[96];
+        snprintf(name, sizeof(name), "pool: %s decoded in the block, the same pixels", files[f]);
+        CHECK(rc == 0 && rc2 == 0 && im.len == ref.len && memcmp(im.pixels, ref.pixels, ref.len) == 0 &&
+                  out_heap && s_blocks == blocks + 1 && s_peak - bytes <= im.len + 64 && used > 0 &&
+                  used <= sizeof(pool) && rest_zero,
+              name);
+        printf("     %s into the viewer: %zu bytes of the block written\n", files[f], used);
+        sg_image_free(&im);
+        /* a block too small: refused, the heap untouched */
+        lim.pool_size = 64 * 1024;
+        blocks = s_blocks;
+        rc2 = sg_image_decode_ex(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &im);
+        snprintf(name, sizeof(name), "pool: %s in a 64 KB block refused (the big one)", files[f]);
+        CHECK(f > 0 || (rc2 == SG_IMAGE_ERR_NOMEM && im.pixels == NULL && s_blocks == blocks && used <= 64 * 1024),
+              name);
+        sg_image_free(&im);
+        sg_image_free(&ref);
+        free(b.d);
+    }
+    leak_check("pool");
+}
+
 int main(int argc, char **argv)
 {
     g_dir = argc > 1 ? argv[1] : "vectors/image";
@@ -555,6 +598,7 @@ int main(int argc, char **argv)
     t_png();
     t_cuts_and_damage();
     t_cancel();
+    t_pool();
     printf("\n%d ok, %d failed\n", g_ok, g_fail);
     printf(g_fail ? "FAIL\n" : "PASS\n");
     return g_fail ? 1 : 0;

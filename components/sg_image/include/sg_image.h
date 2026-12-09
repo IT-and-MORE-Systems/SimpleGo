@@ -86,6 +86,14 @@ typedef struct {
     uint32_t max_pixels; /* stored width x height; 0: SG_IMAGE_MAX_PIXELS */
     size_t mem_budget;   /* bytes one decode may hold; 0: SG_IMAGE_MEM_BUDGET */
     uint32_t bg_rgb;     /* 0xRRGGBB under transparent PNG pixels */
+    /* A block the decode works in (the P4's shared block, sg_mem.h): every
+     * block of the decode is cut from it, only the result's pixels come
+     * from the heap. Not zeroed here: *pool_used gets how many of its
+     * first bytes were written, success or not, for the owner to zero.
+     * NULL: the heap. */
+    void *pool;
+    size_t pool_size;
+    size_t *pool_used;
 } sg_image_limits_t;
 
 #define SG_IMAGE_MAX_PIXELS (64u * 1024u * 1024u)

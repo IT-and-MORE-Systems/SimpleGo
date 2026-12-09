@@ -45,12 +45,34 @@ static void *raw_alloc(size_t n) { return malloc(n); }
 static void raw_free(void *p) { free(p); }
 #endif
 
-void *img_alloc(img_mem_t *m, size_t n)
+#define POOL_ALIGN 16
+
+static bool in_pool(const img_mem_t *m, const void *p)
+{
+    return m && m->pool && (const uint8_t *)p >= m->pool && (const uint8_t *)p < m->pool + m->pool_size;
+}
+
+static void *alloc_in(img_mem_t *m, size_t n, bool heap)
 {
     if (n == 0) n = 1;
     if (n > SIZE_MAX / 2) return NULL;
     if (m && (m->used + n > m->budget || m->used + n < m->used)) return NULL;
-    hdr_t *h = raw_alloc(sizeof(hdr_t) + n);
+    hdr_t *h;
+    if (m && m->pool && !heap) {
+        size_t need = (sizeof(hdr_t) + n + POOL_ALIGN - 1) & ~(size_t)(POOL_ALIGN - 1);
+        if (need > m->pool_size - m->pool_off) return NULL;
+        h = (hdr_t *)(m->pool + m->pool_off);
+        /* a block comes zeroed, as from sg_mem (which zeroes every block
+         * it frees): the part a freed block used before */
+        if (m->pool_off < m->pool_hi) {
+            size_t dirty = m->pool_hi - m->pool_off;
+            memset(h, 0, dirty < need ? dirty : need);
+        }
+        m->pool_off += need;
+        if (m->pool_off > m->pool_hi) m->pool_hi = m->pool_off;
+    } else {
+        h = raw_alloc(sizeof(hdr_t) + n);
+    }
     if (!h) return NULL;
     h->n = n;
     h->pad = 0;
@@ -59,6 +81,16 @@ void *img_alloc(img_mem_t *m, size_t n)
         if (m->used > m->peak) m->peak = m->used;
     }
     return h + 1;
+}
+
+void *img_alloc(img_mem_t *m, size_t n)
+{
+    return alloc_in(m, n, false);
+}
+
+void *img_alloc_out(img_mem_t *m, size_t n)
+{
+    return alloc_in(m, n, true);
 }
 
 size_t img_size(const void *p)
@@ -72,6 +104,14 @@ void img_free(img_mem_t *m, void *p)
     hdr_t *h = (hdr_t *)p - 1;
     size_t n = h->n;
     if (m) m->used = m->used >= n ? m->used - n : 0;
+    if (in_pool(m, h)) {
+        /* the pool's owner zeroes what was used (pool_hi); the last block
+         * cut goes back to the pool */
+        size_t at = (size_t)((uint8_t *)h - m->pool);
+        size_t need = (sizeof(hdr_t) + n + POOL_ALIGN - 1) & ~(size_t)(POOL_ALIGN - 1);
+        if (at + need == m->pool_off) m->pool_off = at;
+        return;
+    }
 #if !defined(CONFIG_SG_MEM_TRACK)
     /* sg_mem zeroes every block it frees; elsewhere it is done here */
     volatile uint8_t *v = (volatile uint8_t *)h;
@@ -80,11 +120,36 @@ void img_free(img_mem_t *m, void *p)
     raw_free(h);
 }
 
+void img_free_out(img_mem_t *m, void *p)
+{
+    img_free(m, p);
+}
+
 void *img_realloc(img_mem_t *m, void *p, size_t n)
 {
     if (!p) return img_alloc(m, n);
     size_t old = img_size(p);
     if (n <= old) return p;
+    hdr_t *h = (hdr_t *)p - 1;
+    if (in_pool(m, h)) {
+        /* the last block cut grows where it is */
+        size_t at = (size_t)((uint8_t *)h - m->pool);
+        size_t was = (sizeof(hdr_t) + old + POOL_ALIGN - 1) & ~(size_t)(POOL_ALIGN - 1);
+        size_t need = (sizeof(hdr_t) + n + POOL_ALIGN - 1) & ~(size_t)(POOL_ALIGN - 1);
+        if (at + was == m->pool_off && n <= SIZE_MAX / 2 && need <= m->pool_size - at &&
+            m->used - old + n <= m->budget) {
+            m->used = m->used - old + n;
+            if (m->used > m->peak) m->peak = m->used;
+            h->n = n;
+            if (at + was < m->pool_hi) {
+                size_t end = at + need < m->pool_hi ? at + need : m->pool_hi;
+                memset(m->pool + at + was, 0, end - (at + was));
+            }
+            m->pool_off = at + need;
+            if (m->pool_off > m->pool_hi) m->pool_hi = m->pool_off;
+            return p;
+        }
+    }
     void *q = img_alloc(m, n);
     if (!q) return NULL;
     memcpy(q, p, old);

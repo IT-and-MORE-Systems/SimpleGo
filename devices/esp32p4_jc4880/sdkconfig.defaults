@@ -24,6 +24,16 @@ CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_SPIRAM_MEMTEST=n
 # lwIP buffers in PSRAM first: internal RAM is short (as on the T-Deck)
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Phone 18, file downloads: the TCP receive window from 5.7 to 64 KB, the
+# mailboxes to hold a window of segments; esp_hosted's SDIO buffers in
+# DMA-capable PSRAM; lwIP copies each frame it receives into its own
+# buffer (PSRAM) and gives esp_hosted's (internal DMA RAM) back at once,
+# so a window of data waiting in lwIP does not take internal RAM
+CONFIG_LWIP_L2_TO_L3_COPY=y
+CONFIG_LWIP_TCP_WND_DEFAULT=65535
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
+CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y
 CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_CACHE_L2_CACHE_LINE_128B=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

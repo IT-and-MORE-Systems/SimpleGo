@@ -19,6 +19,8 @@ components/
     wolfssl/                    # wolfSSL 5.9.4 (submodule) + user_settings.h
     sntrup761/                  # post-quantum KEM
     zstd/
+    sg_mem/                     # the tracked allocator (the P4 locks a profile without a restart)
+    sg_image/                   # received pictures: libjpeg-turbo 3.2.1 and LodePNG (submodules), decoders only
 devices/
     t_deck_plus/                # sdkconfig.defaults, partitions.csv, device.cmake, drivers, platform
     esp32p4_jc4880/             # ESP32-P4 bring-up: core self-test, own dependencies.lock

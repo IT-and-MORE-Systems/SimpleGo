@@ -21,6 +21,16 @@ menu "SimpleGo core"
             The network task's 32 KB stack goes to PSRAM, which keeps
             internal RAM for TLS and Wi-Fi. Off: internal RAM.
 
+    config SIMPLEGO_XFTP_OWN_SERVERS
+        string "Own XFTP servers (files load from them without asking)"
+        default ""
+        help
+            Addresses xftp://KEYHASH@host[,host][:port], separated by
+            spaces. Files from these servers and from the SimpleX presets
+            of the operators the profile's relays belong to load without
+            asking; any other server needs the user's approval once (in
+            Tor mode no server does). Empty: none.
+
 endmenu
 
 menu "Debug Options"

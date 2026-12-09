@@ -233,6 +233,19 @@ int smp_chat_link_profile_name(const uint8_t *data, size_t len, char *out, size_
     return ret;
 }
 
+/* fileDescr {fileDescrText, fileDescrPartNo, fileDescrComplete} */
+static void file_descr(const cJSON *fd, chat_event_t *ev)
+{
+    const char *t = jstr(fd, "fileDescrText");
+    const cJSON *no = cJSON_GetObjectItemCaseSensitive(fd, "fileDescrPartNo");
+    const cJSON *done = cJSON_GetObjectItemCaseSensitive(fd, "fileDescrComplete");
+    ev->descr_text = t ? t : "";
+    ev->descr_part_no = cJSON_IsNumber(no) && no->valuedouble >= 0 && no->valuedouble <= 1000000 &&
+                        no->valuedouble == (double)(int32_t)no->valuedouble
+                      ? (int32_t)no->valuedouble : -1;
+    ev->descr_complete = cJSON_IsTrue(done);
+}
+
 static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
 {
     chat_event_t ev = {
@@ -241,6 +254,10 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
         .text = "",
         .name = "",
         .reaction = CHAT_REACT_OTHER,
+        .content_type = "",
+        .duration = -1,
+        .descr_text = "",
+        .descr_part_no = -1,
     };
     if (!cJSON_IsObject(msg)) {
         cb(&ev, ctx);
@@ -266,11 +283,34 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
             const cJSON *fsize = cJSON_GetObjectItemCaseSensitive(file, "fileSize");
             ev.type = CHAT_EV_FILE;
             ev.name = fname ? fname : "";
-            ev.size = cJSON_IsNumber(fsize) && fsize->valuedouble > 0
+            ev.size = cJSON_IsNumber(fsize) && fsize->valuedouble > 0 &&
+                      fsize->valuedouble < 18446744073709551616.0
                     ? (uint64_t)fsize->valuedouble : 0;
+            const char *ctype = content ? jstr(content, "type") : NULL;
+            ev.content_type = ctype ? ctype : "";
+            ev.image = content ? jstr(content, "image") : NULL;
+            const cJSON *dur = content ? cJSON_GetObjectItemCaseSensitive(content, "duration") : NULL;
+            if (cJSON_IsNumber(dur) && dur->valuedouble >= 0 && dur->valuedouble <= 86400)
+                ev.duration = (int32_t)dur->valuedouble;
+            const cJSON *fd = jobj(file, "fileDescr");
+            if (fd) {
+                ev.has_descr = true;
+                file_descr(fd, &ev);
+            }
         } else {
             ev.type = CHAT_EV_TEXT;
         }
+    } else if (strcmp(event, "x.msg.file.descr") == 0) {
+        const cJSON *fd = jobj(params, "fileDescr");
+        ev.ref_id = jstr(params, "msgId");
+        if (ev.ref_id && fd) {
+            ev.type = CHAT_EV_FILE_DESCR;
+            ev.has_descr = true;
+            file_descr(fd, &ev);
+        }
+    } else if (strcmp(event, "x.file.cancel") == 0) {
+        ev.ref_id = jstr(params, "msgId");
+        if (ev.ref_id) ev.type = CHAT_EV_FILE_CANCEL;
     } else if (strcmp(event, "x.file") == 0) {
         const cJSON *file = jobj(params, "file");
         if (file) {
@@ -324,7 +364,7 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
         ev.type = CHAT_EV_CONTACT_DEL;
     }
     /* Everything else: x.info.probe*, x.ok, x.call.offer/answer/extra/end,
-     * x.file.*, x.msg.file.descr, other x.grp.*, unknown: ignored */
+     * other x.file.*, other x.grp.*, unknown: ignored */
     cb(&ev, ctx);
 }
 

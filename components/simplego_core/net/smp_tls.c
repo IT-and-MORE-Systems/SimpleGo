@@ -79,6 +79,7 @@ static int64_t now_ms(void) {
  * 32 bytes, the sessionId length the SMP code expects. */
 static const char SMP_TLS_CIPHERS[] = "TLS13-CHACHA20-POLY1305-SHA256";
 static const char SMP_TLS_ALPN[] = "smp/1";
+#define SMP_TLS_ALPN_MAX 15
 
 
 struct smp_tls {
@@ -94,6 +95,7 @@ struct smp_tls {
     bool leaf_verified;      /* wolfSSL verified the leaf against it */
     smp_tls_reason_t reason;
     uint16_t smp_version;    /* SMP version agreed on this connection */
+    char alpn[SMP_TLS_ALPN_MAX + 1];  /* the protocol the server must select */
 };
 
 static bool s_wolfssl_ready;
@@ -261,9 +263,18 @@ static void tls_free(smp_tls_t *t) {
 int smp_tls_open(const sg_transport_t *tr, sg_stream_t *stream, const char *host,
                  const uint8_t key_hash[SMP_TLS_KEY_HASH_LEN], uint32_t io_timeout_ms,
                  smp_tls_t **out, smp_tls_reason_t *reason) {
+    const smp_tls_opts_t smp = { .alpn = SMP_TLS_ALPN, .sni = true };
+    return smp_tls_open_ex(tr, stream, host, key_hash, io_timeout_ms, &smp, out, reason);
+}
+
+int smp_tls_open_ex(const sg_transport_t *tr, sg_stream_t *stream, const char *host,
+                    const uint8_t key_hash[SMP_TLS_KEY_HASH_LEN], uint32_t io_timeout_ms,
+                    const smp_tls_opts_t *opts, smp_tls_t **out, smp_tls_reason_t *reason) {
     if (reason) *reason = SMP_TLS_REASON_NONE;
     if (out) *out = NULL;
-    if (!tr || !stream || !key_hash || !out || io_timeout_ms > SG_STREAM_TIMEOUT_MAX_MS) {
+    size_t alpn_len = (opts && opts->alpn) ? strlen(opts->alpn) : 0;
+    if (!tr || !stream || !key_hash || !out || io_timeout_ms > SG_STREAM_TIMEOUT_MAX_MS ||
+        alpn_len == 0 || alpn_len > SMP_TLS_ALPN_MAX) {
         if (tr && stream) tr->close(stream);
         return SMP_TLS_ERR_ARG;
     }
@@ -283,6 +294,7 @@ int smp_tls_open(const sg_transport_t *tr, sg_stream_t *stream, const char *host
     t->rd_timeout_ms = io_timeout_ms;
     t->wr_timeout_ms = io_timeout_ms;
     memcpy(t->key_hash, key_hash, SMP_TLS_KEY_HASH_LEN);
+    memcpy(t->alpn, opts->alpn, alpn_len + 1);
 
     int rc = SMP_TLS_ERR_INIT;
 
@@ -299,9 +311,12 @@ int smp_tls_open(const sg_transport_t *tr, sg_stream_t *stream, const char *host
     if (!t->ssl) { rc = SMP_TLS_ERR_NOMEM; goto out_fail; }
     wolfSSL_SetCertCbCtx(t->ssl, t);
 
-    if (wolfSSL_UseALPN(t->ssl, (char *)SMP_TLS_ALPN, sizeof(SMP_TLS_ALPN) - 1,
+    if (wolfSSL_UseALPN(t->ssl, t->alpn, (unsigned)alpn_len,
                         WOLFSSL_ALPN_FAILED_ON_MISMATCH) != WOLFSSL_SUCCESS) goto out_fail;
-    if (host && host[0] &&
+    /* SNI is per connection: SMP sends the host name, XFTP sends none (a
+     * server with web credentials answers SNI with its web chain, which
+     * fails the keyHash check). */
+    if (opts->sni && host && host[0] &&
         wolfSSL_UseSNI(t->ssl, WOLFSSL_SNI_HOST_NAME, host,
                        (unsigned short)strlen(host)) != WOLFSSL_SUCCESS) goto out_fail;
     if (wolfSSL_UseSupportedCurve(t->ssl, WOLFSSL_ECC_X25519) != WOLFSSL_SUCCESS) goto out_fail;
@@ -345,9 +360,9 @@ int smp_tls_open(const sg_transport_t *tr, sg_stream_t *stream, const char *host
     char *proto = NULL;
     unsigned short proto_len = 0;
     if (wolfSSL_ALPN_GetProtocol(t->ssl, &proto, &proto_len) != WOLFSSL_SUCCESS ||
-        proto_len != sizeof(SMP_TLS_ALPN) - 1 ||
-        memcmp(proto, SMP_TLS_ALPN, proto_len) != 0) {
-        TLS_LOGE("Relay did not select ALPN %s", SMP_TLS_ALPN);
+        proto_len != alpn_len ||
+        memcmp(proto, t->alpn, proto_len) != 0) {
+        TLS_LOGE("Relay did not select ALPN %s", t->alpn);
         rc = SMP_TLS_ERR_ALPN;
         goto out_fail;
     }

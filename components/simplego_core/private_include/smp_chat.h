@@ -41,8 +41,11 @@ typedef enum {
     CHAT_EV_CALL,          /* x.call.inv: call_id */
     CHAT_EV_GROUP_INV,     /* x.grp.inv: name = group name */
     CHAT_EV_CONTACT_DEL,   /* x.direct.del */
-    CHAT_EV_IGNORED,       /* probes, x.ok, call signalling, file control,
-                            * other group events, unknown events */
+    CHAT_EV_IGNORED,       /* probes, x.ok, call signalling, other file
+                            * control, other group events, unknown events */
+    CHAT_EV_FILE_DESCR,    /* x.msg.file.descr: ref_id, descr_* (one part of
+                            * the XFTP description of the file of ref_id) */
+    CHAT_EV_FILE_CANCEL,   /* x.file.cancel: ref_id (the sender cancelled) */
 } chat_ev_type_t;
 
 /* Reactions the apps allow, as one code letter each */
@@ -67,6 +70,17 @@ typedef struct {
     char reaction;         /* CHAT_REACT_* */
     bool add;              /* react: true adds, false removes */
     const char *call_id;   /* call: the call id, NULL if none */
+
+    /* x.msg.new with a file (CHAT_EV_FILE) */
+    const char *content_type; /* "image", "file", "voice", "video", ... ("" if none) */
+    const char *image;     /* image and video: the data URI preview, NULL if none */
+    int32_t duration;      /* voice and video: seconds, -1 if none */
+    bool has_descr;        /* the file comes with a fileDescr: it travels by XFTP */
+
+    /* CHAT_EV_FILE (part 0, inline) and CHAT_EV_FILE_DESCR */
+    const char *descr_text;   /* the YAML part, "" if none */
+    int32_t descr_part_no;    /* -1 if missing or not a number */
+    bool descr_complete;
 } chat_event_t;
 
 typedef void (*chat_event_cb)(const chat_event_t *ev, void *ctx);

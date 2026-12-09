@@ -509,6 +509,8 @@ sdkconfig.defaults.vault|.test|.open   # edition overlays
 main/                           # the device app component (sources from device.cmake)
 components/simplego_core/       # the protocol core
 components/wolfssl, sntrup761, zstd
+components/sg_mem                # the tracked allocator (the P4's profile lock)
+components/sg_image              # received pictures: libjpeg-turbo, LodePNG
 devices/<board>/                # per device: defaults, partitions, device.cmake, code
 ```
 

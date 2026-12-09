@@ -343,7 +343,8 @@ SimpleGo/
 |   +-- util/           # Shared utilities
 +-- devices/
 |   +-- t_deck_plus/    # LilyGo T-Deck Plus drivers
-+-- components/         # sntrup761, zstd, wolfssl (submodule, pinned 5.9.4)
++-- components/         # sntrup761, zstd, wolfssl (submodule, pinned 5.9.4),
+|                       # sg_mem, sg_image (libjpeg-turbo, LodePNG)
 +-- docs/               # Protocol analysis, architecture documentation
 +-- tests/              # Host tests
 +-- tools/              # Source checks
@@ -408,7 +409,7 @@ Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
 
 ## Acknowledgments
 
-[Espressif](https://www.espressif.com/) (ESP-IDF and ESP32 platform) - [LVGL](https://lvgl.io/) (embedded graphics) - [wolfSSL](https://www.wolfssl.com/) (TLS 1.3 and X448) - [mbedTLS](https://github.com/Mbed-TLS/mbedtls) (cryptography) - [libsodium](https://doc.libsodium.org/) (NaCl cryptographic operations) - [PQClean](https://github.com/PQClean/PQClean) (sntrup761 post-quantum cryptography) - [zstd](https://github.com/facebook/zstd) (decompression)
+[Espressif](https://www.espressif.com/) (ESP-IDF and ESP32 platform) - [LVGL](https://lvgl.io/) (embedded graphics) - [wolfSSL](https://www.wolfssl.com/) (TLS 1.3 and X448) - [mbedTLS](https://github.com/Mbed-TLS/mbedtls) (cryptography) - [libsodium](https://doc.libsodium.org/) (NaCl cryptographic operations) - [PQClean](https://github.com/PQClean/PQClean) (sntrup761 post-quantum cryptography) - [zstd](https://github.com/facebook/zstd) (decompression) - [libjpeg-turbo](https://libjpeg-turbo.org/) and [LodePNG](https://lodev.org/lodepng/) (picture decoding)
 
 ---
 

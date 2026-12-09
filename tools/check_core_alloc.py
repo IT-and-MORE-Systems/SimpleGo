@@ -40,8 +40,10 @@ HEAP = {
     'heap_caps_malloc_extmem_enable',
 }
 
-# the archives whose objects may hold keys or plain text
-CHECKED = ['simplego_core', 'sntrup761', 'zstd', 'wolfssl']
+# the archives whose objects may hold keys or plain text (sg_image: the
+# pixels of received pictures; its static state is two counters and a
+# per-thread pointer, no plain text, so it has no reset range)
+CHECKED = ['simplego_core', 'sntrup761', 'zstd', 'wolfssl', 'sg_image']
 
 # blocks deliberately not on the list: (archive, object) -> (symbols, why)
 EXCEPTIONS = {

@@ -38,6 +38,8 @@
 #include "smp_servers.h"
 #include "smp_entropy.h"     // libsodium RNG backend
 #include "sg_transport_core.h" // transport mode, slot generations
+#include "sg_xftp.h"
+#include "xftp_client.h"
 #include "sg_transport_test.h" // test builds: the test transport
 #include "sntrup761_test.h"  // pq_crypto_selftest_run (test builds)
 #include "pq_crypto_task.h"  // PQ crypto task
@@ -206,6 +208,7 @@ void simplego_core_request_stop(void)
     /* the loops first, so none starts a new connection; then every
      * stream is shut down, which ends the reads they wait in */
     smp_tasks_request_stop();
+    sg_xftp_cancel_all();
     sg_core_transport_stop();
 }
 
@@ -218,8 +221,16 @@ int simplego_core_reset(void)
     smp_tasks_request_stop();
     sg_core_transport_stop();
     if (smp_tasks_stop() != 0) return -1;
+    sg_xftp_cancel_all();
     if (!sg_core_transport_idle(3000)) {
         ESP_LOGE(TAG, "reset: a relay connection is still open");
+        return -1;
+    }
+    /* a file download ends within one stream wait once its stream is
+     * shut down; its keys and buffers are freed when it returns */
+    for (int i = 0; i < 60 && xftp_client_busy(); i++) vTaskDelay(pdMS_TO_TICKS(50));
+    if (xftp_client_busy()) {
+        ESP_LOGE(TAG, "reset: a file download did not stop");
         return -1;
     }
     if (pq_crypto_task_deinit() != ESP_OK) return -1;

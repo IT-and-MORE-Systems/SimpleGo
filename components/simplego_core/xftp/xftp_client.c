@@ -1,0 +1,666 @@
+/**
+ * SimpleGo - xftp_client.c
+ * Download, verify and decrypt one XFTP file, see xftp_client.h
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+
+#include "xftp_client.h"
+#include "xftp_h2.h"
+#include "xftp_mem.h"
+#include "xftp_policy.h"
+#include "xftp_proto.h"
+#include "smp_tls.h"
+
+#include <string.h>
+#include "sodium.h"
+
+#ifdef ESP_PLATFORM
+#include "esp_log.h"
+#include "esp_timer.h"
+static const char *TAG = "XFTP";
+#define XLOGI(...) ESP_LOGI(TAG, __VA_ARGS__)
+#define XLOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+#else
+#include <stdio.h>
+#define XLOGI(...) do { printf("I XFTP: " __VA_ARGS__); printf("\n"); } while (0)
+#define XLOGW(...) do { printf("W XFTP: " __VA_ARGS__); printf("\n"); } while (0)
+#ifdef _WIN32
+#include <windows.h>
+static int64_t now_ms(void) { return (int64_t)GetTickCount64(); }
+#else
+#include <time.h>
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+#endif
+#endif
+
+static const char XFTP_ALPN[] = "xftp/1";
+
+/* ---------------------------------------------------------------------
+ * Cancel: per download and for all (the lock)
+ * ------------------------------------------------------------------- */
+
+static volatile bool s_cancel_all;
+static volatile int s_busy;
+
+void xftp_client_cancel_all(void) { __atomic_store_n(&s_cancel_all, true, __ATOMIC_SEQ_CST); }
+void xftp_client_resume(void) { __atomic_store_n(&s_cancel_all, false, __ATOMIC_SEQ_CST); }
+bool xftp_client_busy(void) { return __atomic_load_n(&s_busy, __ATOMIC_SEQ_CST) > 0; }
+
+typedef struct {
+    const xftp_get_opts_t *o;
+} cancel_ctx_t;
+
+static bool is_cancelled(void *ctx)
+{
+    const cancel_ctx_t *c = ctx;
+    if (__atomic_load_n(&s_cancel_all, __ATOMIC_SEQ_CST)) return true;
+    return c->o->cancel && *c->o->cancel;
+}
+
+/* ---------------------------------------------------------------------
+ * XSalsa20-Poly1305 as a stream, tag at the end (simplexmq sbInit_):
+ * key k2 = HSalsa20(secret, 0) (crypto_box_beforenm for a DH secret),
+ * subkey = HSalsa20(k2, nonce[0..16]), Salsa20 with nonce[16..24], the
+ * first 32 keystream bytes are the Poly1305 key, the text starts at 32.
+ * ------------------------------------------------------------------- */
+
+typedef struct {
+    uint8_t subkey[32];
+    uint8_t n8[8];
+    uint8_t ks[64];
+    uint64_t pos;           /* keystream bytes used */
+    crypto_onetimeauth_poly1305_state mac;
+} sbx_t;
+
+static void sbx_block(sbx_t *s, uint64_t block)
+{
+    static const uint8_t zero[64];
+    crypto_stream_salsa20_xor_ic(s->ks, zero, 64, s->n8, block, s->subkey);
+}
+
+static void sbx_init(sbx_t *s, const uint8_t k2[32], const uint8_t nonce[24])
+{
+    crypto_core_hsalsa20(s->subkey, nonce, k2, NULL);
+    memcpy(s->n8, nonce + 16, 8);
+    sbx_block(s, 0);
+    crypto_onetimeauth_poly1305_init(&s->mac, s->ks);
+    s->pos = 32;
+}
+
+/* Decrypt in place; the MAC covers the ciphertext. */
+static void sbx_decrypt(sbx_t *s, uint8_t *d, size_t n)
+{
+    crypto_onetimeauth_poly1305_update(&s->mac, d, n);
+    while (n && (s->pos & 63)) {
+        *d++ ^= s->ks[s->pos & 63];
+        s->pos++;
+        n--;
+    }
+    size_t full = n & ~(size_t)63;
+    if (full) {
+        crypto_stream_salsa20_xor_ic(d, d, full, s->n8, s->pos / 64, s->subkey);
+        d += full;
+        n -= full;
+        s->pos += full;
+    }
+    if (n) {
+        sbx_block(s, s->pos / 64);
+        for (size_t i = 0; i < n; i++) d[i] ^= s->ks[i];
+        s->pos += n;
+    }
+}
+
+static bool sbx_verify(sbx_t *s, const uint8_t tag[16])
+{
+    uint8_t t[16];
+    crypto_onetimeauth_poly1305_final(&s->mac, t);
+    bool ok = crypto_verify_16(t, tag) == 0;
+    sodium_memzero(t, sizeof(t));
+    return ok;
+}
+
+static void sbx_wipe(sbx_t *s) { sodium_memzero(s, sizeof(*s)); }
+
+/* ---------------------------------------------------------------------
+ * One connection: TLS, HTTP/2, hello
+ * ------------------------------------------------------------------- */
+
+typedef struct {
+    int server;                 /* index in the description, -1: none */
+    smp_tls_t *tls;
+    xftp_h2_t h2;
+    bool h2_open;
+    uint8_t session[XFTP_SESSION_ID_LEN];
+    uint16_t version;
+} xconn_t;
+
+static int tls_io_read(void *io, uint8_t *b, size_t n)
+{
+    int r = smp_tls_read((smp_tls_t *)io, b, n);
+    if (r > 0) return r;
+    return r == SMP_TLS_WANT_IO ? 0 : -1;
+}
+
+static int tls_io_write(void *io, const uint8_t *b, size_t n)
+{
+    int r = smp_tls_write((smp_tls_t *)io, b, n);
+    if (r > 0) return r;
+    return r == SMP_TLS_WANT_IO ? 0 : -1;
+}
+
+static void conn_close(xconn_t *c)
+{
+    if (c->h2_open) xftp_h2_close(&c->h2);
+    c->h2_open = false;
+    if (c->tls) smp_tls_close(c->tls);
+    c->tls = NULL;
+    c->server = -1;
+    sodium_memzero(c->session, sizeof(c->session));
+}
+
+static int map_h2(int r)
+{
+    switch (r) {
+    case H2_OK:            return SG_XFTP_OK;
+    case H2_ERR_TIMEOUT:   return SG_XFTP_ERR_TIMEOUT;
+    case H2_ERR_CANCELLED: return SG_XFTP_ERR_CANCELLED;
+    case H2_ERR_NOMEM:     return SG_XFTP_ERR_NOMEM;
+    case H2_ERR_IO:        return SG_XFTP_ERR_IO;
+    case H2_ERR_SINK:      return SG_XFTP_ERR_PROTOCOL;
+    default:               return SG_XFTP_ERR_PROTOCOL;
+    }
+}
+
+static int map_proto(int r)
+{
+    switch (r) {
+    case XFTP_E_OK:          return SG_XFTP_OK;
+    case XFTP_E_SESSION:
+    case XFTP_E_IDENTITY:
+    case XFTP_E_VERSION:     return SG_XFTP_ERR_HANDSHAKE;
+    case XFTP_E_SRV_AUTH:    return SG_XFTP_ERR_AUTH;
+    case XFTP_E_SRV_NO_FILE: return SG_XFTP_ERR_NO_FILE;
+    case XFTP_E_SRV_BLOCKED: return SG_XFTP_ERR_BLOCKED;
+    case XFTP_E_SRV_TIMEOUT: return SG_XFTP_ERR_TIMEOUT;
+    case XFTP_E_SRV_SIZE:
+    case XFTP_E_SRV_OTHER:   return SG_XFTP_ERR_SERVER;
+    default:                 return SG_XFTP_ERR_PROTOCOL;
+    }
+}
+
+typedef struct {
+    uint8_t *buf;
+    size_t len, cap;
+    bool overflow;
+} collect_t;
+
+static int collect_cb(const uint8_t *d, size_t n, void *ctx)
+{
+    collect_t *c = ctx;
+    if (n > c->cap - c->len) { c->overflow = true; return 1; }
+    memcpy(c->buf + c->len, d, n);
+    c->len += n;
+    return 0;
+}
+
+static int conn_open(xconn_t *c, const xftp_descr_t *d, int si, const xftp_get_opts_t *o,
+                     cancel_ctx_t *cc, uint8_t *block, sg_xftp_stats_t *st)
+{
+    const xftp_server_t *srv = &d->servers[si];
+    char host[XFTP_HOSTS_MAX];
+    if (xftp_server_host(srv, o->tor, host, sizeof(host)) != 0) return SG_XFTP_ERR_CONNECT;
+    int64_t t0 = now_ms();
+
+    sg_stream_opts_t so;
+    memset(&so, 0, sizeof(so));
+    sg_stream_isolation_init(&so.isolation, srv->key_hash, SG_PURPOSE_PEER,
+                             o->peer_slot, o->slot_generation);
+    so.connect_timeout_ms = XFTP_CONNECT_TIMEOUT_MS;
+    sg_stream_t *stream = NULL;
+    int orc = o->tr->open(host, srv->port, &so, &stream);
+    if (orc != SG_STREAM_OK) {
+        if (orc == SG_STREAM_NOT_READY) return SG_XFTP_ERR_NOT_READY;
+        if (orc == SG_STREAM_CANCELLED) return SG_XFTP_ERR_CANCELLED;
+        return SG_XFTP_ERR_CONNECT;
+    }
+    if (is_cancelled(cc)) {
+        o->tr->close(stream);
+        return SG_XFTP_ERR_CANCELLED;
+    }
+    const smp_tls_opts_t to = { .alpn = XFTP_ALPN, .sni = false };
+    smp_tls_reason_t why = SMP_TLS_REASON_NONE;
+    int rc = smp_tls_open_ex(o->tr, stream, host, srv->key_hash, XFTP_TLS_HANDSHAKE_MS, &to,
+                             &c->tls, &why);                /* closes the stream on error */
+    if (rc != SMP_TLS_OK) {
+        XLOGW("server not authenticated: TLS %d (%s)", rc,
+              why != SMP_TLS_REASON_NONE ? smp_tls_reason_str(why) : "handshake");
+        c->tls = NULL;
+        return SG_XFTP_ERR_TLS;
+    }
+    st->connections++;
+    smp_tls_set_read_timeout(c->tls, XFTP_TLS_STEP_MS);
+    uint8_t binding[SMP_TLS_BINDING_LEN];
+    if (smp_tls_binding(c->tls, binding) != SMP_TLS_OK) {
+        conn_close(c);
+        return SG_XFTP_ERR_TLS;
+    }
+
+    xftp_h2_io_t io = { .read = tls_io_read, .write = tls_io_write, .now_ms = now_ms, .io = c->tls };
+    rc = xftp_h2_open(&c->h2, &io, host, is_cancelled, cc);
+    if (rc != H2_OK) {
+        sodium_memzero(binding, sizeof(binding));
+        conn_close(c);
+        return map_h2(rc);
+    }
+    c->h2_open = true;
+    if (o->idle_ms) c->h2.idle_ms = o->idle_ms;
+
+    /* server hello: POST with no body, answered by one padded block */
+    collect_t col = { .buf = block, .cap = XFTP_BLOCK_SIZE };
+    rc = xftp_h2_post(&c->h2, NULL, 0, collect_cb, &col, XFTP_HELLO_TIMEOUT_MS);
+    int res = SG_XFTP_OK;
+    size_t ml = 0;
+    const uint8_t *m = NULL;
+    xftp_server_hello_t sh;
+    if (rc != H2_OK) res = col.overflow ? SG_XFTP_ERR_PROTOCOL : map_h2(rc);
+    else if (col.len != XFTP_BLOCK_SIZE || !(m = xftp_unpad(block, col.len, &ml)))
+        res = SG_XFTP_ERR_PROTOCOL;
+    else if (xftp_parse_server_hello(m, ml, &sh) != XFTP_E_OK)
+        res = SG_XFTP_ERR_PROTOCOL;
+    else {
+        int pr = xftp_check_server_hello(m, &sh, binding, srv->key_hash, &c->version);
+        if (pr != XFTP_E_OK) {
+            XLOGW("server hello refused: %s", xftp_proto_strerror(pr));
+            res = SG_XFTP_ERR_HANDSHAKE;
+        }
+    }
+    if (res == SG_XFTP_OK) {
+        memcpy(c->session, sh.session_id, XFTP_SESSION_ID_LEN);
+        uint8_t ch[40];
+        int chl = xftp_client_hello(c->version, srv->key_hash, ch, sizeof(ch));
+        if (chl < 0 || xftp_pad(ch, (size_t)chl, block) != XFTP_E_OK) {
+            res = SG_XFTP_ERR_PROTOCOL;
+        } else {
+            uint8_t none[1];
+            collect_t empty = { .buf = none, .cap = 0 };
+            rc = xftp_h2_post(&c->h2, block, XFTP_BLOCK_SIZE, collect_cb, &empty, XFTP_HELLO_TIMEOUT_MS);
+            if (rc != H2_OK) res = empty.overflow ? SG_XFTP_ERR_PROTOCOL : map_h2(rc);
+        }
+    }
+    sodium_memzero(binding, sizeof(binding));
+    sodium_memzero(&sh, sizeof(sh));
+    if (res != SG_XFTP_OK) {
+        conn_close(c);
+        return res;
+    }
+    c->server = si;
+    st->version = c->version;
+    uint32_t ms = (uint32_t)(now_ms() - t0);
+    if (ms > st->ms_connect_max) st->ms_connect_max = ms;
+    return SG_XFTP_OK;
+}
+
+/* ---------------------------------------------------------------------
+ * FGET of one chunk replica into the staging buffer
+ * ------------------------------------------------------------------- */
+
+typedef struct {
+    uint8_t *block;             /* the response block */
+    size_t block_len;
+    const uint8_t *session;
+    const uint8_t *entity;
+    size_t entity_len;
+    uint8_t *eph_sk;            /* our X25519 secret for this request */
+    int resp_err;               /* SG_XFTP_ERR_* from the response block */
+    bool file;                  /* FILE received: the body follows */
+    sbx_t sb;
+    uint8_t *stage;
+    uint32_t chunk_size;
+    size_t body;                /* body bytes received */
+    uint8_t tag[16];
+} fget_t;
+
+static int fget_cb(const uint8_t *d, size_t n, void *ctx)
+{
+    fget_t *f = ctx;
+    while (n) {
+        if (f->block_len < XFTP_BLOCK_SIZE) {
+            size_t k = XFTP_BLOCK_SIZE - f->block_len;
+            if (k > n) k = n;
+            memcpy(f->block + f->block_len, d, k);
+            f->block_len += k;
+            d += k;
+            n -= k;
+            if (f->block_len < XFTP_BLOCK_SIZE) return 0;
+            xftp_resp_t r;
+            int pr = xftp_parse_response(f->block, XFTP_BLOCK_SIZE, f->session, &r);
+            if (pr != XFTP_E_OK) { f->resp_err = map_proto(pr); return 1; }
+            if (r.type == XFTP_RESP_ERR) { f->resp_err = map_proto(r.err); continue; }
+            if (r.type != XFTP_RESP_FILE || r.entity_len != f->entity_len ||
+                memcmp(r.entity, f->entity, r.entity_len) != 0) {
+                f->resp_err = SG_XFTP_ERR_PROTOCOL;
+                return 1;
+            }
+            uint8_t k2[32];
+            if (crypto_box_beforenm(k2, r.srv_dh_pub, f->eph_sk) != 0) {
+                f->resp_err = SG_XFTP_ERR_PROTOCOL;   /* a low-order point */
+                sodium_memzero(&r, sizeof(r));
+                return 1;
+            }
+            sbx_init(&f->sb, k2, r.nonce);
+            sodium_memzero(k2, sizeof(k2));
+            sodium_memzero(&r, sizeof(r));
+            f->file = true;
+            continue;
+        }
+        if (!f->file || f->resp_err) return 1;          /* a body after ERR */
+        size_t total = (size_t)f->chunk_size + 16;
+        if (n > total - f->body) { f->resp_err = SG_XFTP_ERR_PROTOCOL; return 1; }
+        /* ciphertext into the staging buffer, the last 16 bytes are the tag */
+        size_t ct = 0;
+        if (f->body < f->chunk_size) {
+            ct = f->chunk_size - f->body;
+            if (ct > n) ct = n;
+            memcpy(f->stage + f->body, d, ct);
+            sbx_decrypt(&f->sb, f->stage + f->body, ct);
+            f->body += ct;
+        }
+        for (size_t i = ct; i < n; i++) f->tag[f->body++ - f->chunk_size] = d[i];
+        n = 0;
+    }
+    return 0;
+}
+
+static int fget(xconn_t *c, const xftp_replica_t *rep, const xftp_chunk_t *ch, uint8_t *block,
+                uint8_t *stage, sg_xftp_stats_t *st)
+{
+    uint8_t ed_pk[32], ed_sk[64], x_pk[32], x_sk[32];
+    crypto_sign_ed25519_seed_keypair(ed_pk, ed_sk, rep->key_seed);
+    crypto_box_keypair(x_pk, x_sk);
+    int rc = xftp_fget_block(c->session, rep->id, rep->id_len, ed_sk, x_pk, block);
+    sodium_memzero(ed_sk, sizeof(ed_sk));
+    if (rc != XFTP_E_OK) {
+        sodium_memzero(x_sk, sizeof(x_sk));
+        return SG_XFTP_ERR_PROTOCOL;
+    }
+    fget_t f;
+    memset(&f, 0, sizeof(f));
+    /* the request block is sent before the response arrives: the same
+     * buffer takes the response */
+    uint8_t *req = xftp_alloc(XFTP_BLOCK_SIZE);
+    if (!req) {
+        sodium_memzero(x_sk, sizeof(x_sk));
+        return SG_XFTP_ERR_NOMEM;
+    }
+    memcpy(req, block, XFTP_BLOCK_SIZE);
+    f.block = block;
+    f.session = c->session;
+    f.entity = rep->id;
+    f.entity_len = rep->id_len;
+    f.eph_sk = x_sk;
+    f.stage = stage;
+    f.chunk_size = ch->size;
+    /* a generous deadline (Tor, a slow link); a stall ends it sooner */
+    uint64_t t = 60000u + (uint64_t)ch->size / 2u;   /* 2 KB/s at least */
+    if (t > 900000u) t = 900000u;
+    int hr = xftp_h2_post(&c->h2, req, XFTP_BLOCK_SIZE, fget_cb, &f, (uint32_t)t);
+    xftp_free(req, XFTP_BLOCK_SIZE);
+    sodium_memzero(x_sk, sizeof(x_sk));
+    st->replicas_tried++;
+    st->bytes_in += f.body;
+
+    int res = SG_XFTP_OK;
+    if (f.resp_err) res = f.resp_err;
+    else if (hr != H2_OK) res = map_h2(hr);
+    else if (f.block_len != XFTP_BLOCK_SIZE || !f.file) res = SG_XFTP_ERR_PROTOCOL;
+    else if (f.body != (size_t)ch->size + 16) res = SG_XFTP_ERR_PROTOCOL;
+    else if (!sbx_verify(&f.sb, f.tag)) res = SG_XFTP_ERR_TRANSIT_TAG;
+    else {
+        uint8_t h[32];
+        crypto_hash_sha256(h, stage, ch->size);
+        if (sodium_memcmp(h, ch->digest, 32) != 0) res = SG_XFTP_ERR_CHUNK_DIGEST;
+        sodium_memzero(h, sizeof(h));
+    }
+    sbx_wipe(&f.sb);
+    sodium_memzero(&f, sizeof(f));
+    if (res != SG_XFTP_OK) sodium_memzero(stage, ch->size);   /* nothing unverified stays */
+    return res;
+}
+
+/* ---------------------------------------------------------------------
+ * The file layer
+ * ------------------------------------------------------------------- */
+
+typedef struct {
+    sbx_t sb;
+    crypto_hash_sha512_state sha;
+    uint64_t enc_pos;           /* encrypted file bytes processed */
+    uint64_t ct_len;            /* ciphertext length = size - 16 */
+    uint8_t tag[16];
+    uint8_t hdr[8 + 1 + 255 + 1 + 1 + 255];
+    size_t hdr_have, hdr_need;  /* header bytes collected, needed (0: unknown) */
+    int hdr_stage;              /* 0: up to the flag, 1: extra length, 2: extra */
+    bool hdr_done;
+    uint64_t content_left;      /* content bytes still to hand to the sink */
+    uint64_t content_len;
+    bool begun;
+} filedec_t;
+
+/* Plaintext p of length n: header first, then content to the sink, then
+ * padding (ignored; the tag covers it). */
+static int file_plain(filedec_t *f, const uint8_t *p, size_t n, const sg_xftp_sink_t *sink,
+                      const xftp_get_opts_t *o)
+{
+    /* the length (8 bytes), the name (short), the extra flag ('0' or '1'),
+     * with '1' the extra (short) */
+    while (n && !f->hdr_done) {
+        if (f->hdr_have >= sizeof(f->hdr)) return SG_XFTP_ERR_HEADER;
+        f->hdr[f->hdr_have++] = *p++;
+        n--;
+        size_t h = f->hdr_have;
+        if (h == 9) f->hdr_need = 10u + f->hdr[8];
+        if (!f->hdr_need || h != f->hdr_need) continue;
+        if (f->hdr_stage == 0) {                     /* the flag */
+            uint8_t flag = f->hdr[h - 1];
+            if (flag == '0') f->hdr_done = true;
+            else if (flag == '1') { f->hdr_need++; f->hdr_stage = 1; }
+            else return SG_XFTP_ERR_HEADER;
+        } else if (f->hdr_stage == 1) {              /* the extra's length */
+            f->hdr_need += f->hdr[h - 1];
+            f->hdr_stage = 2;
+            if (f->hdr_need == h) f->hdr_done = true;
+        } else {
+            f->hdr_done = true;
+        }
+    }
+    if (f->hdr_done && !f->begun) {
+        uint64_t l = 0;
+        for (int i = 0; i < 8; i++) l = (l << 8) | f->hdr[i];
+        size_t hl = f->hdr_have - 8;
+        if (l < hl || l > f->ct_len - 8) return SG_XFTP_ERR_HEADER;
+        f->content_len = l - hl;
+        f->content_left = f->content_len;
+        if (o->expect_size && f->content_len != o->expect_size) return SG_XFTP_ERR_HEADER;
+        char name[256];
+        size_t nl = f->hdr[8];
+        memcpy(name, f->hdr + 9, nl);
+        name[nl] = '\0';
+        for (size_t i = 0; i < nl; i++)
+            if ((uint8_t)name[i] < 0x20 || name[i] == '/' || name[i] == '\\') name[i] = '_';
+        f->begun = true;
+        if (sink->begin && sink->begin(sink->ctx, f->content_len, name) != 0) return SG_XFTP_ERR_SINK;
+    }
+    if (n && f->content_left) {
+        size_t k = n < f->content_left ? n : (size_t)f->content_left;
+        if (sink->write && sink->write(sink->ctx, p, k) != 0) return SG_XFTP_ERR_SINK;
+        f->content_left -= k;
+    }
+    return SG_XFTP_OK;
+}
+
+/* A verified chunk: SHA-512, then decrypt in place and hand it on. */
+static int file_chunk(filedec_t *f, uint8_t *c, size_t n, const sg_xftp_sink_t *sink,
+                      const xftp_get_opts_t *o)
+{
+    crypto_hash_sha512_update(&f->sha, c, n);
+    size_t ct = 0;
+    if (f->enc_pos < f->ct_len) {
+        uint64_t left = f->ct_len - f->enc_pos;
+        ct = left < n ? (size_t)left : n;
+    }
+    for (size_t i = ct; i < n; i++) f->tag[f->enc_pos + i - f->ct_len] = c[i];
+    if (ct) sbx_decrypt(&f->sb, c, ct);
+    f->enc_pos += n;
+    return ct ? file_plain(f, c, ct, sink, o) : SG_XFTP_OK;
+}
+
+/* ---------------------------------------------------------------------
+ * Download
+ * ------------------------------------------------------------------- */
+
+static bool default_allowed(const xftp_server_t *srv, bool tor, void *ctx);
+
+int xftp_download(const xftp_descr_t *d, const xftp_get_opts_t *o, const sg_xftp_sink_t *sink,
+                  sg_xftp_stats_t *stats)
+{
+    sg_xftp_stats_t st_local;
+    sg_xftp_stats_t *st = stats ? stats : &st_local;
+    memset(st, 0, sizeof(*st));
+    if (!d || !o || !o->tr || !sink || !d->nchunks || d->size < 16 + 8) return SG_XFTP_ERR_ARG;
+    if (o->max_size && d->size > o->max_size) return SG_XFTP_ERR_TOO_LARGE;
+    uint32_t stage_cap = 0;
+    for (unsigned i = 0; i < d->nchunks; i++)
+        if (d->chunks[i].size > stage_cap) stage_cap = d->chunks[i].size;
+    if (stage_cap > XFTP_STAGE_MAX) return SG_XFTP_ERR_TOO_LARGE;
+
+    bool (*allowed)(const xftp_server_t *, bool, void *) = o->allowed ? o->allowed : default_allowed;
+    /* every chunk needs at least one allowed server before anything opens */
+    for (unsigned i = 0; i < d->nchunks; i++) {
+        bool any = false;
+        const xftp_chunk_t *ch = &d->chunks[i];
+        for (unsigned r = 0; r < ch->nreplicas && !any; r++)
+            any = allowed(&d->servers[d->replicas[ch->first + r].server], o->tor, o->allowed_ctx);
+        if (!any) return SG_XFTP_ERR_NOT_APPROVED;
+    }
+
+    __atomic_add_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
+    int64_t t0 = now_ms();
+    cancel_ctx_t cc = { .o = o };
+    uint8_t *block = xftp_alloc(XFTP_BLOCK_SIZE);
+    uint8_t *stage = xftp_alloc(stage_cap);
+    filedec_t *fd = xftp_alloc(sizeof(filedec_t));
+    xconn_t conn = { .server = -1 };
+    int res = SG_XFTP_OK;
+    if (!block || !stage || !fd) {
+        res = SG_XFTP_ERR_NOMEM;
+        goto done;
+    }
+    uint8_t k2[32];
+    crypto_core_hsalsa20(k2, (const uint8_t[16]){ 0 }, d->key, NULL);
+    sbx_init(&fd->sb, k2, d->nonce);
+    sodium_memzero(k2, sizeof(k2));
+    crypto_hash_sha512_init(&fd->sha);
+    fd->ct_len = d->size - 16;
+
+    for (unsigned i = 0; i < d->nchunks && res == SG_XFTP_OK; i++) {
+        const xftp_chunk_t *ch = &d->chunks[i];
+        int err = SG_XFTP_ERR_CONNECT;
+        bool got = false;
+        for (unsigned r = 0; r < ch->nreplicas && !got; r++) {
+            if (is_cancelled(&cc)) { err = SG_XFTP_ERR_CANCELLED; break; }
+            const xftp_replica_t *rep = &d->replicas[ch->first + r];
+            if (!allowed(&d->servers[rep->server], o->tor, o->allowed_ctx)) {
+                err = SG_XFTP_ERR_NOT_APPROVED;
+                continue;
+            }
+            int e = SG_XFTP_OK;
+            if (conn.server != rep->server) {
+                conn_close(&conn);
+                e = conn_open(&conn, d, rep->server, o, &cc, block, st);
+            }
+            if (e == SG_XFTP_OK) e = fget(&conn, rep, ch, block, stage, st);
+            if (e == SG_XFTP_OK) { got = true; break; }
+            st->last_error = e;
+            err = e;
+            XLOGW("chunk %u, replica %u: %s", i + 1, r + 1, sg_xftp_strerror(e));
+            /* a broken or doubtful connection is not used again */
+            conn_close(&conn);
+            if (e == SG_XFTP_ERR_CANCELLED || e == SG_XFTP_ERR_NOMEM) break;
+        }
+        if (!got) { res = err; break; }
+        st->chunks++;
+        res = file_chunk(fd, stage, ch->size, sink, o);
+        sodium_memzero(stage, ch->size);
+    }
+
+    if (res == SG_XFTP_OK) {
+        uint8_t h[64];
+        crypto_hash_sha512_final(&fd->sha, h);
+        bool dig = sodium_memcmp(h, d->digest, 64) == 0;
+        sodium_memzero(h, sizeof(h));
+        if (fd->enc_pos != d->size) res = SG_XFTP_ERR_PROTOCOL;
+        else if (!dig) res = SG_XFTP_ERR_FILE_DIGEST;
+        else if (!sbx_verify(&fd->sb, fd->tag)) res = SG_XFTP_ERR_FILE_TAG;
+        else if (!fd->begun || fd->content_left) res = SG_XFTP_ERR_HEADER;
+        else if (sink->commit && sink->commit(sink->ctx) != 0) res = SG_XFTP_ERR_SINK;
+    }
+
+done:
+    conn_close(&conn);
+    if (res != SG_XFTP_OK && sink->abort) sink->abort(sink->ctx);
+    if (fd) sbx_wipe(&fd->sb);
+    xftp_free(fd, sizeof(filedec_t));
+    xftp_free(stage, stage_cap);
+    xftp_free(block, XFTP_BLOCK_SIZE);
+    st->ms_total = (uint32_t)(now_ms() - t0);
+    __atomic_sub_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
+    if (res == SG_XFTP_OK)
+        XLOGI("file verified: %u chunks, %u ms", (unsigned)st->chunks, (unsigned)st->ms_total);
+    else
+        XLOGW("file refused: %s", sg_xftp_strerror(res));
+    return res;
+}
+
+static bool default_allowed(const xftp_server_t *srv, bool tor, void *ctx)
+{
+    (void)ctx;
+    return xftp_policy_allowed(srv, tor);
+}
+
+const char *sg_xftp_strerror(int rc)
+{
+    switch (rc) {
+    case SG_XFTP_OK:               return "ok";
+    case SG_XFTP_ERR_ARG:          return "invalid arguments";
+    case SG_XFTP_ERR_NOMEM:        return "out of memory";
+    case SG_XFTP_ERR_CANCELLED:    return "cancelled";
+    case SG_XFTP_ERR_NOT_APPROVED: return "server not approved";
+    case SG_XFTP_ERR_TOO_LARGE:    return "file too large";
+    case SG_XFTP_ERR_DESCR:        return "file description invalid";
+    case SG_XFTP_ERR_CONNECT:      return "server not reachable";
+    case SG_XFTP_ERR_TLS:          return "server not authenticated";
+    case SG_XFTP_ERR_HANDSHAKE:    return "XFTP handshake refused";
+    case SG_XFTP_ERR_PROTOCOL:     return "protocol error";
+    case SG_XFTP_ERR_AUTH:         return "server: AUTH (expired, deleted or wrong key)";
+    case SG_XFTP_ERR_NO_FILE:      return "server: NO_FILE (not uploaded)";
+    case SG_XFTP_ERR_BLOCKED:      return "server: blocked";
+    case SG_XFTP_ERR_SERVER:       return "server error";
+    case SG_XFTP_ERR_TIMEOUT:      return "timeout";
+    case SG_XFTP_ERR_CHUNK_DIGEST: return "chunk SHA-256 mismatch";
+    case SG_XFTP_ERR_TRANSIT_TAG:  return "chunk not authentic";
+    case SG_XFTP_ERR_FILE_DIGEST:  return "file SHA-512 mismatch";
+    case SG_XFTP_ERR_FILE_TAG:     return "file not authentic (key)";
+    case SG_XFTP_ERR_HEADER:       return "file header invalid";
+    case SG_XFTP_ERR_SINK:         return "sink refused";
+    case SG_XFTP_ERR_NOT_READY:    return "transport not ready";
+    case SG_XFTP_ERR_IO:           return "connection lost";
+    }
+    return "?";
+}

@@ -166,6 +166,12 @@ int sg_xftp_rx_unapproved(int handle, bool tor);
 int sg_xftp_rx_approve(int handle);
 /* Download it (blocking: a task of the device, not the UI's). */
 int sg_xftp_rx_download(int handle, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats);
+/* "Load this time only": the same, from servers not approved too; no
+ * approval is stored. */
+int sg_xftp_rx_download_once(int handle, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats);
+/* The first host of the file's first server that needs an approval
+ * (shown on the warning, never logged); false when none does. */
+bool sg_xftp_rx_unknown_host(int handle, bool tor, char *out, size_t cap);
 /* Forget it (and wipe its description). */
 void sg_xftp_rx_forget(int handle);
 /* A file kept by the file store (sg_files.h) back into the table after a
@@ -190,6 +196,18 @@ void sg_xftp_resume(void);
 bool sg_xftp_allowed(const char *address, bool tor);
 /* The user agreed: store it for this profile. 0 or -1. */
 int sg_xftp_approve(const char *address);
+
+/* The servers the user trusts ("Always load from this server"), newest
+ * first: the first host and the time of the approval (Unix seconds).
+ * Returns how many there are; out gets at most cap. */
+#define SG_XFTP_HOST_MAX  48
+typedef struct {
+    char host[SG_XFTP_HOST_MAX];
+    int64_t since;
+} sg_xftp_trusted_t;
+int sg_xftp_trusted_list(sg_xftp_trusted_t *out, int cap);
+/* Remove one (its index in the list): the next file from it asks. */
+int sg_xftp_trusted_remove(int index);
 
 #ifdef __cplusplus
 }

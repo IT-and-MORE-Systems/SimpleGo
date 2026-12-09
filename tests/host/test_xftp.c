@@ -1482,7 +1482,11 @@ static void test_policy(void)
     CHECK(sg_xftp_allowed(other, false), "policy: own server known");
     xftp_policy_set_own("");
     CHECK(!sg_xftp_allowed(other, false), "policy: unknown server needs approval");
-    CHECK(sg_xftp_approve(other) == 0 && sg_xftp_allowed(other, false) && s_store_len == 32, "policy: approval stored");
+    CHECK(sg_xftp_approve(other) == 0 && sg_xftp_allowed(other, false) && s_store_len == 2 + 32 + 8 + 1 + 13,
+          "policy: approval stored with its day and first host");
+    sg_xftp_trusted_t tl[4];
+    CHECK(sg_xftp_trusted_list(tl, 4) == 1 && strcmp(tl[0].host, "files.example") == 0 && tl[0].since > 1700000000,
+          "policy: listed as trusted (host, since)");
     xftp_policy_wipe();
     CHECK(sg_xftp_allowed(other, false), "policy: approval read back from the profile");
     s_store_len = 0;
@@ -1495,10 +1499,40 @@ static void test_policy(void)
         snprintf(a, sizeof(a), "xftp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@h%d.example", i);
         sg_xftp_approve(a);
     }
-    CHECK(s_store_len == 64 * 32 && !sg_xftp_allowed("xftp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@h0.example", false) &&
+    CHECK(sg_xftp_trusted_list(NULL, 0) == 64 && !sg_xftp_allowed("xftp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@h0.example", false) &&
           sg_xftp_allowed("xftp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@h64.example", false),
           "policy: at most 64 approvals, the oldest goes");
     CHECK(!sg_xftp_allowed("not an address", true) && sg_xftp_approve("xftp://@") < 0, "policy: bad addresses refused");
+    /* remove: newest first, the next file asks again, kept removed */
+    sg_xftp_trusted_t big[64];
+    sg_xftp_trusted_list(big, 64);
+    const char *h64 = "xftp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=@h64.example";
+    CHECK(strcmp(big[0].host, "h64.example") == 0 && sg_xftp_trusted_remove(0) == 0 && !sg_xftp_allowed(h64, false) &&
+              sg_xftp_trusted_list(NULL, 0) == 63,
+          "policy: the newest removed, it asks again");
+    xftp_policy_wipe();
+    sg_xftp_trusted_list(big, 64);
+    CHECK(!sg_xftp_allowed(h64, false) && sg_xftp_trusted_list(NULL, 0) == 63 && strcmp(big[0].host, "h63.example") == 0,
+          "policy: removal read back from the profile");
+    CHECK(sg_xftp_trusted_remove(62) == 0 && sg_xftp_trusted_list(big, 64) == 62 &&
+              strcmp(big[61].host, "h2.example") == 0 && sg_xftp_trusted_remove(62) < 0,
+          "policy: the oldest removed; an index past the end refused");
+    /* the record of 18a: identities only */
+    uint8_t id[32];
+    xftp_server_t sv;
+    xftp_server_parse(other, strlen(other), &sv);
+    xftp_policy_identity(&sv, id);
+    memcpy(s_store, id, 32);
+    s_store_len = 32;
+    xftp_policy_wipe();
+    CHECK(sg_xftp_allowed(other, false) && sg_xftp_trusted_list(tl, 4) == 1 && tl[0].host[0] == 0,
+          "policy: an approval of 18a still counts (no host, no day)");
+    /* damaged record: nothing trusted */
+    sg_xftp_approve(h64);
+    s_store_len -= 3;
+    xftp_policy_wipe();
+    CHECK(!sg_xftp_allowed(other, false) && !sg_xftp_allowed(h64, false) && sg_xftp_trusted_list(NULL, 0) == 0,
+          "policy: a cut record trusts nothing");
     xftp_policy_wipe();
     xftp_policy_set_store(NULL);
     xftp_policy_set_operators(-1);

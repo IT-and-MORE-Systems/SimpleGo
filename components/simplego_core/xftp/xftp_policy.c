@@ -12,8 +12,11 @@
  * and hosts that are all among the known one's hosts: a description cannot
  * borrow a preset's key hash to make the device connect to another host.
  * An approval is stored as SHA-256 over key hash, port and the host list,
- * in the profile's sealed records (key "xftp_ok"), so it goes with the
- * profile.
+ * with the day it was given and the server's first host (Settings shows
+ * them), in the profile's sealed records (key "xftp_ok"), so it goes with
+ * the profile:
+ *   'T' '2' | per approval: identity (32) | since (i64 LE) | host (u8 + bytes)
+ * The record of 18a (identities only, 32 bytes each) is read as well.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -22,6 +25,7 @@
 #include "xftp_policy.h"
 
 #include <string.h>
+#include <time.h>
 #include "sodium.h"
 
 #ifdef ESP_PLATFORM
@@ -52,8 +56,12 @@ static const preset_t PRESETS[] = {
 };
 
 static uint8_t s_approved[XFTP_APPROVED_MAX][32];
+static int64_t s_since[XFTP_APPROVED_MAX];
+static char s_host[XFTP_APPROVED_MAX][SG_XFTP_HOST_MAX];
 static int s_napproved;
 static bool s_loaded;
+
+#define REC_MAX (2 + XFTP_APPROVED_MAX * (32 + 8 + 1 + SG_XFTP_HOST_MAX))
 
 /* host tests: replaced storage, operators and own servers */
 static const xftp_policy_store_t *s_store;
@@ -67,6 +75,8 @@ void xftp_policy_set_own(const char *list) { s_own_override = list; }
 void xftp_policy_wipe(void)
 {
     sodium_memzero(s_approved, sizeof(s_approved));
+    sodium_memzero(s_since, sizeof(s_since));
+    sodium_memzero(s_host, sizeof(s_host));
     s_napproved = 0;
     s_loaded = false;
 }
@@ -183,12 +193,68 @@ static void load(void)
     s_napproved = 0;
     const xftp_policy_store_t *st = store();
     size_t len = 0;
-    if (!st || !st->load((uint8_t *)s_approved, sizeof(s_approved), &len)) return;
-    if (len % 32 || len > sizeof(s_approved)) {
-        sodium_memzero(s_approved, sizeof(s_approved));
-        return;
+    static uint8_t buf[REC_MAX];
+    if (!st || !st->load(buf, sizeof(buf), &len) || len > sizeof(buf)) return;
+    if (len >= 2 && buf[0] == 'T' && buf[1] == '2') {
+        size_t p = 2;
+        while (p < len && s_napproved < XFTP_APPROVED_MAX) {
+            if (p + 32 + 8 + 1 > len) break;
+            int i = s_napproved;
+            memcpy(s_approved[i], buf + p, 32);
+            p += 32;
+            uint64_t t = 0;
+            for (int k = 7; k >= 0; k--) t = (t << 8) | buf[p + (size_t)k];
+            s_since[i] = (int64_t)t;
+            p += 8;
+            size_t hl = buf[p++];
+            if (hl >= SG_XFTP_HOST_MAX || p + hl > len) break;
+            memcpy(s_host[i], buf + p, hl);
+            s_host[i][hl] = '\0';
+            p += hl;
+            s_napproved++;
+        }
+        if (p != len) {
+            /* damaged: none of it */
+            xftp_policy_wipe();
+            s_loaded = true;
+        }
+    } else if (len % 32 == 0 && len <= XFTP_APPROVED_MAX * 32) {
+        /* 18a: identities only */
+        s_napproved = (int)(len / 32);
+        for (int i = 0; i < s_napproved; i++) memcpy(s_approved[i], buf + 32 * (size_t)i, 32);
     }
-    s_napproved = (int)(len / 32);
+    sodium_memzero(buf, sizeof(buf));
+}
+
+static bool save(void)
+{
+    const xftp_policy_store_t *st = store();
+    if (!st) return false;
+    static uint8_t buf[REC_MAX];
+    size_t p = 0;
+    buf[p++] = 'T';
+    buf[p++] = '2';
+    for (int i = 0; i < s_napproved; i++) {
+        memcpy(buf + p, s_approved[i], 32);
+        p += 32;
+        for (int k = 0; k < 8; k++) buf[p++] = (uint8_t)((uint64_t)s_since[i] >> (8 * k));
+        size_t hl = strnlen(s_host[i], SG_XFTP_HOST_MAX - 1);
+        buf[p++] = (uint8_t)hl;
+        memcpy(buf + p, s_host[i], hl);
+        p += hl;
+    }
+    bool ok = st->save(buf, p);
+    sodium_memzero(buf, sizeof(buf));
+    return ok;
+}
+
+/* the first of a server's hosts (the one shown) */
+static void first_host(const xftp_server_t *srv, char out[SG_XFTP_HOST_MAX])
+{
+    size_t n = strcspn(srv->hosts, ",");
+    if (n > SG_XFTP_HOST_MAX - 1) n = SG_XFTP_HOST_MAX - 1;
+    memcpy(out, srv->hosts, n);
+    out[n] = '\0';
 }
 
 bool xftp_policy_approved(const xftp_server_t *srv)
@@ -213,20 +279,70 @@ int xftp_policy_approve(const xftp_server_t *srv)
 {
     if (!srv) return -1;
     if (xftp_policy_known(srv) || xftp_policy_approved(srv)) return 0;
-    const xftp_policy_store_t *st = store();
-    if (!st) return -1;
+    if (!store()) return -1;
     if (s_napproved >= XFTP_APPROVED_MAX) {
         /* the oldest approval goes */
         memmove(s_approved[0], s_approved[1], (XFTP_APPROVED_MAX - 1) * 32);
+        memmove(&s_since[0], &s_since[1], (XFTP_APPROVED_MAX - 1) * sizeof(s_since[0]));
+        memmove(s_host[0], s_host[1], (XFTP_APPROVED_MAX - 1) * SG_XFTP_HOST_MAX);
         s_napproved--;
     }
-    xftp_policy_identity(srv, s_approved[s_napproved]);
+    int i = s_napproved;
+    xftp_policy_identity(srv, s_approved[i]);
+    s_since[i] = (int64_t)time(NULL);
+    first_host(srv, s_host[i]);
     s_napproved++;
-    if (!st->save((const uint8_t *)s_approved, (size_t)s_napproved * 32)) {
+    if (!save()) {
         s_napproved--;
-        sodium_memzero(s_approved[s_napproved], 32);
+        sodium_memzero(s_approved[i], 32);
+        sodium_memzero(s_host[i], SG_XFTP_HOST_MAX);
+        s_since[i] = 0;
         return -1;
     }
+    return 0;
+}
+
+int sg_xftp_trusted_list(sg_xftp_trusted_t *out, int cap)
+{
+    if (cap > 0 && !out) return -1;
+    load();
+    /* newest first */
+    int n = 0;
+    for (int i = s_napproved - 1; i >= 0 && n < cap; i--, n++) {
+        memcpy(out[n].host, s_host[i], SG_XFTP_HOST_MAX);
+        out[n].since = s_since[i];
+    }
+    return s_napproved;
+}
+
+int sg_xftp_trusted_remove(int index)
+{
+    load();
+    if (index < 0 || index >= s_napproved || !store()) return -1;
+    int i = s_napproved - 1 - index;     /* the list is newest first */
+    uint8_t id[32], host[SG_XFTP_HOST_MAX];
+    int64_t since = s_since[i];
+    memcpy(id, s_approved[i], 32);
+    memcpy(host, s_host[i], SG_XFTP_HOST_MAX);
+    memmove(s_approved[i], s_approved[i + 1], (size_t)(s_napproved - 1 - i) * 32);
+    memmove(&s_since[i], &s_since[i + 1], (size_t)(s_napproved - 1 - i) * sizeof(s_since[0]));
+    memmove(s_host[i], s_host[i + 1], (size_t)(s_napproved - 1 - i) * SG_XFTP_HOST_MAX);
+    s_napproved--;
+    sodium_memzero(s_approved[s_napproved], 32);
+    sodium_memzero(s_host[s_napproved], SG_XFTP_HOST_MAX);
+    s_since[s_napproved] = 0;
+    if (!save()) {
+        /* put it back */
+        memmove(s_approved[i + 1], s_approved[i], (size_t)(s_napproved - i) * 32);
+        memmove(&s_since[i + 1], &s_since[i], (size_t)(s_napproved - i) * sizeof(s_since[0]));
+        memmove(s_host[i + 1], s_host[i], (size_t)(s_napproved - i) * SG_XFTP_HOST_MAX);
+        memcpy(s_approved[i], id, 32);
+        memcpy(s_host[i], host, SG_XFTP_HOST_MAX);
+        s_since[i] = since;
+        s_napproved++;
+        return -1;
+    }
+    sodium_memzero(id, sizeof(id));
     return 0;
 }
 

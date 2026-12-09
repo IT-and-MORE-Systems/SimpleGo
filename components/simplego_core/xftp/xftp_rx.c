@@ -499,21 +499,59 @@ int xftp_rx_download_opts(int h, const xftp_get_opts_t *o, const sg_xftp_sink_t 
     return rc;
 }
 
-int sg_xftp_rx_download(int h, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats)
+#ifdef ESP_PLATFORM
+static bool allow_all(const xftp_server_t *srv, bool tor, void *ctx)
+{
+    (void)srv; (void)tor; (void)ctx;
+    return true;
+}
+#endif
+
+bool sg_xftp_rx_unknown_host(int h, bool tor, char *out, size_t cap)
+{
+    if (!out || !cap) return false;
+    out[0] = '\0';
+    rx_lock();
+    const xftp_descr_t *d = xftp_rx_descr(h);
+    bool found = false;
+    for (unsigned i = 0; d && i < d->nservers && !found; i++) {
+        if (xftp_policy_allowed(&d->servers[i], tor)) continue;
+        size_t n = strcspn(d->servers[i].hosts, ",");
+        if (n > cap - 1) n = cap - 1;
+        memcpy(out, d->servers[i].hosts, n);
+        out[n] = '\0';
+        found = true;
+    }
+    rx_unlock();
+    return found;
+}
+
+static int download(int h, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats, bool once)
 {
 #ifdef ESP_PLATFORM
     xftp_get_opts_t o = {
         .tr = sg_core_net(),
         .tor = simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT,
     };
+    if (once) o.allowed = allow_all;
     sg_xftp_rx_info_t info;
     if (sg_xftp_rx_info(h, &info) != SG_XFTP_OK) return SG_XFTP_ERR_ARG;
     o.slot_generation = sg_core_slot_generation(info.contact);
     return xftp_rx_download_opts(h, &o, sink, stats);
 #else
-    (void)h; (void)sink; (void)stats;
+    (void)h; (void)sink; (void)stats; (void)once;
     return SG_XFTP_ERR_ARG;        /* the host tests use xftp_rx_download_opts */
 #endif
+}
+
+int sg_xftp_rx_download(int h, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats)
+{
+    return download(h, sink, stats, false);
+}
+
+int sg_xftp_rx_download_once(int h, const sg_xftp_sink_t *sink, sg_xftp_stats_t *stats)
+{
+    return download(h, sink, stats, true);
 }
 
 void sg_xftp_cancel_all(void) { xftp_client_cancel_all(); }

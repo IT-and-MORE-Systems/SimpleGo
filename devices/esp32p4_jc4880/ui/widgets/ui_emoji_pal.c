@@ -37,7 +37,7 @@ typedef struct {
     bool alt;
     ui_epal_pick_cb_t cb;
     void *user;
-    lv_obj_t *list, *tab[SECS];
+    lv_obj_t *list, *tab[SECS], *tim[SECS];
     lv_obj_t *sec[SECS], *grid[SECS];
     const uint16_t *items[SECS];
     int n[SECS];
@@ -46,6 +46,7 @@ typedef struct {
     int active;
     lv_point_t press;
     bool opened;
+    bool shown;                 /* its images are kept (ui_emoji_pal_view) */
 } epal_t;
 
 static const ui_str_t s_title[SECS] = {
@@ -178,10 +179,28 @@ static void tab_paint(epal_t *pl, int t, bool on)
 
 static void tab_set(epal_t *pl, int t)
 {
+    if (pl->shown) ui_emoji_pal_view(t);
     if (t == pl->active) return;
     if (pl->active >= 0) tab_paint(pl, pl->active, false);
     pl->active = t;
     tab_paint(pl, t, true);
+}
+
+/* the images in view now (made at once: about 0.3 ms each) */
+static void in_view(epal_t *pl)
+{
+    int32_t top = lv_obj_get_scroll_y(pl->list), bot = top + lv_obj_get_height(pl->list);
+    bool any = false;
+    for (int s = 0; s < SECS; s++) {
+        int32_t gy = lv_obj_get_y(pl->sec[s]) + lv_obj_get_y(pl->grid[s]);
+        for (int i = 0; i < pl->n[s]; i++) {
+            int32_t ry = gy + (i / COLS) * ROW_H;
+            if (ry + ROW_H <= top || ry >= bot) continue;
+            if (!ui_emoji_img_ready(pl->items[s][i], EMO_PX)) any = true;
+            ui_emoji_pal_img(pl->items[s][i], s);
+        }
+    }
+    if (any) lv_obj_invalidate(pl->list);
 }
 
 /* the section at the list's top (the alternative layout: Recent shows
@@ -203,6 +222,12 @@ static void list_scrolled(lv_event_t *e)
     tab_follow(lv_event_get_user_data(e));
 }
 
+static void list_scroll_end(lv_event_t *e)
+{
+    epal_t *pl = lv_event_get_user_data(e);
+    if (pl->shown) in_view(pl);
+}
+
 static void tab_tapped(lv_event_t *e)
 {
     epal_t *pl = lv_event_get_user_data(e);
@@ -213,6 +238,7 @@ static void tab_tapped(lv_event_t *e)
     lv_obj_scroll_to_y(pl->list, y, LV_ANIM_OFF);
     if (!pl->alt || t > 0) tab_set(pl, t);
     else tab_follow(pl);
+    if (pl->shown) in_view(pl);
 }
 
 static void tabs_new(epal_t *pl, lv_obj_t *root, int w)
@@ -236,6 +262,7 @@ static void tabs_new(epal_t *pl, lv_obj_t *root, int w)
         tab_paint(pl, t, false);
         uint16_t icon = ui_emoji_tab_icon(t);
         lv_obj_t *im = lv_image_create(o);
+        pl->tim[t] = im;
         lv_image_set_src(im, icon != UI_EMOJI_NONE ? ui_emoji_img(icon, TAB_ICON) : ui_emoji_placeholder(TAB_ICON));
         lv_obj_center(im);
         lv_obj_set_clickable(im, false);
@@ -249,6 +276,7 @@ static void pal_deleted(lv_event_t *e)
     epal_t *pl = lv_event_get_user_data(e);
     ui_emoji_watch(NULL);
     ui_emoji_recent_flush();
+    ui_emoji_pal_release(true);
     lv_free(pl);
 }
 
@@ -287,6 +315,7 @@ static lv_obj_t *pal_new(lv_obj_t *parent, bool alt, int w, int h, ui_epal_pick_
     lv_obj_set_scroll_dir(pl->list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(pl->list, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(pl->list, list_scrolled, LV_EVENT_SCROLL, pl);
+    lv_obj_add_event_cb(pl->list, list_scroll_end, LV_EVENT_SCROLL_END, pl);
 
     pl->n[0] = ui_emoji_recent(pl->recent);
     pl->items[0] = pl->recent;
@@ -331,17 +360,25 @@ void ui_epal_prepare(lv_obj_t *pal)
     else if (y >= at1) y += lv_obj_get_y(pl->sec[1]) - at1;
     lv_obj_scroll_to_y(pl->list, y, LV_ANIM_OFF);
     pl->opened = true;
+    pl->shown = true;
+    pl->active = -1;            /* tab_follow tells the emoji which section shows */
+    for (int t = 0; t < SECS; t++) tab_paint(pl, t, false);
     tab_follow(pl);
-    /* the images in view now, before the palette moves in */
-    int32_t top = lv_obj_get_scroll_y(pl->list), bot = top + lv_obj_get_height(pl->list);
-    for (int s = 0; s < SECS; s++) {
-        int32_t gy = lv_obj_get_y(pl->sec[s]) + lv_obj_get_y(pl->grid[s]);
-        for (int i = 0; i < pl->n[s]; i++) {
-            int32_t ry = gy + (i / COLS) * ROW_H;
-            if (ry + ROW_H <= top || ry >= bot) continue;
-            ui_emoji_img(pl->items[s][i], EMO_PX);
-        }
+    /* the tabs' images (gone while the palette was hidden), and the
+     * images in view now, before the palette moves in */
+    for (int t = 0; t < SECS; t++) {
+        uint16_t icon = ui_emoji_tab_icon(t);
+        if (icon != UI_EMOJI_NONE) lv_image_set_src(pl->tim[t], ui_emoji_img(icon, TAB_ICON));
     }
+    in_view(pl);
     ui_emoji_watch(pl->list);
     lv_obj_invalidate(pal);
+}
+
+void ui_epal_hidden(lv_obj_t *pal)
+{
+    epal_t *pl = pal ? lv_obj_get_user_data(pal) : NULL;
+    if (!pl || !pl->shown) return;
+    pl->shown = false;
+    ui_emoji_pal_release(false);
 }

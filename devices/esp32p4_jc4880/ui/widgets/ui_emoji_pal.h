@@ -32,4 +32,8 @@ lv_obj_t *ui_epal_create_alt(lv_obj_t *parent, int w, int h, ui_epal_pick_cb_t c
  *  the images in view derived */
 void ui_epal_prepare(lv_obj_t *pal);
 
+/** Phone 17b: the palette is hidden: its images are zeroed and freed once
+ *  nothing moves (ui_epal_prepare makes the ones in view again) */
+void ui_epal_hidden(lv_obj_t *pal);
+
 #endif /* UI_EMOJI_PAL_H */

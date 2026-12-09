@@ -103,6 +103,17 @@ typedef struct {
 
 static arena_t s_arena[SZ_N];
 
+/* Phone 17b: the palette's images (34 px) lie in one arena per section
+ * (0 Recent, 1 .. UI_EMOJI_SECTIONS) and live only while a palette shows,
+ * and there only for Recent, the section in view and its two neighbours.
+ * Kept until a restart (Phone 17), they held 5.6 MB of PSRAM after the
+ * palette's first use, and their order told the Recent of the profile
+ * opened first. The tabs' images (26 px) go with them. */
+#define PAL_SECS        (1 + UI_EMOJI_SECTIONS)
+static arena_t s_pal_arena[PAL_SECS];
+static int s_pal_view = -1;             /* the section in view, -1: no palette shows */
+static bool s_pal_release;              /* hidden: wiped at the next calm look */
+
 /* n bytes (a multiple of 64), 64-aligned; NULL: no memory */
 static void *arena_get(arena_t *a, size_t n)
 {
@@ -230,8 +241,9 @@ static int decode(uint16_t idx)
     return st == TINFL_STATUS_DONE && out == n ? px : 0;
 }
 
-/* derive emoji idx at size sz now (LVGL task) */
-static const lv_image_dsc_t *derive(uint16_t idx, int sz)
+/* derive emoji idx at size sz now (LVGL task); a palette image goes into
+ * the arena of section sec */
+static const lv_image_dsc_t *derive_in(uint16_t idx, int sz, int sec)
 {
     if (!s_img[sz] || idx >= s_n) return NULL;
     if (s_img[sz][idx]) return s_img[sz][idx];
@@ -240,10 +252,11 @@ static const lv_image_dsc_t *derive(uint16_t idx, int sz)
     int px = s_px[sz];
     if (src < px) {
         /* a skin-tone variant (20 px only): drawn at its own size */
-        if (sz != SZ_TEXT && s_img[SZ_TEXT]) return derive(idx, SZ_TEXT);
+        if (sz != SZ_TEXT && s_img[SZ_TEXT]) return derive_in(idx, SZ_TEXT, 0);
         px = src;
     }
-    lv_image_dsc_t *d = img_new(px, &s_arena[sz]);
+    if (sec < 0 || sec >= PAL_SECS) sec = 0;
+    lv_image_dsc_t *d = img_new(px, sz == SZ_PAL ? &s_pal_arena[sec] : &s_arena[sz]);
     if (!d) return NULL;
     uint8_t *out = (uint8_t *)d->data;
     if (src == px) memcpy(out, s_src, d->data_size);
@@ -254,6 +267,50 @@ static const lv_image_dsc_t *derive(uint16_t idx, int sz)
     s_img_bytes[sz] += 64 + round64(d->data_size);
     s_img_count[sz]++;
     return d;
+}
+
+static const lv_image_dsc_t *derive(uint16_t idx, int sz)
+{
+    return derive_in(idx, sz, 0);
+}
+
+static bool in_arena(const arena_t *a, const void *p)
+{
+    for (int i = 0; i < a->n; i++) {
+        if ((const uint8_t *)p >= a->chunk[i] && (const uint8_t *)p < a->chunk[i] + ARENA_CHUNK) return true;
+    }
+    return false;
+}
+
+/* the palette images of section sec: unlisted, zeroed and freed (LVGL
+ * task, between frames: no draw uses them) */
+static void pal_wipe(int sec)
+{
+    arena_t *a = &s_pal_arena[sec];
+    if (!a->n || !s_img[SZ_PAL]) return;
+    for (uint32_t i = 0; i < s_n; i++) {
+        lv_image_dsc_t *d = s_img[SZ_PAL][i];
+        if (d && in_arena(a, d)) {
+            __atomic_store_n(&s_img[SZ_PAL][i], NULL, __ATOMIC_RELEASE);
+            s_img_bytes[SZ_PAL] -= 64 + round64(d->data_size);
+            s_img_count[SZ_PAL]--;
+        }
+    }
+    arena_wipe(a);
+}
+
+/* every palette and tab image gone */
+static void pal_wipe_all(void)
+{
+    for (int s = 0; s < PAL_SECS; s++) pal_wipe(s);
+    if (s_img[SZ_TAB]) {
+        memset(s_img[SZ_TAB], 0, s_n * sizeof(lv_image_dsc_t *));
+        arena_wipe(&s_arena[SZ_TAB]);
+        s_img_bytes[SZ_TAB] = 0;
+        s_img_count[SZ_TAB] = 0;
+    }
+    s_pal_view = -1;
+    s_pal_release = false;
 }
 
 /* a neutral rounded square, a quarter white (on every background) */
@@ -858,7 +915,7 @@ uint16_t ui_emoji_tab_icon(int t)
 
 static lv_timer_t *s_warm;
 static uint32_t s_warm_frames;
-static int s_phase, s_pos, s_sec_at;
+static int s_phase, s_pos, s_pal_k;
 static lv_obj_t *s_watch;
 
 void ui_emoji_watch(lv_obj_t *obj)
@@ -866,55 +923,62 @@ void ui_emoji_watch(lv_obj_t *obj)
     s_watch = obj;
 }
 
-/* the next image to derive: Recent and the first page in text size first
- * (Sascha: a chat list slides in without a stutter), then the palette's */
-static bool warm_next(uint16_t *idx, int *px)
+/* the emoji of palette section sec (0 Recent) */
+static const uint16_t *pal_items(int sec, int *n)
 {
+    *n = 0;
+    if (sec == 0) {
+        *n = s_recent_n;
+        return s_recent;
+    }
+    if (sec < 1 || sec >= PAL_SECS) return NULL;
+    return ui_emoji_section(sec - 1, n);
+}
+
+/* the next image to derive: Recent and the first page in text size first
+ * (Sascha: a chat list slides in without a stutter); while a palette
+ * shows, the section in view, the one after it, the one before it and
+ * Recent at the palette's size */
+static bool warm_next(uint16_t *idx, int *px, int *sec)
+{
+    *sec = 0;
     for (;;) {
         int n0 = 0;
         const uint16_t *s0 = ui_emoji_section(0, &n0);
         if (n0 > WARM_PAGE) n0 = WARM_PAGE;
         switch (s_phase) {
         case 0:
-        case 2:
             if (!s_recent_loaded) recent_load();
             if (s_pos < s_recent_n) {
                 *idx = s_recent[s_pos++];
-                *px = s_phase ? UI_EMOJI_PX_PAL : UI_EMOJI_PX_TEXT;
+                *px = UI_EMOJI_PX_TEXT;
                 return true;
             }
             break;
         case 1:
-        case 3:
             if (s_pos < n0) {
                 *idx = s0[s_pos++];
-                *px = s_phase == 3 ? UI_EMOJI_PX_PAL : UI_EMOJI_PX_TEXT;
+                *px = UI_EMOJI_PX_TEXT;
                 return true;
             }
             break;
-        case 4:
-            while (s_pos <= UI_EMOJI_SECTIONS) {
-                uint16_t t = ui_emoji_tab_icon(s_pos++);
-                if (t != UI_EMOJI_NONE) {
-                    *idx = t;
-                    *px = UI_EMOJI_PX_TAB;
-                    return true;
-                }
-            }
-            break;
-        case 5:
-            while (s_sec_at < UI_EMOJI_SECTIONS) {
+        case 2:
+            if (s_pal_view < 0) return false;
+            while (s_pal_k < 4) {
+                const int order[4] = { s_pal_view, s_pal_view + 1, s_pal_view - 1, 0 };
+                int sc = order[s_pal_k];
                 int n = 0;
-                const uint16_t *s = ui_emoji_section(s_sec_at, &n);
-                if (s_pos < n) {
-                    *idx = s[s_pos++];
+                const uint16_t *list = pal_items(sc, &n);
+                if (list && s_pos < n) {
+                    *idx = list[s_pos++];
                     *px = UI_EMOJI_PX_PAL;
+                    *sec = sc;
                     return true;
                 }
-                s_sec_at++;
+                s_pal_k++;
                 s_pos = 0;
             }
-            break;
+            return false;
         default:
             return false;
         }
@@ -937,6 +1001,9 @@ static int s_warm_n[SZ_N];
 
 static void warm_tick(lv_timer_t *t)
 {
+    /* a hidden palette's images go once nothing moves (a running
+     * movement may still show them) */
+    if (s_pal_release && !ui_nav_busy()) pal_wipe_all();
     uint32_t f = ui_fps_frames();
     bool idle = f == s_warm_frames && !ui_nav_busy() && !pressed();
     s_warm_frames = f;
@@ -945,8 +1012,8 @@ static void warm_tick(lv_timer_t *t)
     bool any = false;
     while (esp_timer_get_time() - t0 < WARM_BUDGET_US) {
         uint16_t idx;
-        int px;
-        if (!warm_next(&idx, &px)) {
+        int px, sec;
+        if (!warm_next(&idx, &px, &sec)) {
             lv_timer_pause(t);
             ESP_LOGI(TAG, "emoji images ready: %d + %d + %d, %u KB", s_img_count[SZ_TEXT], s_img_count[SZ_TAB],
                      s_img_count[SZ_PAL],
@@ -961,7 +1028,7 @@ static void warm_tick(lv_timer_t *t)
         if (ui_emoji_img_ready(idx, px)) continue;
         int sz = sz_of(px);
         int64_t td = esp_timer_get_time();
-        if (derive(idx, sz)) {
+        if (derive_in(idx, sz, sec)) {
             any = true;
             s_warm_us[sz] += esp_timer_get_time() - td;
             s_warm_n[sz]++;
@@ -976,7 +1043,7 @@ static void warm_restart(void)
     memset(s_warm_n, 0, sizeof(s_warm_n));
     s_phase = 0;
     s_pos = 0;
-    s_sec_at = 0;
+    s_pal_k = 0;
     if (!s_warm) s_warm = lv_timer_create(warm_tick, WARM_MS, NULL);
     else lv_timer_resume(s_warm);
 }
@@ -998,6 +1065,7 @@ void ui_emoji_profile_close(void)
     s_recent_dirty = false;
     s_watch = NULL;
     if (s_warm) lv_timer_pause(s_warm);
+    pal_wipe_all();
     /* the images derived for texts tell which emoji were used */
     if (s_img[SZ_TEXT]) {
         memset(s_img[SZ_TEXT], 0, s_n * sizeof(lv_image_dsc_t *));
@@ -1005,4 +1073,42 @@ void ui_emoji_profile_close(void)
         s_img_bytes[SZ_TEXT] = 0;
         s_img_count[SZ_TEXT] = 0;
     }
+}
+
+/* ---- the palette's images (Phone 17b) ---- */
+
+const lv_image_dsc_t *ui_emoji_pal_img(uint16_t idx, int sec)
+{
+    const lv_image_dsc_t *d = ui_emoji_img_ready(idx, UI_EMOJI_PX_PAL);
+    if (!d && s_ok) d = derive_in(idx, SZ_PAL, sec);
+    return d ? d : ui_emoji_placeholder(UI_EMOJI_PX_PAL);
+}
+
+void ui_emoji_pal_view(int sec)
+{
+    if (sec < 0 || sec >= PAL_SECS) return;
+    s_pal_release = false;
+    if (sec == s_pal_view) return;
+    s_pal_view = sec;
+    for (int s = 1; s < PAL_SECS; s++) {
+        if (s < sec - 1 || s > sec + 1) pal_wipe(s);
+    }
+    s_pal_k = 0;
+    if (s_phase >= 2) {
+        s_phase = 2;
+        s_pos = 0;
+    }
+    if (!s_ok) return;
+    if (!s_warm) s_warm = lv_timer_create(warm_tick, WARM_MS, NULL);
+    else lv_timer_resume(s_warm);
+}
+
+void ui_emoji_pal_release(bool now)
+{
+    if (now) {
+        pal_wipe_all();
+        return;
+    }
+    s_pal_release = true;
+    if (s_warm) lv_timer_resume(s_warm);
 }

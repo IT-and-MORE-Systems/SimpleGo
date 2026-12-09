@@ -1200,6 +1200,7 @@ static void cs_apply(ui_page_t *p)
         ui_epal_prepare(c->pal);
     } else if (c->pal) {
         ui_emoji_recent_flush();
+        ui_epal_hidden(c->pal);         /* its images go once nothing moves */
     }
     lay_out(p);
     look_update(p);

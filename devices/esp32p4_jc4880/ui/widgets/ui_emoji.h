@@ -115,4 +115,16 @@ void ui_emoji_recent_flush(void);
  *  open palette; NULL: none) */
 void ui_emoji_watch(lv_obj_t *obj);
 
+/** Phone 17b: the palette's image of emoji idx in section sec (0 Recent,
+ *  1 .. UI_EMOJI_SECTIONS), derived now if it is not there (LVGL task) */
+const lv_image_dsc_t *ui_emoji_pal_img(uint16_t idx, int sec);
+
+/** The palette shows section sec: Recent, sec and its neighbours keep
+ *  their images (made ahead of time), the others are zeroed and freed */
+void ui_emoji_pal_view(int sec);
+
+/** The palette is hidden or gone: every palette and tab image zeroed and
+ *  freed, now or once nothing moves */
+void ui_emoji_pal_release(bool now);
+
 #endif /* UI_EMOJI_H */

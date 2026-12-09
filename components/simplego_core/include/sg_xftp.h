@@ -172,6 +172,9 @@ int sg_xftp_rx_download_once(int handle, const sg_xftp_sink_t *sink, sg_xftp_sta
 /* The first host of the file's first server that needs an approval
  * (shown on the warning, never logged); false when none does. */
 bool sg_xftp_rx_unknown_host(int handle, bool tor, char *out, size_t cap);
+/* The user stops its download (any task): the download returns
+ * SG_XFTP_ERR_CANCELLED and the file is ready to load again. */
+void sg_xftp_rx_cancel(int handle);
 /* Forget it (and wipe its description). */
 void sg_xftp_rx_forget(int handle);
 /* A file kept by the file store (sg_files.h) back into the table after a

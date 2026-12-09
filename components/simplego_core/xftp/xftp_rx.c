@@ -67,6 +67,7 @@ typedef struct {
     bool parsed;
     xftp_descr_t d;
     volatile bool cancel;       /* the sender cancelled, or forgotten while loading */
+    volatile bool stop;         /* the user stopped the download (sg_xftp_rx_cancel) */
     bool forget;                /* free it when the download returns */
     bool keep_text;             /* complete: the text waits to be kept (sg_files) */
 } rx_file_t;
@@ -450,6 +451,18 @@ int sg_xftp_rx_approve(int h)
     return SG_XFTP_OK;
 }
 
+void sg_xftp_rx_cancel(int h)
+{
+    if (h < 0 || h >= SG_XFTP_RX_MAX) return;
+    rx_lock();
+    rx_file_t *f = s_rx[h];
+    if (f && f->info.state == SG_XFTP_RX_LOADING) {
+        f->stop = true;
+        f->cancel = true;           /* what the download polls */
+    }
+    rx_unlock();
+}
+
 void sg_xftp_rx_forget(int h)
 {
     if (h < 0 || h >= SG_XFTP_RX_MAX) return;
@@ -491,7 +504,12 @@ int xftp_rx_download_opts(int h, const xftp_get_opts_t *o, const sg_xftp_sink_t 
     rc = xftp_download(&f->d, &go, sink, stats);
 
     rx_lock();
-    if (f->cancel && rc == SG_XFTP_ERR_CANCELLED) f->info.state = SG_XFTP_RX_CANCELLED;
+    if (f->stop && !f->forget && rc == SG_XFTP_ERR_CANCELLED) {
+        /* stopped by the user: ready to load again */
+        f->stop = false;
+        f->cancel = false;
+        f->info.state = SG_XFTP_RX_READY;
+    } else if (f->cancel && rc == SG_XFTP_ERR_CANCELLED) f->info.state = SG_XFTP_RX_CANCELLED;
     else if (rc == SG_XFTP_OK) f->info.state = SG_XFTP_RX_DONE;
     else { f->info.state = SG_XFTP_RX_FAILED; f->info.error = rc; }
     if (f->forget) file_free(h);

@@ -27,6 +27,7 @@ extern const uint8_t ui_img_search_z[251];
 extern const uint8_t ui_img_key_shift_z[131];
 extern const uint8_t ui_img_key_shift_on_z[101];
 extern const uint8_t ui_img_key_backspace_z[158];
+extern const uint8_t ui_img_field_smiley_z[360];
 extern const uint8_t ui_img_go_cap_l_z[1675];
 extern const uint8_t ui_img_go_cap_r_z[1701];
 extern const uint8_t ui_img_go_glow_0_l_z[1684];
@@ -189,6 +190,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_key_shift, ui_img_key_shift_z, 131 },
     { &ui_img_key_shift_on, ui_img_key_shift_on_z, 101 },
     { &ui_img_key_backspace, ui_img_key_backspace_z, 158 },
+    { &ui_img_field_smiley, ui_img_field_smiley_z, 360 },
     { &ui_img_go_cap_l, ui_img_go_cap_l_z, 1675 },
     { &ui_img_go_cap_r, ui_img_go_cap_r_z, 1701 },
     { &ui_img_go_glow_0_l, ui_img_go_glow_0_l_z, 1684 },

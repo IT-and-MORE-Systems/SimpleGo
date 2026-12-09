@@ -127,6 +127,10 @@ ICONS = {
     # ConversationReference: the reaction set (r_down is r_up turned by 180 degrees)
     'r_up': '<path d="M7 11v9H4v-9z"/><path d="M7 11l4-7c1.5 0 2.5 1 2.2 2.6L12.5 10H19a2 2 0 012 2.3l-1.2 6A2 2 0 0117.8 20H7"/>',
     'r_smile': '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01"/><path d="M8.5 14a4 4 0 007 0"/>',
+    # Phone 17c (EmojiField): the smiley at the start of the message field;
+    # its eyes are dots 2.8 px wide (a stroke of 2 around r 0.4, filled)
+    'field_smiley': '<circle cx="12" cy="12" r="9"/><path d="M8 14.5c1 1.6 2.4 2.4 4 2.4s3-.8 4-2.4"/>'
+                    '<circle cx="9" cy="9.5" r="0.4" fill="x"/><circle cx="15" cy="9.5" r="0.4" fill="x"/>',
     'r_laugh': '<circle cx="12" cy="12" r="9"/><path d="M8 10.5c.7-1 1.8-1 2.5 0M13.5 10.5c.7-1 1.8-1 2.5 0"/><path d="M7.5 13.5h9a4.5 4.5 0 01-9 0z" fill="#D4AF37"/>',
     'r_sad': '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01"/><path d="M8.5 16.5a4 4 0 017 0"/><path d="M17.5 12.5c0 .9-.5 1.5-1 1.5s-1-.6-1-1.5.5-1.6 1-2.2c.5.6 1 1.3 1 2.2z" fill="#D4AF37"/>',
     'r_heart': '<path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z" fill="#D4AF37"/>',
@@ -1222,6 +1226,8 @@ def main() -> int:
         ('ui_img_key_shift', plain_icon('shift', 22, TEXT, 1.9), 'keyboard: shift'),
         ('ui_img_key_shift_on', plain_icon('shift_on', 22, TEXT, 1.9), 'keyboard: shift on'),
         ('ui_img_key_backspace', plain_icon('backspace', 24, TEXT, 1.9), 'keyboard: delete'),
+        ('ui_img_field_smiley', plain_icon('field_smiley', 26, GOLD, 2.0),
+         'conversation field: the emoji palette (Phone 17c, EmojiField)'),
         # the GO button (GoReference): body in three parts, label in four blur steps
         ('ui_img_go_cap_l', body[0], 'GO: left half of the body (pill cap)'),
         ('ui_img_go_mid', body[1], 'GO: centre column of the body (pill middle, tiled)'),

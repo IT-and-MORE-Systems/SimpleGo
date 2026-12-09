@@ -1412,6 +1412,32 @@ static void field_tapped(lv_event_t *e)
     if (c->can_send && c->cs != CS_KB) cs_set(p, CS_KB);
 }
 
+/* Phone 17c (EmojiField): the smiley at the field's start opens the
+ * palette, also with an empty field and no keyboard; in the palette it
+ * goes back to the keyboard */
+static void smiley_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    if (!c->can_send || ui_nav_busy()) return;
+    if (c->cs == CS_EMOJI) cs_set(p, CS_KB);
+    else if (ui_emoji_count() > 0) cs_set(p, CS_EMOJI);
+}
+
+/* a 44 x 44 place for the smiley (26 px, the accent) */
+static void smiley_new(ui_page_t *p, lv_obj_t *parent)
+{
+    lv_obj_t *b = ui_box(parent);
+    lv_obj_set_size(b, 44, 44);
+    lv_obj_set_style_radius(b, 22, 0);
+    lv_obj_set_clickable(b, true);
+    lv_obj_set_ext_click_area(b, 6);
+    lv_obj_t *i = lv_image_create(b);
+    lv_image_set_src(i, &ui_img_field_smiley);
+    lv_obj_center(i);
+    lv_obj_add_event_cb(b, smiley_tapped, LV_EVENT_CLICKED, p);
+}
+
 static void list_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
@@ -1622,11 +1648,15 @@ static void field_main(ui_page_t *p)
     lv_obj_set_style_border_side(c->field, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(c->field, 1, 0);
     lv_obj_set_style_border_color(c->field, UI_COL(UI_C_LINE), 0);
-    lv_obj_set_style_pad_hor(c->field, 24, 0);
+    /* Phone 17c (EmojiField): padding 0 24 0 12, the smiley, 10 px, the text */
+    lv_obj_set_style_pad_left(c->field, 12, 0);
+    lv_obj_set_style_pad_right(c->field, 24, 0);
+    lv_obj_set_style_pad_column(c->field, 10, 0);
     lv_obj_set_flex_flow(c->field, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(c->field, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_clickable(c->field, true);
     lv_obj_add_event_cb(c->field, field_tapped, LV_EVENT_CLICKED, p);
+    smiley_new(p, c->field);
     ta_new(p, c->field);
     c->count = count_new(c->field);
     lv_obj_align(c->count, LV_ALIGN_TOP_RIGHT, 14, 4);
@@ -1668,7 +1698,9 @@ static void field_alt(ui_page_t *p)
     c->row = ui_box(c->pill);
     lv_obj_set_size(c->row, lv_pct(100), PILL_H);
     lv_obj_align(c->row, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    lv_obj_set_style_pad_left(c->row, 22, 0);
+    /* Phone 17c: the smiley first (8 in, as GO 52 sits 4 in with its
+     * larger disc), then the text */
+    lv_obj_set_style_pad_left(c->row, 8, 0);
     lv_obj_set_style_pad_right(c->row, 4, 0);
     lv_obj_set_flex_flow(c->row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(c->row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END);
@@ -1676,6 +1708,7 @@ static void field_alt(ui_page_t *p)
     lv_obj_set_clickable(c->row, true);
     lv_obj_add_event_cb(c->row, field_tapped, LV_EVENT_CLICKED, p);
     ui_overflow(c->row, 28);
+    smiley_new(p, c->row);
     ta_new(p, c->row);
     lv_obj_set_style_align(c->ta, LV_ALIGN_LEFT_MID, 0);
     c->count = count_new(c->row);

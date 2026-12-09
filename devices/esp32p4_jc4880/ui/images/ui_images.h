@@ -39,6 +39,7 @@ extern lv_image_dsc_t ui_img_search;   /* 22x22, Search: field (accent) */
 extern lv_image_dsc_t ui_img_key_shift;   /* 22x22, keyboard: shift */
 extern lv_image_dsc_t ui_img_key_shift_on;   /* 22x22, keyboard: shift on */
 extern lv_image_dsc_t ui_img_key_backspace;   /* 24x24, keyboard: delete */
+extern lv_image_dsc_t ui_img_field_smiley;   /* 26x26, conversation field: the emoji palette (Phone 17c, EmojiField) (accent) */
 extern lv_image_dsc_t ui_img_go_cap_l;   /* 36x72, GO: left half of the body (pill cap) (accent) */
 extern lv_image_dsc_t ui_img_go_mid;   /* 1x72, GO: centre column of the body (pill middle, tiled) (accent) */
 extern lv_image_dsc_t ui_img_go_cap_r;   /* 36x72, GO: right half of the body (pill cap) (accent) */
@@ -240,7 +241,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 160
+#define UI_IMG_PACKED_N 161
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -249,7 +250,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 99
+#define UI_IMG_ACCENT_N 100
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

@@ -367,6 +367,7 @@ typedef enum {
     S_KB_STOP_SUB,
     S_KB_SMILEY,
     S_KB_SMILEY_SUB,
+    S_SCAN_QR,                  /* Phone 17c: the scanner's header */
     S_COUNT
 } ui_str_t;
 

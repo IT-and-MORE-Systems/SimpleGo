@@ -508,6 +508,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_KB_SMILEY]       = { "Tap the smiley in the field", "Smiley im Feld antippen" },
     [S_KB_SMILEY_SUB]   = { "Emojis, also without text. Or hold GO while you type.",
                             "Emojis, auch ohne Text. Oder GO beim Tippen halten." },
+    [S_SCAN_QR]         = { "Scan QR", "QR-Code scannen" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

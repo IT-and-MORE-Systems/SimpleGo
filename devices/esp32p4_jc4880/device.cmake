@@ -51,4 +51,5 @@ set(DEVICE_REQUIRES
     lwip
     esp_driver_usb_serial_jtag
     sg_mem
+    sg_image
 )

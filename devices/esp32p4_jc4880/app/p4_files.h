@@ -1,0 +1,133 @@
+/**
+ * SimpleGo - p4_files.h
+ * Received pictures, files and voice messages on the P4 (Phone 18)
+ *
+ * The core keeps every offered file (sg_xftp.h) and the store keeps it
+ * encrypted on the card (sg_files.h). This part decides what loads, loads
+ * one file at a time on a task of its own with a queue behind it, and
+ * decodes pictures for the screen on a second task, in the shared block
+ * of sg_mem (never from the heap, only the result).
+ *
+ * What loads by itself (Sascha, 2026-12-09): pictures and voice messages
+ * always, other files up to P4_FILES_AUTO_MAX; above that on a tap. A
+ * file on a server the profile does not know asks first (the warning,
+ * UnknownServerFull); in Tor mode nothing asks. Without a card a picture
+ * up to P4_FILES_RAM_MAX is loaded into RAM and shown until the lock;
+ * other files say that a card is needed.
+ *
+ * The UI reads the state with p4_files_get() and watches p4_files_gen(),
+ * which changes with every state, progress step and decoded picture.
+ * Nothing here logs a name, a message id or a host.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef P4_FILES_H
+#define P4_FILES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "lvgl.h"
+#include "simplego_core.h"
+#include "sg_xftp.h"
+
+#define P4_FILES_AUTO_MAX   (25ull * 1000 * 1000)   /* other files: automatic up to 25 MB */
+#define P4_FILES_RAM_MAX    (2u * 1024 * 1024)      /* a picture without a card */
+
+typedef enum {
+    P4_FILE_NONE = 0,       /* nothing to load (an older record, a file without description) */
+    P4_FILE_WAITING,        /* its description is still arriving */
+    P4_FILE_ASK,            /* an unknown server: the warning first */
+    P4_FILE_DECLINED,       /* "Not now" (or asked before a restart): the Load plate */
+    P4_FILE_TAP,            /* over the automatic limit: loads on a tap */
+    P4_FILE_QUEUED,
+    P4_FILE_LOADING,
+    P4_FILE_STORED,         /* in the store */
+    P4_FILE_RAM,            /* no card: a picture in RAM until the lock */
+    P4_FILE_NO_CARD,        /* no card: not loaded */
+    P4_FILE_FAILED,         /* see error; a tap tries again */
+    P4_FILE_GONE,           /* cancelled by the sender, or no longer on the server */
+    P4_FILE_REMOVED,        /* deleted from this chat */
+} p4_file_state_t;
+
+typedef struct {
+    p4_file_state_t state;
+    sg_xftp_kind_t kind;
+    uint64_t size;
+    uint64_t done;          /* LOADING: bytes so far */
+    int32_t duration;       /* voice: seconds, -1 */
+    int error;              /* FAILED, GONE: SG_XFTP_ERR_* */
+    uint32_t item;          /* the vault item it was filed as, 0 */
+    bool has_preview;
+    char name[SG_XFTP_NAME_MAX];
+} p4_file_t;
+
+typedef enum {
+    P4_LOAD_TAP = 0,        /* a tap: loads, or tells that the server needs the warning */
+    P4_LOAD_ALWAYS,         /* "Always load from this server" */
+    P4_LOAD_ONCE,           /* "Load this time only" */
+} p4_load_t;
+
+/* After the core loaded (unlock): the tasks, the files kept as pending
+ * put back and loaded as the rules say. */
+void p4_files_start(void);
+/* The lock, first: no download, no decode runs any more, the tasks are
+ * gone (a download's written part wiped by its sink). False: something
+ * did not stop (the lock then restarts the device). */
+bool p4_files_stop(void);
+/* The lock, once the pages are gone: every decoded picture and RAM file
+ * zeroed and freed, the table wiped. */
+void p4_files_wipe(void);
+
+/* SG_EVT_FILE (the events task): a description is complete or a file
+ * was cancelled. */
+void p4_files_on_event(const sg_event_t *e);
+
+/* The state of the file of a chat message (any task). False: unknown. */
+bool p4_files_get(int slot, const char *msg_id, p4_file_t *out);
+uint32_t p4_files_gen(void);
+
+/* A choice of the user (the LVGL task). P4_LOAD_TAP returns 1 when the
+ * server needs the warning first (nothing is loaded), else 0 or < 0. */
+int p4_files_load(int slot, const char *msg_id, p4_load_t how);
+/* "Not now": nothing loads, no connection. */
+void p4_files_decline(int slot, const char *msg_id);
+/* The host the warning names (shown, never logged). */
+bool p4_files_unknown_host(int slot, const char *msg_id, char *out, size_t cap);
+/* A file of this chat whose warning was not shown yet: its message id
+ * (SG_XFTP_MSGID_MAX + 1); it counts as shown from now on. */
+bool p4_files_take_ask(int slot, char *msg_id);
+
+/* "Delete from this chat" (the vault copy stays). */
+int p4_files_remove(int slot, const char *msg_id);
+
+/* ---- pictures for the screen ---- */
+
+typedef enum {
+    P4_PIC_BUBBLE = 0,      /* the file, 300 x 200, cover */
+    P4_PIC_PREVIEW,         /* the preview of the message, 300 x 200, cover */
+    P4_PIC_VIEWER,          /* the file, 480 x 800, fit */
+    P4_PIC_KINDS
+} p4_pic_t;
+
+#define P4_PIC_BUBBLE_W     300
+#define P4_PIC_BUBBLE_H     200
+#define P4_PIC_VIEWER_W     480
+#define P4_PIC_VIEWER_H     800
+
+typedef enum {
+    P4_PIC_WAIT = 0,        /* being decoded */
+    P4_PIC_READY,
+    P4_PIC_TOO_LARGE,       /* over the memory of a decode: not shown here */
+    P4_PIC_BAD,             /* not a picture the Phone can show */
+} p4_pic_state_t;
+
+/* A picture for an lv_image (the LVGL task): a handle (> 0) that holds
+ * it, or 0. Its state and, once READY, the image to show. Release the
+ * handle when the image object goes; the pixels go with the last one. */
+int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which);
+p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img);
+void p4_files_pic_release(int handle);
+
+#endif /* P4_FILES_H */

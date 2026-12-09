@@ -1,0 +1,926 @@
+/**
+ * SimpleGo - p4_files.c
+ * Received pictures, files and voice messages on the P4 (see p4_files.h)
+ *
+ * Two tasks, both with their stacks in PSRAM:
+ *   p4_dl   one download at a time: the oldest queued file, into the
+ *           store (sg_files_download_begin) or, without a card, a picture
+ *           into RAM. It also puts the files kept as pending back into
+ *           the core's table after an unlock.
+ *   p4_img  decodes pictures for the screen in the shared block of
+ *           sg_mem (sg_mem_arena_take(SG_ARENA_DECODE)); only the result
+ *           comes from the heap. Asked for the block at once (an unlock's
+ *           Argon2id), it cancels the decode and tries again later.
+ *
+ * The table of files (state, the running download) and the pictures are
+ * behind one mutex, never held across a download, a decode or a read of
+ * the card. Nothing logs a name, a message id or a host.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "p4_files.h"
+#include "p4_wifi.h"
+#include "ui_main.h"
+#include "sg_files.h"
+#include "sg_image.h"
+#include "sg_mem.h"
+#include "sg_transport.h"
+
+#include <string.h>
+#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "sodium.h"
+
+static const char *TAG = "P4_FILES";
+
+#define ENT_MAX         64          /* files the table follows at once */
+#define PIC_MAX         40          /* pictures held at once (rows on screen, the viewer) */
+#define DL_STACK        (32 * 1024)
+#define IMG_STACK       (24 * 1024)
+#define STOP_WAIT_MS    10000
+#define ARENA_WAIT_MS   3000
+#define RETRY_MS        5000
+#define TRIES_MAX       3           /* network errors: attempts before FAILED */
+#define LOAD_MAX        (32u * 1024 * 1024)    /* a picture read for decoding */
+
+typedef struct {
+    bool used;
+    int8_t slot;
+    char id[SG_XFTP_MSGID_MAX + 1];
+    p4_file_state_t state;
+    p4_load_t how;
+    bool asked;                     /* its warning was shown */
+    uint8_t tries;
+    int error;
+    int64_t not_before;             /* a retry waits until then (us) */
+    uint32_t seq;                   /* age */
+    const sg_files_dl_t *dl;        /* LOADING into the store */
+    sg_xftp_ram_t *ram;             /* LOADING or RAM: no card */
+} ent_t;
+
+typedef struct {
+    bool used;
+    int8_t slot;
+    char id[SG_XFTP_MSGID_MAX + 1];
+    p4_pic_t which;
+    p4_pic_state_t state;
+    bool busy;                      /* being decoded */
+    uint16_t refs;
+    uint32_t handle;
+    sg_image_t img;
+    lv_image_dsc_t dsc;
+} pic_t;
+
+static SemaphoreHandle_t s_mx;
+static ent_t *s_ent;
+static pic_t *s_pic;
+static uint32_t s_seq, s_handles;
+static volatile uint32_t s_gen;
+static volatile bool s_run;
+static TaskHandle_t s_dl_task, s_img_task;
+static SemaphoreHandle_t s_dl_gone, s_img_gone;
+
+static void lock(void) { xSemaphoreTakeRecursive(s_mx, portMAX_DELAY); }
+static void unlock(void) { xSemaphoreGiveRecursive(s_mx); }
+static void changed(void) { __atomic_add_fetch(&s_gen, 1, __ATOMIC_SEQ_CST); }
+
+uint32_t p4_files_gen(void)
+{
+    return __atomic_load_n(&s_gen, __ATOMIC_SEQ_CST);
+}
+
+static bool tor_mode(void)
+{
+    return simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT;
+}
+
+static bool id_ok(int slot, const char *id)
+{
+    return slot >= 0 && slot < 128 && id && id[0] && strlen(id) <= SG_XFTP_MSGID_MAX;
+}
+
+/* ======================================================================
+ * the table (under the mutex)
+ * ====================================================================*/
+
+static ent_t *ent_find(int slot, const char *id)
+{
+    if (!s_ent) return NULL;
+    for (int i = 0; i < ENT_MAX; i++) {
+        ent_t *e = &s_ent[i];
+        if (e->used && e->slot == slot && strcmp(e->id, id) == 0) return e;
+    }
+    return NULL;
+}
+
+static bool ent_busy(const ent_t *e)
+{
+    return e->state == P4_FILE_LOADING || e->state == P4_FILE_QUEUED || e->state == P4_FILE_RAM;
+}
+
+static void ent_clear(ent_t *e)
+{
+    if (e->ram) {
+        sg_xftp_ram_free(e->ram);
+        heap_caps_free(e->ram);
+    }
+    sodium_memzero(e, sizeof(*e));
+}
+
+/* the entry of a file, a new one in the place of the oldest that is not
+ * busy when the table is full */
+static ent_t *ent_get(int slot, const char *id)
+{
+    if (!s_ent) return NULL;
+    ent_t *e = ent_find(slot, id);
+    if (e) return e;
+    ent_t *old = NULL;
+    for (int i = 0; i < ENT_MAX; i++) {
+        ent_t *c = &s_ent[i];
+        if (!c->used) {
+            old = c;
+            break;
+        }
+        if (!ent_busy(c) && (!old || c->seq < old->seq)) old = c;
+    }
+    if (!old) return NULL;
+    ent_clear(old);
+    old->used = true;
+    old->slot = (int8_t)slot;
+    snprintf(old->id, sizeof(old->id), "%s", id);
+    old->seq = ++s_seq;
+    return old;
+}
+
+static void ent_set(ent_t *e, p4_file_state_t st)
+{
+    if (e->state != st) {
+        e->state = st;
+        changed();
+    }
+}
+
+static void queue(ent_t *e, p4_load_t how)
+{
+    e->how = how;
+    e->tries = 0;
+    e->error = 0;
+    e->not_before = 0;
+    e->seq = ++s_seq;
+    ent_set(e, P4_FILE_QUEUED);
+    if (s_dl_task) xTaskNotifyGive(s_dl_task);
+}
+
+/* What happens with a file whose description is complete: the rules of
+ * p4_files.h. arrived: it came now (its warning may show by itself);
+ * else it was kept from before (the Load plate). */
+static void decide(int slot, const char *id, bool arrived)
+{
+    int h = sg_xftp_rx_find(slot, id);
+    if (h < 0) return;
+    sg_xftp_rx_info_t info;
+    if (sg_xftp_rx_info(h, &info) != 0) return;
+    sg_files_chat_t ch;
+    bool kept = sg_files_ready() && sg_files_chat_get(slot, id, &ch) == SG_FILES_OK;
+    if (kept && (ch.state == SG_FILES_CHAT_STORED || ch.state == SG_FILES_CHAT_REMOVED)) return;
+    ent_t *e = ent_get(slot, id);
+    if (!e) return;
+    if (info.state == SG_XFTP_RX_CANCELLED) {
+        if (!ent_busy(e)) ent_set(e, P4_FILE_GONE);
+        return;
+    }
+    if (info.state == SG_XFTP_RX_FAILED) {
+        e->error = info.error;
+        if (!ent_busy(e)) ent_set(e, P4_FILE_FAILED);
+        return;
+    }
+    if (info.state != SG_XFTP_RX_READY || ent_busy(e)) return;
+    if (e->state != P4_FILE_NONE && e->state != P4_FILE_WAITING) return;   /* asked, declined, ... */
+    bool picture = info.kind == SG_XFTP_KIND_IMAGE;
+    if (!sg_files_ready()) {
+        if (picture && info.size <= P4_FILES_RAM_MAX) queue(e, P4_LOAD_TAP);
+        else ent_set(e, P4_FILE_NO_CARD);
+        return;
+    }
+    bool automatic = picture || info.kind == SG_XFTP_KIND_VOICE || info.size <= P4_FILES_AUTO_MAX;
+    if (!automatic) ent_set(e, P4_FILE_TAP);
+    else if (sg_xftp_rx_unapproved(h, tor_mode()) > 0) ent_set(e, arrived ? P4_FILE_ASK : P4_FILE_DECLINED);
+    else queue(e, P4_LOAD_TAP);
+}
+
+void p4_files_on_event(const sg_event_t *e)
+{
+    if (!s_mx || !s_run || e->type != SG_EVT_FILE) return;
+    char id[SG_XFTP_MSGID_MAX + 1];
+    snprintf(id, sizeof(id), "%.*s", SG_XFTP_MSGID_MAX, e->text);
+    if (!id_ok(e->contact_idx, id)) return;
+    lock();
+    decide(e->contact_idx, id, true);
+    unlock();
+    changed();
+}
+
+/* ======================================================================
+ * what the UI reads
+ * ====================================================================*/
+
+bool p4_files_get(int slot, const char *msg_id, p4_file_t *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    out->duration = -1;
+    if (!s_mx || !id_ok(slot, msg_id)) return false;
+    lock();
+    bool known = false;
+    sg_files_chat_t ch;
+    if (sg_files_ready() && sg_files_chat_get(slot, msg_id, &ch) == SG_FILES_OK && ch.state != SG_FILES_CHAT_NONE) {
+        known = true;
+        out->kind = ch.kind;
+        out->size = ch.size;
+        out->duration = ch.duration;
+        out->item = ch.item;
+        out->has_preview = ch.has_preview;
+        snprintf(out->name, sizeof(out->name), "%s", ch.name);
+        if (ch.state == SG_FILES_CHAT_STORED) out->state = P4_FILE_STORED;
+        else if (ch.state == SG_FILES_CHAT_REMOVED) out->state = P4_FILE_REMOVED;
+        else out->state = P4_FILE_DECLINED;     /* pending, not followed now */
+    }
+    int h = sg_xftp_rx_find(slot, msg_id);
+    sg_xftp_rx_info_t info;
+    if (h >= 0 && sg_xftp_rx_info(h, &info) == 0) {
+        if (!known) {
+            out->kind = info.kind;
+            out->size = info.size;
+            out->duration = info.duration;
+            out->has_preview = info.has_preview;
+            snprintf(out->name, sizeof(out->name), "%s", info.name);
+        }
+        if (!known || out->state == P4_FILE_DECLINED) {
+            if (info.state == SG_XFTP_RX_WAITING) out->state = P4_FILE_WAITING;
+            else if (info.state == SG_XFTP_RX_CANCELLED) out->state = P4_FILE_GONE;
+            else if (!known) out->state = P4_FILE_DECLINED;
+        }
+        known = true;
+    }
+    ent_t *e = ent_find(slot, msg_id);
+    if (e && known && out->state != P4_FILE_STORED && out->state != P4_FILE_REMOVED && e->state != P4_FILE_NONE) {
+        out->state = e->state;
+        out->error = e->error;
+        if (e->state == P4_FILE_LOADING) {
+            if (e->dl) out->done = sg_files_download_written(e->dl);
+            else if (e->ram) out->done = e->ram->len;
+        }
+    }
+    unlock();
+    return known;
+}
+
+int p4_files_load(int slot, const char *msg_id, p4_load_t how)
+{
+    if (!s_mx || !s_run || !id_ok(slot, msg_id)) return -1;
+    lock();
+    ent_t *e = ent_get(slot, msg_id);
+    int rc = -1;
+    if (e && !ent_busy(e)) {
+        int h = sg_xftp_rx_find(slot, msg_id);
+        rc = 0;
+        if (h >= 0 && how == P4_LOAD_TAP && sg_xftp_rx_unapproved(h, tor_mode()) > 0) {
+            e->asked = true;
+            ent_set(e, P4_FILE_ASK);
+            rc = 1;
+        } else {
+            if (h >= 0 && how == P4_LOAD_ALWAYS && sg_xftp_rx_approve(h) != 0) {
+                ESP_LOGW(TAG, "approval not stored");
+            }
+            queue(e, how);
+        }
+    } else if (e) {
+        rc = 0;                         /* loading already */
+    }
+    unlock();
+    return rc;
+}
+
+void p4_files_decline(int slot, const char *msg_id)
+{
+    if (!s_mx || !id_ok(slot, msg_id)) return;
+    lock();
+    ent_t *e = ent_get(slot, msg_id);
+    if (e && !ent_busy(e)) {
+        e->asked = true;
+        ent_set(e, P4_FILE_DECLINED);
+    }
+    unlock();
+}
+
+bool p4_files_unknown_host(int slot, const char *msg_id, char *out, size_t cap)
+{
+    if (!s_mx || !id_ok(slot, msg_id) || !out || cap == 0) return false;
+    out[0] = '\0';
+    lock();
+    int h = sg_xftp_rx_find(slot, msg_id);
+    bool ok = h >= 0 && sg_xftp_rx_unknown_host(h, tor_mode(), out, cap);
+    unlock();
+    return ok;
+}
+
+bool p4_files_take_ask(int slot, char *msg_id)
+{
+    if (!s_mx || !s_ent || !msg_id) return false;
+    lock();
+    ent_t *best = NULL;
+    for (int i = 0; i < ENT_MAX; i++) {
+        ent_t *e = &s_ent[i];
+        if (e->used && e->slot == slot && e->state == P4_FILE_ASK && !e->asked && (!best || e->seq < best->seq))
+            best = e;
+    }
+    if (best) {
+        best->asked = true;
+        snprintf(msg_id, SG_XFTP_MSGID_MAX + 1, "%s", best->id);
+    }
+    unlock();
+    return best != NULL;
+}
+
+int p4_files_remove(int slot, const char *msg_id)
+{
+    if (!s_mx || !id_ok(slot, msg_id)) return -1;
+    lock();
+    ent_t *e = ent_find(slot, msg_id);
+    int rc = 0;
+    if (e && e->state == P4_FILE_LOADING) {
+        rc = -1;                        /* not while it loads */
+    } else {
+        if (e) ent_clear(e);
+        if (sg_files_ready()) rc = sg_files_chat_remove(slot, msg_id);
+        int h = sg_xftp_rx_find(slot, msg_id);
+        if (h >= 0) sg_xftp_rx_forget(h);
+    }
+    unlock();
+    changed();
+    return rc;
+}
+
+/* ======================================================================
+ * the download task
+ * ====================================================================*/
+
+/* a pending file from the store back into the core's table */
+static int restore(int slot, const char *id)
+{
+    int h = sg_xftp_rx_find(slot, id);
+    if (h >= 0) return h;
+    sg_files_chat_t ch;
+    if (!sg_files_ready() || sg_files_chat_get(slot, id, &ch) != SG_FILES_OK || ch.state != SG_FILES_CHAT_PENDING)
+        return -1;
+    char *descr = NULL;
+    uint8_t *prev = NULL;
+    size_t dl = 0, pl = 0;
+    if (sg_files_chat_pending_data(slot, id, &descr, &dl, &prev, &pl) != SG_FILES_OK) return -1;
+    h = sg_xftp_rx_restore(slot, id, ch.kind, ch.size, ch.duration, ch.name, descr, dl, prev, pl);
+    sg_files_free((uint8_t *)descr, dl);
+    if (prev) sg_files_free(prev, pl);
+    return h;
+}
+
+static void restore_all(void)
+{
+    if (!sg_files_ready()) return;
+    char (*ids)[SG_XFTP_MSGID_MAX + 1] = heap_caps_calloc(ENT_MAX, SG_XFTP_MSGID_MAX + 1, MALLOC_CAP_SPIRAM);
+    int *slots = heap_caps_calloc(ENT_MAX, sizeof(int), MALLOC_CAP_SPIRAM);
+    if (!ids || !slots) {
+        heap_caps_free(ids);
+        heap_caps_free(slots);
+        return;
+    }
+    int n = sg_files_chat_pending_list(-1, ids, slots, ENT_MAX);
+    int back = 0;
+    for (int i = 0; i < n && i < ENT_MAX && s_run; i++) {
+        if (restore(slots[i], ids[i]) < 0) continue;
+        back++;
+        lock();
+        decide(slots[i], ids[i], false);
+        unlock();
+    }
+    sodium_memzero(ids, (size_t)ENT_MAX * (SG_XFTP_MSGID_MAX + 1));
+    heap_caps_free(ids);
+    heap_caps_free(slots);
+    if (n > 0) ESP_LOGI(TAG, "%d pending file(s) kept, %d back in the table", n, back);
+    changed();
+}
+
+static const char *kind_name(sg_xftp_kind_t k)
+{
+    switch (k) {
+    case SG_XFTP_KIND_IMAGE: return "picture";
+    case SG_XFTP_KIND_VOICE: return "voice message";
+    case SG_XFTP_KIND_VIDEO: return "video";
+    default: return "file";
+    }
+}
+
+static bool transient(int rc)
+{
+    return rc == SG_XFTP_ERR_CONNECT || rc == SG_XFTP_ERR_TIMEOUT || rc == SG_XFTP_ERR_IO ||
+           rc == SG_XFTP_ERR_NOT_READY;
+}
+
+/* the oldest queued file that may go now: its key into slot/id */
+static bool next_queued(int *slot, char *id, p4_load_t *how)
+{
+    int64_t now = esp_timer_get_time();
+    lock();
+    ent_t *best = NULL;
+    for (int i = 0; s_ent && i < ENT_MAX; i++) {
+        ent_t *e = &s_ent[i];
+        if (e->used && e->state == P4_FILE_QUEUED && e->not_before <= now && (!best || e->seq < best->seq)) best = e;
+    }
+    if (best) {
+        *slot = best->slot;
+        snprintf(id, SG_XFTP_MSGID_MAX + 1, "%s", best->id);
+        *how = best->how;
+    }
+    unlock();
+    return best != NULL;
+}
+
+static void set_state(int slot, const char *id, p4_file_state_t st, int err)
+{
+    lock();
+    ent_t *e = ent_find(slot, id);
+    if (e) {
+        e->error = err;
+        ent_set(e, st);
+    }
+    unlock();
+}
+
+static void load_one(int slot, const char *id, p4_load_t how)
+{
+    int h = restore(slot, id);
+    if (h < 0) {
+        set_state(slot, id, P4_FILE_FAILED, SG_XFTP_ERR_DESCR);
+        return;
+    }
+    sg_xftp_rx_info_t info;
+    if (sg_xftp_rx_info(h, &info) != 0) return;
+    if (info.state == SG_XFTP_RX_WAITING) {
+        set_state(slot, id, P4_FILE_WAITING, 0);
+        return;
+    }
+    if (info.state == SG_XFTP_RX_CANCELLED) {
+        set_state(slot, id, P4_FILE_GONE, SG_XFTP_ERR_CANCELLED);
+        return;
+    }
+    bool tor = tor_mode();
+    if (how != P4_LOAD_ONCE && sg_xftp_rx_unapproved(h, tor) > 0) {
+        if (how == P4_LOAD_ALWAYS) {
+            if (sg_xftp_rx_approve(h) != 0) ESP_LOGW(TAG, "approval not stored");
+        } else {
+            lock();
+            ent_t *e = ent_find(slot, id);
+            if (e) {
+                e->asked = false;       /* the UI shows the warning */
+                ent_set(e, P4_FILE_ASK);
+            }
+            unlock();
+            return;
+        }
+    }
+
+    /* where it goes */
+    sg_xftp_sink_t sink;
+    sg_files_dl_t *dl = NULL;
+    sg_xftp_ram_t *ram = NULL;
+    bool store = sg_files_ready() &&
+                 sg_files_download_begin(slot, id, sg_contact_name(slot), &dl, &sink) == SG_FILES_OK;
+    if (!store) {
+        if (info.kind != SG_XFTP_KIND_IMAGE || info.size > P4_FILES_RAM_MAX) {
+            set_state(slot, id, P4_FILE_NO_CARD, 0);
+            return;
+        }
+        ram = heap_caps_calloc(1, sizeof(*ram), MALLOC_CAP_SPIRAM);
+        if (!ram) {
+            set_state(slot, id, P4_FILE_FAILED, SG_XFTP_ERR_NOMEM);
+            return;
+        }
+        sg_xftp_ram_init(ram, P4_FILES_RAM_MAX);
+        sg_xftp_ram_sink(ram, &sink);
+    }
+    lock();
+    ent_t *e = ent_find(slot, id);
+    if (e) {
+        e->dl = dl;
+        e->ram = ram;
+        ent_set(e, P4_FILE_LOADING);
+    }
+    unlock();
+    if (!e) {
+        if (dl) sg_files_download_end(dl);
+        if (ram) {
+            sg_xftp_ram_free(ram);
+            heap_caps_free(ram);
+        }
+        return;
+    }
+
+    sg_xftp_stats_t st;
+    memset(&st, 0, sizeof(st));
+    int64_t t0 = esp_timer_get_time();
+    int rc = how == P4_LOAD_ONCE ? sg_xftp_rx_download_once(h, &sink, &st) : sg_xftp_rx_download(h, &sink, &st);
+    int64_t ms = (esp_timer_get_time() - t0) / 1000;
+    unsigned kbps = ms > 0 ? (unsigned)(info.size * 1000 / 1024 / (uint64_t)ms) : 0;
+    ESP_LOGI(TAG, "%s of %llu bytes: %s in %lld ms (%u KB/s), %lu chunk(s), %lu connection(s), %s, internal RAM "
+             "lowest %u KB", kind_name(info.kind), (unsigned long long)info.size, rc == 0 ? "loaded" :
+             sg_xftp_strerror(rc), (long long)ms, kbps, (unsigned long)st.chunks, (unsigned long)st.connections,
+             store ? "into the store" : "into RAM",
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+
+    lock();
+    e = ent_find(slot, id);
+    if (e) e->dl = NULL;
+    unlock();
+    if (dl) sg_files_download_end(dl);
+
+    lock();
+    e = ent_find(slot, id);
+    if (!e) {
+        if (ram) {
+            sg_xftp_ram_free(ram);
+            heap_caps_free(ram);
+        }
+    } else if (rc == SG_XFTP_OK) {
+        e->error = 0;
+        ent_set(e, store ? P4_FILE_STORED : P4_FILE_RAM);
+    } else {
+        if (e->ram) {
+            sg_xftp_ram_free(e->ram);
+            heap_caps_free(e->ram);
+            e->ram = NULL;
+        }
+        e->error = rc;
+        if (!s_run) {
+            ent_set(e, P4_FILE_QUEUED);                 /* the lock: again after the unlock */
+        } else if (rc == SG_XFTP_ERR_AUTH || rc == SG_XFTP_ERR_NO_FILE || rc == SG_XFTP_ERR_CANCELLED) {
+            ent_set(e, P4_FILE_GONE);
+        } else if (rc == SG_XFTP_ERR_NOT_APPROVED) {
+            e->asked = false;
+            ent_set(e, P4_FILE_ASK);
+        } else if (transient(rc) && ++e->tries < TRIES_MAX) {
+            e->not_before = esp_timer_get_time() + (int64_t)RETRY_MS * 1000 * e->tries;
+            ent_set(e, P4_FILE_QUEUED);
+        } else {
+            ent_set(e, P4_FILE_FAILED);
+        }
+    }
+    unlock();
+    changed();
+}
+
+static void dl_task(void *arg)
+{
+    (void)arg;
+    restore_all();
+    while (s_run) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+        while (s_run) {
+            int slot;
+            char id[SG_XFTP_MSGID_MAX + 1];
+            p4_load_t how;
+            if (!next_queued(&slot, id, &how)) break;
+            if (!p4_wifi_is_up()) break;    /* waits for the network, queued */
+            load_one(slot, id, how);
+            sodium_memzero(id, sizeof(id));
+        }
+    }
+    ui_stack_wipe();
+    xSemaphoreGive(s_dl_gone);
+    vTaskDeleteWithCaps(NULL);
+}
+
+/* ======================================================================
+ * pictures
+ * ====================================================================*/
+
+static pic_t *pic_by_handle(int handle)
+{
+    if (!s_pic || handle <= 0) return NULL;
+    for (int i = 0; i < PIC_MAX; i++) {
+        if (s_pic[i].used && s_pic[i].handle == (uint32_t)handle) return &s_pic[i];
+    }
+    return NULL;
+}
+
+static void pic_clear(pic_t *p)
+{
+    sg_image_free(&p->img);
+    memset(p, 0, sizeof(*p));
+}
+
+int p4_files_pic_get(int slot, const char *msg_id, p4_pic_t which)
+{
+    if (!s_mx || !s_run || !s_pic || !id_ok(slot, msg_id) || which >= P4_PIC_KINDS) return 0;
+    lock();
+    pic_t *p = NULL;
+    for (int i = 0; i < PIC_MAX; i++) {
+        pic_t *c = &s_pic[i];
+        if (c->used && c->slot == slot && c->which == which && strcmp(c->id, msg_id) == 0) {
+            p = c;
+            break;
+        }
+    }
+    if (!p) {
+        for (int i = 0; i < PIC_MAX && !p; i++) {
+            if (!s_pic[i].used) p = &s_pic[i];
+        }
+        if (p) {
+            p->used = true;
+            p->slot = (int8_t)slot;
+            snprintf(p->id, sizeof(p->id), "%s", msg_id);
+            p->which = which;
+            p->state = P4_PIC_WAIT;
+            if (++s_handles == 0) s_handles = 1;
+            p->handle = s_handles;
+            if (s_img_task) xTaskNotifyGive(s_img_task);
+        }
+    }
+    int h = 0;
+    if (p) {
+        p->refs++;
+        h = (int)p->handle;
+    }
+    unlock();
+    return h;
+}
+
+p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img)
+{
+    if (img) *img = NULL;
+    if (!s_mx) return P4_PIC_BAD;
+    lock();
+    pic_t *p = pic_by_handle(handle);
+    p4_pic_state_t st = p ? p->state : P4_PIC_BAD;
+    if (p && st == P4_PIC_READY && img) *img = &p->dsc;
+    unlock();
+    return st;
+}
+
+void p4_files_pic_release(int handle)
+{
+    if (!s_mx) return;
+    lock();
+    pic_t *p = pic_by_handle(handle);
+    if (p && p->refs > 0 && --p->refs == 0 && !p->busy) pic_clear(p);
+    unlock();
+}
+
+/* the bytes of a picture to decode (a copy the caller frees) */
+static bool pic_data(int slot, const char *id, p4_pic_t which, uint8_t **buf, size_t *len, bool *store_buf)
+{
+    *buf = NULL;
+    *len = 0;
+    *store_buf = false;
+    if (which == P4_PIC_PREVIEW) {
+        if (sg_files_ready() && sg_files_chat_preview(slot, id, buf, len) == SG_FILES_OK) {
+            *store_buf = true;
+            return true;
+        }
+        lock();
+        int h = sg_xftp_rx_find(slot, id);
+        size_t n = 0;
+        const uint8_t *pv = h >= 0 ? sg_xftp_rx_preview(h, &n) : NULL;
+        if (pv && n) {
+            *buf = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+            if (*buf) {
+                memcpy(*buf, pv, n);
+                *len = n;
+            }
+        }
+        unlock();
+        return *buf != NULL;
+    }
+    lock();
+    ent_t *e = ent_find(slot, id);
+    if (e && e->state == P4_FILE_RAM && e->ram) {
+        size_t n = 0;
+        const uint8_t *d = sg_xftp_ram_data(e->ram, &n);
+        if (d && n) {
+            *buf = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+            if (*buf) {
+                memcpy(*buf, d, n);
+                *len = n;
+            }
+        }
+    }
+    unlock();
+    if (*buf) return true;
+    if (sg_files_ready() && sg_files_chat_load(slot, id, LOAD_MAX, buf, len) == SG_FILES_OK) {
+        *store_buf = true;
+        return true;
+    }
+    return false;
+}
+
+static void arena_asked(bool now)
+{
+    /* an unlock's Argon2id needs the block at once: the decode stops and
+     * runs again later */
+    if (now) sg_image_cancel_all();
+}
+
+static void decode_one(pic_t *p)
+{
+    int slot = p->slot;
+    char id[SG_XFTP_MSGID_MAX + 1];
+    snprintf(id, sizeof(id), "%s", p->id);
+    p4_pic_t which = p->which;
+    unlock();
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    bool store_buf = false;
+    int rc = SG_IMAGE_ERR_FORMAT;
+    sg_image_t img;
+    memset(&img, 0, sizeof(img));
+    bool retry = false;
+    if (pic_data(slot, id, which, &buf, &len, &store_buf)) {
+        int64_t t0 = esp_timer_get_time();
+        uint8_t *block = sg_mem_arena_take(SG_ARENA_DECODE, ARENA_WAIT_MS);
+        int64_t t1 = esp_timer_get_time();
+        if (!block) {
+            retry = true;
+        } else {
+            size_t used = 0;
+            sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
+                                      .pool_used = &used };
+            bool viewer = which == P4_PIC_VIEWER;
+            rc = sg_image_decode_ex(buf, len, viewer ? P4_PIC_VIEWER_W : P4_PIC_BUBBLE_W,
+                                    viewer ? P4_PIC_VIEWER_H : P4_PIC_BUBBLE_H, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER,
+                                    SG_IMAGE_BGR888, &lim, &img);
+            sg_mem_arena_give(SG_ARENA_DECODE, used);
+            int64_t t2 = esp_timer_get_time();
+            ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s in %lld ms (waited %lld ms for the block, %u KB "
+                     "of it used)", which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" : "bubble",
+                     (unsigned)len, sg_image_strerror(rc), img.width, img.height,
+                     img.scale_denom > 1 ? " (from a reduced DCT)" : "", (long long)((t2 - t1) / 1000),
+                     (long long)((t1 - t0) / 1000), (unsigned)(used / 1024));
+            if (rc == SG_IMAGE_ERR_CANCELLED && s_run) retry = true;
+        }
+    }
+    if (buf) {
+        if (store_buf) {
+            sg_files_free(buf, len);
+        } else {
+            sodium_memzero(buf, len);
+            heap_caps_free(buf);
+        }
+    }
+    sodium_memzero(id, sizeof(id));
+
+    lock();
+    p->busy = false;
+    if (p->refs == 0 || !s_run) {
+        sg_image_free(&img);
+        pic_clear(p);
+    } else if (retry) {
+        sg_image_free(&img);
+        p->state = P4_PIC_WAIT;
+    } else if (rc == SG_IMAGE_OK) {
+        p->img = img;
+        memset(&p->dsc, 0, sizeof(p->dsc));
+        p->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        p->dsc.header.cf = LV_COLOR_FORMAT_RGB888;
+        p->dsc.header.w = img.width;
+        p->dsc.header.h = img.height;
+        p->dsc.header.stride = img.stride;
+        p->dsc.data_size = img.len;
+        p->dsc.data = img.pixels;
+        p->state = P4_PIC_READY;
+    } else {
+        p->state = rc == SG_IMAGE_ERR_NOMEM || rc == SG_IMAGE_ERR_DIMENSIONS ? P4_PIC_TOO_LARGE : P4_PIC_BAD;
+    }
+    changed();
+    if (retry) {
+        unlock();
+        vTaskDelay(pdMS_TO_TICKS(250));
+        lock();
+    }
+}
+
+static void img_task(void *arg)
+{
+    (void)arg;
+    sg_mem_arena_on_reclaim(SG_ARENA_DECODE, arena_asked);
+    while (s_run) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+        lock();
+        while (s_run && s_pic) {
+            /* the newest wish first: the viewer, the row just shown */
+            pic_t *p = NULL;
+            for (int i = 0; i < PIC_MAX; i++) {
+                pic_t *c = &s_pic[i];
+                if (c->used && c->state == P4_PIC_WAIT && !c->busy && c->refs > 0 &&
+                    (!p || c->which == P4_PIC_VIEWER || c->handle > p->handle))
+                    p = c;
+            }
+            if (!p) break;
+            p->busy = true;
+            decode_one(p);              /* unlocks while it works */
+        }
+        unlock();
+    }
+    sg_mem_arena_on_reclaim(SG_ARENA_DECODE, NULL);
+    ui_stack_wipe();
+    xSemaphoreGive(s_img_gone);
+    vTaskDeleteWithCaps(NULL);
+}
+
+/* ======================================================================
+ * start, lock
+ * ====================================================================*/
+
+void p4_files_start(void)
+{
+    if (!s_mx) s_mx = xSemaphoreCreateRecursiveMutex();
+    if (!s_dl_gone) s_dl_gone = xSemaphoreCreateBinary();
+    if (!s_img_gone) s_img_gone = xSemaphoreCreateBinary();
+    lock();
+    s_ent = heap_caps_calloc(ENT_MAX, sizeof(ent_t), MALLOC_CAP_SPIRAM);
+    s_pic = heap_caps_calloc(PIC_MAX, sizeof(pic_t), MALLOC_CAP_SPIRAM);
+    unlock();
+    if (!s_ent || !s_pic) {
+        ESP_LOGE(TAG, "no memory for the file table");
+        return;
+    }
+    sg_xftp_resume();
+    s_run = true;
+    if (xTaskCreatePinnedToCoreWithCaps(dl_task, "p4_dl", DL_STACK, NULL, 4, &s_dl_task, 1, MALLOC_CAP_SPIRAM) !=
+        pdPASS) {
+        s_dl_task = NULL;
+        ESP_LOGE(TAG, "download task not started");
+    }
+    if (xTaskCreatePinnedToCoreWithCaps(img_task, "p4_img", IMG_STACK, NULL, 3, &s_img_task, 1, MALLOC_CAP_SPIRAM) !=
+        pdPASS) {
+        s_img_task = NULL;
+        ESP_LOGE(TAG, "picture task not started");
+    }
+    ESP_LOGI(TAG, "files: store %s, downloads and pictures on their tasks", sg_files_ready() ? "open" : "not open");
+}
+
+/* the task wipes its stack (PSRAM) and deletes itself */
+static void task_end(TaskHandle_t *t, SemaphoreHandle_t gone, const char *what, bool *ok)
+{
+    if (!*t) return;
+    xTaskNotifyGive(*t);
+    if (xSemaphoreTake(gone, pdMS_TO_TICKS(STOP_WAIT_MS)) != pdTRUE) {
+        ESP_LOGE(TAG, "the %s task did not stop", what);
+        *ok = false;
+        return;
+    }
+    *t = NULL;
+}
+
+bool p4_files_stop(void)
+{
+    if (!s_mx) return true;
+    int64_t t0 = esp_timer_get_time();
+    s_run = false;
+    sg_xftp_cancel_all();
+    sg_image_cancel_all();
+    bool ok = true;
+    task_end(&s_dl_task, s_dl_gone, "download", &ok);
+    task_end(&s_img_task, s_img_gone, "picture", &ok);
+    for (int i = 0; i < 200 && sg_image_busy() > 0; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    if (sg_image_busy() > 0) {
+        ESP_LOGE(TAG, "a decode is still running");
+        ok = false;
+    }
+    ESP_LOGI(TAG, "files stopped in %lld ms", (long long)((esp_timer_get_time() - t0) / 1000));
+    return ok;
+}
+
+void p4_files_wipe(void)
+{
+    if (!s_mx) return;
+    lock();
+    int pics = 0;
+    for (int i = 0; s_pic && i < PIC_MAX; i++) {
+        if (s_pic[i].used) pics++;
+        pic_clear(&s_pic[i]);
+    }
+    for (int i = 0; s_ent && i < ENT_MAX; i++) ent_clear(&s_ent[i]);
+    heap_caps_free(s_pic);
+    heap_caps_free(s_ent);
+    s_pic = NULL;
+    s_ent = NULL;
+    s_seq = 0;
+    unlock();
+    changed();
+    ESP_LOGI(TAG, "files wiped (%d picture(s) freed)", pics);
+}

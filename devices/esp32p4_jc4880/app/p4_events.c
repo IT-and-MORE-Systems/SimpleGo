@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "p4_events.h"
+#include "p4_files.h"
 #include "p4_memwatch.h"
 #include "p4_wifi.h"
 #include "simplego_core.h"
@@ -196,6 +197,7 @@ static void handle(const sg_event_t *e)
     case SG_EVT_FILE:
         /* the message id is not logged */
         ESP_LOGI(TAG, "file of contact [%d]: description complete or cancelled", e->contact_idx);
+        p4_files_on_event(e);
         break;
     }
 }

@@ -36,6 +36,7 @@
 #include "p4_wifi.h"
 #include "p4_c6_update.h"
 #include "p4_events.h"
+#include "p4_files.h"
 #include "p4_memwatch.h"
 #include "ui_main.h"
 #include "ui_images.h"
@@ -321,9 +322,13 @@ static esp_err_t nvs_init(void)
 static bool lock_in_place(void)
 {
     int64_t t0 = esp_timer_get_time();
+    /* Phone 18: no download, no decode, before anything else goes */
+    if (!p4_files_stop()) return false;
     p4_events_stop();
     int64_t te = esp_timer_get_time();
     ui_lock_teardown();
+    /* the pages are gone: the pictures they showed go */
+    p4_files_wipe();
     int64_t tu = esp_timer_get_time();
     p4_wifi_stop();
     int64_t tw = esp_timer_get_time();
@@ -456,6 +461,8 @@ void app_main(void)
             return;
         }
         p4_events_start();
+        /* Phone 18: received files (pending ones back, loading by the rules) */
+        p4_files_start();
 
         /* the chat list's last messages (SD), then the UI: setup or chats,
          * coming in over the calculator */

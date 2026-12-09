@@ -348,7 +348,7 @@ static int direct_open(const char *host, uint16_t port, const sg_stream_opts_t *
     if (r == RESOLVE_CANCEL) return SG_STREAM_CANCELLED;
     if (r == RESOLVE_TIMEOUT) return SG_STREAM_TIMEOUT;
     if (r != RESOLVE_OK) {
-        D_LOGW("DNS failed for %s", host);
+        D_LOGW("DNS failed (port %u)", (unsigned)port);     /* Phone 18: no host in the log */
         return SG_STREAM_ERR_RESOLVE;
     }
 
@@ -422,7 +422,9 @@ static int direct_open(const char *host, uint16_t port, const sg_stream_opts_t *
     if (!s) { rc = SG_STREAM_ERR_NOMEM; goto fail; }
     s->fd = fd;
     atomic_store(&s->shut, false);
-    D_LOGI("TCP connected to %s:%u (keep-alive %d/%d/%d)", host, (unsigned)port,
+    /* Phone 18: a server's address is not logged (an XFTP server can be
+     * anyone's) */
+    D_LOGI("TCP connected (port %u, keep-alive %d/%d/%d)", (unsigned)port,
            KEEPALIVE_IDLE_S, KEEPALIVE_INTVL_S, KEEPALIVE_CNT);
     *out = s;
     return SG_STREAM_OK;

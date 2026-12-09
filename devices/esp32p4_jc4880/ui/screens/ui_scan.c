@@ -4,7 +4,8 @@
  *
  * The P4 has no camera yet, so the page says so and points to the
  * one-time link. It is a GO page: the dock stays, without chevrons, and
- * a tap on GO closes it (ui_go_gesture).
+ * a tap on GO closes it (ui_go_gesture). Back at the top left closes it
+ * too (Sascha, after Phone 17b's addendum).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -73,6 +74,12 @@ static const lv_draw_buf_t *ground(void)
     return g;
 }
 
+static void back(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_pop();
+}
+
 static void scan_build(ui_page_t *p)
 {
     lv_obj_set_style_bg_color(p->root, UI_COL(UI_C_DIM), 0);
@@ -113,6 +120,10 @@ static void scan_build(ui_page_t *p)
     lv_obj_t *cam = ui_label_center(in, &ui_font_sg_600_20, UI_C_TEXT, 26, FRAME, ui_str(S_SCAN_CAMERA));
 
     lv_obj_t *text = ui_label_center(col, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 21, UI_W - 48, ui_str(S_SCAN_TEXT));
+
+    /* Back where the other pages without a header have it */
+    lv_obj_t *b = ui_back_button(p->root, back, NULL);
+    lv_obj_set_pos(b, 10, 34);
 
     ui_nav_rise(p, title, 80, UI_RISE_ITEM);
     /* the frame rises as one, in its parts: as one element it would be a

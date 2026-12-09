@@ -26,10 +26,13 @@ static const char *TAG = "XFTP";
 #define XLOGI(...) ESP_LOGI(TAG, __VA_ARGS__)
 #define XLOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+#include "esp_heap_caps.h"
+#define IRAM_KB() ((unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024))
 #else
 #include <stdio.h>
 #define XLOGI(...) do { printf("I XFTP: " __VA_ARGS__); printf("\n"); } while (0)
 #define XLOGW(...) do { printf("W XFTP: " __VA_ARGS__); printf("\n"); } while (0)
+#define IRAM_KB() 0u
 #ifdef _WIN32
 #include <windows.h>
 static int64_t now_ms(void) { return (int64_t)GetTickCount64(); }
@@ -237,17 +240,24 @@ static int conn_open(xconn_t *c, const xftp_descr_t *d, int si, const xftp_get_o
         o->tr->close(stream);
         return SG_XFTP_ERR_CANCELLED;
     }
+    int64_t t_tcp = now_ms();
     const smp_tls_opts_t to = { .alpn = XFTP_ALPN, .sni = false };
     smp_tls_reason_t why = SMP_TLS_REASON_NONE;
     int rc = smp_tls_open_ex(o->tr, stream, host, srv->key_hash, XFTP_TLS_HANDSHAKE_MS, &to,
                              &c->tls, &why);                /* closes the stream on error */
     if (rc != SMP_TLS_OK) {
-        XLOGW("server not authenticated: TLS %d (%s)", rc,
-              why != SMP_TLS_REASON_NONE ? smp_tls_reason_str(why) : "handshake");
         c->tls = NULL;
+        if (why == SMP_TLS_REASON_NONE) {
+            /* no certificate was refused: the connection broke during the
+             * handshake (a reset, a timeout), worth another try */
+            XLOGW("TLS handshake broke off (%d)", rc);
+            return is_cancelled(cc) ? SG_XFTP_ERR_CANCELLED : SG_XFTP_ERR_CONNECT;
+        }
+        XLOGW("server not authenticated: TLS %d (%s)", rc, smp_tls_reason_str(why));
         return SG_XFTP_ERR_TLS;
     }
     st->connections++;
+    int64_t t_tls = now_ms();
     smp_tls_set_read_timeout(c->tls, XFTP_TLS_STEP_MS);
     uint8_t binding[SMP_TLS_BINDING_LEN];
     if (smp_tls_binding(c->tls, binding) != SMP_TLS_OK) {
@@ -317,7 +327,12 @@ static int conn_open(xconn_t *c, const xftp_descr_t *d, int si, const xftp_get_o
     }
     c->server = si;
     st->version = c->version;
-    uint32_t ms = (uint32_t)(now_ms() - t0);
+    int64_t t_end = now_ms();
+    /* the phases, for the throughput measurements (no host) */
+    XLOGI("connected: TCP %u ms, TLS %u ms, HTTP/2 and hellos %u ms, XFTP v%u (internal RAM %u KB)",
+          (unsigned)(t_tcp - t0), (unsigned)(t_tls - t_tcp), (unsigned)(t_end - t_tls), (unsigned)c->version,
+          IRAM_KB());
+    uint32_t ms = (uint32_t)(t_end - t0);
     if (ms > st->ms_connect_max) st->ms_connect_max = ms;
     return SG_XFTP_OK;
 }
@@ -466,7 +481,10 @@ static int fget(xconn_t *c, const xftp_replica_t *rep, const xftp_chunk_t *ch, u
     /* a generous deadline (Tor, a slow link); a stall ends it sooner */
     uint64_t t = 60000u + (uint64_t)ch->size / 2u;   /* 2 KB/s at least */
     if (t > 900000u) t = 900000u;
+    int64_t t_get = now_ms();
     int hr = xftp_h2_post(&c->h2, req, XFTP_BLOCK_SIZE, fget_cb, &f, (uint32_t)t);
+    XLOGI("chunk of %u bytes: %u ms (internal RAM %u KB)", (unsigned)ch->size, (unsigned)(now_ms() - t_get),
+          IRAM_KB());
     xftp_free(req, XFTP_BLOCK_SIZE);
     sodium_memzero(x_sk, sizeof(x_sk));
     st->replicas_tried++;

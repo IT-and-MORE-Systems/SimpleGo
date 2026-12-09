@@ -912,6 +912,9 @@ static bool do_open(const char *s)
         { "colour", &ui_pg_colour, 0 },
         { "display", &ui_pg_set_display, 0 },
         { "about", &ui_pg_set_about, 0 },
+        { "storage", &ui_pg_set_storage, 0 },   /* Phone 18 */
+        { "relays", &ui_pg_set_relays, 0 },
+        { "vault", &ui_pg_vault, 0 },
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (strcmp(s, pages[i].name) == 0) {

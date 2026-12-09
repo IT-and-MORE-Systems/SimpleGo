@@ -346,6 +346,27 @@ typedef enum {
     S_COLOUR,
     S_WHITE,
     S_BOTH,
+    /* Phone 17c: Settings > Typing (KbHelp; guide-typing.md) */
+    S_TYPING,
+    S_TYPING_SUB,
+    S_KB_TAP,
+    S_KB_TAP_SUB,
+    S_KB_UP,
+    S_KB_UP_SUB,
+    S_KB_DOWN,
+    S_KB_DOWN_SUB,
+    S_KB_HOLD,
+    S_KB_HOLD_SUB,
+    S_KB_SPACE,
+    S_KB_SPACE_SUB,
+    S_KB_WORDS,
+    S_KB_WORDS_SUB,
+    S_KB_CAPS,
+    S_KB_CAPS_SUB,
+    S_KB_STOP,
+    S_KB_STOP_SUB,
+    S_KB_SMILEY,
+    S_KB_SMILEY_SUB,
     S_COUNT
 } ui_str_t;
 

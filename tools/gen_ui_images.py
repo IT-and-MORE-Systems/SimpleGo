@@ -127,6 +127,18 @@ ICONS = {
     # ConversationReference: the reaction set (r_down is r_up turned by 180 degrees)
     'r_up': '<path d="M7 11v9H4v-9z"/><path d="M7 11l4-7c1.5 0 2.5 1 2.2 2.6L12.5 10H19a2 2 0 012 2.3l-1.2 6A2 2 0 0117.8 20H7"/>',
     'r_smile': '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01"/><path d="M8.5 14a4 4 0 007 0"/>',
+    # Phone 17c (KbHelp): Settings > Typing, the nine gestures, and the
+    # keyboard of its row in Settings (not drawn in the artboards)
+    'kb_tap': '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>',
+    'kb_up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    'kb_down': '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    'kb_hold': '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    'kb_space': '<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+    'kb_words': '<path d="M20 12H8M12 8l-4 4 4 4"/><path d="M20 6v12"/>',
+    'kb_caps': '<path d="M12 4l7 7h-4v5H9v-5H5z"/><path d="M8 20h8"/>',
+    'kb_stop': '<circle cx="8" cy="16" r="1.6"/><circle cx="16" cy="16" r="1.6"/><path d="M5 9h14"/>',
+    'kb_smiley': '<circle cx="12" cy="12" r="9"/><path d="M8 14.5c1 1.6 2.4 2.4 4 2.4s3-.8 4-2.4"/><path d="M9 9.5h.01M15 9.5h.01"/>',
+    'keyboard': '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8"/>',
     # Phone 17c (EmojiField): the smiley at the start of the message field;
     # its eyes are dots 2.8 px wide (a stroke of 2 around r 0.4, filled)
     'field_smiley': '<circle cx="12" cy="12" r="9"/><path d="M8 14.5c1 1.6 2.4 2.4 4 2.4s3-.8 4-2.4"/>'
@@ -1319,6 +1331,16 @@ def main() -> int:
         ('ui_img_lr_palette_72', leuchtring(72, 2.5, 'palette', 32), 'Setup2bColour: header icon'),
         ('ui_img_lr_palette_44', leuchtring(44, 2, 'palette', 20), 'Settings: Appearance row'),
         ('ui_img_lr_sparkle_44', leuchtring(44, 2, 'sparkle', 20), 'Settings: Backgrounds row (Phone 17b)'),
+        ('ui_img_lr_keyboard_44', leuchtring(44, 2, 'keyboard', 20), 'Settings: Typing row (Phone 17c)'),
+        ('ui_img_lr_kb_tap_44', leuchtring(44, 2, 'kb_tap', 20, 2.0), 'Settings > Typing: tap (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_up_44', leuchtring(44, 2, 'kb_up', 20, 2.0), 'Settings > Typing: slide up (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_down_44', leuchtring(44, 2, 'kb_down', 20, 2.0), 'Settings > Typing: slide down (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_hold_44', leuchtring(44, 2, 'kb_hold', 20, 2.0), 'Settings > Typing: hold (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_space_44', leuchtring(44, 2, 'kb_space', 20, 2.0), 'Settings > Typing: space bar (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_words_44', leuchtring(44, 2, 'kb_words', 20, 2.0), 'Settings > Typing: delete words (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_caps_44', leuchtring(44, 2, 'kb_caps', 20, 2.0), 'Settings > Typing: caps lock (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_stop_44', leuchtring(44, 2, 'kb_stop', 20, 2.0), 'Settings > Typing: double space (Phone 17c, KbHelp)'),
+        ('ui_img_lr_kb_smiley_44', leuchtring(44, 2, 'kb_smiley', 20, 2.0), 'Settings > Typing: the smiley (Phone 17c, KbHelp)'),
         ('ui_img_check_dark_26', plain_icon('check', 26, (0x0A, 0x0A, 0x0B), 2.8), 'accent swatch: the chosen one'),
         # Phone 17: the conversation's field, GO and attachment tiles
         ('ui_img_key_return', plain_icon('return', 22, TEXT, 1.9), 'keyboard: return (a new line)'),

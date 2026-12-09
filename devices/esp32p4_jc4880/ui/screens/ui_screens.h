@@ -50,6 +50,7 @@ extern const ui_page_def_t ui_pg_set_storage;
 extern const ui_page_def_t ui_pg_set_about;
 extern const ui_page_def_t ui_pg_set_appear;   /* Phone 17: Appearance */
 extern const ui_page_def_t ui_pg_set_bg;       /* Phone 17b: Backgrounds */
+extern const ui_page_def_t ui_pg_set_typing;   /* Phone 17c: Typing */
 extern const ui_page_def_t ui_pg_colour;       /* Phone 17: setup step 2b */
 
 /* The calculator lock (ui_calc_pages.c): Setup4Lock (setup step 4), the

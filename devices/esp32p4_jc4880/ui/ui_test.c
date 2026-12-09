@@ -907,6 +907,7 @@ static bool do_open(const char *s)
         { "settings", &ui_pg_settings, 0 },
         { "appearance", &ui_pg_set_appear, 0 },
         { "backgrounds", &ui_pg_set_bg, 0 },
+        { "typing", &ui_pg_set_typing, 0 },
         { "colour", &ui_pg_colour, 0 },
         { "display", &ui_pg_set_display, 0 },
         { "about", &ui_pg_set_about, 0 },

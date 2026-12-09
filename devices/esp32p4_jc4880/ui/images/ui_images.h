@@ -166,6 +166,16 @@ extern lv_image_dsc_t ui_img_r_check;   /* 14x14, reaction: check (accent) */
 extern lv_image_dsc_t ui_img_lr_palette_72;   /* 100x100, Setup2bColour: header icon (accent) */
 extern lv_image_dsc_t ui_img_lr_palette_44;   /* 72x72, Settings: Appearance row (accent) */
 extern lv_image_dsc_t ui_img_lr_sparkle_44;   /* 72x72, Settings: Backgrounds row (Phone 17b) (accent) */
+extern lv_image_dsc_t ui_img_lr_keyboard_44;   /* 72x72, Settings: Typing row (Phone 17c) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_tap_44;   /* 72x72, Settings > Typing: tap (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_up_44;   /* 72x72, Settings > Typing: slide up (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_down_44;   /* 72x72, Settings > Typing: slide down (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_hold_44;   /* 72x72, Settings > Typing: hold (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_space_44;   /* 72x72, Settings > Typing: space bar (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_words_44;   /* 72x72, Settings > Typing: delete words (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_caps_44;   /* 72x72, Settings > Typing: caps lock (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_stop_44;   /* 72x72, Settings > Typing: double space (Phone 17c, KbHelp) (accent) */
+extern lv_image_dsc_t ui_img_lr_kb_smiley_44;   /* 72x72, Settings > Typing: the smiley (Phone 17c, KbHelp) (accent) */
 extern lv_image_dsc_t ui_img_check_dark_26;   /* 26x26, accent swatch: the chosen one */
 extern lv_image_dsc_t ui_img_key_return;   /* 22x22, keyboard: return (a new line) */
 extern lv_image_dsc_t ui_img_lr_gallery_46;   /* 74x74, attachments: gallery (accent) */
@@ -241,7 +251,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 161
+#define UI_IMG_PACKED_N 171
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -250,7 +260,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 100
+#define UI_IMG_ACCENT_N 110
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

@@ -337,6 +337,8 @@ static void settings_build(ui_page_t *p)
     card = ui_card(col);
     nav_row(card, &ui_img_lr_palette_44, S_APPEARANCE, "", open_page, (void *)&ui_pg_set_appear, &c->appear_sub);
     nav_row(card, &ui_img_lr_sparkle_44, S_BACKGROUNDS, "", open_page, (void *)&ui_pg_set_bg, &c->bg_sub);
+    nav_row(card, &ui_img_lr_keyboard_44, S_TYPING, ui_str(S_TYPING_SUB), open_page, (void *)&ui_pg_set_typing,
+            NULL);
     nav_row(card, &ui_img_lr_display_44, S_DISPLAY_LANG, "", open_page, (void *)&ui_pg_set_display,
             &c->display_sub);
     nav_row(card, &ui_img_lr_storage_44, S_STORAGE, "", open_page, (void *)&ui_pg_set_storage, &c->storage_sub);
@@ -696,6 +698,62 @@ const ui_page_def_t ui_pg_set_bg = {
     .name = "backgrounds",
     .build = bg_build,
     .ctx_size = sizeof(bg_ctx_t),
+};
+
+/* ======================================================================
+ * Typing (Phone 17c, KbHelp): the keyboard's nine gestures, the texts of
+ * guide-typing.md. Under the top bar padding 2 24 0; rows of a Leuchtring
+ * 44 (icon 20), 14 px to the text, padding 8 0, a line below; title
+ * 16/600, one line of 14 px secondary text 2 px under it.
+ * ====================================================================*/
+
+static const struct {
+    const lv_image_dsc_t *icon;
+    ui_str_t title, sub;
+} s_gestures[] = {
+    { &ui_img_lr_kb_tap_44, S_KB_TAP, S_KB_TAP_SUB },
+    { &ui_img_lr_kb_up_44, S_KB_UP, S_KB_UP_SUB },
+    { &ui_img_lr_kb_down_44, S_KB_DOWN, S_KB_DOWN_SUB },
+    { &ui_img_lr_kb_hold_44, S_KB_HOLD, S_KB_HOLD_SUB },
+    { &ui_img_lr_kb_space_44, S_KB_SPACE, S_KB_SPACE_SUB },
+    { &ui_img_lr_kb_words_44, S_KB_WORDS, S_KB_WORDS_SUB },
+    { &ui_img_lr_kb_caps_44, S_KB_CAPS, S_KB_CAPS_SUB },
+    { &ui_img_lr_kb_stop_44, S_KB_STOP, S_KB_STOP_SUB },
+    { &ui_img_lr_kb_smiley_44, S_KB_SMILEY, S_KB_SMILEY_SUB },
+};
+
+static void typing_build(ui_page_t *p)
+{
+    lv_obj_t *col = page_column(p, ui_str(S_TYPING));
+    lv_obj_set_style_pad_top(col, 2, 0);
+    lv_obj_set_style_pad_row(col, 0, 0);
+    for (size_t i = 0; i < sizeof(s_gestures) / sizeof(s_gestures[0]); i++) {
+        lv_obj_t *r = ui_box(col);
+        lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_ver(r, 8, 0);
+        lv_obj_set_style_pad_column(r, 14, 0);
+        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+        lv_obj_set_style_border_width(r, 1, 0);
+        lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
+        ui_overflow(r, 16);            /* the icon glow */
+        ui_icon(r, s_gestures[i].icon, 44);
+        lv_obj_t *t = ui_box(r);
+        lv_obj_set_flex_grow(t, 1);
+        lv_obj_set_height(t, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(t, 2, 0);
+        lv_obj_t *h = ui_label(t, UI_F_ROW, UI_C_TEXT, 22, ui_str(s_gestures[i].title));
+        lv_obj_set_width(h, lv_pct(100));
+        lv_obj_t *s = ui_label(t, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ui_str(s_gestures[i].sub));
+        lv_obj_set_width(s, lv_pct(100));
+    }
+}
+
+const ui_page_def_t ui_pg_set_typing = {
+    .name = "typing",
+    .build = typing_build,
 };
 
 /* ======================================================================

@@ -68,6 +68,7 @@ SIZES = {
                   (20, TEXT_RANGES)],                   # 17: the message field (Phone 17)
     'inter_500': [(13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),   # 14: attachment tiles
                   (16, TEXT_RANGES), (21, TEXT_RANGES),     # 13, 16: Backgrounds (Phone 17b)
+                  (22, TEXT_RANGES),                        # the keyboard's accent row (Phone 17c)
                   (28, CALC_KEY_RANGES)],
     'inter_600': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES),   # 12: palette sections
                   (15, TEXT_RANGES), (16, TEXT_RANGES), (17, TEXT_RANGES)],

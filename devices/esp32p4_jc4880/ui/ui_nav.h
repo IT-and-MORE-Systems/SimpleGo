@@ -46,6 +46,11 @@ typedef enum {
     UI_TR_ROWS,                 /* internal: a list's rows come in (ui_nav_rows) */
     UI_TR_FADE,                 /* internal: the accent colour changes (ui_nav_fade) */
     UI_TR_SLIDE,                /* internal: part of a page moves (ui_nav_slide) */
+    UI_TR_COVER,                /* Phone 18 addendum, UnknownServerFull: the page slides up
+                                 * from the bottom over the old one (560 ms,
+                                 * cubic-bezier(.32,.72,0,1)), which dims to 55 % and moves
+                                 * back (up) a little; its rows rise in (UI_RISE_ITEM).
+                                 * Back slides it down again. */
 } ui_tr_t;
 
 typedef struct ui_page ui_page_t;

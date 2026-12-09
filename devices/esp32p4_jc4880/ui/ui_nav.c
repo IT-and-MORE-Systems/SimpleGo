@@ -1177,6 +1177,37 @@ static void push_apply(int32_t v)
     s_q_on = false;
 }
 
+/* COVER (Phone 18 addendum): the page comes up from the bottom over the
+ * old one; the old one dims to 55 % (a #0A0A0B veil at .45) and moves
+ * back, up by COVER_BACK; the new page's rows rise in on it. Reverse: it
+ * slides down again. */
+#define COVER_BACK      24
+#define COVER_DIM       115
+
+static void cover_apply(int32_t v)
+{
+    int32_t e = PUSH_E(prog(v, 0, 560));
+    int32_t k = s_tr.reverse ? 1024 - e : e;           /* 1024: the cover in place */
+    int32_t y_over = UI_H - UI_H * k / 1024;
+    int32_t back = COVER_BACK * k / 1024;
+    int32_t veil_u = COVER_DIM * k / 1024;
+    s_q_on = s_tr.push_q;
+    /* the old page above the cover's edge, moved up by back */
+    int32_t h_under = LV_MIN(y_over, UI_H - back);
+    if (h_under > 0) ppa_page(s_tr.buf_under, 0, 0, 0, back, UI_W, h_under, (uint32_t)veil_u);
+    if (y_over < UI_H) ppa_page(s_tr.buf_over, 0, y_over, 0, 0, UI_W, UI_H - y_over, 0);
+    for (int i = 0; i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        int32_t dy, opa;
+        el_state(el, v, false, &dy, &opa);
+        opa = LV_CLAMP(0, opa, 1024);
+        if (opa <= 0) continue;
+        ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, y_over + el->y + dy, (uint32_t)(255 * opa / 1024));
+    }
+    q_wait();
+    s_q_on = false;
+}
+
 static void push_plate(ui_page_t *dest, ui_page_t *other)
 {
     /* both pages have a plate: it stays, only its label changes */
@@ -1225,7 +1256,9 @@ static bool push_setup(ui_page_t *under, ui_page_t *over)
     }
     uint32_t total = ui_ms(s_tr.buf_plabel ? 580 : 560);
     for (int i = 0; i < s_tr.n_el; i++) {
-        uint32_t end = ui_ms(s_tr.el[i].delay) + LV_MAX(ui_spring_ms(UI_SPRING_MSG), ui_ms(200));
+        bool item = s_tr.el[i].kind == UI_RISE_ITEM;
+        uint32_t end = ui_ms(s_tr.el[i].delay) +
+                       LV_MAX(ui_spring_ms(item ? UI_SPRING_ITEM : UI_SPRING_MSG), ui_ms(item ? 240 : 200));
         if (end > total) total = end;
     }
     s_tr.total = total;
@@ -2586,6 +2619,9 @@ static void tr_compose(int32_t v)
     case UI_TR_SLIDE:
         slide_apply(v);
         break;
+    case UI_TR_COVER:
+        cover_apply(v);
+        break;
     default:
         break;
     }
@@ -2633,7 +2669,7 @@ static void tr_done(lv_anim_t *a)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
-    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide" };
+    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide", "cover" };
     ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",  // log-ok: fixed transition name, no user data
              (unsigned long)s_last_frames, (unsigned long)ms,
              (unsigned long)(ms ? s_last_frames * 1000 / ms : 0));
@@ -2708,8 +2744,8 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     s_tr.reverse = reverse;
     s_tr.show = show;
     s_tr.dock_live = has_dock(under) && has_dock(over);
-    /* a push opens bare only to a page whose messages fly in */
-    bool bare = tr != UI_TR_PUSH || (!reverse && over->n_rise > 0);
+    /* a push or cover opens bare only to a page whose elements come in */
+    bool bare = (tr != UI_TR_PUSH && tr != UI_TR_COVER) || (!reverse && over->n_rise > 0);
     /* the page whose elements rise in (opening) or sink (closing) */
     snap_elements(bare ? over : NULL);
     /* PUSH between two pages with a plate: the plate stays (push_plate) */
@@ -3244,7 +3280,7 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
     bool ok = ppa_ready();
     if (!ok) {
         ESP_LOGW(TAG, "no PPA: no transition");
-    } else if (tr == UI_TR_PUSH) {
+    } else if (tr == UI_TR_PUSH || tr == UI_TR_COVER) {
         ok = push_setup(under, over);
     } else if (tr == UI_TR_STAGE) {
         ok = stage_setup();

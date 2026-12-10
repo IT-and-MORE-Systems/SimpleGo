@@ -1023,6 +1023,37 @@ static lv_obj_t *find_label(lv_obj_t *o, const char *text, bool last)
     return r;
 }
 
+/* "findall TEXT": every visible label beginning with TEXT whose centre is
+ * on the screen (at most 8), coordinates only */
+static void find_all_in(lv_obj_t *o, const char *text, char *line, size_t cap, int *n)
+{
+    if (lv_obj_is_hidden(o) || *n >= 8) return;
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        const char *t = lv_label_get_text(o);
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        int x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;
+        if (t && strncmp(t, text, strlen(text)) == 0 && y >= 0 && y < 800 && x >= 0 && x < 480 &&
+            lv_obj_is_visible(o)) {
+            size_t l = strlen(line);
+            snprintf(line + l, cap - l, " %d,%d", x, y);
+            (*n)++;
+        }
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++)
+        find_all_in(lv_obj_get_child(o, (int32_t)i), text, line, cap, n);
+}
+
+static void find_all(const char *text)
+{
+    char line[160] = "";
+    int n = 0;
+    lvgl_port_lock(0);
+    if (text[0]) find_all_in(lv_screen_active(), text, line, sizeof(line), &n);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "findall: %d:%s", n, line);
+}
+
 /* last: the last such label in the tree (the newest message's time) */
 static void find_text(const char *text, bool last)
 {
@@ -1063,11 +1094,14 @@ bool ui_test_line(const char *line)
     int a, b, c, d, e;
     bool ok = true;
     if (sscanf(line, "tap %d %d", &a, &b) == 2) {
+        ESP_LOGI(TAG, "tap at %d %d", a, b);    /* its time, for the time to what it opens */
         tap(a, b);
     } else if (strncmp(line, "find ", 5) == 0) {
         find_text(line + 5, false);
     } else if (sscanf(line, "hit %d %d", &a, &b) == 2) {
         hit_test(a, b);
+    } else if (strncmp(line, "findall ", 8) == 0) {
+        find_all(line + 8);
     } else if (strncmp(line, "findlast ", 9) == 0) {
         find_text(line + 9, true);
     } else if ((e = 0, sscanf(line, "swipe %d %d %d %d %d", &a, &b, &c, &d, &e)) >= 4) {

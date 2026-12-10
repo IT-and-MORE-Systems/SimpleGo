@@ -219,13 +219,17 @@ int simplego_core_send_text(const char *text, uint32_t ui_seq)
 // seq <-> msg_id mapping for delivery receipt matching
 #define MAX_MSG_MAPPINGS 16
 
+/* Agent message ids count per contact (every contact's start at 1), so a
+ * receipt is matched by contact and id (Phone 18t) */
 typedef struct {
     uint32_t ui_seq;
     uint64_t msg_id;
+    int16_t contact;
     bool active;
 } msg_mapping_t;
 
 static msg_mapping_t msg_mappings[MAX_MSG_MAPPINGS] = {0};
+static int s_msg_mapping_next;          /* the entry a full table overwrites next */
 
 // Active contact for sending (replaces hardcoded contacts[0])
 static int s_active_contact_idx = 0;
@@ -1086,34 +1090,35 @@ void smp_notify_ui_connect_done(int contact_idx)
 
 // ============== Message ID Mapping for Receipts ==============
 
-void smp_register_msg_mapping(uint32_t ui_seq, uint64_t protocol_msg_id)
+void smp_register_msg_mapping(int contact, uint32_t ui_seq, uint64_t protocol_msg_id)
 {
-    // Find free slot (oldest gets overwritten if full)
-    int oldest = 0;
+    int slot = -1;
     for (int i = 0; i < MAX_MSG_MAPPINGS; i++) {
         if (!msg_mappings[i].active) {
-            msg_mappings[i].ui_seq = ui_seq;
-            msg_mappings[i].msg_id = protocol_msg_id;
-            msg_mappings[i].active = true;
-            ESP_LOGI("MAP", "Registered seq=%lu -> msg_id=%llu",
-                     (unsigned long)ui_seq, (unsigned long long)protocol_msg_id);
-            return;
+            slot = i;
+            break;
         }
-        oldest = i;
     }
-    // Overwrite oldest if full
-    msg_mappings[oldest].ui_seq = ui_seq;
-    msg_mappings[oldest].msg_id = protocol_msg_id;
-    msg_mappings[oldest].active = true;
-    ESP_LOGW("MAP", "Mapping table full, overwrote slot %d: seq=%lu -> msg_id=%llu",
-             oldest, (unsigned long)ui_seq, (unsigned long long)protocol_msg_id);
+    if (slot < 0) {
+        /* full: the entries are overwritten in turn, the oldest first */
+        slot = s_msg_mapping_next;
+        ESP_LOGW("MAP", "Mapping table full, overwrote slot %d", slot);
+    }
+    s_msg_mapping_next = (slot + 1) % MAX_MSG_MAPPINGS;
+    msg_mappings[slot].ui_seq = ui_seq;
+    msg_mappings[slot].msg_id = protocol_msg_id;
+    msg_mappings[slot].contact = (int16_t)contact;
+    msg_mappings[slot].active = true;
+    ESP_LOGI("MAP", "Registered seq=%lu -> contact [%d] msg_id=%llu",
+             (unsigned long)ui_seq, contact, (unsigned long long)protocol_msg_id);
 }
 
-// Internal: lookup seq by msg_id (for receipt matching, one-shot)
-static uint32_t find_seq_by_msg_id(uint64_t protocol_msg_id)
+// Internal: lookup seq by contact and msg_id (for receipt matching, one-shot)
+static uint32_t find_seq_by_msg_id(int contact, uint64_t protocol_msg_id)
 {
     for (int i = 0; i < MAX_MSG_MAPPINGS; i++) {
-        if (msg_mappings[i].active && msg_mappings[i].msg_id == protocol_msg_id) {
+        if (msg_mappings[i].active && msg_mappings[i].contact == contact &&
+            msg_mappings[i].msg_id == protocol_msg_id) {
             uint32_t seq = msg_mappings[i].ui_seq;
             msg_mappings[i].active = false;  // One-shot: free after match
             return seq;
@@ -1122,16 +1127,16 @@ static uint32_t find_seq_by_msg_id(uint64_t protocol_msg_id)
     return 0;  // Not found
 }
 
-void smp_notify_receipt_received(uint64_t protocol_msg_id)
+void smp_notify_receipt_received(int contact, uint64_t protocol_msg_id)
 {
-    uint32_t seq = find_seq_by_msg_id(protocol_msg_id);
+    uint32_t seq = find_seq_by_msg_id(contact, protocol_msg_id);
     if (seq > 0) {
-        ESP_LOGI("RCPT", "vv Receipt matched! msg_id=%llu -> seq=%lu",
+        ESP_LOGI("RCPT", "vv Receipt matched! contact [%d] msg_id=%llu -> seq=%lu", contact,
                  (unsigned long long)protocol_msg_id, (unsigned long)seq);
         smp_notify_ui_delivery_status(seq, MSG_STATUS_DELIVERED);
     } else {
-        ESP_LOGW("RCPT", "Receipt for unknown msg_id=%llu (no mapping)",
-                 (unsigned long long)protocol_msg_id);
+        ESP_LOGW("RCPT", "Receipt for unknown msg_id=%llu of contact [%d] (no mapping)",
+                 (unsigned long long)protocol_msg_id, contact);
     }
 }
 
@@ -2487,7 +2492,7 @@ static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited
     ESP_LOGI(TAG_APP, "   [OK] Message sent! seq=%lu", (unsigned long)seq);
     if (seq) {
         smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT);
-        smp_register_msg_mapping(seq, handshake_get_last_msg_id());
+        smp_register_msg_mapping(slot, seq, handshake_get_last_msg_id());
     }
     if (waited_id) {
         app_history_set_status(slot, waited_id, HISTORY_STATUS_SENT);

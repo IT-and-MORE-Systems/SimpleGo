@@ -616,7 +616,7 @@ static bool extract_chat_text(const uint8_t *body, size_t body_len, int contact_
             voff += hash_len;
 
             // Session 32: Push "vv" to UI
-            smp_notify_receipt_received(rcpt_msg_id);
+            smp_notify_receipt_received(contact_idx, rcpt_msg_id);
         }
 
         // Session 37: Update delivery high-water mark on SD history

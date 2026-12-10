@@ -873,7 +873,7 @@ bool ui_files_tick(lv_obj_t *list)
 typedef struct {
     viewer_arg_t *a;
     int pic, prev;              /* the picture at the viewer's size; the preview */
-    lv_obj_t *img, *wait, *ringc, *arc;
+    lv_obj_t *img, *pv, *wait, *ringc, *arc;   /* pv: the preview, scaled */
     lv_timer_t *t;
     uint32_t t0;
     int16_t spin;
@@ -928,8 +928,10 @@ static void viewer_poll(lv_timer_t *t)
     const lv_image_dsc_t *img = NULL;
     p4_pic_state_t st = c->pic ? p4_files_pic_state(c->pic, &img) : P4_PIC_WAIT;
     if (st == P4_PIC_READY && img) {
-        lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CENTER);
+        /* the picture over the preview, which goes */
         lv_image_set_src(c->img, img);
+        lv_image_set_src(c->pv, NULL);
+        lv_obj_set_hidden(c->pv, true);
         if (c->prev) p4_files_pic_release(c->prev);
         c->prev = 0;
         c->full = true;
@@ -942,8 +944,7 @@ static void viewer_poll(lv_timer_t *t)
         if (!c->prev && !c->a->item && f.has_preview) c->prev = p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_PREVIEW);
         const lv_image_dsc_t *pv = NULL;
         if (!c->small && c->prev && p4_files_pic_state(c->prev, &pv) == P4_PIC_READY && pv) {
-            lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CONTAIN);
-            lv_image_set_src(c->img, pv);
+            lv_image_set_src(c->pv, pv);
             c->small = true;
         }
         if (st == P4_PIC_TOO_LARGE || st == P4_PIC_BAD) {
@@ -985,10 +986,19 @@ static void viewer_build(ui_page_t *p)
     c->a = s_view.id[0] ? &s_view : NULL;
     lv_obj_set_style_bg_color(p->root, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
+    /* two images: the preview scaled to the screen, the picture as decoded
+     * above it (LVGL keeps a contain scale when its inner align changes
+     * back to center, so one image would show the picture enlarged) */
+    c->pv = lv_image_create(p->root);
+    lv_obj_set_size(c->pv, UI_W, UI_H);
+    lv_obj_center(c->pv);
+    lv_obj_set_clickable(c->pv, false);
+    lv_image_set_inner_align(c->pv, LV_IMAGE_ALIGN_CONTAIN);
     c->img = lv_image_create(p->root);
     lv_obj_set_size(c->img, UI_W, UI_H);
     lv_obj_center(c->img);
     lv_obj_set_clickable(c->img, false);
+    lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CENTER);
     /* the ring as on the bubble: 64 px, rgba(10,10,11,.55) */
     c->ringc = pill(p->root, UI_C_ON_GOLD, 140);
     lv_obj_set_size(c->ringc, RING_PIC, RING_PIC);
@@ -1049,6 +1059,7 @@ static void viewer_destroy(ui_page_t *p)
     if (c->t) lv_timer_delete(c->t);
     c->t = NULL;
     lv_image_set_src(c->img, NULL);
+    lv_image_set_src(c->pv, NULL);
     if (c->pic) p4_files_pic_release(c->pic);
     if (c->prev) p4_files_pic_release(c->prev);
     c->pic = c->prev = 0;

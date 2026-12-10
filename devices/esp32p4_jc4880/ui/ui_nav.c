@@ -19,6 +19,7 @@
 #include "ui_spring.h"
 #include "ui_big.h"
 #include "theme/ui_theme.h"
+#include "widgets/ui_bg.h"
 #include "p4_board.h"
 #include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
 #include "core/lv_obj_draw_private.h"           /* lv_obj_get_ext_draw_size */
@@ -360,6 +361,7 @@ static void frame_cb(lv_event_t *e)
 
 static void wave_draw(lv_draw_buf_t *fb);
 static void q_wait(void);
+static void chk_report(void);
 static void rows_draw(int32_t px, int32_t py, uint32_t page_opa);
 
 /* how long LVGL draws a frame while a transition runs */
@@ -860,6 +862,46 @@ static void ppa_argb_blk(const lv_draw_buf_t *el, int32_t sx, int32_t sy, int32_
         },
         .fg_alpha_update_mode = opa >= 255 ? PPA_ALPHA_NO_CHANGE : PPA_ALPHA_SCALE,
         .fg_alpha_scale_ratio = (float)opa / 256.0f,
+        .out = ppa_out(x, y),
+    };
+    blend_go(&c);
+}
+
+/* the block (sx, sy, w, h) of an ARGB8888 image at (x, y) over the same
+ * screen block of the page image under (a screen-sized RGB888 snapshot):
+ * one pass for both (addendum 3: the rows over the background) */
+static void ppa_argb_over(const lv_draw_buf_t *el, int32_t sx, int32_t sy, int32_t w, int32_t h, int32_t x,
+                          int32_t y, const lv_draw_buf_t *under)
+{
+    if (!el || !under) return;
+    if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
+    w = LV_MIN(w, (int32_t)under->header.w - x);
+    h = LV_MIN(h, (int32_t)under->header.h - y);
+    if (w <= 0 || h <= 0) return;
+    ppa_blend_oper_config_t c = {
+        .in_bg = {
+            .buffer = under->data,
+            .pic_w = under->header.stride / FB_PX,
+            .pic_h = under->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)x,
+            .block_offset_y = (uint32_t)y,
+            .blend_cm = FB_PPA,
+        },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .bg_alpha_fix_val = 255,
+        .in_fg = {
+            .buffer = el->data,
+            .pic_w = el->header.stride / 4,
+            .pic_h = el->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888,
+        },
+        .fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE,
         .out = ppa_out(x, y),
     };
     blend_go(&c);
@@ -2715,6 +2757,7 @@ static void tr_done(lv_anim_t *a)
                  (long)s_tr.slow[i].v, (unsigned long)s_tr.slow[i].us, (unsigned long)s_tr.slow[i].el,
                  (unsigned long)s_tr.slow[i].cpu, (unsigned long)s_tr.slow[i].srm, (unsigned long)s_tr.slow[i].q);
     }
+    if (s_tr.tr == UI_TR_SLIDE) chk_report();
     void (*done)(void) = s_tr.done;
     /* rows still to come: the shown page's image (without them) goes on */
     lv_draw_buf_t *bare = NULL;
@@ -2867,7 +2910,138 @@ static struct {
     bool hooked;
     bool q;                     /* queued blends: the CPU scales messages meanwhile */
     bool dock_back;             /* a sheet went: the page's dock shows when it ends */
+    lv_draw_buf_t *lay;         /* the layer as it was (ARGB), at (lay_x, lay_y) */
+    int32_t lay_x, lay_y;
 } s_sl;
+
+static lv_obj_t *s_lay_next;    /* ui_nav_slide_layer */
+static bool s_lay_off;          /* test: the layer's bands copy the old picture */
+
+void ui_nav_slide_layer(lv_obj_t *obj)
+{
+    s_lay_next = obj;
+}
+
+void ui_nav_layer_use(bool on)
+{
+    s_lay_off = !on;
+    ESP_LOGI(TAG, "slide layer: %s", on ? "the rows over the background" : "off, the old picture moves (test)");
+}
+
+/* ---- test builds: each frame of a slide with a layer against the picture
+ * before it (addendum 3: the background must not move) ---- */
+static struct {
+    bool on, active;
+    lv_area_t el[UI_SLIDE_EL_MAX];      /* the elements' paths */
+    int n_el;
+    uint32_t frames, bad_frames, bad_max, checked_min, checked_max;
+    uint64_t bad_sum;
+    int32_t after_bad;                  /* the page as it is after (-1: not compared) */
+    uint32_t after_checked;
+} s_chk;
+
+void ui_nav_check_frames(bool on)
+{
+    s_chk.on = on;
+    ESP_LOGI(TAG, "frame check: %s", on ? "on" : "off");
+}
+
+/* pixels outside the rows and the elements that differ from the picture
+ * before (s_tr.buf_under); the frame fb (stride, its (0, 0) at the
+ * screen's (ox, oy)), rows [y0, y1), the layer's rows moved by dy now */
+static uint32_t chk_compare(const uint8_t *fb, uint32_t stride, uint32_t fh, int32_t ox, int32_t oy, int32_t y0,
+                            int32_t y1, int32_t dy, uint32_t *checked)
+{
+    const lv_draw_buf_t *ref = s_tr.buf_under, *lay = s_sl.lay;
+    uint32_t bad = 0, n = 0;
+    int32_t lw = (int32_t)lay->header.w, lh = (int32_t)lay->header.h;
+    for (int32_t y = y0; y < y1; y++) {
+        if (y < oy || y >= oy + (int32_t)fh) continue;
+        const uint8_t *r = ref->data + (size_t)y * ref->header.stride;
+        const uint8_t *f = fb + (size_t)(y - oy) * stride;
+        int32_t ya = y - s_sl.lay_y, yb = y - dy - s_sl.lay_y;
+        const uint8_t *la = ya >= 0 && ya < lh ? lay->data + (size_t)ya * lay->header.stride : NULL;
+        const uint8_t *lb = yb >= 0 && yb < lh ? lay->data + (size_t)yb * lay->header.stride : NULL;
+        for (int32_t x = 0; x < UI_W; x++) {
+            int32_t lx = x - s_sl.lay_x;
+            bool in = lx >= 0 && lx < lw;
+            if (in && la && la[lx * 4 + 3]) continue;      /* a row where it was */
+            if (in && lb && lb[lx * 4 + 3]) continue;      /* where it is now */
+            bool el = false;
+            for (int i = 0; i < s_chk.n_el && !el; i++) {
+                const lv_area_t *a = &s_chk.el[i];
+                el = x >= a->x1 && x <= a->x2 && y >= a->y1 && y <= a->y2;
+            }
+            if (el) continue;
+            n++;
+            const uint8_t *fp = f + (x - ox) * FB_PX, *rp = r + x * FB_PX;
+            if (fp[0] != rp[0] || fp[1] != rp[1] || fp[2] != rp[2]) bad++;
+        }
+    }
+    *checked = n;
+    return bad;
+}
+
+/* the first band with .layer: its rows and its offset at v */
+static const ui_band_t *chk_band(int32_t v, int32_t *dy)
+{
+    for (int i = 0; i < s_sl.n; i++) {
+        const ui_band_t *b = &s_sl.band[i];
+        if (!b->layer) continue;
+        int32_t km = ui_spring_at(UI_SPRING_MSG, v), ki = ui_spring_at(UI_SPRING_ITEM, v);
+        int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms)), ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
+        int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : b->curve == UI_BAND_ITEM ? ki : ks;
+        *dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
+        return b;
+    }
+    return NULL;
+}
+
+static void chk_frame(int32_t v)
+{
+    if (!s_chk.active) return;
+    int32_t dy = 0;
+    const ui_band_t *b = chk_band(v, &dy);
+    if (!b) return;
+    q_wait();               /* the frame whole */
+    uint32_t n = 0;
+    uint32_t bad = chk_compare(s_dst.buf, s_dst.stride, s_dst.h, s_dst.ox, s_dst.oy, b->clip0, b->clip1, dy, &n);
+    s_chk.frames++;
+    if (bad) s_chk.bad_frames++;
+    s_chk.bad_sum += bad;
+    if (bad > s_chk.bad_max) s_chk.bad_max = bad;
+    if (!s_chk.checked_min || n < s_chk.checked_min) s_chk.checked_min = n;
+    if (n > s_chk.checked_max) s_chk.checked_max = n;
+}
+
+static lv_draw_buf_t *snap_live(ui_page_t *p);
+
+/* at the slide's end: the page as it is now against the picture before,
+ * and the counts */
+static void chk_report(void)
+{
+    if (!s_chk.active || !s_sl.page) return;
+    s_chk.active = false;
+    int32_t dy = 0;
+    const ui_band_t *b = chk_band((int32_t)s_tr.total, &dy);
+    uint32_t n_after = 0;
+    if (b) {
+        lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
+        lv_draw_buf_t *now = snap_live(s_sl.page);
+        lv_obj_set_style_opa(s_sl.page->root, LV_OPA_TRANSP, 0);
+        if (now) {
+            s_chk.after_bad = (int32_t)chk_compare(now->data, now->header.stride, now->header.h, 0, 0, b->clip0,
+                                                   b->clip1, dy, &n_after);
+            drop_buf(&now);
+        }
+    }
+    ESP_LOGI(TAG, "frame check (%s): %lu frames compared with the picture before, %lu px each (min %lu), "
+             "%lu with differences (largest %lu px, %llu in all); the page after: %ld of %lu px differ",
+             s_lay_off ? "the old picture moves" : "the rows over the background",
+             (unsigned long)s_chk.frames, (unsigned long)s_chk.checked_max, (unsigned long)s_chk.checked_min,
+             (unsigned long)s_chk.bad_frames, (unsigned long)s_chk.bad_max, (unsigned long long)s_chk.bad_sum,
+             (long)s_chk.after_bad, (unsigned long)n_after);
+}
 
 static bool el_is_msg(const el_t *el)
 {
@@ -2896,6 +3070,8 @@ static void slide_hook(bool on)
 static void slide_release(void)
 {
     slide_hook(false);
+    if (s_tr.wipe) wipe_buf(s_sl.lay);
+    drop_buf(&s_sl.lay);
     if (s_sl.page) {
         lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
         lv_obj_invalidate(s_sl.page->root);
@@ -2947,12 +3123,47 @@ static void slide_layers(int32_t v)
     int32_t r0 = s_row0, r1 = s_row1;
     for (int i = 0; i < s_sl.n; i++) {
         const ui_band_t *b = &s_sl.band[i];
-        const lv_draw_buf_t *src = b->from_new ? s_tr.buf_over : s_tr.buf_under;
+        const lv_draw_buf_t *src = b->from_new && !b->layer ? s_tr.buf_over : s_tr.buf_under;
         int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : b->curve == UI_BAND_ITEM ? ki : ks;
         int32_t dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
         s_row1 = LV_MIN(r1, b->clip1);
+        if (b->layer) {
+            /* the band draws all its screen rows [clip0, clip1): the new
+             * picture (taken without the layer: the background), and the
+             * layer's rows [y0, y1) at dy over it, in one pass */
+            if (s_row1 <= s_row0) continue;
+            if (!s_sl.lay || s_lay_off) {
+                /* as before addendum 3: the old picture's rows move */
+                ppa_page_c(s_tr.buf_over, 0, s_row0, 0, s_row0, UI_W, s_row1 - s_row0, 0, UI_C_DIM);
+                ppa_page_c(s_tr.buf_under, 0, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0, 0, UI_C_DIM);
+                continue;
+            }
+            int32_t sy = b->y0 - s_sl.lay_y, h = b->y1 - b->y0, y = b->y0 + dy;
+            if (sy < 0) {
+                h += sy;
+                y -= sy;
+                sy = 0;
+            }
+            h = LV_MAX(0, LV_MIN(h, (int32_t)s_sl.lay->header.h - sy));
+            int32_t ly0 = LV_MAX(y, s_row0), ly1 = LV_MIN(y + h, s_row1);
+            if (ly1 <= ly0) {
+                ppa_page_c(s_tr.buf_over, 0, s_row0, 0, s_row0, UI_W, s_row1 - s_row0, 0, UI_C_DIM);
+                continue;
+            }
+            int32_t lw = (int32_t)s_sl.lay->header.w;
+            if (s_sl.lay_x > 0 || s_sl.lay_x + lw < UI_W) {
+                /* a layer narrower than the screen: the background, then the rows */
+                ppa_page_c(s_tr.buf_over, 0, s_row0, 0, s_row0, UI_W, s_row1 - s_row0, 0, UI_C_DIM);
+                ppa_argb_blk(s_sl.lay, 0, sy, lw, h, s_sl.lay_x, y, 255);
+                continue;
+            }
+            if (ly0 > s_row0) ppa_page_c(s_tr.buf_over, 0, s_row0, 0, s_row0, UI_W, ly0 - s_row0, 0, UI_C_DIM);
+            ppa_argb_over(s_sl.lay, -s_sl.lay_x, sy + (ly0 - y), UI_W, ly1 - ly0, 0, ly0, s_tr.buf_over);
+            if (ly1 < s_row1) ppa_page_c(s_tr.buf_over, 0, ly1, 0, ly1, UI_W, s_row1 - ly1, 0, UI_C_DIM);
+            continue;
+        }
         if (s_row1 > s_row0 && b->y1 > b->y0)
             ppa_page_c(src, 0, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0, (uint32_t)LV_CLAMP(0, veil, 255), UI_C_DIM);
     }
@@ -3007,6 +3218,7 @@ static void slide_apply(int32_t v)
         slide_layers(v);
         if (s_q_on) q_wait();
         s_q_on = false;
+        chk_frame(v);
         return;
     }
     int32_t top = s_tr.spill[1] < s_tr.spill[3] ? s_tr.spill[1] : s_tr.dock_y;
@@ -3022,11 +3234,15 @@ static void slide_apply(int32_t v)
     s_row1 = INT32_MAX;
     s_q_on = false;
     s_tr.q_flush = true;
+    chk_frame(v);
 }
 
 /* the top page as it shows now, without the dock (it stays live) */
 static lv_draw_buf_t *snap_live(ui_page_t *p)
 {
+    /* a chat's sky as the screen gets it next (written out of the cache:
+     * the snapshot's blit reads it from PSRAM) */
+    ui_bg_settle();
     lv_obj_update_layout(p->root);
     lv_draw_buf_t *b = ui_big_snap(p->root, FB_CF);
     if (b) cache_out(b, 0, b->header.h - 1);
@@ -3041,13 +3257,36 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
                   lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms)
 {
     live_stop();
+    lv_obj_t *lo = s_lay_next;
+    s_lay_next = NULL;
     bool can = p && p == ui_nav_top() && !s_tr.on && !wait_pending() && n > 0 && n <= UI_BAND_MAX &&
                n_els <= UI_SLIDE_EL_MAX && !lv_obj_is_hidden(p->root) && ppa_ready();
     int64_t t = esp_timer_get_time();
     lv_draw_buf_t *old = can ? snap_live(p) : NULL;
+    /* the layer as it was: its own pixels (addendum 3) */
+    lv_draw_buf_t *lay = NULL;
+    int32_t lay_x = 0, lay_y = 0;
+    if (old && lo) {
+        lay = ui_big_snap(lo, LV_COLOR_FORMAT_ARGB8888);
+        if (lay) {
+            lv_area_t a;
+            lv_obj_get_coords(lo, &a);
+            int32_t ext = lv_obj_get_ext_draw_size(lo);
+            lay_x = a.x1 - ext;
+            lay_y = a.y1 - ext;
+            cache_out(lay, 0, (int32_t)lay->header.h - 1);
+        }
+    }
     if (change) change(p);
     if (!old) return false;
+    /* bands change() laid out without the layer: the page as before */
+    bool used = false;
+    for (int i = 0; i < n; i++) used = used || bands[i].layer;
+    if (lay && !used) drop_buf(&lay);
     memset(&s_tr, 0, sizeof(s_tr));
+    s_sl.lay = lay;
+    s_sl.lay_x = lay_x;
+    s_sl.lay_y = lay_y;
     s_tr.trig = t;
     s_tr.tr = UI_TR_SLIDE;
     s_tr.show = p;
@@ -3057,7 +3296,9 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     for (int i = 0; i < n_els; i++) {
         if (els[i]) lv_obj_set_style_opa(els[i], LV_OPA_TRANSP, 0);
     }
+    if (lay) lv_obj_set_style_opa(lo, LV_OPA_TRANSP, 0);      /* the background without the rows */
     s_tr.buf_over = snap_live(p);
+    if (lay) lv_obj_remove_local_style_prop(lo, LV_STYLE_OPA, 0);
     for (int i = 0; i < n_els; i++) {
         if (els[i]) lv_obj_remove_local_style_prop(els[i], LV_STYLE_OPA, 0);
     }
@@ -3107,6 +3348,18 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     memcpy(s_sl.band, bands, sizeof(ui_band_t) * (size_t)n);
     s_sl.n = n;
     s_sl.ms = ms;
+    /* the check: the elements' paths (a message rises 28 px, a tile 9 px,
+     * a little wider for the scaling's overshoot) */
+    memset(&s_chk.el, 0, sizeof(s_chk.el));
+    s_chk.n_el = 0;
+    s_chk.frames = s_chk.bad_frames = s_chk.bad_max = s_chk.checked_min = s_chk.checked_max = 0;
+    s_chk.bad_sum = 0;
+    s_chk.after_bad = -1;
+    s_chk.active = s_chk.on && s_sl.lay;
+    for (int i = 0; s_chk.active && i < s_tr.n_el; i++) {
+        const el_t *el = &s_tr.el[i];
+        s_chk.el[s_chk.n_el++] = (lv_area_t){ el->x - 4, el->y - 4, el->x + el->w + 3, el->y + el->h + 28 + 3 };
+    }
     return slide_go(p, total, t);
 }
 

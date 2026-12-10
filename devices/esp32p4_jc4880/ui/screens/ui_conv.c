@@ -839,10 +839,14 @@ static void in_change(ui_page_t *p)
     ui_band_t *b = c->in_band;
     memset(b, 0, sizeof(c->in_band));
     b[0] = (ui_band_t){ .y0 = 0, .y1 = H, .clip0 = 0, .clip1 = H, .from_new = true };
-    b[1] = (ui_band_t){ .y0 = H, .y1 = lb, .clip0 = H, .clip1 = lb, .from_new = true };
+    /* the rows as they were move up over the background, which holds still
+     * (addendum 3: the old picture moved the sky behind them with them);
+     * the layer's band draws the background under them itself */
     if (c->in_bottom && d > 0 && d < lb - H)
-        b[2] = (ui_band_t){ .y0 = H, .y1 = (int16_t)c->in_lb0, .dy1 = (int16_t)-d, .clip0 = H, .clip1 = lb,
-                            .curve = UI_BAND_MSG };
+        b[1] = (ui_band_t){ .y0 = H, .y1 = (int16_t)c->in_lb0, .dy1 = (int16_t)-d, .clip0 = H, .clip1 = lb,
+                            .curve = UI_BAND_MSG, .layer = true };
+    else
+        b[1] = (ui_band_t){ .y0 = H, .y1 = lb, .clip0 = H, .clip1 = lb, .from_new = true };
     b[3] = (ui_band_t){ .y0 = lb, .y1 = bot, .clip0 = lb, .clip1 = bot, .from_new = true };
 }
 
@@ -858,6 +862,7 @@ static void in_slide(ui_page_t *p, void (*build)(ui_page_t *p))
     c->in_bottom = lv_obj_get_scroll_bottom(c->list) <= 1;
     c->in_build = build;
     memset(c->in_band, 0, sizeof(c->in_band));
+    ui_nav_slide_layer(c->list);
     ui_nav_slide(p, in_change, c->in_band, IN_BANDS, c->in_row, NULL, c->in_kind, UI_SLIDE_EL_MAX,
                  ui_spring_ms(UI_SPRING_MSG));
 }

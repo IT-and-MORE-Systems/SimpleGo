@@ -70,6 +70,18 @@ lv_obj_t *ui_bg_preview(lv_obj_t *parent, ui_bg_kind_t kind, int32_t w, int32_t 
  *  frames start again (they stop on their own while nothing shows) */
 void ui_bg_kick(void);
 
+/** A chat's light moves on between the pictures it shows: its picture as
+ *  it is now goes on the screen with the next frame (before a snapshot:
+ *  the transition starts from the picture the screen shows) */
+void ui_bg_settle(void);
+
+/** Test builds (Phone 18 addendum 3): the backgrounds' time holds (the
+ *  frames of a transition can be compared pixel by pixel), the handling of
+ *  a chat's picture ahead of the screen on or off, and its counts */
+void ui_bg_freeze(bool on);
+void ui_bg_ahead_fix(bool on);
+void ui_bg_ahead_report(bool reset);
+
 /** Test builds: the measurement over ms milliseconds (frame and layer
  *  times, the CPU share), logged */
 void ui_bg_measure(uint32_t ms);

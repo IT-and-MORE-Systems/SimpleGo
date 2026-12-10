@@ -223,6 +223,11 @@ typedef struct {
     uint8_t veil0, veil1;
     bool from_new;
     uint8_t curve;              /* UI_BAND_SLIDE, UI_BAND_MSG, UI_BAND_OUT, UI_BAND_ITEM */
+    /* Phone 18 addendum 3: rows [y0, y1) of the slide's layer as it was
+     * (ui_nav_slide_layer): its own pixels only, blended over what the
+     * bands before drew (the new picture, taken without the layer: the
+     * background behind it stays where it is); from_new and veil unused */
+    bool layer;
 } ui_band_t;
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
@@ -246,6 +251,23 @@ typedef struct {
  *  change() has run all the same. LVGL task. */
 bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
                   lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms);
+
+/** The next ui_nav_slide's layer (Phone 18 addendum 3): obj (a
+ *  conversation's message list) is taken as it is, its own pixels only
+ *  (ARGB, transparent around them), before change(); the new picture is
+ *  taken without it (its opacity 0 then), so bands with .layer move the
+ *  rows over a background that holds still. obj must live through
+ *  change(). Without memory for it the bands with .layer copy the old
+ *  picture instead (as before). */
+void ui_nav_slide_layer(lv_obj_t *obj);
+
+/** Test builds: every frame of a slide with a layer compared with the
+ *  picture before it, pixel by pixel, outside the rows (where they were
+ *  and where they are) and the rising elements' paths; the counts logged
+ *  when it ends. And the layer's use (off: its bands copy the old picture,
+ *  as before addendum 3). */
+void ui_nav_check_frames(bool on);
+void ui_nav_layer_use(bool on);
 
 /** For a test: the transition running (ui_tr_t), -1 none */
 int ui_nav_tr_now(void);

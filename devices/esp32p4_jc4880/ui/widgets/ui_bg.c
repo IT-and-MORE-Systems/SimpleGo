@@ -50,6 +50,7 @@
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
 #include "misc/lv_area_private.h"         /* lv_area_intersect */
+#include "display/lv_display_private.h"   /* rendering_in_progress */
 
 static const char *TAG = "UI_BG";
 
@@ -837,6 +838,8 @@ static void sync_out(bg_view_t *v)
     sync_rows(v, 0, (int)v->h);
 }
 
+static bool s_own;                  /* a layer's own invalidation (ahead_cb) */
+
 /* the layer's rect r (all of it without one) on the screen again, where
  * its clip lets it show */
 static void invalidate_rect(bg_view_t *v, const rect_t *r)
@@ -854,12 +857,83 @@ static void invalidate_rect(bg_view_t *v, const rect_t *r)
         if (!lv_area_intersect(&r, &a, &c)) return;
         a = r;
     }
+    s_own = true;           /* not another's drawing (ahead_cb) */
     lv_obj_invalidate_area(v->obj, &a);
+    s_own = false;
 }
 
 static void invalidate(bg_view_t *v)
 {
     invalidate_rect(v, NULL);
+}
+
+/* ---- a chat's picture ahead of the screen (Phone 18 addendum 3) ----
+ * Between the pictures a chat shows (10 a second), its light moves on in
+ * px (chat_tick). When LVGL draws part of the chat's area for something
+ * else (a message's state, a bubble), that part would show the light as
+ * it is now and the rest as it was: a patch of sky that jumps. So an
+ * invalidation that meets a chat whose picture is ahead shows the whole
+ * picture in the same frame. */
+static bool s_freeze;               /* test: the backgrounds' time holds */
+static struct {
+    uint32_t met;                   /* invalidations that met a picture ahead */
+    uint32_t whole;                 /* of them: the whole picture shown with it */
+    bool off;                       /* test: the fix off (to see the patch) */
+} s_ahead;
+
+static void show_whole(bg_view_t *v)
+{
+    sync_out(v);
+    invalidate(v);
+    v->dirty = false;
+}
+
+static void ahead_cb(lv_event_t *e)
+{
+    if (s_own) return;
+    /* LVGL asks with a made-up area while it draws (its rounding) */
+    lv_display_t *d = lv_event_get_current_target(e);
+    if (!d || d->rendering_in_progress) return;
+    const lv_area_t *a = lv_event_get_param(e);
+    if (!a) return;
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->role != ROLE_CHAT || !v->dirty || !v->px || !shown(v->obj)) continue;
+        lv_area_t c, r;
+        lv_obj_get_coords(v->clip ? v->clip : v->obj, &c);
+        if (!lv_area_intersect(&r, a, &c)) continue;
+        s_ahead.met++;
+        if (s_ahead.off) continue;
+        show_whole(v);
+        s_ahead.whole++;
+    }
+}
+
+void ui_bg_settle(void)
+{
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->role == ROLE_CHAT && v->dirty && v->px && shown(v->obj)) show_whole(v);
+    }
+}
+
+void ui_bg_freeze(bool on)
+{
+    if (on) ui_bg_settle();
+    s_freeze = on;
+    ESP_LOGI(TAG, "backgrounds' time %s", on ? "held" : "running");
+    if (!on) ui_bg_kick();
+}
+
+void ui_bg_ahead_fix(bool on)
+{
+    s_ahead.off = !on;
+    ESP_LOGI(TAG, "a chat's picture ahead of the screen: %s", on ? "shown whole" : "not handled (test)");
+}
+
+void ui_bg_ahead_report(bool reset)
+{
+    ESP_LOGI(TAG, "a chat's picture ahead of the screen: %lu invalidation(s) met it, %lu of them showed it whole",
+             (unsigned long)s_ahead.met, (unsigned long)s_ahead.whole);
+    if (reset) s_ahead.met = s_ahead.whole = 0;
 }
 
 static inline bool meets(const rect_t *a, const rect_t *b)
@@ -1068,7 +1142,7 @@ static void frame_cb(lv_timer_t *t)
     if (dt > 100) dt = 100;
     s_last_us = now;
     /* a transition, a scroll or an effect at 60 fps: the layers wait */
-    if (!ui_nav_calm()) return;
+    if (!ui_nav_calm() || s_freeze) return;
     s_drift_u += dt / 80000.0f;
     s_breath_u += dt / 36000.0f;
     {
@@ -1145,6 +1219,11 @@ static void view_deleted(lv_event_t *e)
 static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int32_t w, int32_t h, uint32_t seed)
 {
     lut_init();
+    static bool hooked;
+    if (!hooked) {
+        lv_display_add_event_cb(lv_display_get_default(), ahead_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+        hooked = true;
+    }
     bg_view_t *v = heap_caps_calloc(1, sizeof(*v), MALLOC_CAP_SPIRAM);
     if (!v) return NULL;
     v->role = role;

@@ -811,6 +811,8 @@ typedef struct {
     uint32_t t0;
     int16_t spin;
     bool ready, full, small;    /* small: the preview is shown */
+    bool built;                 /* the push waits for it now (ui_nav_ready counts) */
+    bool in;                    /* the push is over: the picture may take the block */
 } viewer_ctx_t;
 
 static void viewer_back(lv_event_t *e)
@@ -851,7 +853,9 @@ static void viewer_poll(lv_timer_t *t)
     memset(&f, 0, sizeof(f));
     bool there = c->a->item != 0;
     if (!there && p4_files_get(c->a->slot, c->a->id, &f)) there = f.state == P4_FILE_STORED || f.state == P4_FILE_RAM;
-    if (there && !c->pic)
+    /* the picture after the push: its decode takes the shared block, which
+     * the page change needs for its pictures */
+    if (there && !c->pic && c->in)
         c->pic = c->a->item ? p4_files_pic_item(c->a->item, P4_PIC_VIEWER)
                             : p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER);
     const lv_image_dsc_t *img = NULL;
@@ -901,9 +905,8 @@ static void viewer_poll(lv_timer_t *t)
             }
         }
     }
-    /* the page change waits for the preview or the picture, not longer
-     * than a moment */
-    if (!c->ready && (c->full || c->small || lv_tick_elaps(c->t0) > 150)) {
+    /* the page change waits for the preview, not longer than a moment */
+    if (!c->ready && c->built && (c->full || c->small || lv_tick_elaps(c->t0) > 150)) {
         c->ready = true;
         ui_nav_ready(p);
     }
@@ -960,6 +963,17 @@ static void viewer_build(ui_page_t *p)
     c->t0 = lv_tick_get();
     c->t = lv_timer_create(viewer_poll, 30, p);
     viewer_poll(c->t);
+    c->built = true;
+}
+
+static void viewer_shown(ui_page_t *p)
+{
+    viewer_ctx_t *c = p->ctx;
+    c->in = true;
+    if (c->t) {
+        lv_timer_resume(c->t);
+        viewer_poll(c->t);
+    }
 }
 
 static void viewer_destroy(ui_page_t *p)
@@ -984,6 +998,7 @@ const ui_page_def_t ui_pg_viewer = {
     .name = "picture",
     .build = viewer_build,
     .destroy = viewer_destroy,
+    .shown = viewer_shown,
     .ctx_size = sizeof(viewer_ctx_t),
     .wait_ready = true,
 };

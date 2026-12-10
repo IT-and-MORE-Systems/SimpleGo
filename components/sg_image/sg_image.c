@@ -92,7 +92,29 @@ typedef struct {
     uint8_t *buf;
     size_t coef_bytes;
     unsigned min_denom, denom; /* JPEG: the smallest scale to try; the one used */
+    const sg_image_out_alloc_t *oa; /* the caller's place for the result */
 } ctx_t;
+
+/* the result's pixels: the caller's place if it has one, else the heap */
+static uint8_t *out_take(ctx_t *c, size_t n, const sg_image_out_alloc_t **from)
+{
+    *from = NULL;
+    if (c->oa && c->oa->take) {
+        uint8_t *p = c->oa->take(c->oa->ctx, n);
+        if (p) {
+            *from = c->oa;
+            return p;
+        }
+    }
+    return img_alloc_out(&c->mem, n);
+}
+
+static void out_give(ctx_t *c, uint8_t *p, size_t n, const sg_image_out_alloc_t *from)
+{
+    if (!p) return;
+    if (from) from->give(from->ctx, p, n);
+    else img_free_out(&c->mem, p);
+}
 
 /* sg_jdcoefct.c: the compact coefficient buffer of a multi-scan JPEG, or
  * libjpeg-turbo's full one (TRUE) for the next decode on this thread */
@@ -265,8 +287,9 @@ static int resample(ctx_t *c, const src_t *s, uint8_t orientation)
     if (rc == SG_IMAGE_OK) rc = axis_build(m, &ay, dh, oh, offy, stepy);
     uint32_t bpp = c->pixfmt == SG_IMAGE_RGB565 ? 2 : 3;
     uint8_t *dst = NULL;
+    const sg_image_out_alloc_t *from = NULL;
     if (rc == SG_IMAGE_OK) {
-        dst = img_alloc_out(m, (size_t)dw * dh * bpp);
+        dst = out_take(c, (size_t)dw * dh * bpp, &from);
         if (!dst) rc = SG_IMAGE_ERR_NOMEM;
     }
     for (uint32_t y = 0; rc == SG_IMAGE_OK && y < dh; y++) {
@@ -301,11 +324,12 @@ static int resample(ctx_t *c, const src_t *s, uint8_t orientation)
     axis_free(m, &ax);
     axis_free(m, &ay);
     if (rc != SG_IMAGE_OK) {
-        img_free_out(m, dst);
+        out_give(c, dst, (size_t)dw * dh * bpp, from);
         return rc;
     }
     sg_image_t *o = c->out;
     o->pixels = dst;
+    o->out_alloc = from;
     o->len = (size_t)dw * dh * bpp;
     o->width = (uint16_t)dw;
     o->height = (uint16_t)dh;
@@ -755,6 +779,7 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
         c.mem.pool_size = limits->pool_size;
         c.mem.heap_left = limits->heap_extra;
     }
+    c.oa = limits ? limits->out_alloc : NULL;
 
     __atomic_add_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
     c.mem.gen = __atomic_load_n(&s_cancel_gen, __ATOMIC_SEQ_CST);
@@ -765,7 +790,7 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
     bool reduced = false;
     while (kind == SG_IMAGE_SRC_JPEG && rc == SG_IMAGE_ERR_NOMEM && c.denom >= 1 && c.denom < 8 &&
            !img_cancelled(&c.mem)) {
-        img_free_out(&c.mem, out->pixels);
+        out_give(&c, out->pixels, out->len, out->out_alloc);
         memset(out, 0, sizeof(*out));
         if (c.mem.used != 0 || c.mem.heap_used != 0) break; /* not all of it came back */
         c.mem.pool_off = 0;
@@ -778,7 +803,7 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
     }
     if (rc == SG_IMAGE_OK && img_cancelled(&c.mem)) rc = SG_IMAGE_ERR_CANCELLED;
     if (rc != SG_IMAGE_OK) {
-        img_free_out(&c.mem, out->pixels);
+        out_give(&c, out->pixels, out->len, out->out_alloc);
         memset(out, 0, sizeof(*out));
     } else {
         out->peak = c.mem.peak;
@@ -800,7 +825,8 @@ int sg_image_decode(const uint8_t *data, size_t len, uint16_t box_w, uint16_t bo
 void sg_image_free(sg_image_t *img)
 {
     if (!img) return;
-    img_free(NULL, img->pixels);
+    if (img->out_alloc && img->pixels) img->out_alloc->give(img->out_alloc->ctx, img->pixels, img->len);
+    else img_free(NULL, img->pixels);
     memset(img, 0, sizeof(*img));
 }
 

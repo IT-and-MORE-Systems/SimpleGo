@@ -69,6 +69,16 @@ typedef enum {
     SG_IMAGE_SRC_PNG = 2,
 } sg_image_src_t;
 
+/* Where a decode's result may go instead of the heap (a caller's own
+ * store of fixed places, to keep the heap in large pieces): take returns
+ * n bytes or NULL (then the heap, as without it); give zeroes them and
+ * takes them back. */
+typedef struct {
+    void *(*take)(void *ctx, size_t n);
+    void (*give)(void *ctx, void *p, size_t n);
+    void *ctx;
+} sg_image_out_alloc_t;
+
 typedef struct {
     uint8_t *pixels;     /* width x height, rows `stride` bytes apart */
     size_t len;          /* bytes at pixels */
@@ -86,6 +96,7 @@ typedef struct {
     size_t heap_peak;     /* most bytes taken from the heap past the pool */
     bool reduced;         /* a smaller DCT scale than the box asked for:
                            * the memory was not enough for the right one */
+    const sg_image_out_alloc_t *out_alloc;  /* where pixels came from (NULL: the heap) */
 } sg_image_t;
 
 typedef struct {
@@ -104,6 +115,8 @@ typedef struct {
      * is full, all of it freed before the call returns (0: none). The
      * budget (mem_budget) still counts everything. */
     size_t heap_extra;
+    /* The result's pixels from here first (NULL: the heap) */
+    const sg_image_out_alloc_t *out_alloc;
 } sg_image_limits_t;
 
 #define SG_IMAGE_MAX_PIXELS (64u * 1024u * 1024u)

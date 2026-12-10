@@ -648,6 +648,57 @@ static void t_compact(void)
     leak_check("past the block");
 }
 
+/* the caller's place for the result: taken when it fits, given back by
+ * sg_image_free (zeroed), the heap when it has no room */
+static uint8_t s_place[640 * 480 * 3];
+static int s_takes, s_gives;
+static size_t s_place_n;
+static void *place_take(void *ctx, size_t n)
+{
+    (void)ctx;
+    if (n > sizeof(s_place) || s_place_n) return NULL;
+    s_takes++;
+    s_place_n = n;
+    return s_place;
+}
+static void place_give(void *ctx, void *p, size_t n)
+{
+    (void)ctx;
+    memset(p, 0, n);
+    s_gives++;
+    s_place_n = 0;
+}
+
+static void t_out_alloc(void)
+{
+    static const sg_image_out_alloc_t oa = { .take = place_take, .give = place_give };
+    buf_t b = load("base_640.jpg");
+    sg_image_t ref, im, im2;
+    CHECK(decode(&b, 300, 200, SG_IMAGE_COVER, SG_IMAGE_BGR888, &ref) == 0, "out place: the reference");
+    sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .out_alloc = &oa };
+    long blocks = s_blocks;
+    int rc = sg_image_decode_ex(b.d, b.n, 300, 200, SG_IMAGE_COVER, SG_IMAGE_BGR888, &lim, &im);
+    CHECK(rc == 0 && im.pixels == s_place && im.out_alloc == &oa && s_takes == 1 && s_blocks == blocks &&
+              im.len == ref.len && memcmp(im.pixels, ref.pixels, ref.len) == 0,
+          "out place: the result in the caller's place, the same pixels, nothing left on the heap");
+    /* the place is taken: the next result comes from the heap */
+    rc = sg_image_decode_ex(b.d, b.n, 300, 200, SG_IMAGE_COVER, SG_IMAGE_BGR888, &lim, &im2);
+    CHECK(rc == 0 && im2.pixels != s_place && im2.out_alloc == NULL && s_blocks == blocks + 1,
+          "out place: no room there, the heap");
+    sg_image_free(&im2);
+    sg_image_free(&im);
+    bool zero = true;
+    for (size_t i = 0; i < ref.len; i++) zero &= s_place[i] == 0;
+    CHECK(s_gives == 1 && zero && im.pixels == NULL, "out place: given back zeroed by sg_image_free");
+    /* a failed decode gives it back too */
+    lim.max_pixels = 1000;
+    rc = sg_image_decode_ex(b.d, b.n, 300, 200, SG_IMAGE_COVER, SG_IMAGE_BGR888, &lim, &im);
+    CHECK(rc != 0 && s_place_n == 0 && im.pixels == NULL, "out place: nothing kept by a refused picture");
+    sg_image_free(&ref);
+    free(b.d);
+    leak_check("out place");
+}
+
 /* the P4 decodes in its shared block: the same pixels, nothing from the
  * heap but the result, what was written reported */
 static void t_pool(void)
@@ -703,6 +754,7 @@ int main(int argc, char **argv)
     t_cancel();
     t_pool();
     t_compact();
+    t_out_alloc();
     printf("\n%d ok, %d failed\n", g_ok, g_fail);
     printf(g_fail ? "FAIL\n" : "PASS\n");
     return g_fail ? 1 : 0;

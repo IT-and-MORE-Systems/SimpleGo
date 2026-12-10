@@ -65,6 +65,7 @@ struct fb {
     p4_pic_state_t pic_st, prev_st;
     lv_obj_t *img, *arc, *chip, *pct, *sub;
     lv_obj_t *ringc, *plate;    /* a picture's own targets: cancel, Load */
+    bool parked;                /* far out of view: its pictures given back */
 };
 
 static fb_t *s_live;
@@ -849,6 +850,27 @@ bool ui_files_removed(int slot, const char *msg_id)
     return msg_id && p4_files_get(slot, msg_id, &f) && f.state == P4_FILE_REMOVED;
 }
 
+/* Only the bubbles near the list's visible part hold their pictures: a
+ * chat of twenty pictures held twenty of them (3.9 MB of PSRAM, in
+ * pieces), and the viewer found no room for its own (addendum 3). One
+ * far out of view gives them back; nearer again, it asks for them. */
+#define PARK_MARGIN 400
+
+static bool fb_near(const fb_t *f)
+{
+    lv_area_t a, l;
+    lv_obj_get_coords(f->b, &a);
+    lv_obj_get_coords(f->list, &l);
+    return a.y2 >= l.y1 - PARK_MARGIN && a.y1 <= l.y2 + PARK_MARGIN;
+}
+
+static void fb_park(fb_t *f)
+{
+    if (f->img) lv_image_set_src(f->img, NULL);
+    fb_release_pics(f);
+    f->parked = true;
+}
+
 static bool fb_pressed(const fb_t *f)
 {
     if (!f->b) return false;
@@ -864,6 +886,15 @@ bool ui_files_tick(lv_obj_t *list)
     bool busy = false;
     for (fb_t *f = s_live; f; f = f->next) {
         if (f->list != list) continue;
+        if (is_picture(f)) {
+            bool near = fb_near(f);
+            if (!near && !f->parked && (f->pic || f->prev)) {
+                fb_park(f);
+            } else if (near && f->parked) {
+                f->parked = false;
+                fb_draw(f);             /* asks for its pictures again */
+            }
+        }
         if (f->f.state == P4_FILE_LOADING || (f->pic && f->pic_st == P4_PIC_WAIT) ||
             (f->prev && f->prev_st == P4_PIC_WAIT))
             busy = true;
@@ -880,6 +911,7 @@ bool ui_files_tick(lv_obj_t *list)
             n.size = f->rec_size;
             n.duration = -1;
         }
+        if (f->parked) continue;
         int ch = fb_changed(f, &n, known);
         if (!ch) continue;
         /* never under a finger: building the bubble anew would delete the

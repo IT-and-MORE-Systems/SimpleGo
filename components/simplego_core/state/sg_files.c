@@ -141,7 +141,8 @@ struct sg_files_dl {
 sg_area_t sg_files_area_of(sg_xftp_kind_t kind)
 {
     switch (kind) {
-    case SG_XFTP_KIND_IMAGE: return SG_AREA_PHOTOS;
+    case SG_XFTP_KIND_IMAGE:
+    case SG_XFTP_KIND_VIDEO: return SG_AREA_PHOTOS;     /* Photos & videos (Phone 18 addendum 3) */
     case SG_XFTP_KIND_VOICE: return SG_AREA_VOICE;
     default: return SG_AREA_FILES;
     }
@@ -647,6 +648,42 @@ static void to_pub(const node_t *n, sg_files_node_t *o)
  * Opening
  * ------------------------------------------------------------------- */
 
+static uint32_t contact_folder(uint8_t area, int slot, const char *name);
+static void node_remove(uint32_t id);
+
+/* Phone 18 addendum 3: videos are filed with the photos ("Photos &
+ * videos"); one filed under Files before moves there, into the contact's
+ * folder if it was in one. True: something moved. */
+static bool migrate_videos(void)
+{
+    bool moved = false;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (n->folder || n->kind != SG_XFTP_KIND_VIDEO || n->area != SG_AREA_FILES) continue;
+        uint32_t parent = 0, old = n->parent;
+        const node_t *f = old ? node_find(old) : NULL;
+        bool from_contact = f && (f->flags & SG_FILES_FOLDER_CONTACT);
+        if (from_contact) {
+            char name[SG_FILES_NAME_MAX];
+            memcpy(name, f->name, sizeof(name));
+            parent = contact_folder(SG_AREA_PHOTOS, f->contact, name);
+            sodium_memzero(name, sizeof(name));
+            n = &s_x->nodes[i];        /* a new folder may have moved the array */
+        }
+        n->area = SG_AREA_PHOTOS;
+        n->parent = parent;
+        moved = true;
+        /* a contact folder the move emptied goes */
+        bool empty = from_contact;
+        for (uint32_t k = 0; k < s_x->nnodes && empty; k++) empty = s_x->nodes[k].parent != old;
+        if (empty) {
+            node_remove(old);
+            i = (uint32_t)-1;          /* the array changed: from the start */
+        }
+    }
+    return moved;
+}
+
 static void migrate_notes(void)
 {
     sg_note_info_t *notes = calloc(SG_VAULT_MAX_NOTES, sizeof(*notes));
@@ -715,7 +752,7 @@ int sg_files_open(void)
         }
     }
     s_x = x;
-    bool dirty = false;
+    bool dirty = migrate_videos();
     if (rc == 0) {
         migrate_notes();
         /* a new index is written once it holds something: a profile that
@@ -879,6 +916,69 @@ static int count_in(uint32_t folder)
         c += n->folder ? count_in(n->id) : 1;
     }
     return c;
+}
+
+static void count_kinds_in(uint32_t folder, int *pic, int *vid)
+{
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        node_t *n = &s_x->nodes[i];
+        if (n->parent != folder) continue;
+        if (n->folder) count_kinds_in(n->id, pic, vid);
+        else if (n->kind == SG_XFTP_KIND_VIDEO) (*vid)++;
+        else (*pic)++;
+    }
+}
+
+int sg_files_count_kinds(sg_area_t area, uint32_t folder, int *pictures, int *videos)
+{
+    if (!pictures || !videos) return SG_FILES_ERR_ARG;
+    *pictures = *videos = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    if (folder) {
+        count_kinds_in(folder, pictures, videos);
+    } else {
+        for (uint32_t i = 0; i < s_x->nnodes; i++) {
+            node_t *n = &s_x->nodes[i];
+            if (n->area != area || n->folder) continue;
+            if (n->kind == SG_XFTP_KIND_VIDEO) (*videos)++;
+            else (*pictures)++;
+        }
+    }
+    mx_give();
+    return SG_FILES_OK;
+}
+
+#ifdef SG_FILES_TEST_HOOKS
+/* host test only: an item as an older version filed it (in area, in the
+ * contact folder of slot there) */
+int sg_files_test_refile(uint32_t id, sg_area_t area, int slot, const char *name)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    uint32_t f = contact_folder((uint8_t)area, slot, name);
+    node_t *n = node_find(id);
+    if (n && f) {
+        n->area = (uint8_t)area;
+        n->parent = f;
+    }
+    int rc = n && f ? idx_save() : SG_FILES_ERR_NOT_FOUND;
+    mx_give();
+    return rc;
+}
+#endif
+
+int sg_files_item_preview(uint32_t id, uint8_t **buf, size_t *len)
+{
+    if (!buf || !len) return SG_FILES_ERR_ARG;
+    *buf = NULL;
+    *len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    uint64_t p = 0;
+    for (uint32_t k = 0; k < s_x->nrefs && !p; k++) {
+        if (s_x->refs[k].item == id) p = s_x->refs[k].preview;
+    }
+    mx_give();
+    if (!p) return SG_FILES_ERR_NOT_FOUND;
+    return sg_store_load(p, 64 * 1024, buf, len) == SG_STORE_OK ? SG_FILES_OK : SG_FILES_ERR_IO;
 }
 
 int sg_files_count_in(uint32_t folder)
@@ -1115,7 +1215,14 @@ static void node_remove(uint32_t id)
         if (!n.folder && n.blob) blob_unref(n.blob);
         /* a chat that showed "In the vault: ..." for it no longer does */
         for (uint32_t k = 0; k < s_x->nrefs; k++) {
-            if (s_x->refs[k].item == n.id) s_x->refs[k].item = 0;
+            cref_t *r = &s_x->refs[k];
+            if (r->item != n.id) continue;
+            r->item = 0;
+            /* a removed message kept its preview for the vault's video */
+            if (r->state == SG_FILES_CHAT_REMOVED && r->preview) {
+                blob_unref(r->preview);
+                r->preview = 0;
+            }
         }
         sodium_memzero(&n, sizeof(n));
         return;
@@ -1319,7 +1426,7 @@ int sg_files_chat_get(int slot, const char *msg_id, sg_files_chat_t *out)
         out->size = c->size;
         out->duration = c->duration;
         memcpy(out->name, c->name, sizeof(out->name));
-        out->has_preview = c->preview != 0;
+        out->has_preview = c->preview != 0 && c->state != SG_FILES_CHAT_REMOVED;
         out->item = c->item;
     }
     mx_give();
@@ -1399,7 +1506,7 @@ int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *l
     *len = 0;
     if (!enter()) return SG_FILES_ERR_CLOSED;
     cref_t *c = cref_find(slot, msg_id);
-    uint64_t p = c ? c->preview : 0;
+    uint64_t p = c && c->state != SG_FILES_CHAT_REMOVED ? c->preview : 0;
     mx_give();
     if (!p) return SG_FILES_ERR_NOT_FOUND;
     return sg_store_load(p, 64 * 1024, buf, len) == SG_STORE_OK ? SG_FILES_OK : SG_FILES_ERR_IO;
@@ -1415,9 +1522,15 @@ int sg_files_chat_remove(int slot, const char *msg_id)
          * does not offer the file again */
         blob_unref(c->blob);
         blob_unref(c->descr);
-        blob_unref(c->preview);
-        c->blob = c->descr = c->preview = 0;
-        c->item = 0;
+        /* a video in the vault keeps its preview (the vault shows it), and
+         * its link to the item, until the item goes */
+        bool keep = c->item && c->kind == SG_XFTP_KIND_VIDEO && node_find(c->item);
+        if (!keep) {
+            blob_unref(c->preview);
+            c->preview = 0;
+            c->item = 0;
+        }
+        c->blob = c->descr = 0;
         c->state = SG_FILES_CHAT_REMOVED;
         rc = idx_save();
     }

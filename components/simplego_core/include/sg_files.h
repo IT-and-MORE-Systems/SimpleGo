@@ -119,6 +119,12 @@ int sg_files_get(uint32_t id, sg_files_node_t *out);
 /** Items in an area (all folders), or in a folder and its subfolders. */
 int sg_files_count_area(sg_area_t area);
 int sg_files_count_in(uint32_t folder);
+/** Pictures and videos in an area (folder 0) or a folder and its
+ *  subfolders (Photos & videos: the header's counts). */
+int sg_files_count_kinds(sg_area_t area, uint32_t folder, int *pictures, int *videos);
+/** The preview the message of an item carried (a video's picture), free
+ *  with sg_files_free; SG_FILES_ERR_NOT_FOUND if there is none. */
+int sg_files_item_preview(uint32_t id, uint8_t **buf, size_t *len);
 /** The newest items of all areas, newest first. */
 int sg_files_recent(sg_files_node_t *out, int cap);
 /** "Folder / Sub" of a node's folder ("" at the top). */

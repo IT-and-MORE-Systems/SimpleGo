@@ -379,11 +379,11 @@ static int offer(int slot, const char *mid, sg_xftp_kind_t kind, const char *nam
     info.contact = slot;
     info.kind = kind;
     info.size = size;
-    info.duration = kind == SG_XFTP_KIND_VOICE ? 7 : -1;
+    info.duration = kind == SG_XFTP_KIND_VOICE ? 7 : kind == SG_XFTP_KIND_VIDEO ? 12 : -1;
     snprintf(info.name, sizeof(info.name), "%s", name);
     static const uint8_t prev[] = { 0xff, 0xd8, 0xff, 0xe0, 1, 2, 3 };
-    return sg_files_chat_offer(slot, mid, &info, DESCR, sizeof(DESCR) - 1, kind == SG_XFTP_KIND_IMAGE ? prev : NULL,
-                               kind == SG_XFTP_KIND_IMAGE ? sizeof(prev) : 0);
+    bool pv = kind == SG_XFTP_KIND_IMAGE || kind == SG_XFTP_KIND_VIDEO;
+    return sg_files_chat_offer(slot, mid, &info, DESCR, sizeof(DESCR) - 1, pv ? prev : NULL, pv ? sizeof(prev) : 0);
 }
 
 static int download(int slot, const char *mid, const char *contact, const uint8_t *d, size_t len, bool abort_half)
@@ -407,6 +407,8 @@ static int download(int slot, const char *mid, const char *contact, const uint8_
     sg_files_download_end(dl);
     return rc;
 }
+
+int sg_files_test_refile(uint32_t id, sg_area_t area, int slot, const char *name);
 
 static int find_named(sg_area_t area, uint32_t parent, const char *name, sg_files_node_t *out)
 {
@@ -655,6 +657,48 @@ static void test_files(void)
               find_named(SG_AREA_PHOTOS, 0, "Dora", NULL) && find_named(SG_AREA_PHOTOS, mine, "IMG_2.jpg", NULL) &&
               sg_files_count_area(SG_AREA_NOTES) == 2,
           "files: everything else back after the reopen");
+
+    /* Phone 18 addendum 3: videos go with the photos ("Photos & videos") */
+    offer(6, "msgV", SG_XFTP_KIND_VIDEO, "clip.mp4", 30000);
+    CHECK(download(6, "msgV", "Emil", pic, 30000, false) == 0 && sg_files_chat_get(6, "msgV", &ci) == 0 && ci.item,
+          "videos: a video downloaded and filed");
+    sg_files_node_t ef, vid;
+    CHECK(find_named(SG_AREA_PHOTOS, 0, "Emil", &ef) && (ef.flags & SG_FILES_FOLDER_CONTACT) &&
+              find_named(SG_AREA_PHOTOS, ef.id, "clip.mp4", &vid) && vid.kind == SG_XFTP_KIND_VIDEO &&
+              vid.duration == 12 && !find_named(SG_AREA_FILES, 0, "Emil", NULL),
+          "videos: in the contact's folder of Photos & videos, with its length");
+    int kp = -1, kv = -1, fp = -1, fv = -1;
+    sg_files_count_kinds(SG_AREA_PHOTOS, 0, &kp, &kv);
+    sg_files_count_kinds(SG_AREA_PHOTOS, ef.id, &fp, &fv);
+    CHECK(kv == 1 && kp == sg_files_count_area(SG_AREA_PHOTOS) - 1 && fp == 0 && fv == 1,
+          "videos: counted by kind in the area and in the folder");
+    static const uint8_t vprev[] = { 0xff, 0xd8, 0xff, 0xe0, 1, 2, 3 };
+    CHECK(sg_files_item_preview(vid.id, &b, &bl) == 0 && bl == sizeof(vprev) && !memcmp(b, vprev, bl),
+          "videos: the item's preview is the message's");
+    sg_files_free(b, bl);
+    CHECK(sg_files_chat_remove(6, "msgV") == 0 && sg_files_item_preview(vid.id, &b, &bl) == 0 && bl == sizeof(vprev),
+          "videos: removed from the chat, the vault's video keeps its preview");
+    sg_files_free(b, bl);
+    CHECK(sg_files_load(vid.id, 30000, &b, &bl) == 0 && bl == 30000, "videos: and the video itself");
+    sg_files_free(b, bl);
+    CHECK(sg_files_chat_preview(6, "msgV", &b, &bl) != 0 && sg_files_chat_get(6, "msgV", &ci) == 0 && !ci.has_preview,
+          "videos: the chat shows no preview for the removed message");
+    sg_files_free(b, bl);
+    /* one filed under Files (before addendum 3) moves on the next open */
+    CHECK(sg_files_test_refile(vid.id, SG_AREA_FILES, 6, "Emil") == 0 && find_named(SG_AREA_FILES, 0, "Emil", NULL) &&
+              sg_files_count_kinds(SG_AREA_PHOTOS, 0, &kp, &kv) == 0 && kv == 0,
+          "videos: (a video filed under Files, as before)");
+    sg_files_close();
+    CHECK(sg_files_open() == 0 && !find_named(SG_AREA_FILES, 0, "Emil", NULL) &&
+              find_named(SG_AREA_PHOTOS, ef.id, "clip.mp4", NULL) &&
+              sg_files_count_kinds(SG_AREA_PHOTOS, 0, &kp, &kv) == 0 && kv == 1,
+          "videos: moved on open into the contact's folder of Photos & videos, the emptied folder gone");
+    sg_files_close();
+    CHECK(sg_files_open() == 0 && find_named(SG_AREA_PHOTOS, ef.id, "clip.mp4", NULL),
+          "videos: the move was stored");
+    nf = dir_files(NULL, NULL);
+    CHECK(sg_files_delete(vid.id) == 0 && dir_files(NULL, NULL) == nf - 2 && sg_files_item_preview(vid.id, &b, &bl) != 0,
+          "videos: deleted from the vault, the video and its preview gone from the card");
 
     /* own files: the index and every stored file */
     char own[64][13];

@@ -223,7 +223,7 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
 # on a host directory; the profile's keys are stubbed in the test
 mkdir -p "$OUT/store"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
 
 # Picture decoding (components/sg_image): the libjpeg-turbo decoder in 8 bits,
 # LodePNG's decoder, sg_image; every heap block counted (sg_image_host_alloc)

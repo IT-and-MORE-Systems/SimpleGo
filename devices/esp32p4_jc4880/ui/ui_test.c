@@ -1089,6 +1089,24 @@ static void hit_test(int x, int y)
     ESP_LOGI(TAG, "%s", line);
 }
 
+/* "pinch CX CY D0 D1 MS": two fingers on a horizontal line through CX,CY,
+ * D0 px apart, moved to D1 px apart in MS ms, then lifted (they reach the
+ * viewer as the panel's points, p4_board_touch_inject) */
+static void pinch(int cx, int cy, int d0, int d1, int ms)
+{
+    int steps = ms / 16;
+    if (steps < 1) steps = 1;
+    for (int i = 0; i <= steps; i++) {
+        int d = d0 + (d1 - d0) * i / steps;
+        int16_t x[2] = { (int16_t)(cx - d / 2), (int16_t)(cx + d / 2) }, y[2] = { (int16_t)cy, (int16_t)cy };
+        p4_board_touch_inject(2, x, y);
+        vTaskDelay(pdMS_TO_TICKS(16));
+    }
+    p4_board_touch_inject(0, NULL, NULL);
+    vTaskDelay(pdMS_TO_TICKS(60));
+    p4_board_touch_inject(-1, NULL, NULL);
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
@@ -1100,6 +1118,8 @@ bool ui_test_line(const char *line)
         find_text(line + 5, false);
     } else if (sscanf(line, "hit %d %d", &a, &b) == 2) {
         hit_test(a, b);
+    } else if ((e = 0, sscanf(line, "pinch %d %d %d %d %d", &a, &b, &c, &d, &e)) == 5) {
+        pinch(a, b, c, d, e);
     } else if (strncmp(line, "findall ", 8) == 0) {
         find_all(line + 8);
     } else if (strncmp(line, "findlast ", 9) == 0) {
@@ -1316,7 +1336,10 @@ void ui_test_start(void)
         usb_serial_jtag_driver_install(&cfg);
         usb_serial_jtag_vfs_use_driver();
     }
-    xTaskCreatePinnedToCore(test_task, "ui_test", 12288, NULL, 2, NULL, 0);
+    /* above the LVGL task (it sleeps between steps): below it, a busy frame
+     * loop held the virtual finger back for up to 90 ms and a drag looked
+     * uneven (addendum 3); a real finger is read in the LVGL task */
+    xTaskCreatePinnedToCore(test_task, "ui_test", 12288, NULL, 5, NULL, 1);
     ESP_LOGW(TAG, "TEST BUILD: the serial console drives the UI");
 }
 

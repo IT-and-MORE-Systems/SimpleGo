@@ -324,6 +324,13 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     if (!out) return SMP_CONN_ERR_ARG;
     memset(out, 0, sizeof(*out));
     if (!host || !host[0] || port <= 0 || port > 65535 || !block) return SMP_CONN_ERR_ARG;
+    /* Every connection goes through the one host choice (smp_cmd.h): an
+     * address with both hosts was already resolved to one by it; an onion
+     * name alone is never dialled in DIRECT. */
+    if (!smp_host_choose(host, NULL, smp_onion_allowed())) {
+        ESP_LOGW(TAG, "Relay: onion host, not reachable in this transport mode");
+        return SMP_CONN_ERR_UNREACHABLE;
+    }
     if (!key_hash || sodium_is_zero(key_hash, 32)) {
         ESP_LOGE(TAG, "Refusing %s:%d: no key hash for this relay", host, port);
         return SMP_CONN_ERR_NO_KEYHASH;

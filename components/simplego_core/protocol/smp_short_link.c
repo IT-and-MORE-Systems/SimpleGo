@@ -194,14 +194,13 @@ bool sl_preset_key_hash(const char *host, uint8_t key_hash[32])
 
 const char *sl_use_host(const sl_link_t *l)
 {
-    const char *plain = NULL;
+    const char *clear = NULL, *onion = NULL;
     for (int i = 0; i < l->n_hosts; i++) {
-        size_t n = strlen(l->hosts[i]);
-        bool onion = n >= 6 && strcmp(l->hosts[i] + n - 6, ".onion") == 0;
-        if (onion && smp_onion_allowed()) return l->hosts[i];
-        if (!onion && !plain) plain = l->hosts[i];
+        bool o = smp_host_is_onion(l->hosts[i], strlen(l->hosts[i]));
+        if (o && !onion) onion = l->hosts[i];
+        if (!o && !clear) clear = l->hosts[i];
     }
-    return plain;
+    return smp_host_choose(clear, onion, smp_onion_allowed());
 }
 
 /* ---------------- link string ---------------- */

@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include "sodium.h"
 #include "simplego_core.h"   // SG_MAX_CONTACTS
 
@@ -65,7 +66,7 @@ typedef struct {
 // ============== Peer Queue Structure ==============
 
 typedef struct {
-    char host[64];
+    char host[64];                      // the relay's host (its clearnet one if it has one)
     int port;
     uint8_t key_hash[32];
     char key_hash_b64[48];
@@ -80,7 +81,15 @@ typedef struct {
     int has_e2e;                        // 1 if e2e keys are present
     
     int valid;
+
+    // Phone 18t: the relay's onion host if its address lists one, "" if
+    // not. Stored after the older fields: a record without it (Phone 18
+    // and before) still loads. The host used is peer_queue_host().
+    char onion_host[64];
 } peer_queue_t;
+
+/* Size of a peer_queue_t record stored before onion_host existed. */
+#define PEER_QUEUE_V1_SIZE  offsetof(peer_queue_t, onion_host)
 
 // ============== Peer Connection Structure ==============
 

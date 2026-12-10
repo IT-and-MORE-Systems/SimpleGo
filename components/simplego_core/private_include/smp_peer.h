@@ -17,6 +17,14 @@
 // ============== Global Declarations ==============
 
 extern peer_queue_t pending_peer;
+
+/** The host to connect to for q in the current mode (smp_host_choose of
+ *  its hosts), NULL if none is usable. */
+const char *peer_queue_host(const peer_queue_t *q);
+
+/** Set q's hosts from h (the clearnet host in host if there is one, else
+ *  the onion host; the onion host also in onion_host). */
+void peer_queue_set_hosts(peer_queue_t *q, const smp_hosts_t *h);
 /* The pending peer queue is sender-securable ("q=m" in its URI):
  * set by the invitation parser, read by send_agent_confirmation(). */
 extern bool pending_peer_snd_secure;

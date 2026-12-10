@@ -91,9 +91,9 @@ sl_err_t sl_parse(const char *s, size_t len, sl_link_t *out);
 /** Key hash of a preset server by host name; false if not a preset. */
 bool sl_preset_key_hash(const char *host, uint8_t key_hash[32]);
 
-/** The host the device uses: the first that is not an onion address, or
- *  in TOR_STRICT the first onion address if the link has one
- *  (smp_set_onion_allowed). NULL if none is usable. */
+/** The host the device uses: smp_host_choose() of the link's hosts (in
+ *  TOR_STRICT its onion host if it has one, else its other host; in DIRECT
+ *  never an onion host). NULL if none is usable. */
 const char *sl_use_host(const sl_link_t *l);
 
 typedef struct {

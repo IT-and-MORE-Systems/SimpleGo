@@ -53,6 +53,17 @@ peer_connection_t peer_conn = {0};
 bool pending_peer_snd_secure = false;
 uint16_t pending_peer_agent_version = SMP_AGENT_VERSION_MAX;
 
+const char *peer_queue_host(const peer_queue_t *q)
+{
+    return q ? smp_host_choose(q->host, q->onion_host, smp_onion_allowed()) : NULL;
+}
+
+void peer_queue_set_hosts(peer_queue_t *q, const smp_hosts_t *h)
+{
+    snprintf(q->host, sizeof(q->host), "%s", h->clear[0] ? h->clear : h->onion);
+    snprintf(q->onion_host, sizeof(q->onion_host), "%s", h->onion);
+}
+
 // ============== Peer Connection State ==============
 
 static struct {
@@ -151,6 +162,13 @@ static void peer_set_target(const char *host, int port, const uint8_t key_hash[3
 }
 
 bool peer_connect(const char *host, int port, const uint8_t key_hash[32], int slot) {
+    if (!host || !host[0]) {
+        /* the relay's address has no host for this mode (an onion host
+         * only, in DIRECT: smp_host_choose) */
+        ESP_LOGE(TAG, "[FAIL] the relay has no host usable in this transport mode");
+        smp_notify_ui_status(smp_conn_ui_text(SMP_CONN_ERR_UNREACHABLE));
+        return false;
+    }
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "[CONN] CONNECTING TO PEER SERVER...");
     ESP_LOGI(TAG, "   Host: %s:%d", host, port);
@@ -193,6 +211,14 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32], int sl
 
 /* Reconnect to the relay of the active contact. */
 static bool peer_reconnect(void) {
+    /* the mode may have changed since the target was set: choose again
+     * from the active contact's hosts (smp_host_choose) */
+    if (peer_state.last_slot >= 0 && pending_peer.valid) {
+        const char *h = peer_queue_host(&pending_peer);
+        if (h && strcmp(h, peer_state.last_host) != 0) {
+            snprintf(peer_state.last_host, sizeof(peer_state.last_host), "%s", h);
+        }
+    }
     if (peer_state.last_host[0] == '\0' || peer_state.last_port == 0) {
         ESP_LOGE(TAG, "   [FAIL] No relay known for reconnect");
         return false;
@@ -237,11 +263,10 @@ static bool peer_prepare_for_contact(contact_t *contact) {
         return false;
     }
 
-    // Save old host for comparison
+    // Save old host for comparison (the one connected to)
     char old_host[64];
     int old_port = pending_peer.port;
-    strncpy(old_host, pending_peer.host, sizeof(old_host) - 1);
-    old_host[63] = '\0';
+    snprintf(old_host, sizeof(old_host), "%s", peer_state.last_host);
 
     // Load this contact's peer state from NVS
     if (!peer_load_state(contact_idx)) {
@@ -256,10 +281,10 @@ static bool peer_prepare_for_contact(contact_t *contact) {
     // If connected to a DIFFERENT server, or verified with another keyHash
     // than this contact's, disconnect first
     if (peer_state.connected &&
-        (strcmp(old_host, pending_peer.host) != 0 || old_port != pending_peer.port ||
+        (strcmp(old_host, peer_state.last_host) != 0 || old_port != pending_peer.port ||
          sodium_memcmp(peer_state.conn_key_hash, peer_state.last_key_hash, 32) != 0)) {
         ESP_LOGW(TAG, "peer_prepare: server changed %s:%d -> %s:%d, disconnecting",
-                 old_host, old_port, pending_peer.host, pending_peer.port);
+                 old_host, old_port, peer_state.last_host, pending_peer.port);
         peer_disconnect();
     }
     // Where streams can share a circuit (not DIRECT), a connection opened
@@ -274,7 +299,7 @@ static bool peer_prepare_for_contact(contact_t *contact) {
     peer_state.last_slot = contact_idx;
 
     ESP_LOGI(TAG, "peer_prepare: contact [%d] -> %s:%d, queue %02x%02x%02x%02x...",
-             contact_idx, pending_peer.host, pending_peer.port,
+             contact_idx, peer_state.last_host, pending_peer.port,
              pending_peer.queue_id[0], pending_peer.queue_id[1],
              pending_peer.queue_id[2], pending_peer.queue_id[3]);
     return true;
@@ -1162,25 +1187,17 @@ static const uint8_t *rd_bytes(rd_t *r, size_t len)
     return b;
 }
 
-/* SMPServer: hosts (count, then shortStrings), port, keyHash. Picks the
- * first host that is not an onion address, or in TOR_STRICT the first onion
- * address if there is one (smp_set_onion_allowed). */
-static void rd_server(rd_t *r, char *host, size_t host_cap, int *port, uint8_t key_hash[32])
+/* SMPServer: hosts (count, then shortStrings), port, keyHash. Every host
+ * kind is noted in *hosts; the one to use is smp_hosts_use(). */
+static void rd_server(rd_t *r, smp_hosts_t *hosts, int *port, uint8_t key_hash[32])
 {
-    host[0] = '\0';
-    const bool want_onion = smp_onion_allowed();
-    bool have_onion = false;
-    uint8_t hosts = rd_u8(r);
-    if (hosts == 0) r->bad = true;
-    for (uint8_t i = 0; i < hosts && !r->bad; i++) {
+    memset(hosts, 0, sizeof(*hosts));
+    uint8_t n_hosts = rd_u8(r);
+    if (n_hosts == 0) r->bad = true;
+    for (uint8_t i = 0; i < n_hosts && !r->bad; i++) {
         uint8_t hl = rd_u8(r);
         const uint8_t *h = rd_bytes(r, hl);
-        if (!h || have_onion || hl == 0 || hl >= host_cap) continue;
-        bool onion = hl >= 6 && memcmp(&h[hl - 6], ".onion", 6) == 0;
-        if (onion ? !want_onion : host[0] != '\0') continue;
-        memcpy(host, h, hl);
-        host[hl] = '\0';
-        if (onion) have_onion = true;
+        if (h) smp_hosts_add(hosts, (const char *)h, hl);
     }
     uint8_t pl = rd_u8(r);
     const uint8_t *ps = rd_bytes(r, pl);
@@ -1195,7 +1212,7 @@ static void rd_server(rd_t *r, char *host, size_t host_cap, int *port, uint8_t k
     const uint8_t *kh = rd_bytes(r, kl);
     if (kl != 32 || !kh) { r->bad = true; return; }
     memcpy(key_hash, kh, 32);
-    if (!host[0]) r->bad = true;
+    if (!smp_hosts_use(hosts)) r->bad = true;
 }
 
 /* The confirmation on the new queue (step 3), SEND signed with the new key */
@@ -1289,10 +1306,11 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
     uint8_t vh_min = rd_u8(&r), vl_min = rd_u8(&r);
     uint8_t vh_max = rd_u8(&r), vl_max = rd_u8(&r);
     uint16_t vmin = (uint16_t)(vh_min << 8 | vl_min), vmax = (uint16_t)(vh_max << 8 | vl_max);
-    char host[64];
+    smp_hosts_t hosts;
     int port = 0;
     uint8_t key_hash[32];
-    rd_server(&r, host, sizeof(host), &port, key_hash);
+    rd_server(&r, &hosts, &port, key_hash);
+    const char *host = smp_hosts_use(&hosts);
     uint8_t sid_len = rd_u8(&r);
     const uint8_t *sid = rd_bytes(&r, sid_len);
     uint8_t dh_len = rd_u8(&r);
@@ -1301,13 +1319,13 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
     if (!r.bad && r.o < r.n && strchr("MCTF", (char)r.p[r.o])) mode = (char)r.p[r.o++];
     uint8_t has_old = rd_u8(&r);
     size_t old_start = r.o;
-    char old_host[64];
+    smp_hosts_t old_hosts;
     int old_port = 0;
     uint8_t old_kh[32];
     const uint8_t *old_sid = NULL;
     uint8_t old_sid_len = 0;
     if (has_old == '1') {
-        rd_server(&r, old_host, sizeof(old_host), &old_port, old_kh);
+        rd_server(&r, &old_hosts, &old_port, old_kh);
         old_sid_len = rd_u8(&r);
         old_sid = rd_bytes(&r, old_sid_len);
     }
@@ -1346,7 +1364,7 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
     }
 
     ESP_LOGI(TAG, "[ROT] Contact [%d] moves our send queue: %s:%d -> %s:%d",
-             idx, pending_peer.host, pending_peer.port, host, port);
+             idx, peer_state.last_host, pending_peer.port, host ? host : "?", port);
     smp_notify_ui_status("Contact changes relay...");
 
     /* ---- Keys: reuse those of an unfinished switch to the same queue ---- */
@@ -1379,7 +1397,7 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
     /* ---- The new peer queue ---- */
     peer_queue_t old_peer = pending_peer;
     peer_queue_t new_peer = pending_peer;
-    snprintf(new_peer.host, sizeof(new_peer.host), "%s", host);
+    peer_queue_set_hosts(&new_peer, &hosts);
     new_peer.port = port;
     memcpy(new_peer.key_hash, key_hash, 32);
     memset(new_peer.queue_id, 0, sizeof(new_peer.queue_id));
@@ -1390,7 +1408,7 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
 
     bool ok = false;
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
-    if (block && peer_connect(new_peer.host, new_peer.port, new_peer.key_hash, idx)) {
+    if (block && peer_connect(peer_queue_host(&new_peer), new_peer.port, new_peer.key_hash, idx)) {
         ok = peer_send_skey(block, sid, sid_len, rec->keys.auth_public, rec->keys.auth_private);
         if (!ok) ESP_LOGW(TAG, "[ROT] SKEY on the new queue failed");
         ok = ok && peer_send_switch_confirmation(block, sid, sid_len, new_peer.dh_public,
@@ -1447,7 +1465,8 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
     sodium_memzero(&new_peer, sizeof(new_peer));
 
     if (saved) {
-        ESP_LOGI(TAG, "[ROT] Contact [%d] now receives our messages on %s:%d", idx, host, port);
+        ESP_LOGI(TAG, "[ROT] Contact [%d] now receives our messages on %s:%d", idx,
+                 host ? host : "?", port);
         smp_notify_ui_status("Contact changed relay");
     }
     return saved;
@@ -1491,13 +1510,16 @@ bool peer_load_state(uint8_t contact_idx) {
 
     size_t loaded_len = 0;
     peer_queue_t loaded;
+    memset(&loaded, 0, sizeof(loaded));
     esp_err_t ret = smp_storage_load_blob(key, &loaded, sizeof(peer_queue_t), &loaded_len);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "[FAIL] peer_load_state('%s') FAILED: %s", key, esp_err_to_name(ret));
         return false;
     }
 
-    if (loaded_len != sizeof(peer_queue_t)) {
+    if (loaded_len == PEER_QUEUE_V1_SIZE) {
+        memset(loaded.onion_host, 0, sizeof(loaded.onion_host));   /* stored before Phone 18t */
+    } else if (loaded_len != sizeof(peer_queue_t)) {
         ESP_LOGE(TAG, "[FAIL] peer_load_state: size mismatch! got %zu, expected %zu",
                  loaded_len, sizeof(peer_queue_t));
         return false;
@@ -1520,7 +1542,8 @@ bool peer_load_state(uint8_t contact_idx) {
     sndk_load(contact_idx);
 
     // Set peer_state reconnect info so send functions can reconnect
-    peer_set_target(pending_peer.host, pending_peer.port, pending_peer.key_hash);
+    const char *use = peer_queue_host(&pending_peer);
+    peer_set_target(use ? use : "", pending_peer.port, pending_peer.key_hash);
 
     ESP_LOGI(TAG, "[LOAD] Peer state restored: '%s' (%zu bytes)", key, loaded_len);
     ESP_LOGI(TAG, "   host: %s:%d, queueId: %02x%02x%02x%02x... (%d)",

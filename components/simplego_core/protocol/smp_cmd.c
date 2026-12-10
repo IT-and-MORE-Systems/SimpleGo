@@ -12,6 +12,7 @@
  */
 
 #include "smp_cmd.h"
+#include <stdio.h>
 #include <string.h>
 
 static const uint8_t ED25519_SPKI[12] = {
@@ -443,6 +444,103 @@ static volatile bool s_onion_allowed;
 void smp_set_onion_allowed(bool allowed) { s_onion_allowed = allowed; }
 bool smp_onion_allowed(void) { return s_onion_allowed; }
 
+bool smp_host_is_onion(const char *host, size_t len)
+{
+    static const char suf[] = ".onion";
+    if (!host || len < sizeof(suf) - 1) return false;
+    const char *t = host + len - (sizeof(suf) - 1);
+    for (size_t i = 0; i < sizeof(suf) - 1; i++) {
+        char c = t[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != suf[i]) return false;
+    }
+    return true;
+}
+
+void smp_hosts_add(smp_hosts_t *h, const char *host, size_t len)
+{
+    if (!h || !host || len == 0 || len >= SMP_HOST_MAX) return;
+    char *dst = smp_host_is_onion(host, len) ? h->onion : h->clear;
+    if (dst[0]) return;                       /* the first of its kind counts */
+    memcpy(dst, host, len);
+    dst[len] = '\0';
+}
+
+void smp_hosts_add_list(smp_hosts_t *h, const char *list, size_t len)
+{
+    size_t start = 0;
+    for (size_t i = 0; list && i <= len; i++) {
+        if (i == len || list[i] == ',') {
+            smp_hosts_add(h, list + start, i - start);
+            start = i + 1;
+        }
+    }
+}
+
+const char *smp_host_choose(const char *clear, const char *onion, bool tor_strict)
+{
+    if (clear && !clear[0]) clear = NULL;
+    if (onion && !onion[0]) onion = NULL;
+    if (clear && smp_host_is_onion(clear, strlen(clear))) {
+        if (!onion) onion = clear;
+        clear = NULL;
+    }
+    if (onion && !smp_host_is_onion(onion, strlen(onion))) onion = NULL;
+    if (tor_strict && onion) return onion;
+    return clear;
+}
+
+const char *smp_hosts_use(const smp_hosts_t *h)
+{
+    return h ? smp_host_choose(h->clear, h->onion, smp_onion_allowed()) : NULL;
+}
+
+int smp_uri_server(const char *uri, size_t len, smp_hosts_t *h, int *port)
+{
+    if (!uri || !h || !port) return -1;
+    memset(h, 0, sizeof(*h));
+    *port = 5223;
+    if (len < 6 || memcmp(uri, "smp://", 6) != 0) return -1;
+    const char *end = uri + len;
+    const char *at = memchr(uri + 6, '@', len - 6);
+    if (!at) return -1;
+    const char *a = at + 1;
+    const char *slash = a;
+    while (slash < end && *slash != '/' && *slash != '#' && *slash != '?') slash++;
+    size_t auth_len = (size_t)(slash - a);
+    const char *colon = memchr(a, ':', auth_len);
+    if (colon) {
+        int p = 0;
+        const char *q = colon + 1;
+        if (q == slash) return -1;
+        for (; q < slash; q++) {
+            if (*q < '0' || *q > '9' || (p = p * 10 + (*q - '0')) > 65535) return -1;
+        }
+        if (p == 0) return -1;
+        *port = p;
+        auth_len = (size_t)(colon - a);
+    }
+    smp_hosts_add_list(h, a, auth_len);
+
+    /* "srv=" of this queue's own query: up to a nested link */
+    const char *qe = end;
+    for (const char *s = slash; s + 6 <= end; s++) {
+        if (memcmp(s, "smp://", 6) == 0 || (s + 8 <= end && memcmp(s, "simplex:", 8) == 0)) {
+            qe = s;
+            break;
+        }
+    }
+    for (const char *s = slash; s + 4 <= qe; s++) {
+        if ((s[-1] == '?' || s[-1] == '&') && memcmp(s, "srv=", 4) == 0) {
+            const char *v = s + 4, *ve = v;
+            while (ve < qe && *ve != '&' && *ve != '#' && *ve != ' ') ve++;
+            smp_hosts_add_list(h, v, (size_t)(ve - v));
+            break;
+        }
+    }
+    return (h->clear[0] || h->onion[0]) ? 0 : -1;
+}
+
 int smp_cmd_parse_queue_info(const uint8_t *p, size_t n, smp_queue_info_t *out,
                              size_t *used) {
     if (!p || !out) return -1;
@@ -453,27 +551,18 @@ int smp_cmd_parse_queue_info(const uint8_t *p, size_t n, smp_queue_info_t *out,
     if (out->client_version < 2) return -1;      /* legacy server encoding */
     o = 2;
 
-    /* the host to use: the first that is not an onion address, or in
-     * TOR_STRICT the first onion address if there is one */
+    /* every host is noted; the one to use is smp_hosts_use() */
     uint8_t hosts = p[o++];
     if (hosts == 0) return -1;
-    const bool want_onion = smp_onion_allowed();
-    bool have_onion = false;
     for (uint8_t h = 0; h < hosts; h++) {
         if (o >= n) return -1;
         uint8_t hl = p[o++];
         if (hl == 0 || o + hl > n) return -1;
-        const char *hs = (const char *)&p[o];
-        bool onion = hl >= 6 && memcmp(hs + hl - 6, ".onion", 6) == 0;
-        bool take = hl < sizeof(out->host) &&
-                    (onion ? want_onion && !have_onion : !out->host[0] && !have_onion);
-        if (take) {
-            memcpy(out->host, hs, hl);
-            out->host[hl] = '\0';
-            if (onion) have_onion = true;
-        }
+        smp_hosts_add(&out->hosts, (const char *)&p[o], hl);
         o += hl;
     }
+    const char *use = smp_hosts_use(&out->hosts);
+    if (use) snprintf(out->host, sizeof(out->host), "%s", use);
     if (!out->host[0]) return -1;
 
     /* port: decimal digits, empty for the default */

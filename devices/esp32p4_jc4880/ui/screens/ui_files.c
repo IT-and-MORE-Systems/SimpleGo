@@ -61,6 +61,7 @@ struct fb {
 
 static fb_t *s_live;
 static uint32_t s_gen;
+static bool s_deferred;         /* a pressed bubble waits to be drawn again */
 
 static void fb_draw(fb_t *f);
 
@@ -540,7 +541,16 @@ static const lv_image_dsc_t *fb_image(fb_t *f)
     if (file && !f->pic) f->pic = p4_files_pic_get(f->slot, f->id, P4_PIC_BUBBLE);
     if (f->pic) {
         f->pic_st = p4_files_pic_state(f->pic, &img);
-        if (img) return img;
+        if (img) {
+            /* the picture is there: the preview goes. Kept with a stale
+             * state, it made the bubble look changed at every tick, so it
+             * was built anew ten times a second and a finger on it lost
+             * its press (Phone 18 addendum 3) */
+            if (f->prev) p4_files_pic_release(f->prev);
+            f->prev = 0;
+            f->prev_st = P4_PIC_WAIT;
+            return img;
+        }
     }
     if (f->f.has_preview && !f->prev) f->prev = p4_files_pic_get(f->slot, f->id, P4_PIC_PREVIEW);
     if (f->prev) {
@@ -831,6 +841,15 @@ bool ui_files_removed(int slot, const char *msg_id)
     return msg_id && p4_files_get(slot, msg_id, &f) && f.state == P4_FILE_REMOVED;
 }
 
+static bool fb_pressed(const fb_t *f)
+{
+    if (!f->b) return false;
+    if (lv_obj_has_state(f->b, LV_STATE_PRESSED)) return true;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(f->b); i++)
+        if (lv_obj_has_state(lv_obj_get_child(f->b, (int32_t)i), LV_STATE_PRESSED)) return true;
+    return false;
+}
+
 bool ui_files_tick(lv_obj_t *list)
 {
     uint32_t gen = p4_files_gen();
@@ -841,8 +860,9 @@ bool ui_files_tick(lv_obj_t *list)
             (f->prev && f->prev_st == P4_PIC_WAIT))
             busy = true;
     }
-    if (gen == s_gen && !busy) return false;
+    if (gen == s_gen && !busy && !s_deferred) return false;
     s_gen = gen;
+    s_deferred = false;
     bool grew = false;
     for (fb_t *f = s_live; f; f = f->next) {
         if (f->list != list) continue;
@@ -854,6 +874,12 @@ bool ui_files_tick(lv_obj_t *list)
         }
         int ch = fb_changed(f, &n, known);
         if (!ch) continue;
+        /* never under a finger: building the bubble anew would delete the
+         * pressed object and LVGL would drop the press (no click) */
+        if (ch == 2 && fb_pressed(f)) {
+            s_deferred = true;
+            continue;
+        }
         f->f = n;
         f->known = known;
         if (ch == 1) {

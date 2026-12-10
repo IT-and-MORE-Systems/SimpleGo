@@ -82,6 +82,7 @@ static void utf8_copy(char *out, size_t cap, const char *in)
 
 typedef struct {
     uint32_t serial;
+    uint32_t gen, fgen;         /* the vault's changes and the files' when built */
     lv_obj_t *col;
     int pic[RECENT_N];
     lv_obj_t *pic_img[RECENT_N];
@@ -189,6 +190,8 @@ static void vault_build(ui_page_t *p)
 {
     vault_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
+    c->gen = ui_vault_gen();
+    c->fgen = p4_files_gen();
     bool avail = sg_vault_available() && sg_files_ready();
     bool calc = sg_profile_calc_enabled();
     ui_topbar(p->root, ui_str(S_VAULT), back, NULL);
@@ -299,7 +302,8 @@ static void vault_destroy(ui_page_t *p)
 static void vault_shown(ui_page_t *p)
 {
     /* back from an area or a note: the counts and the recent items now */
-    ui_nav_rebuild(p);
+    vault_ctx_t *c = p->ctx;
+    if (c->gen != ui_vault_gen() || c->fgen != p4_files_gen()) ui_nav_rebuild(p);
 }
 
 const ui_page_def_t ui_pg_vault = {

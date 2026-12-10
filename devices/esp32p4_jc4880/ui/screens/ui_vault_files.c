@@ -81,6 +81,7 @@ typedef struct {
 
 typedef struct {
     uint32_t serial;
+    uint32_t gen;               /* ui_vault_gen() when it was built */
     int area;
     uint32_t parent;
     lv_obj_t *col;
@@ -92,6 +93,12 @@ typedef struct {
 } list_ctx_t;
 
 static uint32_t s_serial;
+static uint32_t s_vgen = 1;     /* every change of the vault made here */
+
+uint32_t ui_vault_gen(void)
+{
+    return s_vgen;
+}
 
 /* the selection (VaultSelect) and what VaultMove moves */
 static struct {
@@ -490,6 +497,7 @@ static void list_build(ui_page_t *p, int area, uint32_t parent)
 {
     list_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
+    c->gen = s_vgen;
     c->area = area;
     c->parent = parent;
     sg_files_node_t fn;
@@ -537,8 +545,10 @@ static void folder_build(ui_page_t *p)
 
 static void list_shown(ui_page_t *p)
 {
-    /* back from a change below: the list as it is now */
-    ui_nav_rebuild(p);
+    /* back from a change elsewhere: the list as it is now (not after a
+     * sheet of its own rose: that would take the sheet with it) */
+    list_ctx_t *c = p->ctx;
+    if (c->gen != s_vgen) ui_nav_rebuild(p);
 }
 
 const ui_page_def_t ui_pg_vault_area = {
@@ -607,6 +617,7 @@ static void op_run(void *arg)
 static void op_done(void *arg)
 {
     op_t *o = arg;
+    s_vgen++;
     ESP_LOGI(TAG, "vault change %d of %d item(s): %d", (int)o->kind, o->n, o->rc);
     if (o->rc == SG_FILES_ERR_DEPTH) ui_toast(ui_str(S_VAULT_TOO_DEEP));
     else if (o->rc == SG_FILES_ERR_FULL) ui_toast(ui_str(S_VAULT_FULL));
@@ -861,6 +872,7 @@ static void select_build(ui_page_t *p)
     c->area = s_sel.area;
     c->parent = s_sel.parent;
     c->select = true;
+    c->gen = s_vgen;
     /* the top: Cancel, "3 selected", All */
     lv_obj_t *bar = ui_box(p->root);
     lv_obj_set_size(bar, UI_W, UI_TOPBAR_H);
@@ -1054,6 +1066,7 @@ static void move_build(ui_page_t *p)
 {
     list_ctx_t *c = p->ctx;
     c->area = s_mv.area;
+    c->gen = s_vgen;
     char count[48], t[96];
     ui_vault_count(s_mv.area, s_sel.n, count, sizeof(count));
     if (s_mv.kind == OP_SAVE) snprintf(t, sizeof(t), "%s", ui_str(S_SAVE_TITLE));
@@ -1144,7 +1157,8 @@ static void move_build(ui_page_t *p)
 
 static void move_shown(ui_page_t *p)
 {
-    ui_nav_rebuild(p);
+    list_ctx_t *c = p->ctx;
+    if (c->gen != s_vgen) ui_nav_rebuild(p);
 }
 
 const ui_page_def_t ui_pg_vault_move = {
@@ -1166,7 +1180,7 @@ static struct {
 } s_fd;
 
 typedef struct {
-    int dummy;
+    uint32_t gen;
 } fd_ctx_t;
 
 static void fd_move(lv_event_t *e)
@@ -1239,6 +1253,7 @@ static void fd_row(lv_obj_t *card, ui_str_t key, const char *value)
 
 static void fd_build(ui_page_t *p)
 {
+    ((fd_ctx_t *)p->ctx)->gen = s_vgen;
     sg_files_node_t n;
     memset(&n, 0, sizeof(n));
     n.duration = -1;
@@ -1343,7 +1358,7 @@ static void fd_build(ui_page_t *p)
 
 static void fd_shown(ui_page_t *p)
 {
-    ui_nav_rebuild(p);
+    if (((fd_ctx_t *)p->ctx)->gen != s_vgen) ui_nav_rebuild(p);
 }
 
 const ui_page_def_t ui_pg_file_detail = {

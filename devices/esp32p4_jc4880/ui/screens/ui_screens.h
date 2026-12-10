@@ -75,6 +75,8 @@ void ui_vault_save_chat(int slot, const char *msg_id, int area);
 void ui_vault_file_detail(uint32_t item, int slot, const char *msg_id, const char *from);
 void ui_vault_open_item(uint32_t id);
 void ui_vault_files_wipe(void);
+/* counts every change of the vault made on these pages */
+uint32_t ui_vault_gen(void);
 void ui_fileserver_wipe(void);
 extern const ui_page_def_t ui_pg_unknown;
 extern const ui_page_def_t ui_pg_unknown_info;

@@ -278,6 +278,67 @@ static void fs_details(lv_event_t *e)
     ui_vault_file_detail(s_fs.item, s_fs.slot, s_fs.id, s_fs.contact);
 }
 
+/* the history's part of "Delete from this chat" waits until the sheet is
+ * down and the row has collapsed: it rewrites the chat's file on the card,
+ * which would cost the motion frames */
+#define RM_MAX 4
+static struct {
+    int8_t slot;
+    char id[ID_MAX];
+} s_rm[RM_MAX];
+static int s_nrm;
+static lv_timer_t *s_rm_t;
+
+static void rm_flush(void)
+{
+    for (int i = 0; i < s_nrm; i++) {
+        if (!smp_request_history_remove(s_rm[i].slot, s_rm[i].id)) ESP_LOGW("UI_FILES", "history removal not queued");
+    }
+    sodium_memzero(s_rm, sizeof(s_rm));
+    s_nrm = 0;
+}
+
+static void rm_due(lv_timer_t *t)
+{
+    (void)t;
+    s_rm_t = NULL;              /* a one-shot timer deletes itself */
+    rm_flush();
+}
+
+static void rm_later(int slot, const char *id)
+{
+    if (s_nrm == RM_MAX) rm_flush();
+    s_rm[s_nrm].slot = (int8_t)slot;
+    snprintf(s_rm[s_nrm].id, sizeof(s_rm[s_nrm].id), "%s", id);
+    s_nrm++;
+    if (s_rm_t) lv_timer_delete(s_rm_t);
+    s_rm_t = lv_timer_create(rm_due, 1200, NULL);
+    lv_timer_set_repeat_count(s_rm_t, 1);
+}
+
+/* the attachment's reference goes on the worker: it writes the files'
+ * index on the card, which on the LVGL task cost the sheet's frames */
+typedef struct {
+    int8_t slot;
+    char id[ID_MAX];
+    int rc;
+} rm_job_t;
+
+static void rm_run(void *arg)
+{
+    rm_job_t *j = arg;
+    j->rc = p4_files_remove(j->slot, j->id);
+}
+
+static void rm_done(void *arg)
+{
+    rm_job_t *j = arg;
+    if (j->rc != 0) ESP_LOGW("UI_FILES", "the attachment's reference: %d", j->rc);
+    rm_later(j->slot, j->id);
+    sodium_memzero(j, sizeof(*j));
+    lv_free(j);
+}
+
 /* "Delete from this chat": the whole message leaves this chat on this
  * device (the history marks it removed, the attachment's reference goes,
  * the vault copy stays); its row collapses once the sheet is down */
@@ -287,9 +348,15 @@ static void fs_delete(lv_event_t *e)
     fs_close();
     p4_file_t st;
     if (p4_files_get(s_fs.slot, s_fs.id, &st) && st.state == P4_FILE_LOADING) return;    /* not while it loads */
-    int rc = p4_files_remove(s_fs.slot, s_fs.id);
-    if (rc != 0) ESP_LOGW("UI_FILES", "the attachment's reference: %d", rc);
-    if (!smp_request_history_remove(s_fs.slot, s_fs.id)) ESP_LOGW("UI_FILES", "history removal not queued");
+    rm_job_t *j = lv_malloc_zeroed(sizeof(*j));
+    if (j) {
+        j->slot = s_fs.slot;
+        snprintf(j->id, sizeof(j->id), "%s", s_fs.id);
+        if (!ui_work(rm_run, rm_done, j)) {
+            rm_run(j);
+            rm_done(j);
+        }
+    }
     for (fb_t *f = s_live; f; f = f->next) {
         if (f->slot == s_fs.slot && strcmp(f->id, s_fs.id) == 0 && f->b) {
             ui_conv_remove_row(lv_obj_get_parent(f->b));
@@ -990,6 +1057,12 @@ static void viewer_destroy(ui_page_t *p)
 
 void ui_files_wipe(void)
 {
+    /* the lock (the core is stopping): a removal not handed over yet is
+     * dropped; its attachment stays marked removed, so its row stays gone */
+    if (s_rm_t) lv_timer_delete(s_rm_t);
+    s_rm_t = NULL;
+    sodium_memzero(s_rm, sizeof(s_rm));
+    s_nrm = 0;
     sodium_memzero(&s_view, sizeof(s_view));
     sodium_memzero(&s_fs, sizeof(s_fs));
 }

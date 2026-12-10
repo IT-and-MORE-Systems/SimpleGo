@@ -131,6 +131,7 @@ static void located_card(lv_obj_t *col)
     if (n <= 0) return;
     lv_obj_t *c = ui_box(col);
     lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_margin_top(c, 14 - 12, 0);        /* 14 px below the grid */
     lv_obj_set_style_radius(c, UI_RADIUS_CARD, 0);
     lv_obj_set_style_bg_color(c, UI_COL(0x1A1113), 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
@@ -183,28 +184,110 @@ static void legend(lv_obj_t *col)
     }
 }
 
-/* an area's tile: Leuchtring 44, the name, the count */
-static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
+/* Vault8-B (addendum 5): a tile 76 px high, 2 px border, radius 22, the
+ * icon 14 px from its outer left edge, the name and the count beside it;
+ * icon and text centred on the tile's vertical centre */
+#define TILE_H      76
+#define TILE_GAP    12
+#define TILE_ICON   40
+#define TILE_TEXT_X (TILE_ICON + 10)
+
+static lv_obj_t *s_grid;        /* the page's grid (vaultmeasure) */
+
+/* an odd height cannot sit centred in the tile's 72 px: one more pixel
+ * below makes its centre the tile's to the pixel */
+static void even_height(lv_obj_t *o)
+{
+    lv_obj_update_layout(o);
+    if (lv_obj_get_height(o) & 1) lv_obj_set_style_pad_bottom(o, 1, 0);
+}
+
+static lv_obj_t *tile_box(lv_obj_t *grid)
 {
     lv_obj_t *t = ui_box(grid);
-    lv_obj_set_size(t, (UI_W - 48 - 12) / 2, 104);       /* Vault6Home: 104 px */
-    lv_obj_set_style_radius(t, UI_RADIUS_CARD, 0);
-    lv_obj_set_style_bg_color(t, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_size(t, (lv_obj_get_content_width(grid) - TILE_GAP) / 2, TILE_H);
+    lv_obj_set_style_radius(t, 22, 0);
+    lv_obj_set_style_bg_color(t, UI_COL(0x161618), 0);
     lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
-    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(t, 4, 0);
+    lv_obj_set_style_border_width(t, 2, 0);
+    lv_obj_set_style_border_color(t, UI_COL(0x1E1E21), 0);
+    lv_obj_set_style_pad_hor(t, 12, 0);
+    lv_obj_set_style_pad_ver(t, 0, 0);
+    return t;
+}
+
+static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
+{
+    lv_obj_t *t = tile_box(grid);
     lv_obj_set_clickable(t, true);
     ui_style_pressable(t, UI_C_LINE);
     ui_overflow(t, 16);
     lv_obj_add_event_cb(t, open_area, LV_EVENT_CLICKED, (void *)(intptr_t)area);
-    ui_icon(t, icon, 44);
-    lv_obj_t *n = ui_label(t, UI_F_HEAD, UI_C_TEXT, 22, ui_vault_area_name(area));
-    lv_obj_set_style_pad_top(n, 6, 0);
+    lv_obj_t *ic = ui_icon(t, icon, TILE_ICON);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *tx = ui_box(t);
+    lv_obj_set_size(tx, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(tx, LV_FLEX_FLOW_COLUMN);
+    lv_obj_align(tx, LV_ALIGN_LEFT_MID, TILE_TEXT_X, 0);
+    lv_obj_set_clickable(tx, false);
+    /* the name at 15 px everywhere ("Sprachnachrichten" the longest),
+     * never shrunk per tile */
+    ui_label(tx, UI_F_LABEL, UI_C_TEXT, 20, ui_vault_area_name(area));
     char cnt[64];
     ui_vault_count_in(area, 0, cnt, sizeof(cnt));
-    ui_meta(ui_label(t, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, cnt));
+    ui_label(tx, UI_F_SMALL, UI_C_META, 17, cnt);
+    even_height(tx);
 }
+
+/* the eighth place: a dashed circle and "Free slot", not tappable */
+static void free_tile(lv_obj_t *grid)
+{
+    lv_obj_t *t = tile_box(grid);
+    lv_obj_t *ic = lv_image_create(t);
+    lv_image_set_src(ic, &ui_img_free_slot_40);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *l = ui_label(t, UI_F_LABEL, 0x5C5C62, 20, ui_str(S_FREE_SLOT));
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, TILE_TEXT_X, 0);
+    even_height(l);
+}
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* "vaultmeasure": every tile's place, the icon's distance from the tile's
+ * outer left edge, the icon's and the text's centre against the tile's,
+ * and whether a name fits (its text width against its room) */
+void ui_vault_measure(void)
+{
+    if (!s_grid || !lv_obj_is_valid(s_grid)) {
+        ESP_LOGI(TAG, "measure: no vault page");
+        return;
+    }
+    lv_obj_update_layout(s_grid);
+    lv_area_t g;
+    lv_obj_get_coords(s_grid, &g);
+    ESP_LOGI(TAG, "measure: grid at %ld..%ld (%ld px wide), %ld..%ld", (long)g.x1, (long)g.x2,
+             (long)lv_area_get_width(&g), (long)g.y1, (long)g.y2);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(s_grid); i++) {
+        lv_obj_t *t = lv_obj_get_child(s_grid, (int32_t)i);
+        lv_area_t a, ia, xa;
+        lv_obj_get_coords(t, &a);
+        lv_obj_t *ic = lv_obj_get_child(t, 0), *tx = lv_obj_get_child(t, 1);
+        lv_obj_get_coords(ic, &ia);
+        lv_obj_get_coords(tx, &xa);
+        int32_t tc2 = a.y1 + a.y2, ic2 = ia.y1 + ia.y2, xc2 = xa.y1 + xa.y2;
+        /* the name: its full text width, and the room right of the icon */
+        lv_obj_t *nm = lv_obj_check_type(tx, &lv_label_class) ? tx : lv_obj_get_child(tx, 0);
+        lv_point_t sz = { 0 };
+        if (nm)
+            lv_text_get_size(&sz, lv_label_get_text(nm), lv_obj_get_style_text_font(nm, 0), 0, 0, LV_COORD_MAX,
+                             LV_TEXT_FLAG_NONE);
+        int32_t room = a.x2 - 2 - 12 - (ia.x1 + TILE_TEXT_X) + 1;
+        ESP_LOGI(TAG, "measure: tile %lu at %ld,%ld %ldx%ld; icon at +%ld (%ldx%ld); centres: icon %+ld/2, text %+ld/2 "
+                 "px; name %ld px of %ld", (unsigned long)i, (long)a.x1, (long)a.y1, (long)lv_area_get_width(&a),
+                 (long)lv_area_get_height(&a), (long)(ia.x1 - a.x1), (long)lv_area_get_width(&ia),
+                 (long)lv_area_get_height(&ia), (long)(ic2 - tc2), (long)(xc2 - tc2), (long)sz.x, (long)room);
+    }
+}
+#endif
 
 static void recent_rows(ui_vault_home_t *h, lv_obj_t *col)
 {
@@ -265,33 +348,7 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     bool avail = sg_vault_available() && sg_files_ready();
     bool calc = sg_profile_calc_enabled();
 
-    /* the header card: 2 px #2A2416 border, a dark gold gradient */
-    lv_obj_t *h = ui_box(col);
-    lv_obj_set_size(h, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(h, 16, 0);
-    lv_obj_set_style_radius(h, UI_RADIUS_CARD, 0);
-    lv_obj_set_style_border_width(h, 2, 0);
-    lv_obj_set_style_border_color(h, UI_COL(UI_C_ACC_SURFACE), 0);
-    lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(h, UI_COL(0x1D190E), 0);
-    lv_obj_set_style_bg_grad_color(h, UI_COL(0x111113), 0);
-    lv_obj_set_style_bg_grad_dir(h, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_flex_flow(h, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(h, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(h, 14, 0);
-    ui_overflow(h, 16);
-    ui_icon(h, &ui_img_lr_vault_44, 44);
-    lv_obj_t *hc = ui_box(h);
-    lv_obj_set_flex_grow(hc, 1);
-    lv_obj_set_height(hc, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(hc, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(hc, 3, 0);
-    ui_label(hc, UI_F_ROW, UI_C_TEXT, 22, ui_str(S_VAULT_HEAD));
-    lv_obj_t *hs = ui_label(hc, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ui_str(calc ? S_VAULT_HEAD_SUB : S_VAULT_HEAD_SUB_OFF));
-    ui_meta(hs);
-    lv_obj_set_width(hs, lv_pct(100));
-    lv_label_set_long_mode(hs, LV_LABEL_LONG_MODE_WRAP);
-
+    (void)calc;
     if (!avail) {
         /* without the SD card */
         lv_obj_t *box = ui_box(col);
@@ -306,19 +363,23 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
         return v;
     }
 
-    /* the six areas, two by three (addendum 4, Vault6Home) */
+    /* the eight places, two by four (addendum 5, Vault8-B) */
     lv_obj_t *grid = ui_box(col);
     lv_obj_set_size(grid, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_column(grid, 12, 0);
-    lv_obj_set_style_pad_row(grid, 12, 0);
+    lv_obj_set_style_pad_column(grid, TILE_GAP, 0);
+    lv_obj_set_style_pad_row(grid, TILE_GAP, 0);
     ui_overflow(grid, 16);
-    area_tile(grid, SG_AREA_PHOTOS, &ui_img_lr_photo_44);
-    area_tile(grid, SG_AREA_VIDEOS, &ui_img_lr_video_44);
-    area_tile(grid, SG_AREA_DOCUMENTS, &ui_img_lr_docs_44);
-    area_tile(grid, SG_AREA_FILES, &ui_img_lr_doc_44);
-    area_tile(grid, SG_AREA_NOTES, &ui_img_lr_pencil_44);
-    area_tile(grid, SG_AREA_VOICE, &ui_img_lr_mic_44);
+    lv_obj_update_layout(col);
+    area_tile(grid, SG_AREA_PHOTOS, &ui_img_lr_photo_40);
+    area_tile(grid, SG_AREA_VIDEOS, &ui_img_lr_video_40);
+    area_tile(grid, SG_AREA_AUDIO, &ui_img_lr_music_40);
+    area_tile(grid, SG_AREA_VOICE, &ui_img_lr_mic_40);
+    area_tile(grid, SG_AREA_DOCUMENTS, &ui_img_lr_docs_40);
+    area_tile(grid, SG_AREA_FILES, &ui_img_lr_doc_40);
+    area_tile(grid, SG_AREA_NOTES, &ui_img_lr_pencil_40);
+    free_tile(grid);
+    s_grid = grid;
     located_card(col);
     legend(col);
     recent_rows(v, col);
@@ -348,15 +409,17 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     lv_image_set_src(plus, &ui_img_plus_dark);
     lv_obj_move_to_index(plus, 0);
     lv_obj_set_style_pad_column(row, 8, 0);
-    ESP_LOGI(TAG, "vault: %d photo(s), %d video(s), %d document(s), %d file(s), %d note(s), %d voice message(s)",
+    ESP_LOGI(TAG, "vault: %d photo(s), %d video(s), %d audio, %d voice message(s), %d document(s), %d file(s), %d note(s)",
              sg_files_count_area(SG_AREA_PHOTOS), sg_files_count_area(SG_AREA_VIDEOS),
+             sg_files_count_area(SG_AREA_AUDIO), sg_files_count_area(SG_AREA_VOICE),
              sg_files_count_area(SG_AREA_DOCUMENTS), sg_files_count_area(SG_AREA_FILES),
-             sg_files_count_area(SG_AREA_NOTES), sg_files_count_area(SG_AREA_VOICE));
+             sg_files_count_area(SG_AREA_NOTES));
     return v;
 }
 
 void ui_vault_home_free(ui_vault_home_t *v)
 {
+    s_grid = NULL;
     if (!v) return;
     if (v->t) lv_timer_delete(v->t);
     for (int i = 0; i < RECENT_N; i++) {

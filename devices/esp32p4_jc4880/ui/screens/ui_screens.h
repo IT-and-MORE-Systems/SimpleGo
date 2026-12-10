@@ -143,6 +143,8 @@ void ui_calc_privacy_sub(char *out, size_t cap);
 typedef struct ui_vault_home ui_vault_home_t;
 ui_vault_home_t *ui_vault_home_build(lv_obj_t *col);
 void ui_vault_home_free(ui_vault_home_t *h);
+/* test builds: the vault page's tiles measured (addendum 5) */
+void ui_vault_measure(void);
 bool ui_vault_home_stale(const ui_vault_home_t *h);
 /* the chat list on one of its tabs (0 Contacts, 1 Unread, 2 Vault), from
  * any page (the GO menu's tile opens the Vault) */

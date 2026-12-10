@@ -49,7 +49,7 @@ static const char *TAG = "UI_VAULTF";
 #define TILE_BG         0x1D190E
 
 static const ui_str_t s_area_name[SG_AREA_COUNT] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE,
-                                                      S_AREA_VIDEOS, S_AREA_DOCUMENTS };
+                                                      S_AREA_VIDEOS, S_AREA_DOCUMENTS, S_AREA_AUDIO };
 
 const char *ui_vault_area_name(int area)
 {
@@ -59,8 +59,9 @@ const char *ui_vault_area_name(int area)
 /* "24 photos", "1 note" */
 void ui_vault_count(int area, int n, char *out, size_t cap)
 {
-    static const ui_str_t one[] = { S_N_PHOTOS_1, S_N_NOTES_1, S_N_FILES_1, S_N_VOICE_1, S_N_VIDEOS_1, S_N_DOCS_1 };
-    static const ui_str_t many[] = { S_N_PHOTOS, S_N_NOTES, S_N_FILES, S_N_VOICE, S_N_VIDEOS, S_N_DOCS };
+    static const ui_str_t one[] = { S_N_PHOTOS_1, S_N_NOTES_1, S_N_FILES_1, S_N_VOICE_1, S_N_VIDEOS_1, S_N_DOCS_1,
+                                    S_N_FILES_1 };
+    static const ui_str_t many[] = { S_N_PHOTOS, S_N_NOTES, S_N_FILES, S_N_VOICE, S_N_VIDEOS, S_N_DOCS, S_N_FILES };
     int a = area >= 0 && area < SG_AREA_COUNT ? area : -1;
     if (n == 1) snprintf(out, cap, "%s", ui_str(a >= 0 ? one[a] : S_N_ITEMS_1));
     else snprintf(out, cap, ui_str(a >= 0 ? many[a] : S_N_ITEMS), n);
@@ -508,7 +509,7 @@ static void grid_cell(list_ctx_t *c, lv_obj_t *grid, const sg_files_node_t *f)
         lv_obj_set_style_pad_row(box, 4, 0);
         lv_obj_t *mk;
         if (f->area == SG_AREA_NOTES) mk = ui_icon(box, &ui_img_lr_note_44, 44);
-        else mk = icon_tile(box, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : &ui_img_doc_20, 0x26262A);
+        else mk = icon_tile(box, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : f->area == SG_AREA_AUDIO ? &ui_img_music_22 : &ui_img_doc_20, 0x26262A);
         lv_obj_set_style_margin_bottom(mk, 4, 0);
         const char *title = f->area == SG_AREA_VOICE ? ui_str(S_FILE_VOICE) : f->name;
         lv_obj_t *t = ui_label(box, UI_F_LABEL_S, UI_C_TEXT, 19, title);
@@ -552,7 +553,7 @@ static void list_row(list_ctx_t *c, lv_obj_t *card, const sg_files_node_t *f)
     } else if (f->area == SG_AREA_NOTES) {
         mk = ui_icon(r, &ui_img_lr_note_44, 48);
     } else {
-        mk = icon_tile_n(r, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : &ui_img_doc_20, 0x1E1E21, 48);
+        mk = icon_tile_n(r, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : f->area == SG_AREA_AUDIO ? &ui_img_music_22 : &ui_img_doc_20, 0x1E1E21, 48);
     }
     /* the shield over the thumbnail's corner */
     ui_overflow(mk, 10);
@@ -1910,6 +1911,7 @@ static void fd_build(ui_page_t *p)
     char note[200];
     if (voice) snprintf(note, sizeof(note), "%s", ui_str(S_FD_CANNOT_VOICE));
     else if (item && n.area == SG_AREA_DOCUMENTS) snprintf(note, sizeof(note), "%s", ui_str(S_DOC_LATER));
+    else if (item && n.area == SG_AREA_AUDIO) snprintf(note, sizeof(note), "%s", ui_str(S_AUDIO_LATER));
     else snprintf(note, sizeof(note), ui_str(S_FD_CANNOT), ty);
     lv_obj_t *nt = ui_label_center(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, UI_W - 48, note);
     lv_obj_set_style_pad_top(nt, 16, 0);

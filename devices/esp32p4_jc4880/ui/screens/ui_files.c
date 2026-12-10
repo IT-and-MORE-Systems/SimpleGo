@@ -168,11 +168,11 @@ static void vault_line(fb_t *f, lv_obj_t *parent)
     sg_files_node_t n;
     if (sg_files_get(f->f.item, &n) != SG_FILES_OK) return;
     static const ui_str_t area[] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE, S_AREA_VIDEOS,
-                                     S_AREA_DOCUMENTS };
+                                     S_AREA_DOCUMENTS, S_AREA_AUDIO };
     char path[96], where[128], line[160];
     sg_files_folder_path(f->f.item, path, sizeof(path));
-    if (path[0]) snprintf(where, sizeof(where), "%s / %s", ui_str(area[n.area < 6 ? n.area : 2]), path);
-    else snprintf(where, sizeof(where), "%s", ui_str(area[n.area < 6 ? n.area : 2]));
+    if (path[0]) snprintf(where, sizeof(where), "%s / %s", ui_str(area[n.area < 7 ? n.area : 2]), path);
+    else snprintf(where, sizeof(where), "%s", ui_str(area[n.area < 7 ? n.area : 2]));
     snprintf(line, sizeof(line), ui_str(S_FILE_IN_VAULT), where);
     lv_obj_t *r = ui_box(parent);
     lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);

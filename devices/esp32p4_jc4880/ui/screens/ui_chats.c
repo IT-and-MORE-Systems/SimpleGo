@@ -249,6 +249,13 @@ static void list_fill(ui_page_t *p)
     c->home = NULL;
     lv_obj_clean(c->list);
     lv_obj_set_style_pad_row(c->list, c->mode == 2 ? 12 : 0, 0);
+    /* the vault page (Vault8-B): 16 px from the screen's edges; the
+     * segment bar keeps its 24 */
+    lv_obj_t *col = lv_obj_get_parent(c->list);
+    lv_obj_set_style_pad_hor(col, c->mode == 2 ? 16 : 24, 0);
+    lv_obj_set_style_margin_left(c->seg, c->mode == 2 ? 8 : 0, 0);
+    if (c->mode == 2) lv_obj_set_width(c->seg, UI_W - 48);
+    else lv_obj_set_width(c->seg, lv_pct(100));
     if (c->mode == 2) {
         /* the Vault segment: VaultHome itself */
         c->home = ui_vault_home_build(c->list);

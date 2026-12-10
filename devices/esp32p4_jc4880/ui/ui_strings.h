@@ -443,6 +443,7 @@ typedef enum {
     /* Phone 18 addendum 3: Photos & videos */
     S_N_VIDEOS_1, S_N_VIDEOS,       /* "1 video", "%d videos" */
     S_AREA_VIDEOS, S_AREA_DOCUMENTS,            /* addendum 4: six areas */
+    S_AREA_AUDIO, S_AUDIO_LATER, S_FREE_SLOT,   /* addendum 5: eight places */
     S_N_DOCS_1, S_N_DOCS,
     S_VIDEO_LATER,                  /* the viewer on a video */
     S_VIEW_GRID, S_VIEW_LIST,       /* the view switch's names (the view it switches to) */

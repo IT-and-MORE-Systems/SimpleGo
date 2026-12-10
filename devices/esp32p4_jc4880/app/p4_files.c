@@ -1166,12 +1166,12 @@ void p4_files_start(void)
     }
     sg_xftp_resume();
     s_run = true;
-    if (xTaskCreatePinnedToCoreWithCaps(dl_task, "p4_dl", DL_STACK, NULL, 4, &s_dl_task, 1, MALLOC_CAP_SPIRAM) !=
+    if (xTaskCreatePinnedToCoreWithCaps(dl_task, "p4_dl", DL_STACK, NULL, 4, &s_dl_task, 0, MALLOC_CAP_SPIRAM) !=
         pdPASS) {
         s_dl_task = NULL;
         ESP_LOGE(TAG, "download task not started");
     }
-    if (xTaskCreatePinnedToCoreWithCaps(img_task, "p4_img", IMG_STACK, NULL, 3, &s_img_task, 1, MALLOC_CAP_SPIRAM) !=
+    if (xTaskCreatePinnedToCoreWithCaps(img_task, "p4_img", IMG_STACK, NULL, 3, &s_img_task, 0, MALLOC_CAP_SPIRAM) !=
         pdPASS) {
         s_img_task = NULL;
         ESP_LOGE(TAG, "picture task not started");

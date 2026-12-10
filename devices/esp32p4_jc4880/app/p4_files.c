@@ -74,6 +74,7 @@ typedef struct {
     p4_pic_state_t state;
     bool busy;                      /* being decoded */
     uint16_t refs;
+    int64_t idle_until;             /* released: kept until then for a list drawn again (us) */
     uint32_t handle;
     sg_image_t img;
     lv_image_dsc_t dsc;
@@ -741,6 +742,18 @@ static void pic_clear(pic_t *p)
     memset(p, 0, sizeof(*p));
 }
 
+#define PIC_GRACE_US    (2000 * 1000)   /* a conversation drawn again takes its pictures back */
+
+/* released pictures whose grace is over go (and all of them if force) */
+static void pic_expire(bool force)
+{
+    int64_t now = esp_timer_get_time();
+    for (int i = 0; s_pic && i < PIC_MAX; i++) {
+        pic_t *p = &s_pic[i];
+        if (p->used && !p->refs && !p->busy && (force || p->idle_until <= now)) pic_clear(p);
+    }
+}
+
 static int pic_get(int slot, const char *msg_id, uint32_t item, p4_pic_t which)
 {
     lock();
@@ -752,9 +765,17 @@ static int pic_get(int slot, const char *msg_id, uint32_t item, p4_pic_t which)
             break;
         }
     }
+    pic_expire(false);
     if (!p) {
         for (int i = 0; i < PIC_MAX && !p; i++) {
             if (!s_pic[i].used) p = &s_pic[i];
+        }
+        if (!p) {
+            /* full: the released ones go first */
+            pic_expire(true);
+            for (int i = 0; i < PIC_MAX && !p; i++) {
+                if (!s_pic[i].used) p = &s_pic[i];
+            }
         }
         if (p) {
             p->used = true;
@@ -806,7 +827,11 @@ void p4_files_pic_release(int handle)
     if (!s_mx) return;
     lock();
     pic_t *p = pic_by_handle(handle);
-    if (p && p->refs > 0 && --p->refs == 0 && !p->busy) pic_clear(p);
+    if (p && p->refs > 0 && --p->refs == 0 && !p->busy) {
+        /* a ready picture stays a moment: the list may be drawn again */
+        if (p->state == P4_PIC_READY && s_run) p->idle_until = esp_timer_get_time() + PIC_GRACE_US;
+        else pic_clear(p);
+    }
     unlock();
 }
 
@@ -964,6 +989,7 @@ static void img_task(void *arg)
     while (s_run) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
         lock();
+        pic_expire(false);              /* released pictures past their grace */
         while (s_run && s_pic) {
             /* the newest wish first: the viewer, the row just shown */
             pic_t *p = NULL;

@@ -406,6 +406,20 @@ static void mark_badge(lv_obj_t *parent, const sg_files_node_t *f, int32_t dx, i
                               : f->mark == SG_MARK_META ? &ui_img_shield_meta
                               : f->mark == SG_MARK_LOCATION ? &ui_img_shield_loc
                               : f->mark == SG_MARK_UNREADABLE ? &ui_img_shield_unknown : NULL;
+    if (f->ttl > 0) {
+        /* from a disappearing message: a timer at the top left */
+        lv_obj_t *t = ui_box(parent);
+        lv_obj_set_size(t, 22, 22);
+        lv_obj_set_style_radius(t, 11, 0);
+        lv_obj_set_style_bg_color(t, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(t, 170, 0);
+        lv_obj_set_ignore_layout(t, true);
+        lv_obj_set_clickable(t, false);
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, -dx, -dy);
+        lv_obj_t *i = lv_image_create(t);
+        lv_image_set_src(i, &ui_img_timer_14);
+        lv_obj_center(i);
+    }
     if (!img || f->area == SG_AREA_NOTES) return;      /* not read yet, or a note */
     lv_obj_t *b = lv_image_create(parent);
     lv_image_set_src(b, img);
@@ -1829,6 +1843,16 @@ static void fd_build(ui_page_t *p)
                                            (long)(n.duration % 60), sz);
     else snprintf(sub, sizeof(sub), "%s · %s", ty, sz);
     ui_label(col, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 20, sub);
+    if (item && n.ttl > 0) {
+        /* addendum 4: the device does not delete it yet (an open point) */
+        lv_obj_t *tl = ui_box(col);
+        lv_obj_set_size(tl, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(tl, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(tl, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(tl, 6, 0);
+        lv_image_set_src(lv_image_create(tl), &ui_img_timer_14);
+        ui_label(tl, UI_F_META, UI_C_META, 19, ui_str(S_TTL_FROM));
+    }
     lv_obj_t *card = ui_card(col);
     lv_obj_set_style_margin_top(card, 22, 0);
     lv_obj_set_width(card, lv_pct(100));

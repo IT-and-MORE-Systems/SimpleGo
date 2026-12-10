@@ -70,7 +70,7 @@ WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 # images without gold: never recoloured for an accent
 NEUTRAL = {
     'ui_img_play', 'ui_img_play_32',
-    'ui_img_shield_dark_20',
+    'ui_img_shield_dark_20', 'ui_img_timer_14',
     'ui_img_shield_clean', 'ui_img_shield_meta', 'ui_img_shield_loc', 'ui_img_shield_unknown',
     'ui_img_shield_clean_14', 'ui_img_shield_meta_14', 'ui_img_shield_loc_14',
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
@@ -113,6 +113,7 @@ ICONS = {
     'doc_lines': '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 12.5h7M9 15.5h7M9 18.5h4.5"/>',
     'shield_tick': '<path d="M12 3l7.5 2.8v5.7c0 4.6-3.2 8-7.5 9.4-4.3-1.4-7.5-4.8-7.5-9.4V5.8z"/>'
                    '<path d="M8.8 12l2.3 2.3 4.2-4.4"/>',
+    'timer': '<circle cx="12" cy="13.2" r="7.6"/><path d="M12 9.6v3.6l2.4 1.7M9.4 2.8h5.2"/>',
     'pencil_line': '<path d="M4 21h16"/><path d="M7.5 17.5l-.6-3.6L15.2 5.6a1.9 1.9 0 012.7 0l.9.9a1.9 1.9 0 010 2.7l-8.3 8.3z"/>',
     'clock18': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>',
     'ban': '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7"/>',
@@ -1483,6 +1484,7 @@ def main() -> int:
         ('ui_img_lr_pencil_52', leuchtring(52, 2.5, 'pencil', 22), 'FileDetail: rename'),
         ('ui_img_lr_trash_52', leuchtring(52, 2.5, 'trash18', 22), 'FileDetail, VaultSelect: delete'),
         ('ui_img_lr_shield_52', leuchtring(52, 2.5, 'shield_tick', 22), 'VaultSelectMeta: clean (addendum 4)'),
+        ('ui_img_timer_14', plain_icon('timer', 14, TEXT, 2.2), 'Vault: from a disappearing message (addendum 4)'),
         ('ui_img_shield_dark_20', plain_icon('shield_tick', 20, (0x0A, 0x0A, 0x0B), 2.0), 'FileMeta: Remove metadata'),
         # Phone 18 addendum: the unknown file server (UnknownServerFull, UnknownServerInfo)
         ('ui_img_lr_amber_96', amber_ring(), 'UnknownServerFull: the warning ring'),

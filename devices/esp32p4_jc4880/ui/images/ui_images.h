@@ -201,6 +201,7 @@ extern lv_image_dsc_t ui_img_lr_copy_52;   /* 80x80, FileDetail, VaultSelect: co
 extern lv_image_dsc_t ui_img_lr_pencil_52;   /* 80x80, FileDetail: rename (accent) */
 extern lv_image_dsc_t ui_img_lr_trash_52;   /* 80x80, FileDetail, VaultSelect: delete (accent) */
 extern lv_image_dsc_t ui_img_lr_shield_52;   /* 80x80, VaultSelectMeta: clean (addendum 4) (accent) */
+LV_IMAGE_DECLARE(ui_img_timer_14);   /* 14x14, Vault: from a disappearing message (addendum 4) */
 extern lv_image_dsc_t ui_img_shield_dark_20;   /* 20x20, FileMeta: Remove metadata */
 extern lv_image_dsc_t ui_img_lr_amber_96;   /* 152x152, UnknownServerFull: the warning ring */
 extern lv_image_dsc_t ui_img_amber_halo;   /* 236x236, UnknownServerFull: the glow behind the ring (drawn in amber) */

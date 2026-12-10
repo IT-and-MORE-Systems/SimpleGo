@@ -376,6 +376,9 @@ lv_obj_t *ui_back_button(lv_obj_t *parent, lv_event_cb_t cb, void *user)
     lv_image_set_src(b, &ui_img_go_back);
     lv_obj_set_size(b, 60, 60);
     lv_obj_set_clickable(b, true);
+    /* a finger needn't hit the chevron: 24 px more on every side (108 x
+     * 108; Sascha: Back reacted only to an exact press) */
+    lv_obj_set_ext_click_area(b, 24);
     lv_obj_set_style_image_opa(b, LV_OPA_50, LV_STATE_PRESSED);
     if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
     return b;

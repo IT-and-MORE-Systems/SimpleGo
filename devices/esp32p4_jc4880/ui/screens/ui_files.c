@@ -55,6 +55,7 @@ struct fb {
     int pic, prev;              /* picture handles: the file, the preview */
     p4_pic_state_t pic_st, prev_st;
     lv_obj_t *img, *arc, *chip, *pct, *sub;
+    lv_obj_t *ringc, *plate;    /* a picture's own targets: cancel, Load */
 };
 
 static fb_t *s_live;
@@ -366,27 +367,57 @@ static void fb_held(lv_event_t *e)
     }
 }
 
+/* Load (a file, or a picture's Load plate): from a server not known, the
+ * warning first */
+static void fb_load(fb_t *f)
+{
+    if (f->f.state == P4_FILE_ASK || p4_files_load(f->slot, f->id, P4_LOAD_TAP) == 1)
+        ui_files_warn(f->slot, f->id, f->contact);
+}
+
+/* a picture: its ring cancels, its Load plate loads; anywhere else the
+ * viewer opens, loaded or not (it shows the preview with the ring until
+ * the picture is there), a picture from a server not known after the
+ * warning */
+static void pic_tapped(fb_t *f, lv_obj_t *target)
+{
+    if (f->ringc && target == f->ringc) {
+        p4_files_cancel(f->slot, f->id);
+        return;
+    }
+    switch (f->f.state) {
+    case P4_FILE_ASK:
+        ui_files_warn(f->slot, f->id, f->contact);
+        return;
+    case P4_FILE_DECLINED:
+    case P4_FILE_TAP:
+    case P4_FILE_FAILED:
+        if (p4_files_load(f->slot, f->id, P4_LOAD_TAP) == 1) {
+            ui_files_warn(f->slot, f->id, f->contact);
+            return;
+        }
+        if (f->plate && target == f->plate) return;
+        break;
+    default:
+        break;
+    }
+    open_viewer(f);
+}
+
 static void fb_tapped(lv_event_t *e)
 {
     fb_t *f = lv_event_get_user_data(e);
     if (!f || ui_nav_busy()) return;
+    if (is_picture(f)) {
+        pic_tapped(f, lv_event_get_target_obj(e));
+        return;
+    }
     switch (f->f.state) {
-    case P4_FILE_STORED:
-    case P4_FILE_RAM:
-        if (is_picture(f) && f->pic_st == P4_PIC_READY) open_viewer(f);
-        break;
-    case P4_FILE_LOADING:
-    case P4_FILE_QUEUED:
-        if (is_picture(f)) p4_files_cancel(f->slot, f->id);
-        break;
     case P4_FILE_ASK:
-        ui_files_warn(f->slot, f->id, f->contact);
-        break;
     case P4_FILE_DECLINED:
     case P4_FILE_TAP:
     case P4_FILE_FAILED:
-        /* a server not known: the warning first */
-        if (p4_files_load(f->slot, f->id, P4_LOAD_TAP) == 1) ui_files_warn(f->slot, f->id, f->contact);
+        fb_load(f);
         break;
     default:
         break;
@@ -467,7 +498,12 @@ static void picture_body(fb_t *f, lv_obj_t *b)
         lv_obj_t *c = pill(box, UI_C_ON_GOLD, 140);
         lv_obj_set_size(c, RING_PIC, RING_PIC);
         lv_obj_center(c);
-        lv_obj_set_clickable(c, false);
+        /* loading: the ring is the cancel target (the tap bubbles to the
+         * box, which tells it apart) */
+        bool cancel = st == P4_FILE_LOADING || st == P4_FILE_QUEUED;
+        lv_obj_set_clickable(c, cancel);
+        lv_obj_set_event_bubble(c, true);
+        if (cancel) f->ringc = c;
         f->arc = ring(c, 58, 4, UI_C_GOLD_LIGHT, 46, true);
         lv_obj_center(f->arc);
         lv_arc_set_value(f->arc, st == P4_FILE_LOADING ? permille(&f->f) : 0);
@@ -495,7 +531,9 @@ static void picture_body(fb_t *f, lv_obj_t *b)
             snprintf(t, sizeof(t), ui_str(S_FILE_LOAD_SIZE), sz);
             lv_obj_t *p = load_plate(box, st == P4_FILE_TAP ? t : ui_str(S_FILE_LOAD));
             lv_obj_center(p);
-            lv_obj_set_clickable(p, false);
+            lv_obj_set_clickable(p, true);
+            lv_obj_set_event_bubble(p, true);
+            f->plate = p;
         }
     }
 }
@@ -577,6 +615,7 @@ static void fb_draw(fb_t *f)
     lv_obj_t *b = f->b;
     lv_obj_clean(b);
     f->img = f->arc = f->chip = f->pct = f->sub = NULL;
+    f->ringc = f->plate = NULL;
     /* the received bubble's corner: 18 18 18 6 */
     lv_obj_t *k = ui_box(b);
     lv_obj_set_ignore_layout(k, true);
@@ -746,10 +785,12 @@ bool ui_files_tick(lv_obj_t *list)
 
 typedef struct {
     viewer_arg_t *a;
-    int pic;
-    lv_obj_t *img, *wait;
+    int pic, prev;              /* the picture at the viewer's size; the preview */
+    lv_obj_t *img, *wait, *ringc, *arc;
     lv_timer_t *t;
-    bool ready;
+    uint32_t t0;
+    int16_t spin;
+    bool ready, full, small;    /* small: the preview is shown */
 } viewer_ctx_t;
 
 static void viewer_back(lv_event_t *e)
@@ -758,20 +799,91 @@ static void viewer_back(lv_event_t *e)
     ui_nav_pop();
 }
 
+static void viewer_ring(viewer_ctx_t *c, bool on)
+{
+    lv_obj_set_hidden(c->ringc, !on);
+}
+
+static void viewer_note(viewer_ctx_t *c, ui_str_t s)
+{
+    viewer_ring(c, false);
+    lv_label_set_text(c->wait, ui_str(s));
+    lv_obj_set_hidden(c->wait, false);
+}
+
+/* The viewer opens at once: the preview large (scaled to the screen) with
+ * the ring, the download's share while it loads and a turning arc while it
+ * is decoded; then the picture swaps in. A vault photo is there already. */
 static void viewer_poll(lv_timer_t *t)
 {
     ui_page_t *p = lv_timer_get_user_data(t);
     viewer_ctx_t *c = p->ctx;
-    const lv_image_dsc_t *img = NULL;
-    p4_pic_state_t st = c->pic ? p4_files_pic_state(c->pic, &img) : P4_PIC_BAD;
-    if (st == P4_PIC_WAIT) return;
-    lv_timer_pause(t);
-    if (img) {
-        lv_image_set_src(c->img, img);
-        lv_obj_center(c->img);
+    if (!c->a) {
+        lv_timer_pause(t);
+        if (!c->ready) {
+            c->ready = true;
+            ui_nav_ready(p);
+        }
+        return;
     }
-    if (st != P4_PIC_READY) lv_obj_set_hidden(c->wait, false);
-    if (!c->ready) {
+    /* the file: there, loading, or not to be had */
+    p4_file_t f;
+    memset(&f, 0, sizeof(f));
+    bool there = c->a->item != 0;
+    if (!there && p4_files_get(c->a->slot, c->a->id, &f)) there = f.state == P4_FILE_STORED || f.state == P4_FILE_RAM;
+    if (there && !c->pic)
+        c->pic = c->a->item ? p4_files_pic_item(c->a->item, P4_PIC_VIEWER)
+                            : p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER);
+    const lv_image_dsc_t *img = NULL;
+    p4_pic_state_t st = c->pic ? p4_files_pic_state(c->pic, &img) : P4_PIC_WAIT;
+    if (st == P4_PIC_READY && img) {
+        lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CENTER);
+        lv_image_set_src(c->img, img);
+        if (c->prev) p4_files_pic_release(c->prev);
+        c->prev = 0;
+        c->full = true;
+        c->small = false;
+        viewer_ring(c, false);
+        lv_obj_set_hidden(c->wait, true);
+        lv_timer_pause(t);
+    } else {
+        /* the preview, large, until the picture is there */
+        if (!c->prev && !c->a->item && f.has_preview) c->prev = p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_PREVIEW);
+        const lv_image_dsc_t *pv = NULL;
+        if (!c->small && c->prev && p4_files_pic_state(c->prev, &pv) == P4_PIC_READY && pv) {
+            lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CONTAIN);
+            lv_image_set_src(c->img, pv);
+            c->small = true;
+        }
+        if (st == P4_PIC_TOO_LARGE || st == P4_PIC_BAD) {
+            viewer_note(c, S_FILE_TOO_LARGE);
+            lv_timer_pause(t);
+        } else if (!there && c->a->slot >= 0 &&
+                   (f.state == P4_FILE_FAILED || f.state == P4_FILE_DECLINED || f.state == P4_FILE_ASK ||
+                    f.state == P4_FILE_TAP)) {
+            viewer_note(c, S_FILE_FAILED);
+        } else if (!there && (f.state == P4_FILE_GONE || f.state == P4_FILE_REMOVED || f.state == P4_FILE_NO_CARD)) {
+            viewer_note(c, f.state == P4_FILE_NO_CARD ? S_FILE_NO_CARD : S_FILE_GONE);
+            lv_timer_pause(t);
+        } else {
+            lv_obj_set_hidden(c->wait, true);
+            viewer_ring(c, true);
+            if (f.state == P4_FILE_LOADING && f.size) {
+                uint64_t v = f.done * 1000 / f.size;
+                lv_arc_set_rotation(c->arc, 270);
+                lv_arc_set_bg_angles(c->arc, 0, 360);
+                lv_arc_set_angles(c->arc, 0, (lv_value_precise_t)(v > 1000 ? 360 : v * 360 / 1000));
+            } else {
+                /* queued or decoding: a quarter that turns */
+                c->spin = (int16_t)((c->spin + 12) % 360);
+                lv_arc_set_rotation(c->arc, c->spin);
+                lv_arc_set_angles(c->arc, 0, 90);
+            }
+        }
+    }
+    /* the page change waits for the preview or the picture, not longer
+     * than a moment */
+    if (!c->ready && (c->full || c->small || lv_tick_elaps(c->t0) > 150)) {
         c->ready = true;
         ui_nav_ready(p);
     }
@@ -784,9 +896,19 @@ static void viewer_build(ui_page_t *p)
     lv_obj_set_style_bg_color(p->root, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
     c->img = lv_image_create(p->root);
+    lv_obj_set_size(c->img, UI_W, UI_H);
     lv_obj_center(c->img);
+    lv_obj_set_clickable(c->img, false);
+    /* the ring as on the bubble: 64 px, rgba(10,10,11,.55) */
+    c->ringc = pill(p->root, UI_C_ON_GOLD, 140);
+    lv_obj_set_size(c->ringc, RING_PIC, RING_PIC);
+    lv_obj_center(c->ringc);
+    lv_obj_set_clickable(c->ringc, false);
+    c->arc = ring(c->ringc, 58, 4, UI_C_GOLD_LIGHT, 46, true);
+    lv_obj_center(c->arc);
+    lv_obj_set_hidden(c->ringc, true);
     c->wait = ui_label_center(p->root, UI_F_BODY, UI_C_TEXT_SECONDARY, 22, UI_W - 48, ui_str(S_FILE_TOO_LARGE));
-    lv_obj_center(c->wait);
+    lv_obj_align(c->wait, LV_ALIGN_CENTER, 0, RING_PIC);
     lv_obj_set_hidden(c->wait, true);
     /* the header: Back, the contact, the day and time */
     lv_obj_t *back = ui_back_button(p->root, viewer_back, NULL);
@@ -814,9 +936,8 @@ static void viewer_build(ui_page_t *p)
                                             c->a->caption);
             lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -28);
         }
-        c->pic = c->a->item ? p4_files_pic_item(c->a->item, P4_PIC_VIEWER)
-                            : p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER);
     }
+    c->t0 = lv_tick_get();
     c->t = lv_timer_create(viewer_poll, 30, p);
     viewer_poll(c->t);
 }
@@ -828,7 +949,8 @@ static void viewer_destroy(ui_page_t *p)
     c->t = NULL;
     lv_image_set_src(c->img, NULL);
     if (c->pic) p4_files_pic_release(c->pic);
-    c->pic = 0;
+    if (c->prev) p4_files_pic_release(c->prev);
+    c->pic = c->prev = 0;
     c->a = NULL;
 }
 

@@ -58,8 +58,8 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_KEY_SEND]        = { "Send", "Senden" },
     [S_KEY_JOIN]        = { "Join", "Verbinden" },
     /* chats */
-    [S_SEG_ALL]         = { "All", "Alle" },
     [S_SEG_CONTACTS]    = { "Contacts", "Kontakte" },
+    [S_SEG_UNREAD]      = { "Unread", "Ungelesen" },
     [S_WAITING]         = { "Waiting for confirmation", "Wartet auf Bestätigung" },
     [S_CONTACT_DELETED] = { "Contact deleted this chat", "Kontakt hat den Chat gelöscht" },
     [S_CONTACT_BLOCKED] = { "Blocked by the relay", "Vom Relay gesperrt" },
@@ -72,6 +72,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_EMPTY_CHATS]     = { "No chats yet.\nPush GO to the left for a link.",
                             "Noch keine Chats.\nSchieb GO nach links für einen Link." },
     [S_EMPTY_CONTACTS]  = { "No contacts yet.", "Noch keine Kontakte." },
+    [S_EMPTY_UNREAD]    = { "No unread messages.", "Keine ungelesenen Nachrichten." },
     /* menu */
     [S_YOUR_PROFILE]    = { "Your profile", "Dein Profil" },
     [S_TILE_LINK]       = { "One-time link", "Einmal-Link" },
@@ -384,10 +385,6 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     /* the vault */
     [S_VAULT] = { "Vault",
         "Tresor" },
-    [S_VAULT_ROW_SUB] = { "Notes, only on this device",
-        "Notizen, nur auf diesem Gerät" },
-    [S_VAULT_NO_SD] = { "Needs the SD card",
-        "Braucht die SD-Karte" },
     [S_VAULT_HEAD] = { "Only on this device",
         "Nur auf diesem Gerät" },
     [S_VAULT_HEAD_SUB] = { "Encrypted with your code,\nnever sent anywhere.",
@@ -673,8 +670,6 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_REMOVE_SERVER_TEXT] = { "The next file from it asks again.", "Die nächste Datei von dort fragt wieder." },
     [S_MY_FOLDERS]      = { "My folders", "Meine Ordner" },
     [S_FS_DELETE_SUB_GONE] = { "Not in the vault: the file goes", "Nicht im Tresor: Die Datei wird gelöscht" },
-    [S_VAULT_ROW_SUB_18] = { "Photos, files and notes, only on this device",
-                             "Fotos, Dateien und Notizen, nur auf diesem Gerät" },
     [S_USI_PRACTICE_5]  = { "Files are checked when they arrive: a changed file is refused, not shown.",
                             "Dateien werden beim Empfang geprüft: Eine veränderte Datei wird abgelehnt, nicht angezeigt." },
     [S_SCAN_QR]         = { "Scan QR", "QR-Code scannen" },

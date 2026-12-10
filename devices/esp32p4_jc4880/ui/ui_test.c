@@ -926,10 +926,13 @@ static bool do_open(const char *s)
             return true;
         }
     }
-    /* Phone 18: the vault is the chat list's Vault tab */
-    if (strcmp(s, "vault") == 0) {
-        ui_chats_open_vault();
-        return true;
+    /* Phone 18: the chat list's tabs (the vault is one of them) */
+    static const char *const tabs[] = { "contacts", "unread", "vault" };
+    for (int i = 0; i < 3; i++) {
+        if (strcmp(s, tabs[i]) == 0) {
+            ui_chats_open_tab(i);
+            return true;
+        }
     }
     /* Phone 18: "open chat N" opens the conversation of contact slot N
      * (tests open their own test contacts without the list on screen) */

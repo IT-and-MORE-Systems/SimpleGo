@@ -54,7 +54,7 @@ typedef enum {
     S_KEY_SEND,
     S_KEY_JOIN,
     /* chats */
-    S_SEG_ALL,
+    S_SEG_UNREAD,
     S_SEG_CONTACTS,
     S_WAITING,
     S_CONTACT_DELETED,
@@ -67,6 +67,7 @@ typedef enum {
     S_YESTERDAY,
     S_EMPTY_CHATS,
     S_EMPTY_CONTACTS,
+    S_EMPTY_UNREAD,
     /* menu */
     S_YOUR_PROFILE,
     S_TILE_LINK,
@@ -265,8 +266,6 @@ typedef enum {
     S_EMG_SAVED,
     /* the vault */
     S_VAULT,
-    S_VAULT_ROW_SUB,
-    S_VAULT_NO_SD,
     S_VAULT_HEAD,
     S_VAULT_HEAD_SUB,
     S_VAULT_HEAD_SUB_OFF,
@@ -494,7 +493,6 @@ typedef enum {
     S_REMOVE,
     S_REMOVE_SERVER,
     S_REMOVE_SERVER_TEXT,
-    S_VAULT_ROW_SUB_18,
     S_MY_FOLDERS,
     S_FS_DELETE_SUB_GONE,
     S_COUNT

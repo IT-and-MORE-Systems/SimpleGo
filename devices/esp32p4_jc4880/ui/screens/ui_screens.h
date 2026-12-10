@@ -137,8 +137,9 @@ typedef struct ui_vault_home ui_vault_home_t;
 ui_vault_home_t *ui_vault_home_build(lv_obj_t *col);
 void ui_vault_home_free(ui_vault_home_t *h);
 bool ui_vault_home_stale(const ui_vault_home_t *h);
-/* the chat list on its Vault tab, from any page (the GO menu's tile) */
-void ui_chats_open_vault(void);
+/* the chat list on one of its tabs (0 Contacts, 1 Unread, 2 Vault), from
+ * any page (the GO menu's tile opens the Vault) */
+void ui_chats_open_tab(int mode);
 extern const ui_page_def_t ui_pg_note;
 extern const ui_page_def_t ui_pg_note_edit;
 

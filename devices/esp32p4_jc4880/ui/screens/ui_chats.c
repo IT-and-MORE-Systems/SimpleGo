@@ -5,10 +5,11 @@
  *
  * Rows come from the core: names (sg_contact_name), state
  * (sg_contact_state), and the last message, time and unread count from
- * the chat summaries the core keeps in RAM (sg_chat_summary). "All" lists
- * every contact by last activity, "Contacts" by name. The "Vault" segment
- * shows VaultHome itself (Phone 18); the vault row at the end of "All"
- * opens that tab.
+ * the chat summaries the core keeps in RAM (sg_chat_summary). Three
+ * segments (Sascha, Phone 18 addendum 2): "Contacts" lists every contact,
+ * by the last message; "Unread" only
+ * those with messages not read yet, by the last message; "Vault" shows
+ * VaultHome itself. The vault has no row among the chats.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -17,7 +18,6 @@
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
 #include "sg_profile.h"
-#include "sg_vault.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -226,7 +226,7 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
 
 typedef struct {
     lv_obj_t *seg, *list;
-    int mode;                   /* 0 all, 1 contacts, 2 the vault */
+    int mode;                   /* 0 contacts, 1 unread, 2 the vault */
     ui_vault_home_t *home;      /* the Vault tab's content */
     bool refresh_due;
     bool shown;                 /* shown once: the list was built for it */
@@ -238,36 +238,7 @@ static int s_mode;              /* the segment survives the page */
 
 static void show_tab(ui_page_t *p, int mode);
 
-static void open_vault(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    if (p && !ui_nav_busy()) show_tab(p, 2);
-}
-
-/* Main.dc.html: the vault after the chats (80 px, Leuchtring 52, 17/22
- * and 15/20) */
-static void vault_row(ui_page_t *p, lv_obj_t *list)
-{
-    lv_obj_t *r = ui_box(list);
-    lv_obj_set_size(r, lv_pct(100), 80);
-    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(r, 16, 0);
-    ui_overflow(r, 16);
-    ui_style_pressable(r, UI_C_BACKGROUND);
-    lv_obj_add_event_cb(r, open_vault, LV_EVENT_CLICKED, p);
-    ui_icon(r, &ui_img_lr_vault_52, 52);
-    lv_obj_t *col = ui_box(r);
-    lv_obj_set_flex_grow(col, 1);
-    lv_obj_set_height(col, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, 4, 0);
-    ui_label(col, UI_F_HEAD, UI_C_TEXT, 22, ui_str(S_VAULT));
-    lv_obj_t *s = ui_label(col, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 20,
-                           ui_str(sg_vault_available() ? S_VAULT_ROW_SUB_18 : S_VAULT_NO_SD));
-    lv_obj_set_width(s, lv_pct(100));
-    ui_label_one_line(s);
-}
+static void show_tab(ui_page_t *p, int mode);
 
 static void list_fill(ui_page_t *p)
 {
@@ -291,24 +262,28 @@ static void list_fill(ui_page_t *p)
     for (int i = 0; i < SG_MAX_CONTACTS; i++) {
         if (!sg_contact_is_active(i)) continue;
         sg_chat_summary_t s;
+        bool has = sg_chat_summary(i, &s);
+        if (c->mode == 1 && (!has || s.unread == 0)) continue;
         e[n].idx = i;
-        e[n].ts = sg_chat_summary(i, &s) ? s.timestamp : 0;
+        e[n].ts = has ? s.timestamp : 0;
         ui_contact_name(i, e[n].name, sizeof(e[n].name));
         n++;
     }
-    qsort(e, n, sizeof(entry_t), c->mode == 0 ? by_time : by_name);
+    bool name = false;     /* Contacts: by the last message */
+    qsort(e, n, sizeof(entry_t), name ? by_name : by_time);
     for (int i = 0; i < n; i++) ui_chat_row(c->list, e[i].idx, false, true);
     lv_free(e);
     if (n == 0) {
         lv_obj_t *l = ui_label_center(c->list, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48,
-                                      ui_str(c->mode == 0 ? S_EMPTY_CHATS : S_EMPTY_CONTACTS));
+                                      ui_str(c->mode == 0 ? S_EMPTY_CHATS : S_EMPTY_UNREAD));
         lv_obj_set_style_pad_top(l, 48, 0);
         lv_obj_set_style_pad_bottom(l, 48, 0);
     }
-    if (c->mode == 0) vault_row(p, c->list);
     lv_obj_update_layout(c->list);
     lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
-    ESP_LOGI(TAG, "list: %d contact(s) in %lld ms%s", n, (esp_timer_get_time() - t0) / 1000,
+    ESP_LOGI(TAG, "list (%s): %d contact(s) in %lld ms%s",
+             c->mode == 1 ? "unread" : name ? "contacts by name" : "contacts by the last message", n,
+             (esp_timer_get_time() - t0) / 1000,
              ui_nav_rows_running(p) ? " (its rows were still coming in)" : "");
 }
 
@@ -328,15 +303,16 @@ static void seg_changed(lv_event_t *e)
     show_tab(p, ui_segment_get(lv_event_get_current_target(e)));
 }
 
-void ui_chats_open_vault(void)
+void ui_chats_open_tab(int mode)
 {
-    s_mode = 2;
+    if (mode < 0 || mode > 2) return;
+    s_mode = mode;
     ui_page_t *p = ui_nav_find(&ui_pg_chats);
     if (p && p->ctx) {
         chats_ctx_t *c = p->ctx;
-        if (c->mode != 2) {
-            c->mode = 2;
-            ui_segment_set(c->seg, 2);
+        if (c->mode != mode) {
+            c->mode = mode;
+            ui_segment_set(c->seg, mode);
             lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
             list_fill(p);
         }
@@ -391,7 +367,7 @@ static void chats_build(ui_page_t *p)
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 18, 0);
 
-    const char *segs[3] = { ui_str(S_SEG_ALL), ui_str(S_SEG_CONTACTS), ui_str(S_VAULT) };
+    const char *segs[3] = { ui_str(S_SEG_CONTACTS), ui_str(S_SEG_UNREAD), ui_str(S_VAULT) };
     c->seg = ui_segment(col, segs, 3, c->mode, seg_changed, p);
     lv_obj_set_width(c->seg, lv_pct(100));
 
@@ -521,7 +497,7 @@ static void menu_settings(lv_event_t *e)
 static void menu_vault(lv_event_t *e)
 {
     (void)e;
-    ui_chats_open_vault();
+    ui_chats_open_tab(2);
 }
 
 /* Phone 17b: the way from the menu to the chat list, from any page */

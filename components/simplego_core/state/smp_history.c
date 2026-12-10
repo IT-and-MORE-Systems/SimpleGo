@@ -927,6 +927,12 @@ esp_err_t smp_history_load_recent(uint8_t slot, history_message_t *out,
             continue;
         }
 
+        /* removed on this device: never shown again */
+        if (m->flags & HISTORY_FLAG_REMOVED) {
+            sodium_memzero(m, sizeof(*m));
+            continue;
+        }
+
         /* High-water mark: upgrade sent(0) to delivered(1).
          * Never override FAILED(2) or PENDING(3). */
         if (m->direction == HISTORY_DIR_SENT &&
@@ -1350,13 +1356,15 @@ static void sum_refresh(uint8_t slot)
     sg_chat_summary_t n = {0};
     uint16_t total = 0, unread = 0;
     if (smp_history_get_counts(slot, &total, &unread) == ESP_OK && total > 0) {
-        history_message_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
+        /* the last message shown: a few, as the last ones may be removed */
+        enum { SUM_LOOK = 4 };
+        history_message_t *m = heap_caps_calloc(SUM_LOOK, sizeof(*m), MALLOC_CAP_SPIRAM);
         int loaded = 0;
-        if (m && smp_history_load_recent(slot, m, 1, &loaded) == ESP_OK && loaded == 1) {
-            sum_set_last(&n, m);
+        if (m && smp_history_load_recent(slot, m, SUM_LOOK, &loaded) == ESP_OK && loaded > 0) {
+            sum_set_last(&n, &m[loaded - 1]);
         }
         if (m) {
-            sodium_memzero(m, sizeof(*m));
+            sodium_memzero(m, SUM_LOOK * sizeof(*m));
             heap_caps_free(m);
         }
         n.total = total;

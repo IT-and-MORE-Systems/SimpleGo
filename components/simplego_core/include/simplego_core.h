@@ -283,6 +283,8 @@ bool sl_find(const char *text, size_t *off, size_t *len);
 #define HISTORY_FLAG_INFO_REC 0x08   /* with INFO: text is an info record (sg_info_parse), not
                                       * words; without it an INFO line is English text (older
                                       * records) and is shown as it is */
+#define HISTORY_FLAG_REMOVED  0x10   /* removed from the chat on this device ("Delete from
+                                      * this chat"): text and reactions wiped, never loaded */
 
 #define HISTORY_MSG_ID_MAX    32     /* the chat message id (base64url text) + NUL */
 #define HISTORY_REACT_MAX     32     /* the peer's reactions: emoji, space separated + NUL */
@@ -309,6 +311,14 @@ void smp_request_load_history(int slot);
 extern history_message_t *smp_history_batch;       // PSRAM-allocated array
 extern int                smp_history_batch_count;  // Number of messages in batch
 extern int                smp_history_batch_slot;   // Contact slot this batch belongs to
+
+/** "Delete from this chat", on this device only: the message msg_id of
+ *  slot is marked HISTORY_FLAG_REMOVED, its text and reactions wiped, in
+ *  place (the record keeps its index); batches and the chat summary leave
+ *  it out from then on, after a restart too. The App Task does it, even
+ *  offline; up to 8 wait at once. False: the queue is full or an argument
+ *  is wrong (nothing done). */
+bool smp_request_history_remove(int slot, const char *msg_id);
 
 /** Message counts of a slot without loading messages. */
 esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread);

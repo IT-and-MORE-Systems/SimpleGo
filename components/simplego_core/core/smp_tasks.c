@@ -1170,6 +1170,65 @@ static void app_wake(void)
     if (net_to_app_buf) xRingbufferSend(net_to_app_buf, &mark, 1, 0);
 }
 
+/* "Delete from this chat": the messages to mark removed, for the App Task */
+#define HIDE_QUEUE 8
+static struct {
+    int slot;
+    char id[HISTORY_MSG_ID_MAX];
+} s_remove_q[HIDE_QUEUE];
+static int s_remove_n;
+static portMUX_TYPE s_remove_lock = portMUX_INITIALIZER_UNLOCKED;
+
+bool smp_request_history_remove(int slot, const char *msg_id)
+{
+    if (slot < 0 || slot >= 128 || !msg_id || !msg_id[0] || strlen(msg_id) >= HISTORY_MSG_ID_MAX) return false;
+    bool ok = false;
+    portENTER_CRITICAL(&s_remove_lock);
+    if (s_remove_n < HIDE_QUEUE) {
+        s_remove_q[s_remove_n].slot = slot;
+        memcpy(s_remove_q[s_remove_n].id, msg_id, strlen(msg_id) + 1);
+        s_remove_n++;
+        ok = true;
+    }
+    portEXIT_CRITICAL(&s_remove_lock);
+    if (ok) app_wake();
+    return ok;
+}
+
+static bool apply_remove(history_message_t *m, void *ctx)
+{
+    (void)ctx;
+    if (m->flags & HISTORY_FLAG_REMOVED) return false;
+    sodium_memzero(m->text, sizeof(m->text));
+    m->text_len = 0;
+    sodium_memzero(m->reactions, sizeof(m->reactions));
+    m->flags = (uint8_t)(m->flags | HISTORY_FLAG_REMOVED);
+    return true;
+}
+
+/* on the App Task: the queued removals, oldest first */
+static void history_remove_queued(void)
+{
+    for (;;) {
+        int slot = -1;
+        char id[HISTORY_MSG_ID_MAX];
+        portENTER_CRITICAL(&s_remove_lock);
+        if (s_remove_n > 0) {
+            slot = s_remove_q[0].slot;
+            memcpy(id, s_remove_q[0].id, sizeof(id));
+            s_remove_n--;
+            memmove(&s_remove_q[0], &s_remove_q[1], (size_t)s_remove_n * sizeof(s_remove_q[0]));
+            memset(&s_remove_q[s_remove_n], 0, sizeof(s_remove_q[0]));
+        }
+        portEXIT_CRITICAL(&s_remove_lock);
+        if (slot < 0) return;
+        esp_err_t err = smp_history_update_by_id((uint8_t)slot, id, apply_remove, NULL);
+        sodium_memzero(id, sizeof(id));
+        if (err == ESP_OK) ESP_LOGI(TAG_APP, "a message of contact [%d] removed from the chat", slot);
+        else ESP_LOGW(TAG_APP, "removing a message of contact [%d]: %s", slot, esp_err_to_name(err));
+    }
+}
+
 // Request history load from App Task (called from UI context)
 void smp_request_load_history(int slot)
 {
@@ -2227,6 +2286,7 @@ static void relay_wait_for_transport(void)
  * also runs while the core is offline) */
 static void app_local_work(void)
 {
+    history_remove_queued();
     if (s_history_load_pending >= 0) {
         int slot = s_history_load_pending;
         s_history_load_pending = -1;

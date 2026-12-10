@@ -608,14 +608,36 @@ static void t_compact(void)
         snprintf(name, sizeof(name), "4000x3000 progressive into the %s in a 9 MB block: %dx%d at 1/8, %zu KB",
                  T[i].n, T[i].ew, T[i].eh, im.coef_bytes / 1024);
         CHECK(rc == 0 && im.width == T[i].ew && im.height == T[i].eh && im.scale_denom == 8 &&
-                  used <= sizeof(pool),
+                  im.heap_peak == 0 && used <= sizeof(pool),
               name);
         printf("     4000x3000 into the %s: %zu KB of the block written\n", T[i].n, used / 1024);
         sg_image_free(&im);
     }
     free(b.d);
 
-    leak_check("4000x3000");
+    /* past a full block: the heap, as far as allowed, all of it given back */
+    b = load("prog_2048.jpg");
+    sg_image_t ref, im;
+    CHECK(decode(&b, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &ref) == 0, "2048x1536: the reference");
+    size_t used = 0;
+    sg_image_limits_t pl = { .bg_rgb = 0xFFFFFF, .pool = pool, .pool_size = 4u * 1024 * 1024, .pool_used = &used,
+                             .mem_budget = 16u * 1024 * 1024, .heap_extra = 4u * 1024 * 1024 };
+    long blocks = s_blocks;
+    int rc = sg_image_decode_ex(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &pl, &im);
+    CHECK(rc == 0 && im.scale_denom == 4 && im.heap_peak > 0 && im.heap_peak <= pl.heap_extra &&
+              im.len == ref.len && memcmp(im.pixels, ref.pixels, ref.len) == 0 && s_blocks == blocks + 1,
+          "a 4 MB block and 4 MB of heap: 1/4, the same pixels, only the result left on the heap");
+    printf("     2048x1536 in a 4 MB block: %zu KB from the heap past it\n", im.heap_peak / 1024);
+    sg_image_free(&im);
+    pl.heap_extra = 0;
+    blocks = s_blocks;
+    rc = sg_image_decode_ex(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &pl, &im);
+    CHECK(rc == SG_IMAGE_ERR_NOMEM && im.pixels == NULL && s_blocks == blocks,
+          "the same without heap: refused, the heap untouched");
+    sg_image_free(&im);
+    sg_image_free(&ref);
+    free(b.d);
+    leak_check("past the block");
 }
 
 /* the P4 decodes in its shared block: the same pixels, nothing from the

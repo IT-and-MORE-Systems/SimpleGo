@@ -717,6 +717,7 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
         if (limits->pool_size < 4096) return SG_IMAGE_ERR_ARG;
         c.mem.pool = limits->pool;
         c.mem.pool_size = limits->pool_size;
+        c.mem.heap_left = limits->heap_extra;
     }
 
     __atomic_add_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
@@ -729,6 +730,7 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
     } else {
         out->peak = c.mem.peak;
         out->coef_bytes = c.coef_bytes;
+        out->heap_peak = c.mem.heap_peak;
     }
     if (limits && limits->pool_used) *limits->pool_used = c.mem.pool_hi;
     __atomic_sub_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);

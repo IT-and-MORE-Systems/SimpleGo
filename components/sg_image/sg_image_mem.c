@@ -22,7 +22,7 @@
 
 typedef struct {
     size_t n;
-    size_t pad;
+    size_t over; /* 1: taken from the heap past a full pool */
 } hdr_t;
 _Static_assert(sizeof(hdr_t) <= 16 && (16 % sizeof(hdr_t)) == 0, "header");
 
@@ -58,9 +58,20 @@ static void *alloc_in(img_mem_t *m, size_t n, bool heap)
     if (n > SIZE_MAX / 2) return NULL;
     if (m && (m->used + n > m->budget || m->used + n < m->used)) return NULL;
     hdr_t *h;
+    size_t over = 0;
     if (m && m->pool && !heap) {
         size_t need = (sizeof(hdr_t) + n + POOL_ALIGN - 1) & ~(size_t)(POOL_ALIGN - 1);
-        if (need > m->pool_size - m->pool_off) return NULL;
+        if (need > m->pool_size - m->pool_off) {
+            /* the pool is full: the heap, as far as the caller allows */
+            if (n > m->heap_left) return NULL;
+            h = raw_alloc(sizeof(hdr_t) + n);
+            if (!h) return NULL;
+            m->heap_left -= n;
+            m->heap_used += n;
+            if (m->heap_used > m->heap_peak) m->heap_peak = m->heap_used;
+            over = 1;
+            goto got;
+        }
         h = (hdr_t *)(m->pool + m->pool_off);
         /* a block comes zeroed, as from sg_mem (which zeroes every block
          * it frees): the part a freed block used before */
@@ -73,9 +84,10 @@ static void *alloc_in(img_mem_t *m, size_t n, bool heap)
     } else {
         h = raw_alloc(sizeof(hdr_t) + n);
     }
+got:
     if (!h) return NULL;
     h->n = n;
-    h->pad = 0;
+    h->over = over;
     if (m) {
         m->used += n;
         if (m->used > m->peak) m->peak = m->used;
@@ -104,6 +116,10 @@ void img_free(img_mem_t *m, void *p)
     hdr_t *h = (hdr_t *)p - 1;
     size_t n = h->n;
     if (m) m->used = m->used >= n ? m->used - n : 0;
+    if (m && h->over) {
+        m->heap_left += n;
+        m->heap_used = m->heap_used >= n ? m->heap_used - n : 0;
+    }
     if (in_pool(m, h)) {
         /* the pool's owner zeroes what was used (pool_hi); the last block
          * cut goes back to the pool */

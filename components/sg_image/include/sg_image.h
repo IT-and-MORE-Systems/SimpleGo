@@ -81,6 +81,7 @@ typedef struct {
     uint8_t orientation;  /* EXIF 1..8 (1: as stored) */
     size_t peak;          /* most bytes the decode held at once */
     size_t coef_bytes;    /* JPEG with several scans: its coefficient buffer */
+    size_t heap_peak;     /* most bytes taken from the heap past the pool */
 } sg_image_t;
 
 typedef struct {
@@ -95,6 +96,10 @@ typedef struct {
     void *pool;
     size_t pool_size;
     size_t *pool_used;
+    /* With a pool: bytes the decode may take from the heap once the pool
+     * is full, all of it freed before the call returns (0: none). The
+     * budget (mem_budget) still counts everything. */
+    size_t heap_extra;
 } sg_image_limits_t;
 
 #define SG_IMAGE_MAX_PIXELS (64u * 1024u * 1024u)

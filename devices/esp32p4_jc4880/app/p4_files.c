@@ -791,6 +791,28 @@ static void test_scan(void)
              (unsigned)(bytes / 1024));
 }
 
+#endif
+
+/* A decode works in the shared block; a picture whose coefficients do not
+ * fit takes the rest from the PSRAM heap, only for the decode (sg_image
+ * gives it all back before it returns), as long as DECODE_PSRAM_KEEP stays
+ * free for everything else. An unlock's Argon2id reclaims the block: the
+ * decode stops and gives back its heap part too. */
+#define DECODE_PSRAM_KEEP (4u * 1024 * 1024)
+#define DECODE_HEAP_MAX (8u * 1024 * 1024)
+
+static sg_image_limits_t decode_limits(uint8_t *block, size_t *used)
+{
+    size_t free_ps = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t extra = free_ps > DECODE_PSRAM_KEEP ? free_ps - DECODE_PSRAM_KEEP : 0;
+    if (extra > DECODE_HEAP_MAX) extra = DECODE_HEAP_MAX;
+    sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
+                              .pool_used = used, .heap_extra = extra,
+                              .mem_budget = sg_mem_arena_size() + extra + 2u * 1024 * 1024 };
+    return lim;
+}
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /* "files pics": every photo of the vault, as the viewer would decode it
  * now: its size, kind, coefficient buffer, the result, the block used,
  * the free PSRAM (no names) */
@@ -813,19 +835,21 @@ static void diag_pic(uint32_t item, int idx)
     int64_t t0 = esp_timer_get_time();
     uint8_t *block = sg_mem_arena_take(SG_ARENA_DECODE, ARENA_WAIT_MS);
     if (block) {
-        sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
-                                  .pool_used = &used };
+        sg_image_limits_t lim = decode_limits(block, &used);
         rc = sg_image_decode_ex(buf, len, P4_PIC_VIEWER_W, P4_PIC_VIEWER_H, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &img);
         sg_mem_arena_give(SG_ARENA_DECODE, used);
     }
     int64_t ms = (esp_timer_get_time() - t0) / 1000;
-    ESP_LOGI(TAG, "pics: #%d: %u bytes, %s %s %ux%u, orientation %u, coefficients %u KB; viewer: %s %ux%u (1/%u) "
-             "in %lld ms, block %u of %u KB; PSRAM free %u KB, largest %u KB",
+    ESP_LOGI(TAG, "pics: #%d: %u bytes, %s %s %ux%u, orientation %u, coefficients %u KB whole; viewer: %s %ux%u "
+             "(1/%u) in %lld ms, coefficients %u KB, block %u of %u KB, %u KB from the heap past it; PSRAM free "
+             "%u KB (largest %u KB), at the lowest %u KB",
              idx, (unsigned)len, prc ? sg_image_strerror(prc) : in.format == SG_IMAGE_SRC_PNG ? "PNG" : "JPEG",
              in.progressive ? "progressive" : "baseline", in.width, in.height, in.orientation,
              (unsigned)(in.coef_bytes / 1024), block ? sg_image_strerror(rc) : "no block", img.width, img.height,
-             img.scale_denom ? img.scale_denom : 1, (long long)ms, (unsigned)(used / 1024),
-             (unsigned)(sg_mem_arena_size() / 1024), (unsigned)(ps_free / 1024), (unsigned)(ps_big / 1024));
+             img.scale_denom ? img.scale_denom : 1, (long long)ms,
+             (unsigned)(img.coef_bytes / 1024), (unsigned)(used / 1024), (unsigned)(sg_mem_arena_size() / 1024),
+             (unsigned)(img.heap_peak / 1024), (unsigned)(ps_free / 1024), (unsigned)(ps_big / 1024),
+             (unsigned)((ps_free - img.heap_peak - img.len) / 1024));
     sg_image_free(&img);
     sg_files_free(buf, len);
 }
@@ -1116,8 +1140,8 @@ static void decode_one(pic_t *p)
             retry = true;
         } else {
             size_t used = 0;
-            sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
-                                      .pool_used = &used };
+            size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            sg_image_limits_t lim = decode_limits(block, &used);
             bool viewer = which == P4_PIC_VIEWER;
             bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
             uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_W;
@@ -1127,12 +1151,14 @@ static void decode_one(pic_t *p)
             sg_mem_arena_give(SG_ARENA_DECODE, used);
             int64_t t2 = esp_timer_get_time();
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s in %lld ms (waited %lld ms for the block, %u KB "
-                     "of it used)", which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" :
+                     "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)",
+                     which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" :
                      which == P4_PIC_CHIP ? "chip" : which == P4_PIC_THUMB ? "thumbnail" :
                      which == P4_PIC_ROW ? "row" : "bubble",
                      (unsigned)len, sg_image_strerror(rc), img.width, img.height,
                      img.scale_denom > 1 ? " (from a reduced DCT)" : "", (long long)((t2 - t1) / 1000),
-                     (long long)((t1 - t0) / 1000), (unsigned)(used / 1024));
+                     (long long)((t1 - t0) / 1000), (unsigned)(used / 1024), (unsigned)(img.heap_peak / 1024),
+                     (unsigned)((ps_free - img.heap_peak - img.len) / 1024));
             if (rc == SG_IMAGE_ERR_CANCELLED && s_run) retry = true;
         }
     }

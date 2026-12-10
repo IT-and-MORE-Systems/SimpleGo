@@ -23,6 +23,8 @@ typedef struct {
      * result (img_alloc_out) */
     uint8_t *pool;
     size_t pool_size, pool_off, pool_hi;
+    /* past the pool: what may still come from the heap, the most taken */
+    size_t heap_left, heap_used, heap_peak;
 } img_mem_t;
 
 /* A block of n bytes in PSRAM, counted against m->budget (NULL when over

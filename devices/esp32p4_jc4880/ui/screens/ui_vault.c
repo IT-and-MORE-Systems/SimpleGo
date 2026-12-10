@@ -138,7 +138,7 @@ static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
     lv_obj_set_style_pad_top(n, 6, 0);
     char cnt[64];
     ui_vault_count_in(area, 0, cnt, sizeof(cnt));
-    ui_label(t, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, cnt);
+    ui_meta(ui_label(t, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, cnt));
 }
 
 static void recent_rows(ui_vault_home_t *h, lv_obj_t *col)
@@ -151,16 +151,24 @@ static void recent_rows(ui_vault_home_t *h, lv_obj_t *col)
     lv_obj_t *card = ui_card(col);
     for (int i = 0; i < n; i++) {
         lv_obj_t *row;
-        char sub[128], path[80] = "", when[40] = "", title[80];
+        char sub[144], path[80] = "", when[40] = "", title[80], sz[24] = "";
         sg_files_folder_path(r[i].id, path, sizeof(path));
         ui_time_list(r[i].added, when, sizeof(when));
-        if (path[0]) snprintf(sub, sizeof(sub), "%s / %s · %s", ui_vault_area_name(r[i].area), path, when);
-        else snprintf(sub, sizeof(sub), "%s · %s", ui_vault_area_name(r[i].area), when);
+        /* a file shows its size (addendum 3); a note is none */
+        if (r[i].area != SG_AREA_NOTES) {
+            char s[16];
+            ui_size_text(r[i].size, s, sizeof(s));
+            snprintf(sz, sizeof(sz), "%s · ", s);
+        }
+        if (path[0]) snprintf(sub, sizeof(sub), "%s / %s · %s%s", ui_vault_area_name(r[i].area), path, sz, when);
+        else snprintf(sub, sizeof(sub), "%s · %s%s", ui_vault_area_name(r[i].area), sz, when);
         if (r[i].area == SG_AREA_VOICE && r[i].duration >= 0)
             snprintf(title, sizeof(title), "%s, %ld:%02ld", ui_str(S_FILE_VOICE), (long)(r[i].duration / 60),
                      (long)(r[i].duration % 60));
         else snprintf(title, sizeof(title), "%s", r[i].name);
-        row = ui_card_row(card, NULL, title, sub, false, NULL);
+        lv_obj_t *sl = NULL;
+        row = ui_card_row(card, NULL, title, sub, false, &sl);
+        ui_meta(sl);
         /* the mark: the photo itself, or the kind's icon on a dark tile */
         lv_obj_t *m = ui_box(row);
         lv_obj_set_size(m, 44, 44);
@@ -215,6 +223,7 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     lv_obj_set_style_pad_row(hc, 3, 0);
     ui_label(hc, UI_F_ROW, UI_C_TEXT, 22, ui_str(S_VAULT_HEAD));
     lv_obj_t *hs = ui_label(hc, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ui_str(calc ? S_VAULT_HEAD_SUB : S_VAULT_HEAD_SUB_OFF));
+    ui_meta(hs);
     lv_obj_set_width(hs, lv_pct(100));
     lv_label_set_long_mode(hs, LV_LABEL_LONG_MODE_WRAP);
 
@@ -439,6 +448,7 @@ static void note_build(ui_page_t *p)
     lv_obj_move_background(col);
     c->col = col;
     c->edited = ui_label(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 0, "");
+    ui_meta(c->edited);          /* 14 px (addendum 3) */
     c->text = ui_label(col, UI_F_BODY, UI_C_TEXT, 26, "");
     lv_obj_set_width(c->text, lv_pct(100));
     lv_label_set_long_mode(c->text, LV_LABEL_LONG_MODE_WRAP);

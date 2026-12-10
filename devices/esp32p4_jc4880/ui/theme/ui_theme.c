@@ -54,6 +54,53 @@ lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int 
     return l;
 }
 
+void ui_meta(lv_obj_t *l)
+{
+    if (!l) return;
+    lv_obj_set_style_text_font(l, UI_F_META, 0);
+    lv_obj_set_style_text_color(l, UI_COL(UI_C_META), 0);
+    set_lh(l, UI_F_META, 19);
+}
+
+#define A11Y_MAX 24
+static struct {
+    const lv_obj_t *obj;
+    const char *text;
+} s_a11y[A11Y_MAX];
+
+static void a11y_gone(lv_event_t *e)
+{
+    const lv_obj_t *o = lv_event_get_current_target(e);
+    for (int i = 0; i < A11Y_MAX; i++) {
+        if (s_a11y[i].obj == o) s_a11y[i].obj = NULL;
+    }
+}
+
+void ui_a11y_name(lv_obj_t *obj, const char *text)
+{
+    if (!obj) return;
+    int free_i = -1;
+    for (int i = 0; i < A11Y_MAX; i++) {
+        if (s_a11y[i].obj == obj) {
+            s_a11y[i].text = text;
+            return;
+        }
+        if (!s_a11y[i].obj && free_i < 0) free_i = i;
+    }
+    if (free_i < 0) return;
+    s_a11y[free_i].obj = obj;
+    s_a11y[free_i].text = text;
+    lv_obj_add_event_cb(obj, a11y_gone, LV_EVENT_DELETE, NULL);
+}
+
+const char *ui_a11y_name_of(const lv_obj_t *obj)
+{
+    for (int i = 0; obj && i < A11Y_MAX; i++) {
+        if (s_a11y[i].obj == obj) return s_a11y[i].text;
+    }
+    return NULL;
+}
+
 void ui_label_one_line(lv_obj_t *l)
 {
     /* LVGL cuts with dots only at a fixed height: one line */

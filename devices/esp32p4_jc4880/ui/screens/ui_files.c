@@ -101,6 +101,11 @@ static void type_of(const char *name, char *out, size_t cap)
     out[n] = '\0';
 }
 
+void ui_file_type(const char *name, char *out, size_t cap)
+{
+    type_of(name ? name : "", out, cap);
+}
+
 static void duration_text(int32_t s, char *out, size_t cap)
 {
     if (s < 0) s = 0;
@@ -176,7 +181,7 @@ static void vault_line(fb_t *f, lv_obj_t *parent)
     lv_obj_set_style_pad_top(r, 6, 0);
     lv_obj_set_style_pad_hor(r, 4, 0);
     lv_image_set_src(lv_image_create(r), &ui_img_vault_15);
-    lv_obj_t *l = ui_label(r, UI_F_SMALL, 0xB8A56A, 16, line);
+    lv_obj_t *l = ui_label(r, UI_F_META, 0xB8A56A, 19, line);     /* 14 px (addendum 3) */
     lv_obj_set_flex_grow(l, 1);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
 }
@@ -184,6 +189,7 @@ static void vault_line(fb_t *f, lv_obj_t *parent)
 static void status_line(lv_obj_t *parent, ui_str_t s)
 {
     lv_obj_t *l = ui_label(parent, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, ui_str(s));
+    ui_meta(l);
     lv_obj_set_width(l, lv_pct(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_top(l, 6, 0);
@@ -404,6 +410,7 @@ static lv_obj_t *fs_row(lv_obj_t *card, const lv_image_dsc_t *icon, const char *
     lv_obj_set_width(t, lv_pct(100));
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_t *s = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
+    ui_meta(s);
     lv_obj_set_width(s, lv_pct(100));
     lv_label_set_long_mode(s, LV_LABEL_LONG_MODE_DOTS);
     if (chev) lv_image_set_src(lv_image_create(r), &ui_img_chevron_row);
@@ -624,7 +631,7 @@ static void picture_body(fb_t *f, lv_obj_t *b)
             lv_obj_t *ch = pill(box, UI_C_ON_GOLD, 153);
             lv_obj_set_style_pad_hor(ch, 9, 0);
             lv_obj_set_style_pad_ver(ch, 3, 0);
-            f->chip = ui_label(ch, UI_F_CAPTION, UI_C_TEXT, 16, t);
+            f->chip = ui_label(ch, UI_F_META, UI_C_TEXT, 19, t);         /* 14 px (addendum 3) */
             lv_obj_align(ch, LV_ALIGN_BOTTOM_LEFT, 10, -10);
         }
     } else if (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED ||
@@ -703,6 +710,7 @@ static void file_body(fb_t *f, lv_obj_t *b)
         snprintf(sub, sizeof(sub), "%s · %s · %s", ty, sz, tm);
     }
     f->sub = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
+    ui_meta(f->sub);
     lv_obj_set_width(f->sub, lv_pct(100));
     lv_label_set_long_mode(f->sub, LV_LABEL_LONG_MODE_DOTS);
     if (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED) {

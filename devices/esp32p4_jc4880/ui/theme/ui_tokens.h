@@ -27,6 +27,7 @@
 #define UI_C_TEXT                   0xF2F2F2
 #define UI_C_TEXT_SECONDARY         0x9C9CA3
 #define UI_C_TEXT_SECONDARY_STRONG  0xB4B4BA
+#define UI_C_META                   0xB4B4BB    /* Phone 18 addendum 3: the vault's secondary lines */
 #define UI_C_RECEIVED_BUBBLE        0x1C1C1F
 #define UI_C_WARNING                0xFB923C
 #define UI_C_ON_WARNING             0x0A0A0B

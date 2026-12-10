@@ -39,6 +39,7 @@
 #define UI_F_BODY       (&ui_font_inter_400_16) /* .t, bubbles */
 #define UI_F_BODY_S     (&ui_font_inter_400_15) /* previews, link text */
 #define UI_F_SUB        (&ui_font_inter_400_14) /* .rt span */
+#define UI_F_META       (&ui_font_inter_500_14) /* the vault's secondary lines (addendum 3) */
 #define UI_F_SMALL      (&ui_font_inter_400_13) /* times, hint, encryption line */
 #define UI_F_CAPTION    (&ui_font_inter_400_12) /* status line, bubble meta */
 #define UI_F_ROW        (&ui_font_inter_600_16) /* .rt b */
@@ -57,6 +58,17 @@ lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int 
 
 /** One line, cut with dots at the label's width */
 void ui_label_one_line(lv_obj_t *l);
+
+/** Phone 18 addendum 3: a secondary line of the vault (type, size, date,
+ *  folder): Inter 14 px, weight 500, UI_C_META */
+void ui_meta(lv_obj_t *l);
+
+/** The name of a control that shows no text (an icon button), as a screen
+ *  reader would read it; the test console's find reads it too. text: a
+ *  string of ui_str (the page is built again when the language changes).
+ *  Kept while the object lives. */
+void ui_a11y_name(lv_obj_t *obj, const char *text);
+const char *ui_a11y_name_of(const lv_obj_t *obj);
 /* Phone 18: balanced lines (CSS text-wrap: balance): the label as narrow
  * as it can be without taking more lines than at max_w; its width. */
 int32_t ui_label_balance(lv_obj_t *l, int32_t max_w);

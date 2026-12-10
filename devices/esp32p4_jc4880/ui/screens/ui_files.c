@@ -986,6 +986,7 @@ typedef struct {
     uint32_t n_comp, comp_us, comp_max, f_last, t_last, gap_max;  /* the gesture's frames */
     uint32_t t_first, f_first, f_drawn;
     lv_obj_t *vmark, *vlater;   /* a video: the play mark, "Video playback comes later" */
+    float fx, fy;               /* the point that stays put while the scale changes */
 } viewer_ctx_t;
 
 /* ---- zoom: pinch, drag, double tap, swipe down (addendum 3) ---- */
@@ -1126,15 +1127,28 @@ static bool z_compose(viewer_ctx_t *c, float zq, int32_t px, int32_t py)
 
 static void z_apply(viewer_ctx_t *c)
 {
+    /* the scale the PPA really draws (1/16 steps of the source's size), and
+     * the place for it: the point that stays put (the fingers' middle, the
+     * double tap's point) stays where the continuous scale has it. Placed
+     * for the continuous scale instead, the picture jumped by up to 7 px
+     * at every step (Sascha: it trembled while zooming). */
     float zq = z_quant(c->z);
-    int32_t px = (int32_t)lroundf(c->px), py = (int32_t)lroundf(c->py + c->dy);
+    if (c->hsrc && c->hsrc->header.w) {
+        float k = (float)c->iw / (float)c->hsrc->header.w;
+        zq = z_quant(c->z * k) / k;
+    }
+    float r = c->z > 0 ? zq / c->z : 1;
+    int32_t px = (int32_t)lroundf(c->fx - (c->fx - c->px) * r);
+    int32_t py = (int32_t)lroundf(c->fy - (c->fy - c->py) * r + c->dy);
     if (zq == 1.0f || !c->src) {
         /* the picture itself */
         if (lv_image_get_src(c->img) != c->src) {
             lv_image_set_src(c->img, c->src);
             lv_obj_set_size(c->img, c->iw, c->ih);
         }
-        /* centred, a swipe down pulls it */
+        /* centred, a swipe down pulls it (its place from the top left:
+         * created centred, a position would be taken from the centre) */
+        lv_obj_set_align(c->img, LV_ALIGN_TOP_LEFT);
         lv_obj_set_pos(c->img, (UI_W - c->iw) / 2, (UI_H - c->ih) / 2 + (int32_t)lroundf(c->dy));
         c->zq_drawn = 1;
         return;
@@ -1161,6 +1175,7 @@ static void z_apply(viewer_ctx_t *c)
     if (lv_image_get_src(c->img) != (const void *)c->vb) {
         lv_image_set_src(c->img, c->vb);
         lv_obj_set_size(c->img, UI_W, UI_H);
+        lv_obj_set_align(c->img, LV_ALIGN_TOP_LEFT);
         lv_obj_set_pos(c->img, 0, 0);
     }
     lv_obj_invalidate(c->img);
@@ -1207,6 +1222,8 @@ static void z_settle(viewer_ctx_t *c, float z1, float ax, float ay, float dy1)
     if (z1 > c->zmax) z1 = c->zmax;
     float kx = (ax - c->px) / c->z, ky = (ay - c->py) / c->z;
     float x = ax - kx * z1, y = ay - ky * z1, x0, x1, y0, y1;
+    c->fx = ax;             /* the spring scales about this point */
+    c->fy = ay;
     z_bounds(c, z1, &x0, &x1, &y0, &y1);
     x = x < x0 ? x0 : x > x1 ? x1 : x;
     y = y < y0 ? y0 : y > y1 ? y1 : y;
@@ -1268,6 +1285,8 @@ static void z_tick(lv_timer_t *t)
         c->py = my - ky * z;
         c->mx = mx;
         c->my = my;
+        c->fx = mx;
+        c->fy = my;
         z_apply(c);
         return;
     }
@@ -1416,6 +1435,8 @@ static void z_start(ui_page_t *p, const lv_image_dsc_t *img)
     c->px = (UI_W - c->iw) / 2.0f;
     c->py = (UI_H - c->ih) / 2.0f;
     c->dy = 0;
+    c->fx = UI_W / 2.0f;
+    c->fy = UI_H / 2.0f;
     uint16_t sw = 0, sh = 0;
     float zm = 1;
     if (p4_files_pic_source(c->pic, &sw, &sh) && c->iw > 0) zm = (float)sw / c->iw;
@@ -1518,8 +1539,14 @@ static void viewer_poll(lv_timer_t *t)
             lv_image_set_src(c->img, img);
             z_start(p, img);
         }
-        if (!c->vmark) ESP_LOGI("UI_FILES", "viewer: the picture %ux%u at %d,%d", (unsigned)img->header.w, (unsigned)img->header.h,
-                 (int)(UI_W - (int)img->header.w) / 2, (int)(UI_H - (int)img->header.h) / 2);
+        if (!c->vmark) {
+            /* where it really is on the screen */
+            lv_obj_update_layout(c->img);
+            lv_area_t ia;
+            lv_obj_get_coords(c->img, &ia);
+            ESP_LOGI("UI_FILES", "viewer: the picture %ux%u at %ld,%ld on the screen", (unsigned)img->header.w,
+                     (unsigned)img->header.h, (long)ia.x1, (long)ia.y1);
+        }
         lv_image_set_src(c->pv, NULL);
         lv_obj_set_hidden(c->pv, true);
         if (c->prev) p4_files_pic_release(c->prev);

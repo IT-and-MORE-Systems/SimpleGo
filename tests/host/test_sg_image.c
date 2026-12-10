@@ -152,8 +152,10 @@ static void t_jpeg_sizes(void)
                       im.progressive == (k == 1) && im.orientation == 1 && (T[i].w < 4 || quads(&im, 14)),
                   n);
             if (k == 1 && i == 0) {
-                /* 640x480 4:2:0: Y 80x60 blocks, Cb and Cr 40x30, 128 bytes a block */
-                CHECK(im.coef_bytes == (80 * 60 + 2 * 40 * 30) * 128, "progressive: coefficient buffer 921600 bytes");
+                /* 640x480 4:2:0 at 1/2: Y 80x60 blocks of 106 bytes (49 coefficients
+                 * and the mask), Cb and Cr 40x30 read whole by the 8x8 IDCT, 128 */
+                CHECK(im.coef_bytes == 80 * 60 * 106 + 2 * 40 * 30 * 128,
+                      "progressive: compact coefficient buffer 816000 bytes (921600 whole)");
                 printf("     progressive 640x480 into the bubble: peak %zu bytes\n", im.peak);
             }
             if (k == 0 && i == 0) {
@@ -317,13 +319,17 @@ static void t_jpeg_refused(void)
     s_peak = 0;
     rc = decode(&big, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &im);
     CHECK(rc == 0 && im.width == 480 && im.height == 360 && im.scale_denom == 4 && im.progressive &&
-              im.coef_bytes == (256 * 192 + 2 * 128 * 96) * 128,
-          "2048x1536 progressive into the viewer: 480x360 at 1/4, coefficients 9.4 MB");
+              im.coef_bytes == 256 * 192 * 58 + 2 * 128 * 96 * 106,
+          "2048x1536 progressive into the viewer: 480x360 at 1/4, coefficients 5.5 MB (9.4 MB whole)");
     printf("     2048x1536 progressive into the viewer: peak %zu bytes (coefficients %zu)\n", im.peak, im.coef_bytes);
     sg_image_free(&im);
     lim = (sg_image_limits_t){ .mem_budget = 8 * 1024 * 1024 };
     rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
-    CHECK(rc == SG_IMAGE_ERR_NOMEM, "the same with an 8 MB budget: refused");
+    CHECK(rc == 0 && im.scale_denom == 4, "the same with an 8 MB budget: fits at 1/4");
+    sg_image_free(&im);
+    lim = (sg_image_limits_t){ .mem_budget = 3 * 1024 * 1024 };
+    rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
+    CHECK(rc == SG_IMAGE_ERR_NOMEM && im.pixels == NULL, "a 3 MB budget: refused");
     free(big.d);
 
     static const uint8_t gif[] = "GIF89a\x01\x00\x01\x00";
@@ -545,6 +551,73 @@ static void t_cancel(void)
     leak_check("cancel");
 }
 
+/* sg_jdcoefct.c: TRUE gives libjpeg-turbo's full coefficient buffer */
+void sg_jcoef_full_buffer(int on);
+
+/* the compact coefficient buffer of a progressive JPEG gives exactly the
+ * pixels of the full one, at every DCT scale */
+static void t_compact(void)
+{
+    static const char *const files[] = { "prog_640.jpg", "prog_444.jpg", "prog_gray.jpg", "prog_noise.jpg",
+                                         "prog_2048.jpg" };
+    sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .mem_budget = 64u * 1024 * 1024 };
+    for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); f++) {
+        buf_t b = load(files[f]);
+        sg_image_info_t info;
+        CHECK(b.d && sg_image_probe(b.d, b.n, &info) == 0 && info.progressive, files[f]);
+        for (int d = 1; d <= 8; d *= 2) {
+            sg_image_t ref, im;
+            uint16_t bw = (uint16_t)((info.width + d - 1) / d), bh = (uint16_t)((info.height + d - 1) / d);
+            sg_jcoef_full_buffer(1);
+            int rc = sg_image_decode_ex(b.d, b.n, bw, bh, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &ref);
+            sg_jcoef_full_buffer(0);
+            int rc2 = sg_image_decode_ex(b.d, b.n, bw, bh, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
+            char name[128];
+            snprintf(name, sizeof(name), "compact buffer: %s at 1/%d, the same pixels as the full one (%zu bytes)",
+                     files[f], d, im.coef_bytes);
+            CHECK(rc == 0 && rc2 == 0 && ref.scale_denom == d && im.scale_denom == d && im.len == ref.len &&
+                      memcmp(im.pixels, ref.pixels, ref.len) == 0 && im.coef_bytes > 0 &&
+                      im.coef_bytes <= info.coef_bytes,
+                  name);
+            sg_image_free(&ref);
+            sg_image_free(&im);
+        }
+        free(b.d);
+    }
+    leak_check("compact buffer");
+
+    /* the size of a camera picture, 4000x3000 progressive: whole, its
+     * coefficients take 36 MB; into the viewer and the bubble at 1/8 in
+     * the P4's 9 MB block */
+    static uint8_t pool[9216 * 1024];
+    buf_t b = load("prog_4000.jpg");
+    sg_image_info_t info;
+    CHECK(b.d && sg_image_probe(b.d, b.n, &info) == 0 && info.coef_bytes > 30u * 1024 * 1024,
+          "4000x3000 progressive: 36 MB of coefficients whole");
+    static const struct { int w, h; sg_image_fit_t fit; int ew, eh; const char *n; } T[] = {
+        { 480, 800, SG_IMAGE_FIT, 480, 360, "viewer" },
+        { 300, 200, SG_IMAGE_COVER, 300, 200, "bubble" },
+    };
+    for (size_t i = 0; i < 2; i++) {
+        sg_image_t im;
+        size_t used = 0;
+        sg_image_limits_t pl = { .bg_rgb = 0xFFFFFF, .pool = pool, .pool_size = sizeof(pool), .pool_used = &used,
+                                 .mem_budget = sizeof(pool) + 4u * 1024 * 1024 };
+        int rc = sg_image_decode_ex(b.d, b.n, (uint16_t)T[i].w, (uint16_t)T[i].h, T[i].fit, SG_IMAGE_BGR888, &pl, &im);
+        char name[128];
+        snprintf(name, sizeof(name), "4000x3000 progressive into the %s in a 9 MB block: %dx%d at 1/8, %zu KB",
+                 T[i].n, T[i].ew, T[i].eh, im.coef_bytes / 1024);
+        CHECK(rc == 0 && im.width == T[i].ew && im.height == T[i].eh && im.scale_denom == 8 &&
+                  used <= sizeof(pool),
+              name);
+        printf("     4000x3000 into the %s: %zu KB of the block written\n", T[i].n, used / 1024);
+        sg_image_free(&im);
+    }
+    free(b.d);
+
+    leak_check("4000x3000");
+}
+
 /* the P4 decodes in its shared block: the same pixels, nothing from the
  * heap but the result, what was written reported */
 static void t_pool(void)
@@ -599,6 +672,7 @@ int main(int argc, char **argv)
     t_cuts_and_damage();
     t_cancel();
     t_pool();
+    t_compact();
     printf("\n%d ok, %d failed\n", g_ok, g_fail);
     printf(g_fail ? "FAIL\n" : "PASS\n");
     return g_fail ? 1 : 0;

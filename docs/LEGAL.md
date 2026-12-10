@@ -97,7 +97,7 @@ SOFTWARE.
 
 This software is based in part on the work of the Independent JPEG Group.
 
-The libjpeg-turbo sources are used unchanged. SimpleGo adds its own configuration headers (`components/sg_image/port`), a memory back end in place of `jmemnobs.c` (`sg_jmem.c`) and stubs for the parts it leaves out (`sg_jstubs.c`). LodePNG is compiled unchanged through `sg_lodepng.c`.
+The libjpeg-turbo sources are used unchanged but for one: the coefficient buffer controller `jdcoefct.c` is built as a modified copy, `components/sg_image/sg_jdcoefct.c` (changed by SimpleGo in 2026: a progressive picture keeps per DCT block only the coefficients its scaled IDCT reads; the file says what was changed and keeps the original notice and licence). SimpleGo adds its own configuration headers (`components/sg_image/port`), a memory back end in place of `jmemnobs.c` (`sg_jmem.c`) and stubs for the parts it leaves out (`sg_jstubs.c`). LodePNG is compiled unchanged through `sg_lodepng.c`.
 
 ## ESP-IDF
 

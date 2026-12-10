@@ -23,7 +23,7 @@ mkdir -p "$OUT/obj"
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
 INC="-DSG_IMAGE_HOST_MEM_HOOK -I $IMG/port -I $IJ -I $IMG/lodepng -I $IMG -I $IMG/include"
 OBJ=""
-for f in jdapimin wrapper/jdapistd-8 jdatasrc wrapper/jdcoefct-8 wrapper/jdcolor-8 wrapper/jddctmgr-8 jdhuff \
+for f in jdapimin wrapper/jdapistd-8 jdatasrc wrapper/jdcolor-8 wrapper/jddctmgr-8 jdhuff \
          jdinput wrapper/jdmainct-8 jdmarker jdmaster wrapper/jdmerge-8 jdphuff wrapper/jdpostct-8 \
          wrapper/jdsample-8 jerror wrapper/jidctint-8 wrapper/jidctred-8 jmemmgr jcomapi wrapper/jutils-8; do
     o="$OUT/obj/$(basename "$f").o"
@@ -31,7 +31,7 @@ for f in jdapimin wrapper/jdapistd-8 jdatasrc wrapper/jdcoefct-8 wrapper/jdcolor
     gcc -c -w $SAN -fsanitize-coverage=trace-pc $INC "$IJ/$f.c" -o "$o"
     OBJ="$OBJ $o"
 done
-for f in sg_image sg_image_mem sg_jmem sg_jstubs sg_lodepng; do
+for f in sg_image sg_image_mem sg_jmem sg_jstubs sg_lodepng sg_jdcoefct; do
     o="$OUT/obj/$f.o"
     # shellcheck disable=SC2086
     gcc -c -w $SAN -fsanitize-coverage=trace-pc $INC "$IMG/$f.c" -o "$o"

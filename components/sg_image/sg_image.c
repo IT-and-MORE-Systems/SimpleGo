@@ -88,6 +88,9 @@ typedef struct {
     size_t coef_bytes;
 } ctx_t;
 
+/* sg_jdcoefct.c: the compact coefficient buffer of a multi-scan JPEG */
+size_t sg_jcoef_compact_bytes(j_decompress_ptr cinfo);
+
 static bool dims_ok(uint32_t w, uint32_t h, uint32_t max_pixels)
 {
     if (w == 0 || h == 0 || w > 65535 || h > 65535) return false;
@@ -498,15 +501,6 @@ static int decode_jpeg(ctx_t *c)
     o->src_height = (uint16_t)ci.image_height;
     o->progressive = ci.progressive_mode;
 
-    /* coefficients of every scan stay in memory: refuse early what will not fit */
-    if (ci.progressive_mode || ci.inputctl->has_multiple_scans) {
-        c->coef_bytes = jpeg_coef_bytes(&ci);
-        if (c->coef_bytes > c->mem.budget) {
-            e.fail = SG_IMAGE_ERR_NOMEM;
-            longjmp(e.jb, 1);
-        }
-    }
-
     /* the largest DCT scale whose output still covers what the box needs */
     bool tr = transposed(orient);
     double ow = tr ? ci.image_height : ci.image_width, oh = tr ? ci.image_width : ci.image_height;
@@ -527,6 +521,15 @@ static int decode_jpeg(ctx_t *c)
     o->scale_denom = (uint8_t)denom;
 
     size_t stride = (size_t)ci.output_width * 3;
+    /* the coefficients of every scan stay in memory (at this scale only
+     * those its IDCT reads): refuse early what will not fit */
+    if (ci.progressive_mode || ci.inputctl->has_multiple_scans) {
+        c->coef_bytes = sg_jcoef_compact_bytes(&ci);
+        if (c->coef_bytes + stride * ci.output_height > c->mem.budget) {
+            e.fail = SG_IMAGE_ERR_NOMEM;
+            longjmp(e.jb, 1);
+        }
+    }
     c->buf = img_alloc(&c->mem, stride * ci.output_height);
     if (!c->buf) {
         e.fail = SG_IMAGE_ERR_NOMEM;

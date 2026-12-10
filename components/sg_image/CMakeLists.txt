@@ -4,6 +4,8 @@
 #   libjpeg-turbo/  submodule, 3.2.1: the decoder, 8-bit samples only, no
 #                   SIMD, no arithmetic coding, no lossless (IJG licence,
 #                   BSD-3-Clause, zlib; see docs/LEGAL.md)
+#   sg_jdcoefct.c   libjpeg-turbo's jdcoefct.c, changed: a progressive
+#                   picture keeps only the coefficients its scale reads
 #   lodepng/        submodule: the PNG decoder only (zlib licence)
 #   port/           jconfig.h, jconfigint.h, jversion.h for this build;
 #                   sg_lodepng.h, LodePNG's options
@@ -19,7 +21,7 @@ set(jpeg_srcs
     "${J}/jdapimin.c"
     "${J}/wrapper/jdapistd-8.c"
     "${J}/jdatasrc.c"
-    "${J}/wrapper/jdcoefct-8.c"
+    "sg_jdcoefct.c"
     "${J}/wrapper/jdcolor-8.c"
     "${J}/wrapper/jddctmgr-8.c"
     "${J}/jdhuff.c"

@@ -44,6 +44,18 @@ def gradient(w, h):
     return im
 
 
+def noise(w, h):
+    """detail everywhere, the same each time"""
+    im = Image.new('RGB', (w, h))
+    px = im.load()
+    v = 12345
+    for y in range(h):
+        for x in range(w):
+            v = (v * 1103515245 + 12345) & 0x7FFFFFFF
+            px[x, y] = ((v >> 8) & 0xFF, (v >> 16) & 0xFF, ((x ^ y) * 7) & 0xFF)
+    return im
+
+
 def exif(orientation, big_endian=False):
     e = '>' if big_endian else '<'
     tiff = (b'MM' if big_endian else b'II') + struct.pack(e + 'HI', 42, 8)
@@ -147,6 +159,12 @@ def main():
     save('gray.jpg', jpeg(p.convert('L'), quality=95))
     save('cmyk.jpg', jpeg(p.convert('CMYK'), quality=95))
     save('prog_2048.jpg', jpeg(gradient(2048, 1536), quality=60, progressive=True))
+    # the compact coefficient buffer (sg_jdcoefct.c): 4:4:4, grey, detail in
+    # every coefficient (refinement scans), and the size of a camera picture
+    save('prog_444.jpg', jpeg(p640, quality=90, progressive=True, subsampling=0))
+    save('prog_gray.jpg', jpeg(p640.convert('L'), quality=90, progressive=True))
+    save('prog_noise.jpg', jpeg(noise(320, 240), quality=92, progressive=True))
+    save('prog_4000.jpg', jpeg(gradient(4000, 3000), quality=50, progressive=True))
     for k, t in INVERSE.items():
         s = p if t is None else p.transpose(t)
         img = jpeg(s, quality=95, subsampling=0, exif=exif(k))

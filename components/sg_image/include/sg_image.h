@@ -14,7 +14,8 @@
  *
  * JPEG (libjpeg-turbo): baseline and progressive, 8 bits, grey or colour.
  * Big pictures are decoded at 1/2, 1/4 or 1/8 straight from the DCT, then
- * area-averaged into the box. Refused: 12 and 16 bits, lossless, arithmetic
+ * area-averaged into the box. A progressive picture keeps, per DCT block,
+ * only the coefficients that scale reads (sg_jdcoefct.c). Refused: 12 and 16 bits, lossless, arithmetic
  * coding, CMYK and YCCK, damaged and cut-off files.
  * PNG (LodePNG): every colour type and depth; transparency is laid on the
  * background colour. Sizes are checked before anything is decoded.

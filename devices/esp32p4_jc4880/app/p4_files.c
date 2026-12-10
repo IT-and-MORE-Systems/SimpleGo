@@ -304,6 +304,8 @@ bool p4_files_get(int slot, const char *msg_id, p4_file_t *out)
     return known;
 }
 
+static int restore(int slot, const char *id);
+
 int p4_files_load(int slot, const char *msg_id, p4_load_t how)
 {
     if (!s_mx || !s_run || !id_ok(slot, msg_id)) return -1;
@@ -312,6 +314,11 @@ int p4_files_load(int slot, const char *msg_id, p4_load_t how)
     int rc = -1;
     if (e && !ent_busy(e)) {
         int h = sg_xftp_rx_find(slot, msg_id);
+        /* a file kept from before a restart: its description back in the
+         * table here, so an "Always" is stored on this task (the
+         * download task's stack is in PSRAM, which must not write the
+         * flash: addendum 3, the device restarted) */
+        if (h < 0 && how == P4_LOAD_ALWAYS) h = restore(slot, msg_id);
         rc = 0;
         if (h >= 0 && how == P4_LOAD_TAP && sg_xftp_rx_unapproved(h, tor_mode()) > 0) {
             e->asked = true;
@@ -532,10 +539,10 @@ static void load_one(int slot, const char *id, p4_load_t how)
     bool tor = tor_mode();
     if (how != P4_LOAD_ONCE && sg_xftp_rx_unapproved(h, tor) > 0) {
         if (how == P4_LOAD_ALWAYS) {
-            if (sg_xftp_rx_approve(h) != 0) ESP_LOGW(TAG, "approval not stored");
-            lock();
-            release_asks();
-            unlock();
+            /* the approval is stored where "Always" was chosen (never on
+             * this task: its stack is in PSRAM, and the flash may not be
+             * written from it); if it is missing, this file loads once */
+            ESP_LOGW(TAG, "an approval was not stored with its choice: this file loads once");
         } else {
             lock();
             ent_t *e = ent_find(slot, id);

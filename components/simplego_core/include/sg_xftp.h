@@ -172,6 +172,10 @@ int sg_xftp_rx_download_once(int handle, const sg_xftp_sink_t *sink, sg_xftp_sta
 /* The first host of the file's first server that needs an approval
  * (shown on the warning, never logged); false when none does. */
 bool sg_xftp_rx_unknown_host(int handle, bool tor, char *out, size_t cap);
+/* Test aid: the servers of every file in the table, one line per file,
+ * each server a letter by its key hash (no host), with port, number of
+ * host names and known / approved / unknown. */
+void sg_xftp_rx_log_servers(bool tor);
 /* The user stops its download (any task): the download returns
  * SG_XFTP_ERR_CANCELLED and the file is ready to load again. */
 void sg_xftp_rx_cancel(int handle);

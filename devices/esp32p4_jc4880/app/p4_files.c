@@ -791,9 +791,67 @@ static void test_scan(void)
              (unsigned)(bytes / 1024));
 }
 
+/* "files pics": every photo of the vault, as the viewer would decode it
+ * now: its size, kind, coefficient buffer, the result, the block used,
+ * the free PSRAM (no names) */
+static void diag_pic(uint32_t item, int idx)
+{
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    if (sg_files_load(item, LOAD_MAX, &buf, &len) != SG_FILES_OK) {
+        ESP_LOGW(TAG, "pics: #%d not readable", idx);
+        return;
+    }
+    sg_image_info_t in;
+    int prc = sg_image_probe(buf, len, &in);
+    size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t ps_big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    sg_image_t img;
+    memset(&img, 0, sizeof(img));
+    size_t used = 0;
+    int rc = -100;
+    int64_t t0 = esp_timer_get_time();
+    uint8_t *block = sg_mem_arena_take(SG_ARENA_DECODE, ARENA_WAIT_MS);
+    if (block) {
+        sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = block, .pool_size = sg_mem_arena_size(),
+                                  .pool_used = &used };
+        rc = sg_image_decode_ex(buf, len, P4_PIC_VIEWER_W, P4_PIC_VIEWER_H, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &img);
+        sg_mem_arena_give(SG_ARENA_DECODE, used);
+    }
+    int64_t ms = (esp_timer_get_time() - t0) / 1000;
+    ESP_LOGI(TAG, "pics: #%d: %u bytes, %s %s %ux%u, orientation %u, coefficients %u KB; viewer: %s %ux%u (1/%u) "
+             "in %lld ms, block %u of %u KB; PSRAM free %u KB, largest %u KB",
+             idx, (unsigned)len, prc ? sg_image_strerror(prc) : in.format == SG_IMAGE_SRC_PNG ? "PNG" : "JPEG",
+             in.progressive ? "progressive" : "baseline", in.width, in.height, in.orientation,
+             (unsigned)(in.coef_bytes / 1024), block ? sg_image_strerror(rc) : "no block", img.width, img.height,
+             img.scale_denom ? img.scale_denom : 1, (long long)ms, (unsigned)(used / 1024),
+             (unsigned)(sg_mem_arena_size() / 1024), (unsigned)(ps_free / 1024), (unsigned)(ps_big / 1024));
+    sg_image_free(&img);
+    sg_files_free(buf, len);
+}
+
+static int diag_walk(uint32_t parent, int idx, int depth)
+{
+    if (depth > SG_FILES_DEPTH_MAX) return idx;
+    sg_files_node_t *n = heap_caps_calloc(128, sizeof(*n), MALLOC_CAP_SPIRAM);
+    if (!n) return idx;
+    int k = sg_files_list(SG_AREA_PHOTOS, parent, n, 128);
+    for (int i = 0; i < k && i < 128; i++) {
+        if (n[i].folder) idx = diag_walk(n[i].id, idx, depth + 1);
+        else diag_pic(n[i].id, idx++);
+    }
+    sodium_memzero(n, 128 * sizeof(*n));
+    heap_caps_free(n);
+    return idx;
+}
+
 bool p4_files_test_line(const char *line)
 {
-    if (strcmp(line, "files sha") == 0) test_sha();
+    if (strcmp(line, "files pics") == 0) {
+        int n = diag_walk(0, 0, 0);
+        ESP_LOGI(TAG, "pics: %d photo(s) in the vault", n);
+    } else if (strcmp(line, "files servers") == 0) sg_xftp_rx_log_servers(tor_mode());
+    else if (strcmp(line, "files sha") == 0) test_sha();
     else if (strcmp(line, "files keep") == 0) test_keep();
     else if (strcmp(line, "files scan") == 0) test_scan();
     else if (strcmp(line, "files count") == 0) {

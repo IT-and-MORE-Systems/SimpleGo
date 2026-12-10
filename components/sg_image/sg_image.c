@@ -581,6 +581,7 @@ static int probe_jpeg(const uint8_t *data, size_t len, sg_image_info_t *info)
         bool tr = transposed(info->orientation);
         info->width = (uint16_t)(tr ? ci.image_height : ci.image_width);
         info->height = (uint16_t)(tr ? ci.image_width : ci.image_height);
+        if (ci.progressive_mode || ci.inputctl->has_multiple_scans) info->coef_bytes = jpeg_coef_bytes(&ci);
     }
     jpeg_destroy_decompress(&ci);
     return rc;

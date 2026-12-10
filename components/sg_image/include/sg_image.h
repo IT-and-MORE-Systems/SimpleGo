@@ -118,6 +118,8 @@ typedef struct {
     uint16_t width, height; /* as shown: after the orientation */
     bool progressive;
     uint8_t orientation;
+    size_t coef_bytes;      /* JPEG with several scans: the coefficient buffer a
+                             * decode needs at any size (0: one scan) */
 } sg_image_info_t;
 int sg_image_probe(const uint8_t *data, size_t len, sg_image_info_t *info);
 

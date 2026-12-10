@@ -451,6 +451,60 @@ int sg_xftp_rx_approve(int h)
     return SG_XFTP_OK;
 }
 
+/* Phone 18 addendum 2: the servers of every file in the table, for a
+ * test: each server is a letter by its key hash (never its host), with
+ * its port, how many host names it lists, and whether it is known, approved
+ * and allowed. Two entries of one letter with different host lists or
+ * ports are named. */
+void sg_xftp_rx_log_servers(bool tor)
+{
+    static uint8_t keys[26][32];
+    static uint8_t hosts_h[26][32];
+    static uint16_t ports[26];
+    int nk = 0;
+    rx_lock();
+    for (int h = 0; h < SG_XFTP_RX_MAX; h++) {
+        rx_file_t *f = s_rx[h];
+        if (!f) continue;
+        if (!f->parsed) {
+            RLOGI("servers: file %d (%s, state %d): no description yet", h,
+                  f->info.kind == SG_XFTP_KIND_IMAGE ? "picture" : "file", (int)f->info.state);
+            continue;
+        }
+        const xftp_descr_t *d = &f->d;
+        char line[160];
+        int n = snprintf(line, sizeof(line), "servers: file %d (%s, %u chunk(s), %u replica(s)):", h,
+                         f->info.kind == SG_XFTP_KIND_IMAGE ? "picture" : "file", (unsigned)d->nchunks,
+                         (unsigned)d->nreplicas);
+        for (unsigned i = 0; i < d->nservers && n < (int)sizeof(line) - 40; i++) {
+            const xftp_server_t *s = &d->servers[i];
+            uint8_t hh[32];
+            crypto_hash_sha256(hh, (const uint8_t *)s->hosts, strlen(s->hosts));
+            int k = 0;
+            while (k < nk && memcmp(keys[k], s->key_hash, 32) != 0) k++;
+            bool other_form = false;
+            if (k == nk && nk < 26) {
+                memcpy(keys[nk], s->key_hash, 32);
+                memcpy(hosts_h[nk], hh, 32);
+                ports[nk] = s->port;
+                nk++;
+            } else if (k < nk) {
+                other_form = memcmp(hosts_h[k], hh, 32) != 0 || ports[k] != s->port;
+            }
+            int hosts = 1;
+            for (const char *c = s->hosts; *c; c++) hosts += *c == ',';
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " %c(port %u, %d host(s), %s%s%s)", 'A' + k,
+                          (unsigned)s->port, hosts,
+                          xftp_policy_known(s) ? "known" : xftp_policy_approved(s) ? "approved" : "unknown",
+                          xftp_policy_allowed(s, tor) ? "" : ", asks", other_form ? ", another form" : "");
+        }
+        RLOGI("%s", line);
+    }
+    rx_unlock();
+    sodium_memzero(keys, sizeof(keys));
+    sodium_memzero(hosts_h, sizeof(hosts_h));
+}
+
 void sg_xftp_rx_cancel(int h)
 {
     if (h < 0 || h >= SG_XFTP_RX_MAX) return;

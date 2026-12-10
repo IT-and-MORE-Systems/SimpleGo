@@ -217,10 +217,13 @@ extern lv_image_dsc_t ui_img_clock_16;   /* 16x16, UnknownServerInfo: this time 
 extern lv_image_dsc_t ui_img_ban_16;   /* 16x16, UnknownServerInfo: not now (accent) */
 extern lv_image_dsc_t ui_img_check_16;   /* 16x16, UnknownServerInfo: good practice (accent) */
 extern lv_image_dsc_t ui_img_lr_photo_44;   /* 72x72, VaultHome: Photos (accent) */
-extern lv_image_dsc_t ui_img_lr_doc_44;   /* 72x72, VaultHome: Files (accent) */
+extern lv_image_dsc_t ui_img_lr_doc_44;   /* 72x72, VaultHome: Files (a plain page) (accent) */
 extern lv_image_dsc_t ui_img_lr_mic_44;   /* 72x72, VaultHome: Voice messages (accent) */
 extern lv_image_dsc_t ui_img_lr_plus_44;   /* 72x72, VaultMove: new folder (accent) */
 extern lv_image_dsc_t ui_img_doc_20;   /* 20x20, vault rows: a file (accent) */
+extern lv_image_dsc_t ui_img_lr_video_44;   /* 72x72, Vault6Home: Videos (accent) */
+extern lv_image_dsc_t ui_img_lr_docs_44;   /* 72x72, Vault6Home: Documents (accent) */
+extern lv_image_dsc_t ui_img_lr_pencil_44;   /* 72x72, Vault6Home: Notes (accent) */
 extern lv_image_dsc_t ui_img_mic_22;   /* 22x22, vault rows: a voice message (accent) */
 extern lv_image_dsc_t ui_img_folder_22;   /* 22x22, vault rows: a folder (accent) */
 extern lv_image_dsc_t ui_img_folder_14;   /* 14x14, vault rows: a contact folder badge (accent) */
@@ -295,7 +298,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 212
+#define UI_IMG_PACKED_N 215
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -304,7 +307,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 147
+#define UI_IMG_ACCENT_N 150
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

@@ -687,6 +687,122 @@ static void bench(int runs, bool pending)
 
 static volatile bool s_bench_pending;
 
+/* "files sha": the SHA-256 of the last file loaded into the store, read
+ * back through the store (its first 8 bytes; a test compares them with
+ * the file it sent) */
+static void test_sha(void)
+{
+    lock();
+    int slot = s_last_slot;
+    char id[SG_XFTP_MSGID_MAX + 1];
+    snprintf(id, sizeof(id), "%s", s_last_id);
+    unlock();
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    if (slot < 0 || sg_files_chat_load(slot, id, 64u * 1024 * 1024, &buf, &len) != SG_FILES_OK) {
+        ESP_LOGW(TAG, "sha: no stored file loaded in this session");
+        return;
+    }
+    uint8_t h[crypto_hash_sha256_BYTES];
+    crypto_hash_sha256(h, buf, len);
+    sg_files_free(buf, len);
+    ESP_LOGI(TAG, "sha: %u bytes read back from the store, sha256 %02x%02x%02x%02x%02x%02x%02x%02x", (unsigned)len,
+             h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+}
+
+/* "files keep" / "files scan": 48 bytes of a decoded picture's pixels
+ * kept outside the scanned RAM; after a lock "files scan" looks for them
+ * in every heap and the static data */
+#include "esp_attr.h"
+#include "esp_memory_utils.h"
+#include "multi_heap.h"
+RTC_NOINIT_ATTR static uint8_t s_test_px[48];
+RTC_NOINIT_ATTR static uint32_t s_test_px_magic;
+
+static void test_keep(void)
+{
+    lock();
+    pic_t *best = NULL;
+    for (int i = 0; s_pic && i < PIC_MAX; i++) {
+        if (s_pic[i].used && s_pic[i].state == P4_PIC_READY && (!best || s_pic[i].img.len > best->img.len))
+            best = &s_pic[i];
+    }
+    if (best) {
+        /* a row in the middle, from its first third */
+        const uint8_t *row = best->img.pixels + (size_t)best->img.stride * (best->img.height / 2);
+        memcpy(s_test_px, row + best->img.stride / 3, sizeof(s_test_px));
+        s_test_px_magic = 0x50495831u;
+        ESP_LOGI(TAG, "keep: 48 pixel bytes of a %ux%u picture kept", best->img.width, best->img.height);
+    } else {
+        ESP_LOGW(TAG, "keep: no decoded picture");
+    }
+    unlock();
+}
+
+typedef struct {
+    intptr_t start[24], end[24];
+    int n;
+} scan_heaps_t;
+
+static bool scan_heap_cb(walker_heap_into_t hi, walker_block_info_t bi, void *user)
+{
+    (void)bi;
+    scan_heaps_t *h = user;
+    if (h->n > 0 && h->start[h->n - 1] == hi.start) return true;
+    if (h->n < 24) {
+        h->start[h->n] = hi.start;
+        h->end[h->n] = hi.end;
+        h->n++;
+    }
+    return true;
+}
+
+static int scan_for(const uint8_t *a, const uint8_t *b, const uint8_t *pat, size_t n)
+{
+    int hits = 0;
+    for (const uint8_t *p = a; p + n <= b; p++) {
+        if (*p == pat[0] && memcmp(p, pat, n) == 0) hits++;
+    }
+    return hits;
+}
+
+static void test_scan(void)
+{
+    if (s_test_px_magic != 0x50495831u) {
+        ESP_LOGW(TAG, "scan: nothing kept (files keep first)");
+        return;
+    }
+    extern int _data_start, _data_end, _bss_start, _bss_end;
+    static scan_heaps_t h;
+    memset(&h, 0, sizeof(h));
+    heap_caps_walk_all(scan_heap_cb, &h);
+    int hits = 0;
+    size_t bytes = 0;
+    for (int i = 0; i < h.n; i++) {
+        hits += scan_for((const uint8_t *)h.start[i], (const uint8_t *)h.end[i], s_test_px, sizeof(s_test_px));
+        bytes += h.end[i] - h.start[i];
+    }
+    hits += scan_for((const uint8_t *)&_data_start, (const uint8_t *)&_data_end, s_test_px, sizeof(s_test_px));
+    hits += scan_for((const uint8_t *)&_bss_start, (const uint8_t *)&_bss_end, s_test_px, sizeof(s_test_px));
+    ESP_LOGW(TAG, "scan: the kept pixels found %d times in %d heaps (%u KB) and the static data", hits, h.n,
+             (unsigned)(bytes / 1024));
+}
+
+bool p4_files_test_line(const char *line)
+{
+    if (strcmp(line, "files sha") == 0) test_sha();
+    else if (strcmp(line, "files keep") == 0) test_keep();
+    else if (strcmp(line, "files scan") == 0) test_scan();
+    else if (strcmp(line, "files nocard") == 0) {
+        /* as if the card were gone: the store closes (until "files card") */
+        sg_files_close();
+        ESP_LOGW(TAG, "nocard: the store is closed");
+    } else if (strcmp(line, "files card") == 0) {
+        ESP_LOGW(TAG, "card: the store %s", sg_files_open() == SG_FILES_OK ? "is open" : "did not open");
+    } else return false;
+    return true;
+}
+
 void p4_files_bench(int runs, bool pending)
 {
     s_bench_pending = pending;

@@ -141,6 +141,9 @@ int p4_files_pic_item(uint32_t item, p4_pic_t which);
  * sink from the same server; pending: the newest file over 25 MB, its
  * first 4 MB (throughput measurements) */
 void p4_files_bench(int runs, bool pending);
+/* "files sha", "files keep", "files scan", "files nocard", "files card":
+ * true if line was one of them */
+bool p4_files_test_line(const char *line);
 #endif
 p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img);
 void p4_files_pic_release(int handle);

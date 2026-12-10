@@ -1137,6 +1137,8 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();
+    } else if (p4_files_test_line(line)) {
+        /* Phone 18: files sha, keep, scan, nocard, card */
     } else if (sscanf(line, "files benchp %d", &a) == 1) {
         p4_files_bench(a, true);
     } else if (sscanf(line, "files bench %d", &a) == 1) {

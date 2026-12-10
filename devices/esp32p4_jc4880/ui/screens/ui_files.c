@@ -24,12 +24,20 @@
 #include "widgets/ui_emoji.h"
 #include "p4_files.h"
 #include "sg_files.h"
+#include "p4_board.h"
+#include "ui_big.h"
+#include "driver/ppa.h"
+#include "esp_cache.h"
+#include "ui_main.h"
+#include <math.h>
+#include <stdlib.h>
 
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
 #include "sodium.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #define PIC_W           P4_PIC_BUBBLE_W
 #define PIC_H           P4_PIC_BUBBLE_H
@@ -906,7 +914,432 @@ typedef struct {
     bool ready, full, small;    /* small: the preview is shown */
     bool built;                 /* the push waits for it now (ui_nav_ready counts) */
     bool in;                    /* the push is over: the picture may take the block */
+    /* zoom (addendum 3): the picture iw x ih as decoded, drawn at z (1: the
+     * whole picture fitted) with its top-left at px, py; dy pulls it down
+     * at 1x (a swipe down closes) */
+    lv_obj_t *gest;
+    lv_timer_t *zt;
+    int16_t iw, ih;
+    float z, zmax, px, py, dy;
+    float rx, ry;               /* the drag's raw position (before the edges' give) */
+    bool down, pinch, moved, anim, rebase;
+    int16_t lx, ly, sx, sy;     /* the finger: last point, where it went down */
+    uint32_t t_down, t_click;
+    int16_t cx, cy;             /* the last tap (a double tap) */
+    float pz0, pd0, pmx, pmy, ppx, ppy, mx, my;
+    float az0, apx0, apy0, ady0, az1, apx1, apy1, ady1;
+    uint32_t at0;
+    uint32_t f0, ft0;           /* frames at the gesture's start */
+    bool counting;
+    const char *phase;          /* what is measured: the pinch, the drag, the spring */
+    const lv_image_dsc_t *src; /* the picture as decoded */
+    lv_draw_buf_t *vb;          /* zoomed: the screen, composed by the PPA */
+    float zq_drawn, px_drawn, py_drawn;
+    uint32_t n_comp, comp_us, comp_max, f_last, t_last, gap_max;  /* the gesture's frames */
+    uint32_t t_first, f_first, f_drawn;
 } viewer_ctx_t;
+
+/* ---- zoom: pinch, drag, double tap, swipe down (addendum 3) ---- */
+
+#define Z_DOUBLE        2.5f
+#define Z_MAX           4.0f
+#define Z_GIVE_IN       0.4f    /* below 1x: how much of the pinch shows */
+#define Z_GIVE_OUT      0.3f    /* past the maximum */
+#define EDGE_GIVE       0.35f   /* a drag past the picture's edge */
+#define CLOSE_DY        120     /* a swipe down at 1x this far closes */
+#define TAP_SLOP        12
+
+static void z_bounds(const viewer_ctx_t *c, float z, float *x0, float *x1, float *y0, float *y1)
+{
+    float w = c->iw * z, h = c->ih * z;
+    if (w <= UI_W) *x0 = *x1 = (UI_W - w) / 2;
+    else {
+        *x0 = UI_W - w;
+        *x1 = 0;
+    }
+    if (h <= UI_H) *y0 = *y1 = (UI_H - h) / 2;
+    else {
+        *y0 = UI_H - h;
+        *y1 = 0;
+    }
+}
+
+static float z_give(float v, float lo, float hi, float k)
+{
+    if (v < lo) return lo - (lo - v) * k;
+    if (v > hi) return hi + (v - hi) * k;
+    return v;
+}
+
+/* LVGL scales images on the CPU (its PPA unit takes unscaled ones only):
+ * zoomed, the PPA scales the visible part of the picture into a screen
+ * sized buffer, which LVGL draws unscaled. The PPA scales in steps of
+ * 1/16. At 1x the picture itself is drawn. */
+static ppa_client_handle_t s_vz_ppa, s_vz_fill;
+
+/* black where the picture is not: the PPA too (the CPU never writes the
+ * buffer, so no cache line of it needs writing out) */
+static void z_black(viewer_ctx_t *c, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    if (w <= 0 || h <= 0) return;
+    ppa_fill_oper_config_t f = {
+        .out = { .buffer = c->vb->data, .buffer_size = c->vb->data_size, .pic_w = UI_W, .pic_h = UI_H,
+                 .block_offset_x = (uint32_t)x, .block_offset_y = (uint32_t)y,
+                 .fill_cm = PPA_FILL_COLOR_MODE_RGB888 },
+        .fill_block_w = (uint32_t)w,
+        .fill_block_h = (uint32_t)h,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    ppa_do_fill(s_vz_fill, &f);
+}
+
+static float z_quant(float z)
+{
+    float q = floorf(z * 16 + 0.5f) / 16;
+    return q < 1.0f / 16 ? 1.0f / 16 : q;
+}
+
+static bool z_compose(viewer_ctx_t *c, float zq, int32_t px, int32_t py)
+{
+    if (!s_vz_ppa) {
+        ppa_client_config_t cc = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
+        if (ppa_register_client(&cc, &s_vz_ppa) != ESP_OK) return false;
+        cc.oper_type = PPA_OPERATION_FILL;
+        if (ppa_register_client(&cc, &s_vz_fill) != ESP_OK) return false;
+    }
+    if (!c->vb) {
+        c->vb = ui_big_buf(UI_W, UI_H, LV_COLOR_FORMAT_RGB888);
+        if (!c->vb) return false;
+        /* from here only the PPA writes it */
+        esp_cache_msync(c->vb->data, c->vb->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+    }
+    /* the part of the picture on the screen, and where it goes */
+    int32_t w = (int32_t)lroundf(c->iw * zq), h = (int32_t)lroundf(c->ih * zq);
+    int32_t ox0 = px < 0 ? 0 : px, oy0 = py < 0 ? 0 : py;
+    int32_t ox1 = px + w > UI_W ? UI_W : px + w, oy1 = py + h > UI_H ? UI_H : py + h;
+    if (ox1 <= ox0 || oy1 <= oy0) return false;
+    int32_t sx0 = (int32_t)floorf((ox0 - px) / zq), sy0 = (int32_t)floorf((oy0 - py) / zq);
+    int32_t sx1 = (int32_t)ceilf((ox1 - px) / zq), sy1 = (int32_t)ceilf((oy1 - py) / zq);
+    if (sx1 > c->iw) sx1 = c->iw;
+    if (sy1 > c->ih) sy1 = c->ih;
+    /* the block the PPA writes stays inside the screen */
+    while (sx1 > sx0 && ox0 + (int32_t)lroundf((sx1 - sx0) * zq) > UI_W) sx1--;
+    while (sy1 > sy0 && oy0 + (int32_t)lroundf((sy1 - sy0) * zq) > UI_H) sy1--;
+    if (sx1 <= sx0 || sy1 <= sy0) return false;
+    int32_t bw = (int32_t)lroundf((sx1 - sx0) * zq), bh = (int32_t)lroundf((sy1 - sy0) * zq);
+    uint8_t *d = c->vb->data;
+    z_black(c, 0, 0, UI_W, oy0);
+    z_black(c, 0, oy0 + bh, UI_W, UI_H - oy0 - bh);
+    z_black(c, 0, oy0, ox0, bh);
+    z_black(c, ox0 + bw, oy0, UI_W - ox0 - bw, bh);
+    ppa_srm_oper_config_t sc = {
+        .in = {
+            .buffer = c->src->data,
+            .pic_w = (uint32_t)c->iw,
+            .pic_h = (uint32_t)c->ih,
+            .block_w = (uint32_t)(sx1 - sx0),
+            .block_h = (uint32_t)(sy1 - sy0),
+            .block_offset_x = (uint32_t)sx0,
+            .block_offset_y = (uint32_t)sy0,
+            .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
+        },
+        .out = {
+            .buffer = d,
+            .buffer_size = c->vb->data_size,
+            .pic_w = UI_W,
+            .pic_h = UI_H,
+            .block_offset_x = (uint32_t)ox0,
+            .block_offset_y = (uint32_t)oy0,
+            .srm_cm = PPA_SRM_COLOR_MODE_RGB888,
+        },
+        .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+        .scale_x = zq,
+        .scale_y = zq,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    /* the PPA rounds the scaled block its own way: one source pixel less
+     * on the side it overshoots */
+    for (int k = 0; k < 3; k++) {
+        esp_err_t err = ppa_do_scale_rotate_mirror(s_vz_ppa, &sc);
+        if (err == ESP_OK) return true;
+        if (sc.in.block_w > 1) sc.in.block_w--;
+        if (sc.in.block_h > 1) sc.in.block_h--;
+    }
+    return false;
+}
+
+static void z_apply(viewer_ctx_t *c)
+{
+    float zq = z_quant(c->z);
+    int32_t px = (int32_t)lroundf(c->px), py = (int32_t)lroundf(c->py + c->dy);
+    if (zq == 1.0f || !c->src) {
+        /* the picture itself */
+        if (lv_image_get_src(c->img) != c->src) {
+            lv_image_set_src(c->img, c->src);
+            lv_obj_set_size(c->img, c->iw, c->ih);
+        }
+        /* centred, a swipe down pulls it */
+        lv_obj_set_pos(c->img, (UI_W - c->iw) / 2, (UI_H - c->ih) / 2 + (int32_t)lroundf(c->dy));
+        c->zq_drawn = 1;
+        return;
+    }
+    if (zq == c->zq_drawn && px == (int32_t)c->px_drawn && py == (int32_t)c->py_drawn) return;
+    /* one composition a frame: the last one is on the panel first */
+    if (c->n_comp && ui_fps_frames() == c->f_drawn) return;
+    int64_t t0 = esp_timer_get_time();
+    if (!z_compose(c, zq, px, py)) return;
+    uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+    c->n_comp++;
+    c->comp_us += us;
+    if (us > c->comp_max) c->comp_max = us;
+    if (c->t_last && lv_tick_elaps(c->t_last) > c->gap_max) c->gap_max = lv_tick_elaps(c->t_last);
+    c->t_last = lv_tick_get();
+    c->f_drawn = c->f_last = ui_fps_frames();
+    if (!c->t_first) {
+        c->t_first = c->t_last;
+        c->f_first = c->f_last;
+    }
+    c->zq_drawn = zq;
+    c->px_drawn = (float)px;
+    c->py_drawn = (float)py;
+    if (lv_image_get_src(c->img) != (const void *)c->vb) {
+        lv_image_set_src(c->img, c->vb);
+        lv_obj_set_size(c->img, UI_W, UI_H);
+        lv_obj_set_pos(c->img, 0, 0);
+    }
+    lv_obj_invalidate(c->img);
+}
+
+static void z_count(viewer_ctx_t *c, bool on);
+
+/* a new phase of the gesture is measured on its own */
+static void z_phase(viewer_ctx_t *c, const char *what)
+{
+    z_count(c, false);
+    c->phase = what;
+    z_count(c, true);
+}
+
+static void z_count(viewer_ctx_t *c, bool on)
+{
+    if (on && !c->counting) {
+        c->counting = true;
+        c->f0 = ui_fps_frames();
+        c->ft0 = lv_tick_get();
+        c->n_comp = c->comp_us = c->comp_max = c->gap_max = 0;
+        c->t_last = c->t_first = 0;
+    } else if (!on && c->counting) {
+        c->counting = false;
+        /* while it moved: from the first change to the last one shown */
+        uint32_t ms = c->t_first ? c->t_last - c->t_first : 0, n = c->t_first ? c->f_last - c->f_first : 0;
+        if (ms >= 100)
+            ESP_LOGI("UI_FILES", "viewer zoom, %s: %lu frames in %lu ms of motion (%lu fps), %lu composed by the "
+                     "PPA (%lu us each, longest %lu us), longest gap between changes %lu ms; at %.2fx",
+                     c->phase ? c->phase : "?", (unsigned long)n, (unsigned long)ms, (unsigned long)(n * 1000 / ms),
+                     (unsigned long)c->n_comp,
+                     (unsigned long)(c->n_comp ? c->comp_us / c->n_comp : 0), (unsigned long)c->comp_max,
+                     (unsigned long)c->gap_max, (double)c->z);
+    }
+}
+
+/* to zoom z1 around the screen point (ax, ay), within the edges, on the
+ * board spring */
+static void z_settle(viewer_ctx_t *c, float z1, float ax, float ay, float dy1)
+{
+    bool moves = true;
+    if (z1 < 1) z1 = 1;
+    if (z1 > c->zmax) z1 = c->zmax;
+    float kx = (ax - c->px) / c->z, ky = (ay - c->py) / c->z;
+    float x = ax - kx * z1, y = ay - ky * z1, x0, x1, y0, y1;
+    z_bounds(c, z1, &x0, &x1, &y0, &y1);
+    x = x < x0 ? x0 : x > x1 ? x1 : x;
+    y = y < y0 ? y0 : y > y1 ? y1 : y;
+    moves = fabsf(z1 - c->z) > 0.001f || fabsf(x - c->px) > 0.5f || fabsf(y - c->py) > 0.5f ||
+            fabsf(dy1 - c->dy) > 0.5f;
+    if (!moves) {
+        /* already where it belongs */
+        c->anim = false;
+        if (!c->down) z_count(c, false);
+        return;
+    }
+    c->az0 = c->z;
+    c->apx0 = c->px;
+    c->apy0 = c->py;
+    c->ady0 = c->dy;
+    c->az1 = z1;
+    c->apx1 = x;
+    c->apy1 = y;
+    c->ady1 = dy1;
+    c->at0 = lv_tick_get();
+    c->anim = true;
+    z_phase(c, "spring");
+}
+
+static void z_settle_here(viewer_ctx_t *c)
+{
+    z_settle(c, c->z, c->pinch ? c->mx : UI_W / 2, c->pinch ? c->my : UI_H / 2, 0);
+}
+
+static void z_tick(lv_timer_t *t)
+{
+    ui_page_t *p = lv_timer_get_user_data(t);
+    viewer_ctx_t *c = p->ctx;
+    if (!c->full || ui_nav_top() != p) return;
+    int16_t x[2], y[2];
+    int n = p4_board_touch_points(x, y, 2);
+    if (n == 2) {
+        float mx = (x[0] + x[1]) / 2.0f, my = (y[0] + y[1]) / 2.0f;
+        float d = sqrtf((float)(x[0] - x[1]) * (x[0] - x[1]) + (float)(y[0] - y[1]) * (y[0] - y[1]));
+        if (d < 1) d = 1;
+        if (!c->pinch) {
+            /* the pinch starts: what lies under the fingers stays there */
+            c->pinch = true;
+            c->anim = false;
+            c->pz0 = c->z;
+            c->pd0 = d;
+            c->pmx = mx;
+            c->pmy = my;
+            c->ppx = c->px;
+            c->ppy = c->py;
+            c->dy = 0;
+            z_phase(c, "pinch");
+        }
+        float zr = c->pz0 * d / c->pd0;
+        float z = zr < 1 ? 1 - (1 - zr) * Z_GIVE_IN : zr > c->zmax ? c->zmax + (zr - c->zmax) * Z_GIVE_OUT : zr;
+        float kx = (c->pmx - c->ppx) / c->pz0, ky = (c->pmy - c->ppy) / c->pz0;
+        c->z = z;
+        c->px = mx - kx * z;
+        c->py = my - ky * z;
+        c->mx = mx;
+        c->my = my;
+        z_apply(c);
+        return;
+    }
+    if (c->pinch) {
+        /* a finger left: back within the limits, a finger still down drags on */
+        z_settle_here(c);
+        c->pinch = false;
+        c->rebase = true;
+        c->rx = c->anim ? c->apx1 : c->px;
+        c->ry = c->anim ? c->apy1 : c->py;
+    }
+    if (c->anim) {
+        uint32_t ms = lv_tick_elaps(c->at0), total = ui_spring_ms(UI_SPRING_STAGE);
+        float k = ui_spring_at(UI_SPRING_STAGE, (int32_t)ms) / 1024.0f;
+        if (ms >= total) k = 1;
+        c->z = c->az0 + (c->az1 - c->az0) * k;
+        c->px = c->apx0 + (c->apx1 - c->apx0) * k;
+        c->py = c->apy0 + (c->apy1 - c->apy0) * k;
+        c->dy = c->ady0 + (c->ady1 - c->ady0) * k;
+        z_apply(c);
+        if (ms >= total) {
+            c->anim = false;
+            if (!c->down) z_count(c, false);
+        }
+    }
+    /* what a skipped frame left undrawn (one composition a frame) */
+    z_apply(c);
+}
+
+static void z_press(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    viewer_ctx_t *c = p->ctx;
+    if (!c->full) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_point_t pt;
+    lv_indev_get_point(lv_indev_active(), &pt);
+    if (code == LV_EVENT_PRESSED) {
+        c->down = true;
+        c->moved = false;
+        c->anim = false;
+        c->sx = c->lx = (int16_t)pt.x;
+        c->sy = c->ly = (int16_t)pt.y;
+        c->rx = c->px;
+        c->ry = c->py;
+        c->t_down = lv_tick_get();
+        return;
+    }
+    if (code == LV_EVENT_PRESSING) {
+        if (c->pinch) return;
+        if (c->rebase) {
+            c->rebase = false;
+            c->lx = (int16_t)pt.x;
+            c->ly = (int16_t)pt.y;
+            return;
+        }
+        int dx = pt.x - c->lx, dyy = pt.y - c->ly;
+        c->lx = (int16_t)pt.x;
+        c->ly = (int16_t)pt.y;
+        if (abs(pt.x - c->sx) > TAP_SLOP || abs(pt.y - c->sy) > TAP_SLOP) {
+            if (!c->moved) z_phase(c, "drag");
+            c->moved = true;
+        }
+        if (!c->moved) return;
+        if (c->z <= 1.01f) {
+            /* at 1x: down pulls the picture towards closing */
+            c->dy += dyy;
+            if (c->dy < 0) c->dy *= EDGE_GIVE;
+        } else {
+            float x0, x1, y0, y1;
+            z_bounds(c, c->z, &x0, &x1, &y0, &y1);
+            c->rx += dx;
+            c->ry += dyy;
+            c->px = z_give(c->rx, x0, x1, EDGE_GIVE);
+            c->py = z_give(c->ry, y0, y1, EDGE_GIVE);
+        }
+        z_apply(c);
+        return;
+    }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        c->down = false;
+        if (c->pinch) return;
+        if (!c->moved && lv_tick_elaps(c->t_down) < 300) {
+            /* a tap; two close together: 1x and 2.5x at the tapped point */
+            if (lv_tick_elaps(c->t_click) < 320 && abs(pt.x - c->cx) < 40 && abs(pt.y - c->cy) < 40) {
+                c->t_click = 0;
+                float z1 = c->z > 1.05f ? 1.0f : (Z_DOUBLE < c->zmax ? Z_DOUBLE : c->zmax);
+                z_settle(c, z1, pt.x, pt.y, 0);
+            } else {
+                c->t_click = lv_tick_get();
+                c->cx = (int16_t)pt.x;
+                c->cy = (int16_t)pt.y;
+            }
+            return;
+        }
+        if (c->z <= 1.01f && c->dy > CLOSE_DY) {
+            z_count(c, false);
+            ui_nav_pop();
+            return;
+        }
+        z_settle(c, c->z, UI_W / 2, UI_H / 2, 0);
+    }
+}
+
+/* the picture is there: zoom may begin */
+static void z_start(ui_page_t *p, const lv_image_dsc_t *img)
+{
+    viewer_ctx_t *c = p->ctx;
+    c->src = img;
+    c->iw = (int16_t)img->header.w;
+    c->ih = (int16_t)img->header.h;
+    /* the PPA reads the picture from memory: what the decoder wrote, out
+     * of the cache */
+    esp_cache_msync((void *)img->data, img->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    c->z = 1;
+    c->px = (UI_W - c->iw) / 2.0f;
+    c->py = (UI_H - c->ih) / 2.0f;
+    c->dy = 0;
+    uint16_t sw = 0, sh = 0;
+    float zm = 1;
+    if (p4_files_pic_source(c->pic, &sw, &sh) && c->iw > 0) zm = (float)sw / c->iw;
+    c->zmax = zm < 1 ? 1 : zm > Z_MAX ? Z_MAX : zm;
+    lv_obj_set_size(c->img, c->iw, c->ih);
+    lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_TOP_LEFT);
+    c->zq_drawn = 1;
+    z_apply(c);
+    if (!c->zt) c->zt = lv_timer_create(z_tick, 8, p);
+}
 
 static void viewer_back(lv_event_t *e)
 {
@@ -956,6 +1389,7 @@ static void viewer_poll(lv_timer_t *t)
     if (st == P4_PIC_READY && img) {
         /* the picture over the preview, which goes */
         lv_image_set_src(c->img, img);
+        z_start(p, img);
         ESP_LOGI("UI_FILES", "viewer: the picture %ux%u at %d,%d", (unsigned)img->header.w, (unsigned)img->header.h,
                  (int)(UI_W - (int)img->header.w) / 2, (int)(UI_H - (int)img->header.h) / 2);
         lv_image_set_src(c->pv, NULL);
@@ -1032,6 +1466,20 @@ static void viewer_build(ui_page_t *p)
     lv_obj_center(c->img);
     lv_obj_set_clickable(c->img, false);
     lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CENTER);
+    /* the gestures: one finger through LVGL, the second one from the panel
+     * (p4_board_touch_points) */
+    c->gest = ui_box(p->root);
+    lv_obj_set_size(c->gest, UI_W, UI_H);
+    lv_obj_set_clickable(c->gest, true);
+    /* a drag moves the picture, never the page (no scroll chain, no
+     * gesture passed up) */
+    lv_obj_set_scrollable(c->gest, false);
+    lv_obj_set_scroll_chain(c->gest, false);
+    lv_obj_set_gesture_bubble(c->gest, false);
+    lv_obj_add_event_cb(c->gest, z_press, LV_EVENT_PRESSED, p);
+    lv_obj_add_event_cb(c->gest, z_press, LV_EVENT_PRESSING, p);
+    lv_obj_add_event_cb(c->gest, z_press, LV_EVENT_RELEASED, p);
+    lv_obj_add_event_cb(c->gest, z_press, LV_EVENT_PRESS_LOST, p);
     /* the ring as on the bubble: 64 px, rgba(10,10,11,.55) */
     c->ringc = pill(p->root, UI_C_ON_GOLD, 140);
     lv_obj_set_size(c->ringc, RING_PIC, RING_PIC);
@@ -1091,7 +1539,13 @@ static void viewer_destroy(ui_page_t *p)
     viewer_ctx_t *c = p->ctx;
     if (c->t) lv_timer_delete(c->t);
     c->t = NULL;
+    if (c->zt) lv_timer_delete(c->zt);
+    c->zt = NULL;
+    z_count(c, false);
     lv_image_set_src(c->img, NULL);
+    if (c->vb) lv_draw_buf_destroy(c->vb);
+    c->vb = NULL;
+    c->src = NULL;
     lv_image_set_src(c->pv, NULL);
     if (c->pic) p4_files_pic_release(c->pic);
     if (c->prev) p4_files_pic_release(c->prev);

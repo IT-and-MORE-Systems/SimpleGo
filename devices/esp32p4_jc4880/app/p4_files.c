@@ -1081,6 +1081,21 @@ p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img)
     return st;
 }
 
+bool p4_files_pic_source(int handle, uint16_t *w, uint16_t *h)
+{
+    if (!s_mx || !w || !h) return false;
+    lock();
+    pic_t *p = pic_by_handle(handle);
+    bool ok = p && p->state == P4_PIC_READY;
+    if (ok) {
+        bool turned = p->img.orientation >= 5 && p->img.orientation <= 8;
+        *w = turned ? p->img.src_height : p->img.src_width;
+        *h = turned ? p->img.src_width : p->img.src_height;
+    }
+    unlock();
+    return ok;
+}
+
 void p4_files_pic_release(int handle)
 {
     if (!s_mx) return;

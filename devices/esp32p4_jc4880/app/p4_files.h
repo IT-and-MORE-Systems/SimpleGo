@@ -151,6 +151,9 @@ void p4_files_bench(int runs, bool pending);
 bool p4_files_test_line(const char *line);
 #endif
 p4_pic_state_t p4_files_pic_state(int handle, const lv_image_dsc_t **img);
+/* A ready picture's source size, as shown (after its orientation): how
+ * far the viewer may zoom (to the picture's own resolution) */
+bool p4_files_pic_source(int handle, uint16_t *w, uint16_t *h);
 void p4_files_pic_release(int handle);
 
 #endif /* P4_FILES_H */

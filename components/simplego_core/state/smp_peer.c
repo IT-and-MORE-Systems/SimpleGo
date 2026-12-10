@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
+#include "smp_tls.h"        // smp_tls_unanswered_ms()
+#include "smp_rx_watch.h"   // SMP_RX_DEAD_MS
 #include "smp_peer.h"
 #include "smp_types.h"
 #include "smp_network.h"
@@ -294,6 +296,13 @@ static bool peer_prepare_for_contact(contact_t *contact) {
         (peer_state.conn_slot != contact_idx ||
          peer_state.conn_gen != sg_core_slot_generation(contact_idx))) {
         ESP_LOGI(TAG, "peer_prepare: connection of another contact slot, disconnecting");
+        peer_disconnect();
+    }
+    // A connection that answered nothing for SMP_RX_DEAD_MS after a
+    // command is lost (smp_rx_watch.h): opened again for this send
+    if (peer_state.connected && smp_tls_unanswered_ms(peer_state.s.tls) >= SMP_RX_DEAD_MS) {
+        ESP_LOGW(TAG, "peer_prepare: no answer for %lu s after a command: connection lost",
+                 (unsigned long)(smp_tls_unanswered_ms(peer_state.s.tls) / 1000));
         peer_disconnect();
     }
     peer_state.last_slot = contact_idx;

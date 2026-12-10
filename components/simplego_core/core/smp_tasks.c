@@ -10,6 +10,8 @@
 #include "smp_frame_pool.h"
 #include "smp_events.h"
 #include "smp_network.h"   // smp_read_block()
+#include "smp_tls.h"       // smp_tls_unanswered_ms()
+#include "smp_rx_watch.h"  // SMP_RX_DEAD_MS
 #include "smp_types.h"     // SMP_BLOCK_SIZE
 #include "smp_contacts.h"  // find_contact_by_recipient_id, contacts_db
 #include "smp_storage.h"   // Session 48: smp_storage_delete for pending contact cleanup
@@ -71,6 +73,10 @@ static uint8_t s_session_id[32];  // session ID for ACK signing
 /* One wait of the network task's read: the loop also sends the app task's
  * commands and the keep-alive PING, so it must come back once a second. */
 #define NET_READ_TIMEOUT_MS  1000u
+
+/* The network task's read result for a connection that answered nothing
+ * for SMP_RX_DEAD_MS after a command (smp_rx_watch.h) */
+#define NET_RX_DEAD  (-6)
 
 /* Ownership of the main connection. The network task owns it while it runs
  * its loop; when the connection is lost it sets OWN_TO_APP and waits for
@@ -531,14 +537,13 @@ static void network_task(void *arg)
     smp_tls_set_read_timeout(s_ssl, NET_READ_TIMEOUT_MS);
     ESP_LOGI(TAG, "Network task: read timeout %u ms", (unsigned)NET_READ_TIMEOUT_MS);
 
-    // PING keepalive state
+    // PING keepalive state. A connection that answers nothing at all for
+    // SMP_RX_DEAD_MS after a command (the PING on an idle one) is lost
+    // (smp_rx_watch.h, Phone 18t); before, a missing PONG was only logged.
     TickType_t last_ping_tick = 0;
-    TickType_t last_pong_tick = 0;
     bool first_pong_logged = false;
     bool first_ping_sent = false;
-    bool pong_timeout_warned = false;
     const TickType_t ping_interval_ticks = pdMS_TO_TICKS(30000);  // 30s
-    const TickType_t pong_timeout_ticks = pdMS_TO_TICKS(60000);   // 60s warning
 
     while (!s_stop) {
         // Heartbeat (every ~5 min at 1s loop)
@@ -554,6 +559,18 @@ static void network_task(void *arg)
 
         // === 1. SSL READ (T1, timeout reduced from 5000 to 1000 for T4c) ===
         int content_len = smp_read_block(s_ssl, block, 1000);
+
+        /* Nothing came back for SMP_RX_DEAD_MS after a command: the receive
+         * direction is dead although writes may still pass. A read error,
+         * so the connection takes the "Connection lost" path below. */
+        if (content_len == -2) {
+            uint32_t waited = smp_tls_unanswered_ms(s_ssl);
+            if (waited >= SMP_RX_DEAD_MS) {
+                ESP_LOGW("PING", "No answer for %lu s after a command: receive direction dead",
+                         (unsigned long)(waited / 1000));
+                content_len = NET_RX_DEAD;
+            }
+        }
 
         if (content_len > 0) {
             // PONG detection: parse frame before forwarding
@@ -591,8 +608,6 @@ static void network_task(void *arg)
             }
 
             if (is_pong) {
-                last_pong_tick = xTaskGetTickCount();
-                pong_timeout_warned = false;
                 if (!first_pong_logged) {
                     first_pong_logged = true;
                     ESP_LOGI("PING", "First PONG received");
@@ -631,10 +646,8 @@ static void network_task(void *arg)
 
             /* Reset PING state for fresh connection */
             last_ping_tick     = 0;
-            last_pong_tick     = 0;
             first_pong_logged  = false;
             first_ping_sent    = false;
-            pong_timeout_warned = false;
             loop_count         = 0;
 
             /* Short read wait on the new connection */
@@ -719,17 +732,9 @@ static void network_task(void *arg)
                 smp_write_command_block(s_ssl, block, ping_trans, pp);
                 last_ping_tick = now;
                 first_ping_sent = true;
-                pong_timeout_warned = false;
 
-                ESP_LOGI("PING", "PING sent (tick=%lu)", (unsigned long)now);
-            }
-
-            // Warn once if no PONG within 60s
-            if (first_ping_sent && !pong_timeout_warned &&
-                last_pong_tick < last_ping_tick &&
-                now - last_ping_tick >= pong_timeout_ticks) {
-                ESP_LOGW("PING", "No PONG for 60s! Server may have dropped sub.");
-                pong_timeout_warned = true;
+                ESP_LOGI("PING", "PING sent (tick=%lu, unanswered %lu ms)", (unsigned long)now,
+                         (unsigned long)smp_tls_unanswered_ms(s_ssl));
             }
         }
     }
@@ -1353,6 +1358,17 @@ static void app_rotation_disconnect(void)
     ESP_LOGI(TAG_APP, "[ROT] Second TLS connection closed");
 }
 
+/* A rotation connection that answered nothing for SMP_RX_DEAD_MS after a
+ * command is lost: closed, the next step connects again. */
+static void app_rotation_check_alive(void)
+{
+    if (s_rot_connected && s_rot.tls && smp_tls_unanswered_ms(s_rot.tls) >= SMP_RX_DEAD_MS) {
+        ESP_LOGW(TAG_APP, "[ROT] no answer for %lu s after a command: connection lost",
+                 (unsigned long)(smp_tls_unanswered_ms(s_rot.tls) / 1000));
+        app_rotation_disconnect();
+    }
+}
+
 static bool app_rotation_connect(void)
 {
     const rotation_context_t *ctx = rotation_get_context();
@@ -1656,6 +1672,7 @@ static void app_rotation_step(void)
                 rotation_create_queue_for_contact(i);
 
                 /* Connect rotation TLS for NEW commands */
+                app_rotation_check_alive();
                 if (!s_rot_connected) {
                     if (!app_rotation_connect()) {
                         ESP_LOGW(TAG_APP, "[ROT][%d] Cannot connect for NEWs, retry next loop", i);
@@ -1740,6 +1757,7 @@ static void app_rotation_step(void)
                 ESP_LOGI(TAG_APP, "[ROT] Phase 2 for contact [%d]", i);
 
                 /* Ensure second TLS is still connected (may have timed out) */
+                app_rotation_check_alive();
                 if (!s_rot_connected) {
                     if (!app_rotation_connect()) {
                         ESP_LOGW(TAG_APP, "[ROT][%d] Second TLS reconnect failed, retry next loop", i);

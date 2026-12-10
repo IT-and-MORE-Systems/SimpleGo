@@ -116,6 +116,14 @@ void smp_tls_shutdown(smp_tls_t *t);
 void smp_tls_set_smp_version(smp_tls_t *t, uint16_t version);
 uint16_t smp_tls_smp_version(const smp_tls_t *t);
 
+/* An SMP command was written on this connection: from now on an answer is
+ * awaited (smp_rx_watch.h). Any byte received ends the wait. */
+void smp_tls_note_command(smp_tls_t *t);
+
+/* Milliseconds since the first command that no received byte followed,
+ * 0 if none is waiting. At SMP_RX_DEAD_MS the connection is lost. */
+uint32_t smp_tls_unanswered_ms(const smp_tls_t *t);
+
 /* Send close_notify, free everything and close the stream. NULL is fine. */
 void smp_tls_close(smp_tls_t *t);
 

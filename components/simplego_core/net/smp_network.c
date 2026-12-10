@@ -163,7 +163,9 @@ int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
 
     ESP_LOGD(TAG, "BLOCK OUT content_len=%d, tx_len=%d", (int)orig_len, wire_len);
 
-    return write_block(ssl, block);
+    int rc = write_block(ssl, block);
+    if (rc == 0) smp_tls_note_command(ssl);   /* an answer is due (smp_rx_watch.h) */
+    return rc;
 }
 
 // ============== Certificate Parsing ==============

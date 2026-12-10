@@ -152,10 +152,10 @@ static void t_jpeg_sizes(void)
                       im.progressive == (k == 1) && im.orientation == 1 && (T[i].w < 4 || quads(&im, 14)),
                   n);
             if (k == 1 && i == 0) {
-                /* 640x480 4:2:0 at 1/2: Y 80x60 blocks of 106 bytes (49 coefficients
-                 * and the mask), Cb and Cr 40x30 read whole by the 8x8 IDCT, 128 */
-                CHECK(im.coef_bytes == 80 * 60 * 106 + 2 * 40 * 30 * 128,
-                      "progressive: compact coefficient buffer 816000 bytes (921600 whole)");
+                /* 640x480 4:2:0: Y 80x60 blocks, Cb and Cr 40x30, 128 bytes a
+                 * block: the full buffer, it fits */
+                CHECK(im.coef_bytes == (80 * 60 + 2 * 40 * 30) * 128,
+                      "progressive: the full coefficient buffer, 921600 bytes (it fits)");
                 printf("     progressive 640x480 into the bubble: peak %zu bytes\n", im.peak);
             }
             if (k == 0 && i == 0) {
@@ -319,13 +319,14 @@ static void t_jpeg_refused(void)
     s_peak = 0;
     rc = decode(&big, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &im);
     CHECK(rc == 0 && im.width == 480 && im.height == 360 && im.scale_denom == 4 && im.progressive &&
-              !im.reduced && im.coef_bytes == 256 * 192 * 58 + 2 * 128 * 96 * 106,
-          "2048x1536 progressive into the viewer: 480x360 at 1/4, coefficients 5.5 MB (9.4 MB whole)");
+              !im.reduced && im.coef_bytes == (256 * 192 + 2 * 128 * 96) * 128,
+          "2048x1536 progressive into the viewer: 480x360 at 1/4, the full buffer, 9.4 MB (it fits 16 MB)");
     printf("     2048x1536 progressive into the viewer: peak %zu bytes (coefficients %zu)\n", im.peak, im.coef_bytes);
     sg_image_free(&im);
     lim = (sg_image_limits_t){ .mem_budget = 8 * 1024 * 1024 };
     rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
-    CHECK(rc == 0 && im.scale_denom == 4 && !im.reduced, "the same with an 8 MB budget: fits at 1/4");
+    CHECK(rc == 0 && im.scale_denom == 4 && !im.reduced && im.coef_bytes == 256 * 192 * 58 + 2 * 128 * 96 * 106,
+          "the same with an 8 MB budget: the compact buffer, 5.5 MB, at 1/4");
     sg_image_free(&im);
     lim = (sg_image_limits_t){ .mem_budget = 3 * 1024 * 1024 };
     rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
@@ -557,8 +558,9 @@ static void t_cancel(void)
     leak_check("cancel");
 }
 
-/* sg_jdcoefct.c: TRUE gives libjpeg-turbo's full coefficient buffer */
-void sg_jcoef_full_buffer(int on);
+/* sg_image.c: 1 libjpeg-turbo's full coefficient buffer, 2 the compact
+ * one, 0 the full one when it fits */
+void sg_image_test_coef(int mode);
 
 /* the compact coefficient buffer of a progressive JPEG gives exactly the
  * pixels of the full one, at every DCT scale */
@@ -574,9 +576,9 @@ static void t_compact(void)
         for (int d = 1; d <= 8; d *= 2) {
             sg_image_t ref, im;
             uint16_t bw = (uint16_t)((info.width + d - 1) / d), bh = (uint16_t)((info.height + d - 1) / d);
-            sg_jcoef_full_buffer(1);
+            sg_image_test_coef(1);
             int rc = sg_image_decode_ex(b.d, b.n, bw, bh, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &ref);
-            sg_jcoef_full_buffer(0);
+            sg_image_test_coef(2);
             int rc2 = sg_image_decode_ex(b.d, b.n, bw, bh, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
             char name[128];
             snprintf(name, sizeof(name), "compact buffer: %s at 1/%d, the same pixels as the full one (%zu bytes)",
@@ -590,6 +592,7 @@ static void t_compact(void)
         }
         free(b.d);
     }
+    sg_image_test_coef(0);
     leak_check("compact buffer");
 
     /* the size of a camera picture, 4000x3000 progressive: whole, its

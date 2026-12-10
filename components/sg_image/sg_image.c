@@ -89,8 +89,18 @@ typedef struct {
     unsigned min_denom, denom; /* JPEG: the smallest scale to try; the one used */
 } ctx_t;
 
-/* sg_jdcoefct.c: the compact coefficient buffer of a multi-scan JPEG */
+/* sg_jdcoefct.c: the compact coefficient buffer of a multi-scan JPEG, or
+ * libjpeg-turbo's full one (TRUE) for the next decode on this thread */
 size_t sg_jcoef_compact_bytes(j_decompress_ptr cinfo);
+void sg_jcoef_full_buffer(boolean on);
+
+/* which buffer: 0 the full one when it fits, else the compact one; 1 the
+ * full one; 2 the compact one (a test compares them) */
+static __thread int t_coef_mode;
+void sg_image_test_coef(int mode)
+{
+    t_coef_mode = mode;
+}
 
 static bool dims_ok(uint32_t w, uint32_t h, uint32_t max_pixels)
 {
@@ -524,11 +534,18 @@ static int decode_jpeg(ctx_t *c)
     o->scale_denom = (uint8_t)denom;
 
     size_t stride = (size_t)ci.output_width * 3;
-    /* the coefficients of every scan stay in memory (at this scale only
-     * those its IDCT reads): refuse early what will not fit */
+    /* the coefficients of every scan stay in memory: libjpeg-turbo's full
+     * buffer when it fits the block (the pool, else the budget) with room
+     * to spare, it is the faster one; else only those this scale's IDCT
+     * reads (sg_jdcoefct.c). Refuse early what will not fit. */
     if (ci.progressive_mode || ci.inputctl->has_multiple_scans) {
-        c->coef_bytes = sg_jcoef_compact_bytes(&ci);
-        if (c->coef_bytes + stride * ci.output_height > c->mem.budget) {
+        size_t whole = jpeg_coef_bytes(&ci), out = stride * ci.output_height;
+        size_t room = c->mem.pool ? c->mem.pool_size : c->mem.budget;
+        bool full = t_coef_mode == 1 ||
+                    (t_coef_mode == 0 && whole + out + room / 8 <= room && whole + out <= c->mem.budget);
+        sg_jcoef_full_buffer(full);
+        c->coef_bytes = full ? whole : sg_jcoef_compact_bytes(&ci);
+        if (c->coef_bytes + out > c->mem.budget) {
             e.fail = SG_IMAGE_ERR_NOMEM;
             longjmp(e.jb, 1);
         }

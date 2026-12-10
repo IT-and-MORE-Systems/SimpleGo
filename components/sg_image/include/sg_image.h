@@ -15,7 +15,9 @@
  * JPEG (libjpeg-turbo): baseline and progressive, 8 bits, grey or colour.
  * Big pictures are decoded at 1/2, 1/4 or 1/8 straight from the DCT, then
  * area-averaged into the box. A progressive picture keeps, per DCT block,
- * only the coefficients that scale reads (sg_jdcoefct.c). Refused: 12 and 16 bits, lossless, arithmetic
+ * only the coefficients that scale reads (sg_jdcoefct.c). When the memory
+ * is not enough, the next smaller DCT scale is tried (reduced), down to
+ * 1/8, before the picture is refused. Refused: 12 and 16 bits, lossless, arithmetic
  * coding, CMYK and YCCK, damaged and cut-off files.
  * PNG (LodePNG): every colour type and depth; transparency is laid on the
  * background colour. Sizes are checked before anything is decoded.
@@ -82,6 +84,8 @@ typedef struct {
     size_t peak;          /* most bytes the decode held at once */
     size_t coef_bytes;    /* JPEG with several scans: its coefficient buffer */
     size_t heap_peak;     /* most bytes taken from the heap past the pool */
+    bool reduced;         /* a smaller DCT scale than the box asked for:
+                           * the memory was not enough for the right one */
 } sg_image_t;
 
 typedef struct {

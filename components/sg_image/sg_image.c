@@ -86,6 +86,7 @@ typedef struct {
     /* held across a longjmp: only what lives in this struct */
     uint8_t *buf;
     size_t coef_bytes;
+    unsigned min_denom, denom; /* JPEG: the smallest scale to try; the one used */
 } ctx_t;
 
 /* sg_jdcoefct.c: the compact coefficient buffer of a multi-scan JPEG */
@@ -508,6 +509,8 @@ static int decode_jpeg(ctx_t *c)
     double need = c->fit == SG_IMAGE_COVER ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
     unsigned denom = 1;
     while (denom < 8 && need * (denom * 2) <= 1.0) denom *= 2;
+    if (denom < c->min_denom) denom = c->min_denom;
+    c->denom = denom;
     ci.scale_num = 1;
     ci.scale_denom = denom;
     ci.out_color_space = JCS_RGB;
@@ -722,7 +725,24 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
 
     __atomic_add_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);
     c.mem.gen = __atomic_load_n(&s_cancel_gen, __ATOMIC_SEQ_CST);
+    c.min_denom = 1;
     int rc = kind == SG_IMAGE_SRC_JPEG ? decode_jpeg(&c) : decode_png(&c);
+    /* not enough memory for this scale: the next smaller one, down to 1/8
+     * (the whole decode again, from an empty pool) */
+    bool reduced = false;
+    while (kind == SG_IMAGE_SRC_JPEG && rc == SG_IMAGE_ERR_NOMEM && c.denom >= 1 && c.denom < 8 &&
+           !img_cancelled(&c.mem)) {
+        img_free_out(&c.mem, out->pixels);
+        memset(out, 0, sizeof(*out));
+        if (c.mem.used != 0 || c.mem.heap_used != 0) break; /* not all of it came back */
+        c.mem.pool_off = 0;
+        c.mem.libjpeg_err = 0;
+        c.buf = NULL;
+        c.coef_bytes = 0;
+        c.min_denom = c.denom * 2;
+        reduced = true;
+        rc = decode_jpeg(&c);
+    }
     if (rc == SG_IMAGE_OK && img_cancelled(&c.mem)) rc = SG_IMAGE_ERR_CANCELLED;
     if (rc != SG_IMAGE_OK) {
         img_free_out(&c.mem, out->pixels);
@@ -731,6 +751,7 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
         out->peak = c.mem.peak;
         out->coef_bytes = c.coef_bytes;
         out->heap_peak = c.mem.heap_peak;
+        out->reduced = reduced;
     }
     if (limits && limits->pool_used) *limits->pool_used = c.mem.pool_hi;
     __atomic_sub_fetch(&s_busy, 1, __ATOMIC_SEQ_CST);

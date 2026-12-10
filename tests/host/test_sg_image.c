@@ -319,17 +319,23 @@ static void t_jpeg_refused(void)
     s_peak = 0;
     rc = decode(&big, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &im);
     CHECK(rc == 0 && im.width == 480 && im.height == 360 && im.scale_denom == 4 && im.progressive &&
-              im.coef_bytes == 256 * 192 * 58 + 2 * 128 * 96 * 106,
+              !im.reduced && im.coef_bytes == 256 * 192 * 58 + 2 * 128 * 96 * 106,
           "2048x1536 progressive into the viewer: 480x360 at 1/4, coefficients 5.5 MB (9.4 MB whole)");
     printf("     2048x1536 progressive into the viewer: peak %zu bytes (coefficients %zu)\n", im.peak, im.coef_bytes);
     sg_image_free(&im);
     lim = (sg_image_limits_t){ .mem_budget = 8 * 1024 * 1024 };
     rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
-    CHECK(rc == 0 && im.scale_denom == 4, "the same with an 8 MB budget: fits at 1/4");
+    CHECK(rc == 0 && im.scale_denom == 4 && !im.reduced, "the same with an 8 MB budget: fits at 1/4");
     sg_image_free(&im);
     lim = (sg_image_limits_t){ .mem_budget = 3 * 1024 * 1024 };
     rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
-    CHECK(rc == SG_IMAGE_ERR_NOMEM && im.pixels == NULL, "a 3 MB budget: refused");
+    CHECK(rc == 0 && im.scale_denom == 8 && im.reduced && im.width == 480 && im.height == 360,
+          "a 3 MB budget: the best that fits, 1/8, still shown 480x360 (reduced)");
+    printf("     2048x1536 with a 3 MB budget: 1/%d, peak %zu bytes\n", im.scale_denom, im.peak);
+    sg_image_free(&im);
+    lim = (sg_image_limits_t){ .mem_budget = 1024 * 1024 };
+    rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &lim, &im);
+    CHECK(rc == SG_IMAGE_ERR_NOMEM && im.pixels == NULL, "a 1 MB budget: not even 1/8 fits, refused");
     free(big.d);
 
     static const uint8_t gif[] = "GIF89a\x01\x00\x01\x00";
@@ -607,7 +613,7 @@ static void t_compact(void)
         char name[128];
         snprintf(name, sizeof(name), "4000x3000 progressive into the %s in a 9 MB block: %dx%d at 1/8, %zu KB",
                  T[i].n, T[i].ew, T[i].eh, im.coef_bytes / 1024);
-        CHECK(rc == 0 && im.width == T[i].ew && im.height == T[i].eh && im.scale_denom == 8 &&
+        CHECK(rc == 0 && im.width == T[i].ew && im.height == T[i].eh && im.scale_denom == 8 && !im.reduced &&
                   im.heap_peak == 0 && used <= sizeof(pool),
               name);
         printf("     4000x3000 into the %s: %zu KB of the block written\n", T[i].n, used / 1024);
@@ -624,16 +630,15 @@ static void t_compact(void)
                              .mem_budget = 16u * 1024 * 1024, .heap_extra = 4u * 1024 * 1024 };
     long blocks = s_blocks;
     int rc = sg_image_decode_ex(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &pl, &im);
-    CHECK(rc == 0 && im.scale_denom == 4 && im.heap_peak > 0 && im.heap_peak <= pl.heap_extra &&
+    CHECK(rc == 0 && !im.reduced && im.scale_denom == 4 && im.heap_peak > 0 && im.heap_peak <= pl.heap_extra &&
               im.len == ref.len && memcmp(im.pixels, ref.pixels, ref.len) == 0 && s_blocks == blocks + 1,
           "a 4 MB block and 4 MB of heap: 1/4, the same pixels, only the result left on the heap");
     printf("     2048x1536 in a 4 MB block: %zu KB from the heap past it\n", im.heap_peak / 1024);
     sg_image_free(&im);
     pl.heap_extra = 0;
-    blocks = s_blocks;
     rc = sg_image_decode_ex(b.d, b.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &pl, &im);
-    CHECK(rc == SG_IMAGE_ERR_NOMEM && im.pixels == NULL && s_blocks == blocks,
-          "the same without heap: refused, the heap untouched");
+    CHECK(rc == 0 && im.reduced && im.scale_denom == 8 && im.width == 480 && im.heap_peak == 0,
+          "the same without heap: the best that fits the block, 1/8 (reduced)");
     sg_image_free(&im);
     sg_image_free(&ref);
     free(b.d);

@@ -27,6 +27,8 @@
  *   tt map ONION HOST  opens to ONION go to HOST (up to four names; the
  *                      direct transport below reaches no onion name)
  *   tt map clear       no mapped names
+ *   tt count [reset]   opens the core tried, by transport (direct or this
+ *                      one) and by name (onion or other); no names logged
  *   tt race N HOST PORT   N rounds: open a stream through the core, a
  *                      second task calls shutdown() at a random moment
  *                      while this one closes it; then a heap check
@@ -454,6 +456,12 @@ bool sg_test_transport_line(const char *line)
         portEXIT_CRITICAL(&s_map_mux);
         /* names are not logged */
         ESP_LOGW(TAG, "TEST: map: %s", i < MAP_MAX ? "one onion name to a host" : "table full");
+        return true;
+    } else if (strcmp(c, "count") == 0 || strcmp(c, "count reset") == 0) {
+        unsigned n[4];
+        sg_core_open_counts(n, c[5] == ' ');
+        ESP_LOGW(TAG, "TEST count: direct %u (onion %u), tor %u (onion %u)%s",
+                 n[0] + n[1], n[1], n[2] + n[3], n[3], c[5] == ' ' ? ", reset" : "");
         return true;
     } else if (strncmp(c, "race ", 5) == 0) {
         char host[64] = {0};

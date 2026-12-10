@@ -223,7 +223,7 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
 # on a host directory; the profile's keys are stubbed in the test
 mkdir -p "$OUT/store"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$SC/util/sg_ftype.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$SC/util/sg_ftype.c" "$SC/util/sg_meta.c" "$SC/util/sg_meta_mp4.c" "$SC/util/sg_meta_zip.c" "$SC/util/sg_inflate.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
 # test_sg_meta    a file's details read, cleaned, read again (addendum 4)
 M="$SC/util"
 gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub" "$M/sg_meta.c" "$M/sg_meta_mp4.c" "$M/sg_meta_zip.c" "$M/sg_inflate.c" "$M/sg_ftype.c" "$HERE/test_sg_meta.c" "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_meta" -ladvapi32

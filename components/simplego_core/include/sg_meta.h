@@ -67,7 +67,7 @@ typedef struct {
     char value[SG_META_VALUE_MAX];  /* as shown ("51.61° N, 7.20° E"); may be "" */
 } sg_meta_item_t;
 
-typedef struct {
+typedef struct sg_meta {
     uint8_t mark;                   /* sg_files_mark_t */
     bool readable;                  /* the type is read (else the grey mark) */
     bool can_clean;                 /* sg_meta_clean does this type */

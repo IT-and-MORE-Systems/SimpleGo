@@ -104,6 +104,44 @@ int sg_files_open(void);
  *  all done); *moved adds the items moved. Reads the card: not on the UI's
  *  task. */
 int sg_files_classify(int max, int *moved);
+/*----------------------------------------------------------------------------
+ * Metadata (addendum 4, section 3): every stored file's mark, its details,
+ * removing them. These read and write the card: not on the UI's task.
+ *--------------------------------------------------------------------------*/
+
+struct sg_meta;     /* sg_meta.h: sg_meta_t */
+
+/** The marks of stored files not checked yet (up to max of them): their
+ *  details read, the mark kept in the index; with "Remove metadata from
+ *  received files" on, a file just received is cleaned too. Returns how
+ *  many were unchecked before the call (0: all done). */
+int sg_files_mark_pending(int max);
+
+/** The details of an item's stored file (shown on its page). */
+int sg_files_meta(uint32_t item, struct sg_meta *out);
+
+typedef enum {
+    SG_CLEAN_DONE = 0,          /* a clean copy took the original's place */
+    SG_CLEAN_NOTHING,           /* nothing identifying was in it */
+    SG_CLEAN_NOT_POSSIBLE,      /* a type not cleaned yet (or not read) */
+    SG_CLEAN_FAILED,            /* the original is untouched */
+} sg_files_clean_t;
+
+/** Remove the details of an item's stored file: a new encrypted file is
+ *  written, read back and checked (no details left, the content's hash
+ *  the same), then it takes the original's place for the item, every
+ *  other item and every chat with the same stored file, and the original
+ *  is deleted. Any failure leaves the original as it was. */
+sg_files_clean_t sg_files_clean(uint32_t item);
+
+/** Settings > Storage: remove metadata from received files (default off) */
+bool sg_files_auto_clean(void);
+int sg_files_set_auto_clean(bool on);
+
+/** Items whose stored file has a mark (sg_files_mark_t), up to cap of
+ *  their ids; returns how many there are */
+int sg_files_marked(int mark, uint32_t *ids, int cap);
+
 /** Drop the index from RAM (wiped). The lock calls it. */
 void sg_files_close(void);
 bool sg_files_ready(void);

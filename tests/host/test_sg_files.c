@@ -11,6 +11,7 @@
 #include "sg_store.h"
 #include "sg_files.h"
 #include "sg_ftype.h"
+#include "sg_meta.h"
 #include "sg_vault.h"
 #include "sg_entropy.h"
 #include "sg_profile_keys.h"
@@ -694,6 +695,71 @@ static void test_files(void)
     nf = dir_files(NULL, NULL);
     CHECK(sg_files_delete(vid.id) == 0 && dir_files(NULL, NULL) == nf - 2 && sg_files_item_preview(vid.id, &b, &bl) != 0,
           "videos: deleted from the vault, the video and its preview gone from the card");
+
+    /* addendum 4: a picture's details, its mark, removing them */
+    {
+        static const char xmp[] = "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta exif:GPSLatitude=\"51,36.6N\"/>";
+        static uint8_t jp[400];
+        size_t jn = 0;
+        jp[jn++] = 0xFF, jp[jn++] = 0xD8;
+        jp[jn++] = 0xFF, jp[jn++] = 0xE1, jp[jn++] = 0, jp[jn++] = (uint8_t)(2 + sizeof(xmp) - 1);
+        memcpy(jp + jn, xmp, sizeof(xmp) - 1), jn += sizeof(xmp) - 1;
+        jp[jn++] = 0xFF, jp[jn++] = 0xFE, jp[jn++] = 0, jp[jn++] = 2 + 4;
+        memcpy(jp + jn, "Anna", 4), jn += 4;
+        jp[jn++] = 0xFF, jp[jn++] = 0xDA, jp[jn++] = 0, jp[jn++] = 4, jp[jn++] = 1, jp[jn++] = 0;
+        memcpy(jp + jn, "\x11\x22\xFF\x00\x33", 5), jn += 5;
+        jp[jn++] = 0xFF, jp[jn++] = 0xD9;
+        offer(7, "msgM", SG_XFTP_KIND_IMAGE, "gps.jpg", jn);
+        CHECK(download(7, "msgM", "Gina", jp, jn, false) == 0 && sg_files_chat_get(7, "msgM", &ci) == 0 && ci.item,
+              "meta: a photo with a location stored");
+        sg_files_node_t gp;
+        sg_files_get(ci.item, &gp);
+        CHECK(gp.ftype == SG_FT_JPEG && gp.mark == SG_MARK_UNCHECKED && sg_files_mark_pending(16) >= 1 &&
+                  sg_files_get(ci.item, &gp) == 0 && gp.mark == SG_MARK_LOCATION,
+              "meta: typed JPEG by its bytes, then marked: a location");
+        uint32_t loc[4];
+        CHECK(sg_files_marked(SG_MARK_LOCATION, loc, 4) == 1 && loc[0] == ci.item, "meta: listed among the located");
+        sg_meta_t gm;
+        CHECK(sg_files_meta(ci.item, &gm) == 0 && gm.mark == SG_MARK_LOCATION && gm.n >= 2,
+              "meta: its details read for its page");
+        uint32_t gcopy = 0;
+        sg_files_copy(ci.item, 0, &gcopy);
+        CHECK(sg_files_clean(ci.item) == SG_CLEAN_DONE && sg_files_get(ci.item, &gp) == 0 && gp.mark == SG_MARK_CLEAN &&
+                  gp.size == jn - (2 + sizeof(xmp) - 1 + 2) - 8,
+              "meta: cleaned: the clean copy in its place, marked clean, smaller by the details");
+        CHECK(sg_files_chat_load(7, "msgM", 4096, &b, &bl) == 0 && bl == gp.size && b[0] == 0xFF && b[1] == 0xD8 &&
+                  b[2] == 0xFF && b[3] == 0xDA,
+              "meta: the chat's file is the clean one");
+        sg_files_free(b, bl);
+        sg_files_node_t gc;
+        CHECK(sg_files_get(gcopy, &gc) == 0 && gc.mark == SG_MARK_CLEAN && gc.size == gp.size,
+              "meta: a copy of it (the same stored file) clean too");
+        CHECK(sg_files_clean(ci.item) == SG_CLEAN_NOTHING, "meta: cleaned again: nothing in it");
+        sg_files_close();
+        CHECK(sg_files_open() == 0 && sg_files_get(ci.item, &gp) == 0 && gp.mark == SG_MARK_CLEAN &&
+                  sg_files_marked(SG_MARK_LOCATION, NULL, 0) == 0,
+              "meta: the mark kept across a reopen");
+        /* removed as they come */
+        CHECK(sg_files_set_auto_clean(true) == 0 && sg_files_auto_clean(), "meta: remove metadata from received files: on");
+        offer(7, "msgN", SG_XFTP_KIND_FILE, "again.jpg", jn);
+        download(7, "msgN", "Gina", jp, jn, false);
+        sg_files_mark_pending(16);
+        CHECK(sg_files_chat_get(7, "msgN", &ci) == 0 && sg_files_get(ci.item, &gp) == 0 && gp.mark == SG_MARK_CLEAN &&
+                  gp.size < jn && gp.area == SG_AREA_PHOTOS,
+              "meta: a photo sent as a file: filed in Photos and cleaned as it came");
+        sg_files_set_auto_clean(false);
+        /* a broken one stays as it is */
+        static uint8_t bad[64];
+        memcpy(bad, jp, 40);
+        offer(7, "msgO", SG_XFTP_KIND_IMAGE, "bad.jpg", 40);
+        download(7, "msgO", "Gina", bad, 40, false);
+        sg_files_mark_pending(16);
+        uint64_t bsize = 0;
+        CHECK(sg_files_chat_get(7, "msgO", &ci) == 0 && sg_files_get(ci.item, &gp) == 0 && gp.mark == SG_MARK_UNREADABLE &&
+                  (bsize = gp.size) == 40 && sg_files_clean(ci.item) != SG_CLEAN_DONE && sg_files_get(ci.item, &gp) == 0 &&
+                  gp.size == bsize,
+              "meta: a broken picture: grey, not cleaned, left as it was");
+    }
 
     /* own files: the index and every stored file */
     char own[64][13];

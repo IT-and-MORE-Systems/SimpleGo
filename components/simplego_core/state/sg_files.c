@@ -20,6 +20,7 @@
  */
 #include "sg_files.h"
 #include "sg_ftype.h"
+#include "sg_meta.h"
 #include "sg_store.h"
 #include "sg_vault.h"
 #include "sg_profile.h"
@@ -74,6 +75,7 @@ static void mx_give(void) {}
 #define IDX_MAGIC     "SGF1"
 #define IDX_VERSION   2             /* 2 (addendum 4): a stored file's type and mark, an item's ttl */
 #define IDX_NO_COPY   0x01          /* flags: auto copy off */
+#define IDX_CLEAN     0x02          /* flags: remove metadata from received files (addendum 4) */
 #define IDX_MAX_BYTES (4u * 1024u * 1024u)
 
 enum { BLOB_WRITING = 0, BLOB_OK = 1 };
@@ -127,6 +129,11 @@ typedef struct {
 } idx_t;
 
 static idx_t *s_x;
+
+/* stored files received since the unlock whose mark is not read yet: the
+ * automatic removal of metadata applies to them (RAM only, addendum 4) */
+#define FRESH_MAX 16
+static uint64_t s_fresh[FRESH_MAX];
 
 struct sg_files_dl {
     int slot;
@@ -774,6 +781,7 @@ void sg_files_close(void)
     mx_take();
     idx_free(s_x);
     s_x = NULL;
+    memset(s_fresh, 0, sizeof(s_fresh));
     mx_give();
 }
 
@@ -1003,6 +1011,349 @@ int sg_files_classify(int max, int *moved)
     }
     sodium_memzero(names, sizeof(names));
     return pending;
+}
+
+/* ---------------------------------------------------------------------
+ * Metadata (addendum 4): marks, details, removing them
+ * ------------------------------------------------------------------- */
+
+
+static void fresh_add(uint64_t id)
+{
+    for (int i = 0; i < FRESH_MAX; i++) {
+        if (!s_fresh[i]) {
+            s_fresh[i] = id;
+            return;
+        }
+    }
+}
+
+static bool fresh_take(uint64_t id)
+{
+    for (int i = 0; i < FRESH_MAX; i++) {
+        if (s_fresh[i] == id) {
+            s_fresh[i] = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* a stored file as a source for sg_meta: read in order, opened again to
+ * go back */
+typedef struct {
+    uint64_t id;
+    sg_store_r_t *r;
+    uint64_t pos;
+    uint8_t skip[4096];
+} bsrc_t;
+
+static int bsrc_fill(bsrc_t *b, uint8_t *buf, size_t n)
+{
+    while (n) {
+        size_t got = 0;
+        if (sg_store_read(b->r, buf, n, &got) != SG_STORE_OK || got == 0) return -1;
+        buf += got;
+        n -= got;
+        b->pos += got;
+    }
+    return 0;
+}
+
+static int bsrc_read(void *ctx, uint64_t off, uint8_t *buf, size_t n)
+{
+    bsrc_t *b = ctx;
+    if (!b->r || off < b->pos) {
+        if (b->r) sg_store_close(b->r);
+        b->r = NULL;
+        b->pos = 0;
+        if (sg_store_open(b->id, &b->r) != SG_STORE_OK) return -1;
+    }
+    while (b->pos < off) {
+        size_t k = off - b->pos < sizeof(b->skip) ? (size_t)(off - b->pos) : sizeof(b->skip);
+        if (bsrc_fill(b, b->skip, k)) return -1;
+    }
+    return bsrc_fill(b, buf, n);
+}
+
+static bsrc_t *bsrc_new(uint64_t id, uint64_t size, sg_meta_src_t *src)
+{
+    bsrc_t *b = calloc(1, sizeof(*b));
+    if (!b) return NULL;
+    b->id = id;
+    src->size = size;
+    src->read = bsrc_read;
+    src->ctx = b;
+    return b;
+}
+
+static void bsrc_free(bsrc_t *b)
+{
+    if (!b) return;
+    if (b->r) sg_store_close(b->r);
+    sodium_memzero(b, sizeof(*b));
+    free(b);
+}
+
+/* the details of stored file id (its type t, size bytes) */
+static int blob_meta(uint64_t id, uint8_t t, uint64_t size, sg_meta_t *m)
+{
+    sg_meta_src_t src;
+    bsrc_t *b = bsrc_new(id, size, &src);
+    if (!b) return SG_FILES_ERR_NOMEM;
+    sg_meta_read((sg_ftype_t)t, &src, m);
+    bsrc_free(b);
+    return SG_FILES_OK;
+}
+
+static int blob_hash(uint64_t id, uint8_t t, uint64_t size, uint8_t h[32])
+{
+    sg_meta_src_t src;
+    bsrc_t *b = bsrc_new(id, size, &src);
+    if (!b) return SG_FILES_ERR_NOMEM;
+    int rc = sg_meta_content_hash((sg_ftype_t)t, &src, h);
+    bsrc_free(b);
+    return rc;
+}
+
+static int store_write(void *ctx, const uint8_t *d, size_t n)
+{
+    return sg_store_write((sg_store_w_t *)ctx, d, n) == SG_STORE_OK ? 0 : -1;
+}
+
+static void meta_details(const sg_meta_t *m, int *n)
+{
+    *n = 0;
+    for (int i = 0; i < m->n; i++) *n += m->items[i].field != SG_MF_ORIENTATION;
+    if (m->more) (*n)++;
+}
+
+/* the cleaning of stored file old (the index's entry for it, by id) */
+static sg_files_clean_t clean_blob(uint64_t old)
+{
+    if (!enter()) return SG_CLEAN_FAILED;
+    blob_t *b = blob_find(old);
+    uint8_t t = b ? b->ftype : 0, kind = b ? b->kind : 0;
+    uint64_t size = b ? b->size : 0;
+    bool ok = b && b->state == BLOB_OK && t != SG_FT_UNCHECKED;
+    mx_give();
+    if (!ok) return SG_CLEAN_FAILED;
+    sg_meta_t *m = calloc(1, sizeof(*m));
+    if (!m) return SG_CLEAN_FAILED;
+    blob_meta(old, t, size, m);
+    int details = 0;
+    meta_details(m, &details);
+    sg_files_clean_t res = SG_CLEAN_FAILED;
+    if (!m->readable || !m->can_clean) {
+        res = m->readable && !details ? SG_CLEAN_NOTHING : SG_CLEAN_NOT_POSSIBLE;
+    } else if (!details) {
+        res = SG_CLEAN_NOTHING;
+    }
+    uint8_t mark = m->mark;
+    sodium_memzero(m, sizeof(*m));
+    if (res != SG_CLEAN_FAILED) {
+        if (enter()) {
+            blob_t *bb = blob_find(old);
+            if (bb && bb->mark != mark) {
+                bb->mark = mark;
+                idx_save();
+            }
+            mx_give();
+        }
+        free(m);
+        return res;
+    }
+    /* the new file, in the index before anything is written (a power cut
+     * leaves it for the next open to remove) */
+    uint64_t nid = 0;
+    sg_store_w_t *w = NULL;
+    if (sg_store_create(&nid, &w) != SG_STORE_OK) {
+        free(m);
+        return SG_CLEAN_FAILED;
+    }
+    bool added = false;
+    if (enter()) {
+        added = blob_add(nid, 0, kind, BLOB_WRITING) && idx_save() == SG_FILES_OK;
+        mx_give();
+    }
+    uint64_t len = 0;
+    int rc = added ? 0 : -1;
+    if (!rc) {
+        sg_meta_src_t src;
+        bsrc_t *bs = bsrc_new(old, size, &src);
+        sg_meta_out_t out = { store_write, w };
+        rc = bs ? sg_meta_clean((sg_ftype_t)t, &src, &out) : -1;
+        bsrc_free(bs);
+    }
+    if (!rc) {
+        rc = sg_store_finish(w, &len) == SG_STORE_OK ? 0 : -1;
+        w = NULL;
+    }
+    if (w) sg_store_abort(w);
+    /* read back: no details left, the content the same */
+    if (!rc) {
+        blob_meta(nid, t, len, m);
+        meta_details(m, &details);
+        if (!m->readable || details) rc = -1;
+        uint8_t h1[32], h2[32];
+        if (!rc && (blob_hash(old, t, size, h1) || blob_hash(nid, t, len, h2) || memcmp(h1, h2, 32))) rc = -1;
+        sodium_memzero(h1, sizeof(h1));
+        sodium_memzero(h2, sizeof(h2));
+    }
+    free(m);
+    /* in the original's place, for every item and chat */
+    if (enter()) {
+        blob_t *ob = blob_find(old), *nb = blob_find(nid);
+        if (!rc && ob && nb) {
+            nb->state = BLOB_OK;
+            nb->size = len;
+            nb->ftype = t;
+            nb->mark = SG_MARK_CLEAN;
+            nb->refs = ob->refs;
+            for (uint32_t i = 0; i < s_x->nnodes; i++) {
+                if (!s_x->nodes[i].folder && s_x->nodes[i].blob == old) {
+                    s_x->nodes[i].blob = nid;
+                    s_x->nodes[i].size = len;
+                }
+            }
+            for (uint32_t i = 0; i < s_x->nrefs; i++) {
+                if (s_x->refs[i].blob == old) {
+                    s_x->refs[i].blob = nid;
+                    s_x->refs[i].size = len;
+                }
+            }
+            uint32_t at = (uint32_t)(ob - s_x->blobs);
+            blob_remove_at(at);
+            if (idx_save() == SG_FILES_OK) {
+                sg_store_delete(old);
+                res = SG_CLEAN_DONE;
+            }
+        } else {
+            if (nb) blob_remove_at((uint32_t)(nb - s_x->blobs));
+            sg_store_delete(nid);
+            idx_save();
+        }
+        mx_give();
+    } else {
+        sg_store_delete(nid);
+    }
+    return res;
+}
+
+int sg_files_mark_pending(int max)
+{
+    if (!enter()) return 0;
+    int pending = 0, n = 0;
+    uint64_t ids[16];
+    uint8_t types[16];
+    uint64_t sizes[16];
+    if (max > 16) max = 16;
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        const blob_t *b = &s_x->blobs[i];
+        if (b->state != BLOB_OK || b->mark != SG_MARK_UNCHECKED || b->ftype == SG_FT_UNCHECKED) continue;
+        /* a file (an item's or a chat's), not a description or a preview */
+        bool file = false;
+        for (uint32_t k = 0; k < s_x->nnodes && !file; k++) file = !s_x->nodes[k].folder && s_x->nodes[k].blob == b->id;
+        for (uint32_t k = 0; k < s_x->nrefs && !file; k++) file = s_x->refs[k].blob == b->id;
+        if (!file) continue;
+        pending++;
+        if (n < max) {
+            ids[n] = b->id;
+            types[n] = b->ftype;
+            sizes[n] = b->size;
+            n++;
+        }
+    }
+    bool auto_clean = (s_x->flags & IDX_CLEAN) != 0;
+    mx_give();
+    sg_meta_t *m = calloc(1, sizeof(*m));
+    if (!m) return pending;
+    for (int i = 0; i < n; i++) {
+        blob_meta(ids[i], types[i], sizes[i], m);
+        bool fresh = fresh_take(ids[i]);
+        if (enter()) {
+            blob_t *b = blob_find(ids[i]);
+            if (b) {
+                b->mark = m->mark;
+                idx_save();
+            }
+            mx_give();
+        }
+        if (fresh && auto_clean && m->can_clean && (m->mark == SG_MARK_META || m->mark == SG_MARK_LOCATION))
+            clean_blob(ids[i]);
+        sodium_memzero(m, sizeof(*m));
+    }
+    free(m);
+    return pending;
+}
+
+int sg_files_meta(uint32_t item, struct sg_meta *out)
+{
+    if (!out) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(item);
+    blob_t *b = n && !n->folder ? blob_find(n->blob) : NULL;
+    uint64_t id = b ? b->id : 0, size = b ? b->size : 0;
+    uint8_t t = b ? b->ftype : 0;
+    mx_give();
+    if (!id) return SG_FILES_ERR_NOT_FOUND;
+    int rc = blob_meta(id, t, size, out);
+    /* the mark as it is now */
+    if (!rc && enter()) {
+        blob_t *bb = blob_find(id);
+        if (bb && bb->mark != out->mark) {
+            bb->mark = out->mark;
+            idx_save();
+        }
+        mx_give();
+    }
+    return rc;
+}
+
+sg_files_clean_t sg_files_clean(uint32_t item)
+{
+    if (!enter()) return SG_CLEAN_FAILED;
+    node_t *n = node_find(item);
+    uint64_t id = n && !n->folder ? n->blob : 0;
+    mx_give();
+    if (!id) return SG_CLEAN_FAILED;
+    return clean_blob(id);
+}
+
+bool sg_files_auto_clean(void)
+{
+    if (!enter()) return false;
+    bool on = (s_x->flags & IDX_CLEAN) != 0;
+    mx_give();
+    return on;
+}
+
+int sg_files_set_auto_clean(bool on)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    uint8_t old = s_x->flags;
+    if (on) s_x->flags |= IDX_CLEAN;
+    else s_x->flags &= (uint8_t)~IDX_CLEAN;
+    int rc = idx_save();
+    if (rc != SG_FILES_OK) s_x->flags = old;
+    mx_give();
+    return rc;
+}
+
+int sg_files_marked(int mark, uint32_t *ids, int cap)
+{
+    if (!enter()) return 0;
+    int k = 0;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        const node_t *n = &s_x->nodes[i];
+        if (n->folder || !n->blob) continue;
+        const blob_t *b = blob_find(n->blob);
+        if (!b || b->mark != mark) continue;
+        if (ids && k < cap) ids[k] = n->id;
+        k++;
+    }
+    mx_give();
+    return k;
 }
 
 #ifdef SG_FILES_TEST_HOOKS
@@ -1791,6 +2142,8 @@ static int dl_commit(void *ctx)
         /* what it really is, from its first bytes (addendum 4) */
         b->ftype = (uint8_t)sg_ftype_sniff(dl->head, dl->head_n, c->name);
         if (b->ftype == SG_FT_UNCHECKED) b->ftype = SG_FT_OTHER;
+        b->mark = SG_MARK_UNCHECKED;
+        fresh_add(b->id);           /* its mark next (sg_files_mark_pending) */
         blob_unref(c->descr);
         c->descr = 0;
         c->blob = dl->blob;

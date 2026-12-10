@@ -898,6 +898,9 @@ static bool do_calc(const char *s)
 
 /* Phone 17: "open NAME": push a page without names or chat text (the
  * pictures of the report) */
+static uint32_t s_fps_f0;
+static int64_t s_fps_t0;
+
 static bool do_open(const char *s)
 {
     static const struct {
@@ -1105,6 +1108,25 @@ bool ui_test_line(const char *line)
         locked(do_lang, line + 5);
     } else if (strcmp(line, "page") == 0) {
         locked(do_page, NULL);
+    } else if ((e = 0, sscanf(line, "swipefps %d %d %d %d %d", &a, &b, &c, &d, &e)) == 5) {
+        /* Phone 18: the frames drawn while the finger moves (a scroll) */
+        uint32_t f0 = ui_fps_frames();
+        int64_t t0 = esp_timer_get_time();
+        swipe(a, b, c, d, e);
+        uint32_t f = ui_fps_frames() - f0;
+        int64_t ms = (esp_timer_get_time() - t0) / 1000;
+        int64_t mv = ms - 80;           /* the press and the lift (40 ms each) draw nothing */
+        ESP_LOGI(TAG, "while the finger moved: %lu frames in %lld ms of motion (%lld fps)", (unsigned long)f,
+                 (long long)mv, mv > 0 ? (long long)f * 1000 / mv : 0);
+    } else if (strcmp(line, "fpsmark") == 0) {
+        /* Phone 18: frames over a stretch (a scroll): mark, act, read */
+        s_fps_f0 = ui_fps_frames();
+        s_fps_t0 = esp_timer_get_time();
+    } else if (strcmp(line, "fpsread") == 0) {
+        uint32_t f = ui_fps_frames() - s_fps_f0;
+        int64_t ms = (esp_timer_get_time() - s_fps_t0) / 1000;
+        ESP_LOGI(TAG, "since the mark: %lu frames in %lld ms (%lld fps)", (unsigned long)f, (long long)ms,
+                 ms ? (long long)f * 1000 / ms : 0);
     } else if (strcmp(line, "fps") == 0) {
         uint32_t f, ms;
         ui_nav_last_fps(&f, &ms);

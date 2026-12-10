@@ -49,6 +49,10 @@ EXCLUDE_DIRS = {
     # upstream wolfSSL submodule; our glue in components/wolfssl is scanned
     os.path.join("components", "wolfssl", "wolfssl"),
     os.path.join("components", "sntrup761", "pqclean"),
+    # upstream libjpeg-turbo and LodePNG submodules of sg_image (their
+    # command-line tools print picture data; our code in sg_image is scanned)
+    os.path.join("components", "sg_image", "libjpeg-turbo"),
+    os.path.join("components", "sg_image", "lodepng"),
 }
 
 LOG_CALL = re.compile(

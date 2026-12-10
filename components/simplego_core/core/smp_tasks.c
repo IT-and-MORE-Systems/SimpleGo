@@ -216,8 +216,9 @@ int simplego_core_send_text(const char *text, uint32_t ui_seq)
     return ok == pdTRUE ? 0 : -1;
 }
 
-// seq <-> msg_id mapping for delivery receipt matching
-#define MAX_MSG_MAPPINGS 16
+// seq <-> msg_id mapping for delivery receipt matching. Room for a full
+// outbox going out at once (OUTBOX_MAX) and the messages around it.
+#define MAX_MSG_MAPPINGS (OUTBOX_MAX + 16)
 
 /* Agent message ids count per contact (every contact's start at 1), so a
  * receipt is matched by contact and id (Phone 18t) */

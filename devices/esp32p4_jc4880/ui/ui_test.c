@@ -968,6 +968,29 @@ static bool do_bgm(const char *s)
     return true;
 }
 
+/* Phone 18 addendum 3, the calm background: "bgtime hold|run" (the
+ * backgrounds' time), "bgahead on|off|report" (a chat's picture ahead of
+ * the screen shown whole, or not; its counts), "framecheck on|off" (each
+ * slide frame against the picture before), "layer on|off" (the rows over
+ * the background, or the old picture moving), "layout dock|field" (the
+ * conversation's two layouts: GO in the dock or in the field) */
+static bool do_calm(const char *s)
+{
+    if (strcmp(s, "bgtime hold") == 0) ui_bg_freeze(true);
+    else if (strcmp(s, "bgtime run") == 0) ui_bg_freeze(false);
+    else if (strcmp(s, "bgahead on") == 0) ui_bg_ahead_fix(true);
+    else if (strcmp(s, "bgahead off") == 0) ui_bg_ahead_fix(false);
+    else if (strcmp(s, "bgahead report") == 0) ui_bg_ahead_report(true);
+    else if (strcmp(s, "framecheck on") == 0) ui_nav_check_frames(true);
+    else if (strcmp(s, "framecheck off") == 0) ui_nav_check_frames(false);
+    else if (strcmp(s, "layer on") == 0) ui_nav_layer_use(true);
+    else if (strcmp(s, "layer off") == 0) ui_nav_layer_use(false);
+    else if (strcmp(s, "layout dock") == 0) ui_go_in_field_set(false);     /* GO in the dock */
+    else if (strcmp(s, "layout field") == 0) ui_go_in_field_set(true);     /* GO in the field */
+    else return false;
+    return true;
+}
+
 /* Phone 17b: Wi-Fi off for a while (GO goes offline after 15 s), then on */
 static void wifi_off_task(void *arg)
 {
@@ -1274,6 +1297,11 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "accent ", 7) == 0) {
         ok = locked(do_accent, line + 7);
         ESP_LOGI(TAG, "accent%s", ok ? "" : ": in use, busy or no such accent");
+    } else if (strncmp(line, "bgtime ", 7) == 0 || strncmp(line, "bgahead ", 8) == 0 ||
+               strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
+               strncmp(line, "layout ", 7) == 0) {
+        ok = locked(do_calm, line);
+        if (!ok) ESP_LOGI(TAG, "calm: not valid");
     } else if (strncmp(line, "bg ", 3) == 0) {
         ok = locked(do_bg, line + 3);
         ESP_LOGI(TAG, "bg%s", ok ? "" : ": not valid");

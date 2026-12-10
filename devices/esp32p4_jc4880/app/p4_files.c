@@ -222,6 +222,21 @@ static void decide(int slot, const char *id, bool arrived)
     else queue(e, P4_LOAD_TAP);
 }
 
+/* Files that wait for the warning only because of their servers: once
+ * all of them are allowed (an "Always" for this file or another one from
+ * the same server, a server approved elsewhere) they load as if they had
+ * just come, and no warning shows for them. Under the lock. */
+static void release_asks(void)
+{
+    bool tor = tor_mode();
+    for (int i = 0; s_ent && i < ENT_MAX; i++) {
+        ent_t *e = &s_ent[i];
+        if (!e->used || e->state != P4_FILE_ASK || ent_busy(e)) continue;
+        int h = sg_xftp_rx_find(e->slot, e->id);
+        if (h >= 0 && sg_xftp_rx_unapproved(h, tor) == 0) queue(e, P4_LOAD_TAP);
+    }
+}
+
 void p4_files_on_event(const sg_event_t *e)
 {
     if (!s_mx || !s_run || e->type != SG_EVT_FILE) return;
@@ -307,6 +322,8 @@ int p4_files_load(int slot, const char *msg_id, p4_load_t how)
                 ESP_LOGW(TAG, "approval not stored");
             }
             queue(e, how);
+            /* the other files from these servers go too */
+            if (how == P4_LOAD_ALWAYS) release_asks();
         }
     } else if (e) {
         rc = 0;                         /* loading already */
@@ -357,6 +374,7 @@ bool p4_files_take_ask(int slot, char *msg_id)
 {
     if (!s_mx || !s_ent || !msg_id) return false;
     lock();
+    release_asks();             /* no warning for a server allowed meanwhile */
     ent_t *best = NULL;
     for (int i = 0; i < ENT_MAX; i++) {
         ent_t *e = &s_ent[i];
@@ -505,6 +523,9 @@ static void load_one(int slot, const char *id, p4_load_t how)
     if (how != P4_LOAD_ONCE && sg_xftp_rx_unapproved(h, tor) > 0) {
         if (how == P4_LOAD_ALWAYS) {
             if (sg_xftp_rx_approve(h) != 0) ESP_LOGW(TAG, "approval not stored");
+            lock();
+            release_asks();
+            unlock();
         } else {
             lock();
             ent_t *e = ent_find(slot, id);

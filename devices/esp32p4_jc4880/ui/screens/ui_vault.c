@@ -118,6 +118,71 @@ static void recent_tick(lv_timer_t *t)
     }
 }
 
+static void open_located(lv_event_t *e)
+{
+    (void)e;
+    ui_vault_located_open();
+}
+
+/* addendum 4: a red-bordered card when items show where they were taken */
+static void located_card(lv_obj_t *col)
+{
+    int n = sg_files_marked(SG_MARK_LOCATION, NULL, 0);
+    if (n <= 0) return;
+    lv_obj_t *c = ui_box(col);
+    lv_obj_set_size(c, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(c, UI_RADIUS_CARD, 0);
+    lv_obj_set_style_bg_color(c, UI_COL(0x1A1113), 0);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(c, 2, 0);
+    lv_obj_set_style_border_color(c, UI_COL(0xF2645A), 0);
+    lv_obj_set_style_border_opa(c, 150, 0);
+    lv_obj_set_style_pad_hor(c, 18, 0);
+    lv_obj_set_style_pad_ver(c, 14, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(c, 14, 0);
+    lv_obj_set_clickable(c, true);
+    ui_style_pressable(c, UI_C_LINE);
+    ui_overflow(c, 8);
+    lv_obj_add_event_cb(c, open_located, LV_EVENT_CLICKED, NULL);
+    lv_image_set_src(lv_image_create(c), &ui_img_shield_loc);
+    lv_obj_t *t = ui_box(c);
+    lv_obj_set_flex_grow(t, 1);
+    lv_obj_set_height(t, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(t, 3, 0);
+    char s[96];
+    if (n == 1) snprintf(s, sizeof(s), "%s", ui_str(S_LOC_CARD_1));
+    else snprintf(s, sizeof(s), ui_str(S_LOC_CARD), n);
+    lv_obj_t *a = ui_label(t, UI_F_ROW, UI_C_TEXT, 22, s);
+    lv_obj_set_width(a, lv_pct(100));
+    lv_label_set_long_mode(a, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_t *b = ui_label(t, UI_F_META, UI_C_META, 19, ui_str(S_LOC_CARD_SUB));
+    lv_obj_set_width(b, lv_pct(100));
+    lv_label_set_long_mode(b, LV_LABEL_LONG_MODE_WRAP);
+}
+
+/* the marks' legend under the areas: clean · metadata · location */
+static void legend(lv_obj_t *col)
+{
+    lv_obj_t *r = ui_box(col);
+    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 6, 0);
+    static const struct {
+        const lv_image_dsc_t *img;
+        ui_str_t s;
+    } it[] = { { &ui_img_shield_clean_14, S_LEG_CLEAN }, { &ui_img_shield_meta_14, S_LEG_META },
+               { &ui_img_shield_loc_14, S_LEG_LOC } };
+    for (size_t i = 0; i < sizeof(it) / sizeof(it[0]); i++) {
+        lv_image_set_src(lv_image_create(r), it[i].img);
+        lv_obj_t *l = ui_label(r, UI_F_META, UI_C_META, 19, ui_str(it[i].s));
+        if (i + 1 < sizeof(it) / sizeof(it[0])) lv_obj_set_style_margin_right(l, 14, 0);
+    }
+}
+
 /* an area's tile: Leuchtring 44, the name, the count */
 static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
 {
@@ -254,6 +319,8 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     area_tile(grid, SG_AREA_FILES, &ui_img_lr_doc_44);
     area_tile(grid, SG_AREA_NOTES, &ui_img_lr_pencil_44);
     area_tile(grid, SG_AREA_VOICE, &ui_img_lr_mic_44);
+    located_card(col);
+    legend(col);
     recent_rows(v, col);
     v->t = lv_timer_create(recent_tick, 60, v);
 

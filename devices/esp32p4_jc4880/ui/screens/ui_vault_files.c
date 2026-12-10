@@ -29,6 +29,7 @@
 #include "p4_files.h"
 #include "sg_files.h"
 #include "sg_ftype.h"
+#include "sg_meta.h"
 #include "sg_vault.h"
 
 #include <string.h>
@@ -101,6 +102,8 @@ typedef struct {
     lv_obj_t *count;            /* VaultSelect: "3 selected" */
     lv_obj_t *view, *view_img;  /* the view switch (addendum 3) */
     lv_obj_t *items;            /* the first card or grid of items (their rows come in) */
+    bool located;               /* VaultSelect over the items with a location */
+    lv_obj_t *progress;         /* VaultSelect: "Cleaning 3 of 12" */
     /* the items still to build (the first ITEMS_FIRST at once, the rest
      * ITEMS_MORE a tick once the page is still), and where they go */
     sg_files_node_t *rest;
@@ -130,7 +133,14 @@ static struct {
     uint32_t ids[SEL_MAX];
     int n;
     const ui_page_def_t *origin;    /* the page to go back to when done */
+    bool located;                   /* addendum 4: the items with a location (VaultHome's card) */
 } s_sel;
+
+/* a long press chose an item: the click that follows it is not a tap */
+static bool s_held;
+
+/* Clean on several (addendum 4): how far it is, for the progress line */
+static volatile int s_clean_cur, s_clean_total;
 
 static bool sel_has(uint32_t id)
 {
@@ -231,22 +241,25 @@ static lv_obj_t *row_new(lv_obj_t *card, lv_obj_t **mark_box, const char *title,
 /* the gold check (28) or the empty ring of VaultSelect */
 static lv_obj_t *check_mark(lv_obj_t *parent, bool on)
 {
+    /* VaultSelectMeta: 26 px, the accent's gradient with a dark tick, or a
+     * grey ring */
     lv_obj_t *m = ui_box(parent);
-    lv_obj_set_size(m, 28, 28);
-    lv_obj_set_style_radius(m, 14, 0);
+    lv_obj_set_size(m, 26, 26);
+    lv_obj_set_style_radius(m, 13, 0);
     if (on) {
         lv_obj_set_style_bg_color(m, UI_COL(UI_C_ACC), 0);
+        lv_obj_set_style_bg_grad_color(m, lv_color_darken(UI_COL(UI_C_ACC), 48), 0);
+        lv_obj_set_style_bg_grad_dir(m, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
         lv_obj_set_style_shadow_color(m, UI_COL(UI_C_ACC), 0);
         lv_obj_set_style_shadow_width(m, 10, 0);
-        lv_obj_set_style_shadow_opa(m, 153, 0);
+        lv_obj_set_style_shadow_opa(m, 120, 0);
         lv_obj_t *c = lv_image_create(m);
         lv_image_set_src(c, &ui_img_check_dark_16);
         lv_obj_center(c);
     } else {
         lv_obj_set_style_border_width(m, 2, 0);
-        lv_obj_set_style_border_color(m, UI_COL(0xF2F2F2), 0);
-        lv_obj_set_style_border_opa(m, 179, 0);
+        lv_obj_set_style_border_color(m, UI_COL(0x8A8A92), 0);
     }
     return m;
 }
@@ -276,6 +289,11 @@ static void cells_tick(lv_timer_t *t)
 {
     ui_page_t *p = lv_timer_get_user_data(t);
     list_ctx_t *c = p->ctx;
+    if (c->progress && s_clean_total && !lv_obj_is_hidden(c->progress)) {
+        char t[48];
+        snprintf(t, sizeof(t), ui_str(S_CLEAN_PROGRESS), s_clean_cur ? s_clean_cur : 1, s_clean_total);
+        lv_label_set_text(c->progress, t);
+    }
     if (!c->col || ui_nav_busy()) return;
     /* the rest of the items, once the rows are in and no finger is down */
     if (c->rest && !ui_nav_rows_running(p) && lv_display_get_inactive_time(NULL) > 150) items_build(c, ITEMS_MORE);
@@ -343,6 +361,10 @@ static void tap_node(lv_event_t *e)
 {
     uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
     ui_page_t *p = ui_nav_top();
+    if (s_held) {
+        s_held = false;
+        return;
+    }
     if (!p || ui_nav_busy()) return;
     list_ctx_t *c = p->ctx;
     if (p->def == &ui_pg_vault_select) {
@@ -355,6 +377,41 @@ static void tap_node(lv_event_t *e)
     if (sg_files_get(id, &n) != SG_FILES_OK) return;
     if (n.folder) ui_nav_push(&ui_pg_vault_folder, (intptr_t)id, UI_TR_PUSH);
     else open_item(id);
+}
+
+/* a long press on an item in an area or folder: choosing several starts
+ * with it (VaultSelectMeta) */
+static void hold_node(lv_event_t *e)
+{
+    uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    ui_page_t *p = ui_nav_top();
+    if (!p || ui_nav_busy() || p->def == &ui_pg_vault_select) return;
+    if (p->def != &ui_pg_vault_area && p->def != &ui_pg_vault_folder) return;
+    list_ctx_t *c = p->ctx;
+    s_held = true;
+    memset(&s_sel, 0, sizeof(s_sel));
+    s_sel.area = c->area;
+    s_sel.parent = c->parent;
+    s_sel.origin = p->def;
+    s_sel.ids[s_sel.n++] = id;
+    ESP_LOGI(TAG, "vault: choosing several, from a long press");
+    ui_nav_push(&ui_pg_vault_select, 0, UI_TR_PUSH);
+}
+
+/* the shield of a stored file's details, at the bottom right of its
+ * picture or icon (VaultSelectMeta) */
+static void mark_badge(lv_obj_t *parent, const sg_files_node_t *f, int32_t dx, int32_t dy)
+{
+    const lv_image_dsc_t *img = f->mark == SG_MARK_CLEAN ? &ui_img_shield_clean
+                              : f->mark == SG_MARK_META ? &ui_img_shield_meta
+                              : f->mark == SG_MARK_LOCATION ? &ui_img_shield_loc
+                              : f->mark == SG_MARK_UNREADABLE ? &ui_img_shield_unknown : NULL;
+    if (!img || f->area == SG_AREA_NOTES) return;      /* not read yet, or a note */
+    lv_obj_t *b = lv_image_create(parent);
+    lv_image_set_src(b, img);
+    lv_obj_set_clickable(b, false);
+    lv_obj_set_ignore_layout(b, true);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, dx, dy);
 }
 
 /* ======================================================================
@@ -425,6 +482,7 @@ static void grid_cell(list_ctx_t *c, lv_obj_t *grid, const sg_files_node_t *f)
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     lv_obj_set_clickable(box, true);
     lv_obj_add_event_cb(box, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
+    lv_obj_add_event_cb(box, hold_node, LV_EVENT_LONG_PRESSED, (void *)(uintptr_t)f->id);
     cell_t *k = NULL;
     if (pictured(f)) {
         k = cell_add(c, f->id, box);
@@ -451,6 +509,7 @@ static void grid_cell(list_ctx_t *c, lv_obj_t *grid, const sg_files_node_t *f)
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     }
+    mark_badge(box, f, -6, -6);
     if (c->select) cell_select(k, box, f->id);
 }
 
@@ -481,9 +540,14 @@ static void list_row(list_ctx_t *c, lv_obj_t *card, const sg_files_node_t *f)
     } else {
         mk = icon_tile_n(r, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : &ui_img_doc_20, 0x1E1E21, 48);
     }
+    /* the shield over the thumbnail's corner */
+    ui_overflow(mk, 10);
+    mark_badge(mk, f, 6, 6);
     lv_obj_move_to_index(mk, 0);
-    if (c->select) check_mark(r, sel_has(f->id));
+    /* choosing several: the round box at the left */
+    if (c->select) lv_obj_move_to_index(check_mark(r, sel_has(f->id)), 0);
     lv_obj_add_event_cb(r, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
+    lv_obj_add_event_cb(r, hold_node, LV_EVENT_LONG_PRESSED, (void *)(uintptr_t)f->id);
 }
 
 static void items_free(list_ctx_t *c)
@@ -499,7 +563,7 @@ static void items_free(list_ctx_t *c)
 /* up to max more items (c->rest from c->i_rest), with their day captions */
 static void items_build(list_ctx_t *c, int max)
 {
-    bool grid_view = ui_vault_grid(c->area);
+    bool grid_view = !c->located && ui_vault_grid(c->area);
     for (int k = 0; k < max && c->rest && c->i_rest < c->n_rest; k++) {
         const sg_files_node_t *f = &c->rest[c->i_rest++];
         if (!c->b_top) {
@@ -535,7 +599,18 @@ static void list_fill(ui_page_t *p, list_ctx_t *c)
 {
     sg_files_node_t *nodes = heap_caps_calloc(LIST_MAX, sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
     if (!nodes) return;
-    int n = sg_files_list((sg_area_t)c->area, c->parent, nodes, LIST_MAX);
+    int n = 0;
+    if (c->located) {
+        /* VaultHome's card: the items that show where they were taken */
+        uint32_t *ids = heap_caps_calloc(LIST_MAX, sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+        int k = ids ? sg_files_marked(SG_MARK_LOCATION, ids, LIST_MAX) : 0;
+        for (int i = 0; i < k && i < LIST_MAX; i++) {
+            if (sg_files_get(ids[i], &nodes[n]) == SG_FILES_OK) n++;
+        }
+        if (ids) heap_caps_free(ids);
+    } else {
+        n = sg_files_list((sg_area_t)c->area, c->parent, nodes, LIST_MAX);
+    }
     if (n > LIST_MAX) n = LIST_MAX;
     bool top = c->parent == 0;
     char sub[96], t[64];
@@ -772,7 +847,7 @@ const ui_page_def_t ui_pg_vault_folder = {
  * changes on the worker
  * ====================================================================*/
 
-typedef enum { OP_DELETE, OP_MOVE, OP_COPY, OP_SAVE, OP_RENAME, OP_NEW_FOLDER } op_kind_t;
+typedef enum { OP_DELETE, OP_MOVE, OP_COPY, OP_SAVE, OP_RENAME, OP_NEW_FOLDER, OP_CLEAN } op_kind_t;
 
 typedef struct {
     op_kind_t kind;
@@ -787,6 +862,8 @@ typedef struct {
     uint32_t made;              /* NEW_FOLDER: its id */
     const ui_page_def_t *back_to;
     int pops;
+    int done, nothing, not_possible, failed;    /* CLEAN */
+    char types[24];             /* CLEAN: the types not possible ("PDF, HEIC") */
 } op_t;
 
 static void op_run(void *arg)
@@ -812,6 +889,52 @@ static void op_run(void *arg)
     case OP_NEW_FOLDER:
         o->rc = sg_files_folder_new((sg_area_t)o->area, o->dest, o->name, &o->made);
         break;
+    case OP_CLEAN:
+        /* each chosen item's details removed (a folder's items are not
+         * chosen with it) */
+        s_clean_total = o->n;
+        for (int i = 0; i < o->n; i++) {
+            s_clean_cur = i + 1;
+            sg_files_node_t n;
+            if (sg_files_get(o->ids[i], &n) != SG_FILES_OK || n.folder) continue;
+            sg_files_clean_t r = sg_files_clean(o->ids[i]);
+            if (r == SG_CLEAN_DONE) o->done++;
+            else if (r == SG_CLEAN_NOTHING) o->nothing++;
+            else if (r == SG_CLEAN_NOT_POSSIBLE) {
+                o->not_possible++;
+                const char *l = sg_ftype_label((sg_ftype_t)n.ftype);
+                if (l && !strstr(o->types, l) && strlen(o->types) + strlen(l) + 3 < sizeof(o->types)) {
+                    if (o->types[0]) strcat(o->types, ", ");
+                    strcat(o->types, l);
+                }
+            } else {
+                o->failed++;
+            }
+        }
+        s_clean_total = 0;
+        break;
+    }
+}
+
+/* "12 cleaned · 2 had nothing · 1 not possible (PDF)" */
+static void clean_summary(const op_t *o, char *out, size_t cap)
+{
+    char a[40];
+    out[0] = '\0';
+    struct {
+        int n;
+        ui_str_t s;
+    } parts[] = { { o->done, S_CLEAN_SUM_DONE }, { o->nothing, S_CLEAN_SUM_NOTHING },
+                  { o->not_possible, S_CLEAN_SUM_NOT }, { o->failed, S_CLEAN_SUM_FAILED } };
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        if (!parts[i].n) continue;
+        snprintf(a, sizeof(a), ui_str(parts[i].s), parts[i].n);
+        size_t l = strlen(out);
+        snprintf(out + l, cap - l, "%s%s", l ? " · " : "", a);
+        if (parts[i].s == S_CLEAN_SUM_NOT && o->types[0]) {
+            l = strlen(out);
+            snprintf(out + l, cap - l, " (%s)", o->types);
+        }
     }
 }
 
@@ -820,6 +943,13 @@ static void op_done(void *arg)
     op_t *o = arg;
     s_vgen++;
     ESP_LOGI(TAG, "vault change %d of %d item(s): %d", (int)o->kind, o->n, o->rc);
+    if (o->kind == OP_CLEAN) {
+        char sum[120];
+        clean_summary(o, sum, sizeof(sum));
+        ESP_LOGI(TAG, "clean: %d cleaned, %d had nothing, %d not possible, %d failed", o->done, o->nothing,
+                 o->not_possible, o->failed);
+        ui_toast(sum);
+    }
     if (o->rc == SG_FILES_ERR_DEPTH) ui_toast(ui_str(S_VAULT_TOO_DEEP));
     else if (o->rc == SG_FILES_ERR_FULL) ui_toast(ui_str(S_VAULT_FULL));
     if (o->back_to) ui_nav_pop_to(o->back_to);
@@ -1037,9 +1167,14 @@ static void sel_all(lv_event_t *e)
     (void)e;
     sg_files_node_t *nodes = heap_caps_calloc(LIST_MAX, sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
     if (!nodes) return;
-    int n = sg_files_list((sg_area_t)s_sel.area, s_sel.parent, nodes, LIST_MAX);
     s_sel.n = 0;
-    for (int i = 0; i < n && i < LIST_MAX && s_sel.n < SEL_MAX; i++) s_sel.ids[s_sel.n++] = nodes[i].id;
+    if (s_sel.located) {
+        s_sel.n = sg_files_marked(SG_MARK_LOCATION, s_sel.ids, SEL_MAX);
+        if (s_sel.n > SEL_MAX) s_sel.n = SEL_MAX;
+    } else {
+        int n = sg_files_list((sg_area_t)s_sel.area, s_sel.parent, nodes, LIST_MAX);
+        for (int i = 0; i < n && i < LIST_MAX && s_sel.n < SEL_MAX; i++) s_sel.ids[s_sel.n++] = nodes[i].id;
+    }
     heap_caps_free(nodes);
     ui_page_t *p = ui_nav_top();
     if (p) ui_nav_rebuild(p);
@@ -1065,6 +1200,30 @@ static lv_obj_t *action(lv_obj_t *bar, const lv_image_dsc_t *img, ui_str_t label
     return a;
 }
 
+/* VaultSelectMeta's bar: four equal fields, fine lines between */
+static void field(lv_obj_t *bar, const lv_image_dsc_t *img, ui_str_t label, lv_event_cb_t cb, bool on)
+{
+    lv_obj_t *a = ui_box(bar);
+    lv_obj_set_size(a, UI_W / 4, 104);
+    lv_obj_set_flex_flow(a, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(a, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(a, 6, 0);
+    if (lv_obj_get_child_count(bar) > 1) {
+        lv_obj_set_style_border_side(a, LV_BORDER_SIDE_LEFT, 0);
+        lv_obj_set_style_border_width(a, 1, 0);
+        lv_obj_set_style_border_color(a, UI_COL(UI_C_LINE), 0);
+    }
+    ui_overflow(a, 12);
+    ui_icon(a, img, 44);
+    ui_label(a, UI_F_LABEL_S, UI_C_TEXT, 19, ui_str(label));
+    lv_obj_set_clickable(a, on);
+    if (on) ui_style_pressable(a, UI_C_LINE);
+    else lv_obj_set_style_opa(a, LV_OPA_40, 0);
+    lv_obj_add_event_cb(a, cb, LV_EVENT_CLICKED, NULL);
+}
+
+static void sel_clean(lv_event_t *e);
+
 static void select_build(ui_page_t *p)
 {
     list_ctx_t *c = p->ctx;
@@ -1072,38 +1231,43 @@ static void select_build(ui_page_t *p)
     c->area = s_sel.area;
     c->parent = s_sel.parent;
     c->select = true;
+    c->located = s_sel.located;
     c->gen = s_vgen;
-    /* the top: Cancel, "3 selected", All */
-    lv_obj_t *bar = ui_box(p->root);
-    lv_obj_set_size(bar, UI_W, UI_TOPBAR_H);
-    lv_obj_set_style_bg_color(bar, UI_COL(UI_C_BACKGROUND), 0);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_set_style_border_width(bar, 1, 0);
-    lv_obj_set_style_border_color(bar, UI_COL(UI_C_LINE), 0);
-    lv_obj_t *cn = ui_box(bar);
-    lv_obj_set_size(cn, LV_SIZE_CONTENT, 48);
-    lv_obj_set_style_pad_hor(cn, 16, 0);
-    lv_obj_align(cn, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_clickable(cn, true);
-    lv_obj_center(ui_label(cn, UI_F_HEAD, UI_C_ACC, 0, ui_str(S_CANCEL)));
-    lv_obj_add_event_cb(cn, sel_cancel, LV_EVENT_CLICKED, NULL);
-    char t[32];
+    /* the header: the place, Back ends the choosing */
+    const char *title = ui_str(S_LOCATED_TITLE);
+    sg_files_node_t fn;
+    if (!c->located) {
+        if (c->parent && sg_files_get(c->parent, &fn) == SG_FILES_OK) title = fn.name;
+        else title = ui_vault_area_name(c->area);
+    }
+    ui_topbar(p->root, title, sel_cancel, NULL);
+    /* "3 selected" and "Select all" under it */
+    lv_obj_t *line = ui_box(p->root);
+    lv_obj_set_size(line, UI_W, 48);
+    lv_obj_set_pos(line, 0, UI_TOPBAR_H);
+    lv_obj_set_style_pad_hor(line, 24, 0);
+    char t[48];
     snprintf(t, sizeof(t), ui_str(S_N_SELECTED), s_sel.n);
-    c->count = ui_label(bar, UI_F_TITLE, UI_C_TEXT, 28, t);
-    lv_obj_center(c->count);
-    lv_obj_t *al = ui_box(bar);
+    c->count = ui_label(line, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 20, t);
+    lv_obj_align(c->count, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *al = ui_box(line);
     lv_obj_set_size(al, LV_SIZE_CONTENT, 48);
-    lv_obj_set_style_pad_hor(al, 16, 0);
     lv_obj_align(al, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_clickable(al, true);
-    lv_obj_center(ui_label(al, UI_F_HEAD, UI_C_ACC, 0, ui_str(S_ALL)));
+    lv_obj_set_ext_click_area(al, 8);
+    lv_obj_center(ui_label(al, UI_F_LABEL, UI_C_ACC, 20, ui_str(S_SELECT_ALL)));
     lv_obj_add_event_cb(al, sel_all, LV_EVENT_CLICKED, NULL);
-    /* the list, then the bar: Move, Copy, Delete */
-    c->col = list_col(p, 120);
+    /* Clean's progress, over the line while it runs */
+    c->progress = ui_label(line, UI_F_LABEL, UI_C_ACC, 20, "");
+    lv_obj_align(c->progress, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_set_hidden(c->progress, true);
+    /* the list, then the bar: Move, Copy, Clean, Delete */
+    c->col = list_col(p, 104);
+    lv_obj_set_pos(c->col, 0, UI_TOPBAR_H + 48);
+    lv_obj_set_height(c->col, UI_H - UI_TOPBAR_H - 48 - 104);
     list_fill(p, c);
     lv_obj_t *ab = ui_box(p->root);
-    lv_obj_set_size(ab, UI_W, 120);
+    lv_obj_set_size(ab, UI_W, 104);
     lv_obj_align(ab, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_color(ab, UI_COL(0x111113), 0);
     lv_obj_set_style_bg_opa(ab, LV_OPA_COVER, 0);
@@ -1111,11 +1275,12 @@ static void select_build(ui_page_t *p)
     lv_obj_set_style_border_width(ab, 1, 0);
     lv_obj_set_style_border_color(ab, UI_COL(UI_C_LINE), 0);
     lv_obj_set_flex_flow(ab, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(ab, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     bool any = s_sel.n > 0;
-    action(ab, &ui_img_lr_move_52, S_MOVE, sel_move, any);
-    action(ab, &ui_img_lr_copy_52, S_COPY, sel_copy, any);
-    action(ab, &ui_img_lr_trash_52, S_DELETE, sel_delete, any);
+    /* the located items come from several areas: no moving them together */
+    field(ab, &ui_img_lr_move_52, S_MOVE, sel_move, any && !c->located);
+    field(ab, &ui_img_lr_copy_52, S_COPY, sel_copy, any && !c->located);
+    field(ab, &ui_img_lr_shield_52, S_CLEAN, sel_clean, any);
+    field(ab, &ui_img_lr_trash_52, S_DELETE, sel_delete, any);
     c->t = lv_timer_create(cells_tick, 100, p);
 }
 
@@ -1148,6 +1313,31 @@ static void sel_delete(lv_event_t *e)
     char t[64];
     snprintf(t, sizeof(t), ui_str(S_DEL_ITEMS), s_sel.n);
     ui_sheet(p->root, &ui_img_lr_trash_56, t, NULL, ui_str(S_DELETE), true, sel_delete_yes, NULL);
+}
+
+/* Clean: every chosen item's details removed, with a progress line, then
+ * one summary (addendum 4) */
+static void sel_clean(lv_event_t *e)
+{
+    (void)e;
+    ui_page_t *p = ui_nav_top();
+    if (!p || !s_sel.n || ui_nav_busy() || s_clean_total) return;
+    op_t *o = lv_malloc_zeroed(sizeof(*o));
+    if (!o) return;
+    o->kind = OP_CLEAN;
+    memcpy(o->ids, s_sel.ids, sizeof(uint32_t) * (size_t)s_sel.n);
+    o->n = s_sel.n;
+    o->back_to = s_sel.origin;
+    o->pops = s_sel.origin ? 0 : 1;
+    s_clean_cur = 0;
+    s_clean_total = o->n;
+    list_ctx_t *c = p->ctx;
+    if (c->progress) {
+        lv_obj_set_hidden(c->count, true);
+        lv_obj_set_hidden(c->progress, false);
+    }
+    s_sel.n = 0;
+    if (!op_start(o)) s_clean_total = 0;
 }
 
 /* ======================================================================
@@ -1380,7 +1570,140 @@ static struct {
 
 typedef struct {
     uint32_t gen;
+    uint32_t serial;            /* its details' read (fm_done finds the page by it) */
+    lv_obj_t *meta;             /* where the details go */
 } fd_ctx_t;
+
+/* ---- FileMeta (addendum 4): the details, read on the worker ---- */
+
+typedef struct {
+    uint32_t item, serial;
+    int rc;
+    sg_files_clean_t clean;
+    sg_meta_t m;
+} fm_job_t;
+
+static uint32_t s_fm_serial;
+
+static void fm_run(void *arg)
+{
+    fm_job_t *j = arg;
+    j->rc = sg_files_meta(j->item, &j->m);
+}
+
+static void fm_clean_run(void *arg)
+{
+    fm_job_t *j = arg;
+    j->clean = sg_files_clean(j->item);
+}
+
+static void fm_free(fm_job_t *j)
+{
+    sodium_memzero(j, sizeof(*j));
+    lv_free(j);
+}
+
+static void fm_clean_done(void *arg)
+{
+    fm_job_t *j = arg;
+    static const ui_str_t msg[] = { S_META_DONE, S_META_NOTHING, S_META_NOT_POSSIBLE, S_META_FAILED };
+    ESP_LOGI(TAG, "file page: clean %d", (int)j->clean);
+    ui_toast(ui_str(msg[j->clean <= SG_CLEAN_FAILED ? j->clean : SG_CLEAN_FAILED]));
+    s_vgen++;
+    ui_page_t *p = ui_nav_top();
+    if (p && p->def == &ui_pg_file_detail) ui_nav_rebuild(p);
+    ui_nav_rebuild_kind(&ui_pg_vault_area);
+    ui_nav_rebuild_kind(&ui_pg_vault_folder);
+    fm_free(j);
+}
+
+static void fm_remove(lv_event_t *e)
+{
+    (void)e;
+    if (ui_nav_busy() || !s_fd.item) return;
+    fm_job_t *j = lv_malloc_zeroed(sizeof(*j));
+    if (!j) return;
+    j->item = s_fd.item;
+    lv_obj_t *pl = lv_event_get_current_target(e);
+    lv_obj_set_clickable(pl, false);
+    lv_obj_set_style_opa(pl, LV_OPA_50, 0);
+    if (!ui_work(fm_clean_run, fm_clean_done, j)) fm_free(j);
+}
+
+static void fm_row(lv_obj_t *card, ui_str_t key, const char *value, uint32_t colour)
+{
+    lv_obj_t *r = ui_box(card);
+    lv_obj_set_size(r, lv_pct(100), 44);
+    lv_obj_set_style_pad_hor(r, 16, 0);
+    if (lv_obj_get_child_count(card) > 1) {
+        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_border_width(r, 1, 0);
+        lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
+    }
+    lv_obj_t *k = ui_label(r, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 20, ui_str(key));
+    lv_obj_align(k, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_set_style_max_width(k, 190, 0);
+    lv_label_set_long_mode(k, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_t *v = ui_label(r, UI_F_LABEL, colour, 20, value);
+    lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_max_width(v, 210, 0);
+    lv_obj_align(v, LV_ALIGN_RIGHT_MID, 0, 0);
+}
+
+static void fm_line(lv_obj_t *box, ui_str_t s)
+{
+    lv_obj_t *l = ui_label(box, UI_F_META, UI_C_META, 19, ui_str(s));
+    lv_obj_set_width(l, lv_pct(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+}
+
+static void fm_done(void *arg)
+{
+    fm_job_t *j = arg;
+    ui_page_t *p = ui_nav_top();
+    fd_ctx_t *c = p && p->def == &ui_pg_file_detail ? p->ctx : NULL;
+    if (!c || c->serial != j->serial || !c->meta) {
+        fm_free(j);
+        return;
+    }
+    lv_obj_clean(c->meta);
+    const sg_meta_t *m = &j->m;
+    int details = 0;
+    for (int i = 0; i < m->n; i++) details += m->items[i].field != SG_MF_ORIENTATION;
+    if (m->n) {
+        lv_obj_t *card = ui_card(c->meta);
+        lv_obj_set_width(card, lv_pct(100));
+        for (int i = 0; i < m->n; i++) {
+            const sg_meta_item_t *it = &m->items[i];
+            if (it->field >= SG_MF_COUNT) continue;
+            const char *v = it->value[0] ? it->value : ui_str(S_META_PRESENT);
+            if (it->field == SG_MF_ORIENTATION) v = ui_str(m->orientation > 1 ? S_OR_TURNED : S_OR_UPRIGHT);
+            fm_row(card, (ui_str_t)(S_MF_LOCATION + it->field), v,
+                   it->field == SG_MF_LOCATION ? 0xF2645A : UI_C_TEXT);
+        }
+        if (m->more) fm_row(card, S_META_MORE, ui_str(S_META_PRESENT), UI_C_TEXT);
+    }
+    if (!m->readable) {
+        fm_line(c->meta, S_META_UNREADABLE);
+    } else if (!details && !m->more) {
+        fm_line(c->meta, S_META_NONE);
+    } else if (m->can_clean) {
+        fm_line(c->meta, S_META_REMOVE_NOTE);
+        lv_obj_t *pl = ui_plate(c->meta, ui_str(S_META_REMOVE), fm_remove, NULL);
+        lv_obj_set_width(pl, lv_pct(100));
+        lv_obj_t *row = lv_obj_get_child(pl, 0);
+        if (row) {
+            lv_obj_t *ic = lv_image_create(row);
+            lv_image_set_src(ic, &ui_img_shield_dark_20);
+            lv_obj_move_to_index(ic, 0);
+            lv_obj_set_style_pad_column(row, 8, 0);
+        }
+    } else {
+        fm_line(c->meta, S_META_NOT_POSSIBLE);
+    }
+    ESP_LOGI(TAG, "file page: %d detail(s), mark %d", details, m->mark);
+    fm_free(j);
+}
 
 static void fd_move(lv_event_t *e)
 {
@@ -1488,9 +1811,13 @@ static void fd_build(ui_page_t *p)
     lv_obj_t *nm = ui_label_center(col, UI_F_TITLE, UI_C_TEXT, 28, UI_W - 48,
                                    voice ? ui_str(S_FILE_VOICE) : name);
     lv_obj_set_style_pad_top(nm, 10, 0);
+    if (item) mark_badge(t, &n, 6, 6);
+    ui_overflow(t, 10);
     char ty[12], sz[16], sub[48];
     const char *dot = strrchr(name, '.');
-    if (dot && dot[1] && strlen(dot + 1) <= 5) {
+    if (item && sg_ftype_label((sg_ftype_t)n.ftype)) {
+        snprintf(ty, sizeof(ty), "%s", sg_ftype_label((sg_ftype_t)n.ftype));
+    } else if (dot && dot[1] && strlen(dot + 1) <= 5) {
         size_t k = 0;
         for (const char *s = dot + 1; *s && k + 1 < sizeof(ty); s++) ty[k++] = (char)toupper((unsigned char)*s);
         ty[k] = '\0';
@@ -1537,8 +1864,28 @@ static void fd_build(ui_page_t *p)
     } else {
         fd_row(card, S_FD_IN_VAULT, ui_str(S_FD_NOT_KEPT));
     }
+    /* addendum 4: the details it carries (read on the worker), and
+     * removing them */
+    fd_ctx_t *fc = p->ctx;
+    if (item && n.area != SG_AREA_NOTES) {
+        lv_obj_t *cap = ui_cap(col, ui_str(S_CAP_META));
+        lv_obj_set_style_margin_top(cap, 18, 0);
+        lv_obj_set_width(cap, lv_pct(100));
+        fc->meta = ui_box(col);
+        lv_obj_set_size(fc->meta, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(fc->meta, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(fc->meta, 12, 0);
+        fm_line(fc->meta, S_META_READING);
+        fm_job_t *j = lv_malloc_zeroed(sizeof(*j));
+        if (j) {
+            j->item = n.id;
+            j->serial = fc->serial = ++s_fm_serial;
+            if (!ui_work(fm_run, fm_done, j)) fm_free(j);
+        }
+    }
     char note[200];
     if (voice) snprintf(note, sizeof(note), "%s", ui_str(S_FD_CANNOT_VOICE));
+    else if (item && n.area == SG_AREA_DOCUMENTS) snprintf(note, sizeof(note), "%s", ui_str(S_DOC_LATER));
     else snprintf(note, sizeof(note), ui_str(S_FD_CANNOT), ty);
     lv_obj_t *nt = ui_label_center(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, UI_W - 48, note);
     lv_obj_set_style_pad_top(nt, 16, 0);
@@ -1578,10 +1925,90 @@ void ui_vault_file_detail(uint32_t item, int slot, const char *msg_id, const cha
 }
 
 /* an item tapped: a photo in the viewer, a note on its page, else its details */
+/* ---- plain text (addendum 4: .txt, .md, .csv show as text) ---- */
+
+#define TEXT_MAX (64u * 1024u)
+
+typedef struct {
+    uint32_t serial;
+    lv_obj_t *label;
+} tx_ctx_t;
+
+typedef struct {
+    uint32_t item, serial;
+    uint8_t *buf;
+    size_t len;
+    int rc;
+} tx_job_t;
+
+static uint32_t s_tx_item, s_tx_serial;
+
+static void tx_run(void *arg)
+{
+    tx_job_t *j = arg;
+    j->rc = sg_files_load(j->item, 4u * 1024u * 1024u, &j->buf, &j->len);
+}
+
+static void tx_done(void *arg)
+{
+    tx_job_t *j = arg;
+    ui_page_t *p = ui_nav_top();
+    tx_ctx_t *c = p && p->def == &ui_pg_vault_text ? p->ctx : NULL;
+    if (c && c->serial == j->serial && c->label) {
+        if (j->rc == SG_FILES_OK && j->buf) {
+            /* the start of it (whole characters), as text */
+            size_t n = j->len < TEXT_MAX ? j->len : TEXT_MAX;
+            while (n && n < j->len && (j->buf[n] & 0xC0) == 0x80) n--;
+            char *t = lv_malloc(n + 1);
+            if (t) {
+                memcpy(t, j->buf, n);
+                t[n] = '\0';
+                lv_label_set_text(c->label, t);
+                sodium_memzero(t, n);
+                lv_free(t);
+            }
+        } else {
+            lv_label_set_text(c->label, ui_str(S_FILE_FAILED));
+        }
+    }
+    if (j->buf) sg_files_free(j->buf, j->len);
+    sodium_memzero(j, sizeof(*j));
+    lv_free(j);
+}
+
+static void tx_build(ui_page_t *p)
+{
+    tx_ctx_t *c = p->ctx;
+    sg_files_node_t n;
+    if (sg_files_get(s_tx_item, &n) != SG_FILES_OK) memset(&n, 0, sizeof(n));
+    ui_topbar(p->root, n.name, back, NULL);
+    lv_obj_t *col = list_col(p, 0);
+    c->label = ui_label(col, UI_F_BODY, UI_C_TEXT, 24, ui_str(S_META_READING));
+    lv_obj_set_width(c->label, lv_pct(100));
+    lv_label_set_long_mode(c->label, LV_LABEL_LONG_MODE_WRAP);
+    tx_job_t *j = lv_malloc_zeroed(sizeof(*j));
+    if (j) {
+        j->item = s_tx_item;
+        j->serial = c->serial = ++s_tx_serial;
+        if (!ui_work(tx_run, tx_done, j)) lv_free(j);
+    }
+}
+
+const ui_page_def_t ui_pg_vault_text = {
+    .name = "vault text",
+    .build = tx_build,
+    .ctx_size = sizeof(tx_ctx_t),
+};
+
 static void open_item(uint32_t id)
 {
     sg_files_node_t n;
     if (sg_files_get(id, &n) != SG_FILES_OK) return;
+    if (n.area == SG_AREA_DOCUMENTS && n.ftype == SG_FT_TEXT) {
+        s_tx_item = id;
+        ui_nav_push(&ui_pg_vault_text, 0, UI_TR_PUSH);
+        return;
+    }
     if (n.area == SG_AREA_PHOTOS || n.area == SG_AREA_VIDEOS) ui_files_view_item(id, n.added);
     else if (n.area == SG_AREA_NOTES && n.note) ui_nav_push(&ui_pg_note, (intptr_t)n.note, UI_TR_PUSH);
     else ui_vault_file_detail(id, -1, NULL, NULL);
@@ -1590,6 +2017,16 @@ static void open_item(uint32_t id)
 void ui_vault_open_item(uint32_t id)
 {
     open_item(id);
+}
+
+void ui_vault_located_open(void)
+{
+    if (ui_nav_busy()) return;
+    memset(&s_sel, 0, sizeof(s_sel));
+    s_sel.located = true;
+    s_sel.area = SG_AREA_PHOTOS;
+    s_sel.origin = NULL;
+    ui_nav_push(&ui_pg_vault_select, 0, UI_TR_PUSH);
 }
 
 void ui_vault_files_wipe(void)

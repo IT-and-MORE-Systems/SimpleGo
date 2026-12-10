@@ -1063,7 +1063,7 @@ const ui_page_def_t ui_pg_set_tz = {
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *sd_sub, *hist_sub, *copy_sw;
+    lv_obj_t *sd_sub, *hist_sub, *copy_sw, *clean_sw;
 } storage_ctx_t;
 
 static void storage_paint(ui_page_t *p)
@@ -1110,6 +1110,35 @@ static void copy_tapped(lv_event_t *e)
     ui_switch_set(c->copy_sw, on);
 }
 
+/* Phone 18 addendum 4: "Remove metadata from received files", per profile,
+ * off by default (to be confirmed by Sascha) */
+static void clean_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    storage_ctx_t *c = p->ctx;
+    bool on = !sg_files_auto_clean();
+    if (sg_files_set_auto_clean(on) != SG_FILES_OK) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    ui_switch_set(c->clean_sw, on);
+}
+
+/* a switch row with two balanced lines beside the switch */
+static lv_obj_t *switch_row(lv_obj_t *card, ui_str_t title, ui_str_t sub_s, bool on, lv_obj_t **sw)
+{
+    lv_obj_t *r = ui_card_row(card, NULL, ui_str(title), ui_str(sub_s), false, NULL);
+    lv_obj_t *sub = lv_obj_get_child(lv_obj_get_child(r, 0), 1);
+    if (sub) {
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_height(sub, LV_SIZE_CONTENT);
+        ui_label_balance(sub, UI_W - 48 - 32 - 52 - 14);
+    }
+    *sw = ui_switch(r, on);
+    lv_obj_set_clickable(r, true);
+    return r;
+}
+
 static void storage_build(ui_page_t *p)
 {
     storage_ctx_t *c = p->ctx;
@@ -1119,17 +1148,10 @@ static void storage_build(ui_page_t *p)
     ui_card_row(card, NULL, ui_str(S_HISTORY_SIZE), "", false, &c->hist_sub);
     if (sg_files_ready()) {
         lv_obj_t *vc = ui_card(col);
-        lv_obj_t *r = ui_card_row(vc, NULL, ui_str(S_SET_COPY), ui_str(S_SET_COPY_SUB), false, NULL);
-        lv_obj_t *sub = lv_obj_get_child(lv_obj_get_child(r, 0), 1);
-        if (sub) {
-            /* two balanced lines beside the switch */
-            lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_WRAP);
-            lv_obj_set_height(sub, LV_SIZE_CONTENT);
-            ui_label_balance(sub, UI_W - 48 - 32 - 52 - 14);
-        }
-        c->copy_sw = ui_switch(r, sg_files_auto_copy());
-        lv_obj_set_clickable(r, true);
+        lv_obj_t *r = switch_row(vc, S_SET_COPY, S_SET_COPY_SUB, sg_files_auto_copy(), &c->copy_sw);
         lv_obj_add_event_cb(r, copy_tapped, LV_EVENT_CLICKED, p);
+        r = switch_row(vc, S_SET_AUTO_CLEAN, S_SET_AUTO_CLEAN_SUB, sg_files_auto_clean(), &c->clean_sw);
+        lv_obj_add_event_cb(r, clean_tapped, LV_EVENT_CLICKED, p);
     }
     storage_check();
     storage_paint(p);

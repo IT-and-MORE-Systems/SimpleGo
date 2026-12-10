@@ -71,6 +71,7 @@ void ui_files_view_item(uint32_t item, int64_t ts);
  * (arg: sg_area_t), folder page (arg: folder id), selection, the folder
  * picker, a file's page, the name page. */
 extern const ui_page_def_t ui_pg_vault_area;
+extern const ui_page_def_t ui_pg_vault_text;      /* addendum 4: a plain-text document */
 extern const ui_page_def_t ui_pg_vault_folder;
 extern const ui_page_def_t ui_pg_vault_select;
 extern const ui_page_def_t ui_pg_vault_move;
@@ -82,6 +83,8 @@ void ui_file_type(const char *name, char *out, size_t cap);
 void ui_vault_count(int area, int n, char *out, size_t cap);
 /* what an area (folder 0) or a folder holds ("12 photos · 2 videos") */
 void ui_vault_count_in(int area, uint32_t folder, char *out, size_t cap);
+/* addendum 4: the items that show where they were taken, to choose and clean */
+void ui_vault_located_open(void);
 /* "Save to another folder": the folder picker for an attachment */
 void ui_vault_save_chat(int slot, const char *msg_id, int area);
 /* a file's page: a vault item, or an attachment only in the chat (item 0) */

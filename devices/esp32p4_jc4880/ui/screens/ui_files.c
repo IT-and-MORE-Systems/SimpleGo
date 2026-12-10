@@ -1459,6 +1459,12 @@ static void video_show(viewer_ctx_t *c, const lv_image_dsc_t *img)
     lv_obj_set_hidden(c->vlater, false);
 }
 
+static void viewer_info(lv_event_t *e)
+{
+    (void)e;
+    if (!ui_nav_busy() && s_view.item) ui_vault_file_detail(s_view.item, -1, NULL, NULL);
+}
+
 static void viewer_back(lv_event_t *e)
 {
     (void)e;
@@ -1634,6 +1640,18 @@ static void viewer_build(ui_page_t *p)
     /* the header: Back, the contact, the day and time */
     lv_obj_t *back = ui_back_button(p->root, viewer_back, NULL);
     lv_obj_align(back, LV_ALIGN_TOP_LEFT, 6, 14);
+    if (c->a && c->a->item) {
+        /* addendum 4: a vault picture's page (its details, removing them) */
+        lv_obj_t *info = ui_box(p->root);
+        lv_obj_set_size(info, 60, 60);
+        lv_obj_align(info, LV_ALIGN_TOP_RIGHT, -8, 10);
+        lv_obj_set_clickable(info, true);
+        ui_overflow(info, 16);
+        ui_icon(info, &ui_img_lr_info_44, 44);
+        lv_obj_center(lv_obj_get_child(info, 0));
+        ui_a11y_name(info, ui_str(S_FS_DETAILS));
+        lv_obj_add_event_cb(info, viewer_info, LV_EVENT_CLICKED, NULL);
+    }
     lv_obj_t *hd = ui_box(p->root);
     lv_obj_set_size(hd, UI_W - 2 * 76, LV_SIZE_CONTENT);
     lv_obj_align(hd, LV_ALIGN_TOP_MID, 0, 24);

@@ -1020,6 +1020,21 @@ void p4_files_bench(int runs, bool pending)
 }
 #endif
 
+/* addendum 4: the marks of stored files not read yet (counts only) */
+static void marks(void)
+{
+    int k, first = -1;
+    int64_t t0 = esp_timer_get_time();
+    while (s_run && (k = sg_files_mark_pending(4)) > 0) {
+        if (first < 0) first = k;
+        changed();
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (first > 0)
+        ESP_LOGI(TAG, "marks: %d stored file(s) read for their details in %lld ms", first,
+                 (long long)((esp_timer_get_time() - t0) / 1000));
+}
+
 static void dl_task(void *arg)
 {
     (void)arg;
@@ -1032,6 +1047,7 @@ static void dl_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     if (typed > 0) ESP_LOGI(TAG, "classify: %d stored file(s) typed by their bytes, %d item(s) moved", typed, moved);
+    marks();
     while (s_run) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -1049,6 +1065,7 @@ static void dl_task(void *arg)
             if (!p4_wifi_is_up()) break;    /* waits for the network, queued */
             load_one(slot, id, how);
             sodium_memzero(id, sizeof(id));
+            marks();        /* the new file's mark (and, if chosen, its details removed) */
         }
     }
     ui_stack_wipe();

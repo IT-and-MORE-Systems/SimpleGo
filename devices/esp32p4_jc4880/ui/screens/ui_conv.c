@@ -862,6 +862,137 @@ static void in_slide(ui_page_t *p, void (*build)(ui_page_t *p))
                  ui_spring_ms(UI_SPRING_MSG));
 }
 
+/* ---- a row goes ("Delete from this chat") ----
+ * The page as it was is kept; the row is deleted and the list laid out
+ * anew. The rows above it and below it (as they were) move to where they
+ * are now on the item spring over the row, which stays where it was, so
+ * the gap closes over it; what comes into view at the list's top or bottom
+ * (the list scrolled to keep its end) moves in with them from the new
+ * picture. */
+#define OUT_BANDS 7
+static struct {
+    lv_obj_t *row;
+    lv_timer_t *t;
+    uint32_t t0;
+    ui_band_t band[OUT_BANDS];
+} s_out;
+
+/* the screen rows of o, -1 if none */
+static void row_span(lv_obj_t *o, int32_t *y0, int32_t *y1)
+{
+    *y0 = *y1 = -1;
+    if (!o) return;
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    *y0 = a.y1;
+    *y1 = a.y2 + 1;
+}
+
+static void out_change(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    lv_obj_t *row = s_out.row;
+    s_out.row = NULL;
+    memset(s_out.band, 0, sizeof(s_out.band));
+    /* nothing moves: the page as it is */
+    s_out.band[0] = (ui_band_t){ .y0 = 0, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H, .from_new = true };
+    if (!row || !lv_obj_is_valid(row) || lv_obj_get_parent(row) != c->list) return;
+    lv_obj_update_layout(p->root);
+    lv_area_t la;
+    lv_obj_get_coords(c->list, &la);
+    int32_t H = HEAD_H, lb = la.y2 + 1, bot = c->alt ? UI_H : UI_H - DOCK_H;
+    int32_t idx = lv_obj_get_index(row), n = (int32_t)lv_obj_get_child_count(c->list);
+    lv_obj_t *above = idx > 0 ? lv_obj_get_child(c->list, idx - 1) : NULL;
+    lv_obj_t *below = idx + 1 < n ? lv_obj_get_child(c->list, idx + 1) : NULL;
+    int32_t ry0, ry1, a0, a1, b0, b1;
+    row_span(row, &ry0, &ry1);
+    row_span(above, &a0, &a1);
+    row_span(below, &b0, &b1);
+    lv_obj_delete(row);
+    lv_obj_update_layout(p->root);
+    int32_t na0, na1, nb0, nb1;
+    row_span(above, &na0, &na1);
+    row_span(below, &nb0, &nb1);
+    /* how far each side moves: down (da >= 0) above, up (db <= 0) below */
+    int32_t gap = lv_obj_get_style_pad_row(c->list, LV_PART_MAIN), d = ry1 - ry0 + gap;
+    int32_t da = above ? na1 - a1 : 0, db = below ? nb0 - b0 : 0;
+    if (!above) da = d + db;
+    if (!below) db = da - d;
+    if (da < 0) da = 0;
+    if (db > 0) db = 0;
+    /* only what the list shows */
+    ry0 = LV_CLAMP(H, ry0, lb);
+    ry1 = LV_CLAMP(H, ry1, lb);
+    ui_band_t *b = s_out.band;
+    int k = 0;
+    b[k++] = (ui_band_t){ .y0 = 0, .y1 = (int16_t)H, .clip0 = 0, .clip1 = (int16_t)H, .from_new = true };
+    if (ry1 <= ry0) {
+        /* not on the screen: the new picture as it is */
+        b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)lb, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
+                              .from_new = true };
+    } else {
+        /* the row where it was, under what closes over it */
+        b[k++] = (ui_band_t){ .y0 = (int16_t)ry0, .y1 = (int16_t)ry1, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
+                              .veil1 = 160, .curve = UI_BAND_ITEM };
+        b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)ry0, .dy1 = (int16_t)da, .clip0 = (int16_t)H,
+                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM };
+        if (da > 0)
+            b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)(H + da), .dy0 = (int16_t)-da,
+                                  .clip0 = (int16_t)H, .clip1 = (int16_t)lb, .from_new = true,
+                                  .curve = UI_BAND_ITEM };
+        b[k++] = (ui_band_t){ .y0 = (int16_t)ry1, .y1 = (int16_t)lb, .dy1 = (int16_t)db, .clip0 = (int16_t)H,
+                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM };
+        if (db < 0)
+            b[k++] = (ui_band_t){ .y0 = (int16_t)(lb + db), .y1 = (int16_t)lb, .dy0 = (int16_t)-db,
+                                  .clip0 = (int16_t)H, .clip1 = (int16_t)lb, .from_new = true,
+                                  .curve = UI_BAND_ITEM };
+    }
+    b[k++] = (ui_band_t){ .y0 = (int16_t)lb, .y1 = (int16_t)bot, .clip0 = (int16_t)lb, .clip1 = (int16_t)bot,
+                          .from_new = true };
+}
+
+static void out_stop(void)
+{
+    if (s_out.t) lv_timer_delete(s_out.t);
+    s_out.t = NULL;
+    s_out.row = NULL;
+}
+
+/* waits for the page to be still (the sheet goes down first), then the
+ * row goes */
+static void out_poll(lv_timer_t *t)
+{
+    (void)t;
+    ui_page_t *p = ui_nav_top();
+    lv_obj_t *row = s_out.row;
+    if (!row || !lv_obj_is_valid(row) || !p || p->def != &ui_pg_conv) {
+        out_stop();
+        return;
+    }
+    if (ui_nav_busy() && lv_tick_elaps(s_out.t0) < 1500) return;
+    lv_timer_delete(s_out.t);
+    s_out.t = NULL;
+    if (!ui_nav_slide(p, out_change, s_out.band, OUT_BANDS, NULL, NULL, NULL, 0, ui_spring_ms(UI_SPRING_ITEM))) {
+        /* it cannot move: out_change has run (the row is gone) */
+    }
+    s_out.row = NULL;
+}
+
+void ui_conv_remove_row(lv_obj_t *row)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!row || !p || p->def != &ui_pg_conv) return;
+    if (s_out.t) {
+        /* one is still waiting: it goes now */
+        lv_obj_t *prev = s_out.row;
+        out_stop();
+        if (prev && lv_obj_is_valid(prev)) lv_obj_delete(prev);
+    }
+    s_out.row = row;
+    s_out.t0 = lv_tick_get();
+    s_out.t = lv_timer_create(out_poll, 16, NULL);
+}
+
 static void in_add(conv_ctx_t *c, lv_obj_t *row, bool out)
 {
     if (!row || c->n_in >= UI_SLIDE_EL_MAX) return;
@@ -970,6 +1101,9 @@ static void render_rows(ui_page_t *p)
             lv_obj_t *row;
             if (!out && (h->flags & HISTORY_FLAG_INFO_REC) && h->text[0] == 'F' && h->msg_id[0] &&
                 !(h->flags & HISTORY_FLAG_DELETED)) {
+                /* deleted from this chat: gone, even from a batch read
+                 * before the history knew it */
+                if (ui_files_removed(c->idx, h->msg_id)) continue;
                 /* Phone 18: a picture, file or voice message */
                 if (h->timestamp > 0) day_separator(c, h->timestamp);
                 row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp);

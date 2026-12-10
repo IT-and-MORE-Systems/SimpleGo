@@ -2938,11 +2938,12 @@ static void slide_layers(int32_t v)
     int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
     int32_t ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
     int32_t km = ui_spring_at(UI_SPRING_MSG, v);
+    int32_t ki = ui_spring_at(UI_SPRING_ITEM, v);
     int32_t r0 = s_row0, r1 = s_row1;
     for (int i = 0; i < s_sl.n; i++) {
         const ui_band_t *b = &s_sl.band[i];
         const lv_draw_buf_t *src = b->from_new ? s_tr.buf_over : s_tr.buf_under;
-        int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : ks;
+        int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : b->curve == UI_BAND_ITEM ? ki : ks;
         int32_t dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
@@ -3084,6 +3085,7 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     }
     for (int i = 0; i < n; i++) {
         if (bands[i].curve == UI_BAND_MSG) total = LV_MAX(total, ui_spring_ms(UI_SPRING_MSG));
+        if (bands[i].curve == UI_BAND_ITEM) total = LV_MAX(total, ui_spring_ms(UI_SPRING_ITEM));
     }
     /* queued blends, so the CPU scales the messages and LVGL draws the
      * dock while they run */

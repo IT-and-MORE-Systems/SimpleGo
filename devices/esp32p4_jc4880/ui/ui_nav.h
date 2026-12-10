@@ -222,12 +222,13 @@ typedef struct {
     int16_t clip0, clip1;
     uint8_t veil0, veil1;
     bool from_new;
-    uint8_t curve;              /* UI_BAND_SLIDE, or UI_BAND_MSG: the message spring */
+    uint8_t curve;              /* UI_BAND_SLIDE, UI_BAND_MSG, UI_BAND_OUT, UI_BAND_ITEM */
 } ui_band_t;
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
 #define UI_BAND_MSG     1       /* the message spring (220 / 0.78) */
 #define UI_BAND_OUT     2       /* ease-out over the slide's ms (a sheet's dim) */
+#define UI_BAND_ITEM    3       /* the item spring (150 / 0.86): a row that goes */
 
 /** Part of the top page p moves (the keyboard, the emoji palette and the
  *  attachment tiles of a conversation, a message coming in): the page as

@@ -35,6 +35,12 @@ extern const ui_page_def_t ui_pg_conv;
  *  send, the emoji palette, the voice note) */
 void ui_conv_go(ui_page_t *p, ui_go_gesture_t g);
 
+/** Phone 18: a message's row leaves the open conversation ("Delete from
+ *  this chat"): it collapses on the item spring and the list closes the
+ *  gap, once the page is still (a sheet going down first). Deleted at once
+ *  if it cannot move. LVGL task. */
+void ui_conv_remove_row(lv_obj_t *row);
+
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /** Test builds: in the open conversation a message comes in as if sent
  *  (out) or received; shown only, nothing is sent or stored. LVGL task. */
@@ -48,6 +54,9 @@ bool ui_conv_test_in(const char *text, bool out);
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                          size_t len, int64_t ts);
 bool ui_files_tick(lv_obj_t *list);
+/* the attachment of message msg_id was deleted from this chat (its row
+ * is not shown) */
+bool ui_files_removed(int slot, const char *msg_id);
 void ui_files_wipe(void);
 extern const ui_page_def_t ui_pg_viewer;
 

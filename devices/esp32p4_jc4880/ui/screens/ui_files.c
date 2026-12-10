@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <ctype.h>
 #include "sodium.h"
+#include "esp_log.h"
 
 #define PIC_W           P4_PIC_BUBBLE_W
 #define PIC_H           P4_PIC_BUBBLE_H
@@ -277,11 +278,24 @@ static void fs_details(lv_event_t *e)
     ui_vault_file_detail(s_fs.item, s_fs.slot, s_fs.id, s_fs.contact);
 }
 
+/* "Delete from this chat": the whole message leaves this chat on this
+ * device (the history marks it removed, the attachment's reference goes,
+ * the vault copy stays); its row collapses once the sheet is down */
 static void fs_delete(lv_event_t *e)
 {
     (void)e;
     fs_close();
-    p4_files_remove(s_fs.slot, s_fs.id);
+    p4_file_t st;
+    if (p4_files_get(s_fs.slot, s_fs.id, &st) && st.state == P4_FILE_LOADING) return;    /* not while it loads */
+    int rc = p4_files_remove(s_fs.slot, s_fs.id);
+    if (rc != 0) ESP_LOGW("UI_FILES", "the attachment's reference: %d", rc);
+    if (!smp_request_history_remove(s_fs.slot, s_fs.id)) ESP_LOGW("UI_FILES", "history removal not queued");
+    for (fb_t *f = s_live; f; f = f->next) {
+        if (f->slot == s_fs.slot && strcmp(f->id, s_fs.id) == 0 && f->b) {
+            ui_conv_remove_row(lv_obj_get_parent(f->b));
+            break;
+        }
+    }
 }
 
 static lv_obj_t *fs_row(lv_obj_t *card, const lv_image_dsc_t *icon, const char *title, const char *sub, bool chev,
@@ -742,6 +756,12 @@ static void fb_progress(fb_t *f)
         snprintf(t, sizeof(t), ui_str(S_FILE_LOADING), a, s);
         lv_label_set_text(f->sub, t);
     }
+}
+
+bool ui_files_removed(int slot, const char *msg_id)
+{
+    p4_file_t f;
+    return msg_id && p4_files_get(slot, msg_id, &f) && f.state == P4_FILE_REMOVED;
 }
 
 bool ui_files_tick(lv_obj_t *list)

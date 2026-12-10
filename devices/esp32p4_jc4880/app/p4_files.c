@@ -715,6 +715,9 @@ static void test_sha(void)
  * in every heap and the static data */
 #include "esp_attr.h"
 #include "esp_memory_utils.h"
+#include <dirent.h>
+#include <sys/stat.h>
+#define TEST_DATA_DIR "/sdcard/simplego/data"     /* SG_PROFILE_DATA_DIR of the core */
 #include "multi_heap.h"
 RTC_NOINIT_ATTR static uint8_t s_test_px[48];
 RTC_NOINIT_ATTR static uint32_t s_test_px_magic;
@@ -793,7 +796,24 @@ bool p4_files_test_line(const char *line)
     if (strcmp(line, "files sha") == 0) test_sha();
     else if (strcmp(line, "files keep") == 0) test_keep();
     else if (strcmp(line, "files scan") == 0) test_scan();
-    else if (strcmp(line, "files nocard") == 0) {
+    else if (strcmp(line, "files count") == 0) {
+        /* the profile directory's files and bytes (both profiles share it) */
+        DIR *d = opendir(TEST_DATA_DIR);
+        int n = 0;
+        long bytes = 0;
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            char path[300];
+            struct stat st;
+            snprintf(path, sizeof(path), "%s/%s", TEST_DATA_DIR, de->d_name);
+            if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+                n++;
+                bytes += (long)st.st_size;
+            }
+        }
+        if (d) closedir(d);
+        ESP_LOGI(TAG, "count: %d file(s), %ld bytes on the card", n, bytes);
+    } else if (strcmp(line, "files nocard") == 0) {
         /* as if the card were gone: the store closes (until "files card") */
         sg_files_close();
         ESP_LOGW(TAG, "nocard: the store is closed");

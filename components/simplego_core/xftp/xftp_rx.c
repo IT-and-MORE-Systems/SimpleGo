@@ -472,11 +472,11 @@ void sg_xftp_rx_log_servers(bool tor)
             continue;
         }
         const xftp_descr_t *d = &f->d;
-        char line[160];
+        static char line[320];
         int n = snprintf(line, sizeof(line), "servers: file %d (%s, %u chunk(s), %u replica(s)):", h,
                          f->info.kind == SG_XFTP_KIND_IMAGE ? "picture" : "file", (unsigned)d->nchunks,
                          (unsigned)d->nreplicas);
-        for (unsigned i = 0; i < d->nservers && n < (int)sizeof(line) - 40; i++) {
+        for (unsigned i = 0; i < d->nservers && n < (int)sizeof(line) - 110; i++) {
             const xftp_server_t *s = &d->servers[i];
             uint8_t hh[32];
             crypto_hash_sha256(hh, (const uint8_t *)s->hosts, strlen(s->hosts));
@@ -493,14 +493,35 @@ void sg_xftp_rx_log_servers(bool tor)
             }
             int hosts = 1;
             for (const char *c = s->hosts; *c; c++) hosts += *c == ',';
-            n += snprintf(line + n, sizeof(line) - (size_t)n, " %c(port %u, %d host(s), %s%s%s)", 'A' + k,
+            int pop = xftp_policy_preset_op(s);
+            int ha = xftp_policy_approved(s) ? -1 : xftp_policy_host_approval(s);
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " %c(port %u, %d host(s), %s%s%s%s%s)", 'A' + k,
                           (unsigned)s->port, hosts,
                           xftp_policy_known(s) ? "known" : xftp_policy_approved(s) ? "approved" : "unknown",
+                          pop == XFTP_OP_FLUX ? ", a Flux preset" : pop == XFTP_OP_SIMPLEX ? ", a SimpleX preset" : "",
+                          ha >= 0 ? ", its host approved under another identity" : "",
                           xftp_policy_allowed(s, tor) ? "" : ", asks", other_form ? ", another form" : "");
         }
         RLOGI("%s", line);
     }
     rx_unlock();
+    /* the profile: which operators its relays use, what was approved */
+    static uint8_t ops[XFTP_APPROVED_MAX];
+    int na = xftp_policy_approvals(ops, XFTP_APPROVED_MAX), nf = 0, ns = 0;
+    for (int i = 0; i < na && i < XFTP_APPROVED_MAX; i++) {
+        nf += ops[i] == XFTP_OP_FLUX;
+        ns += ops[i] == XFTP_OP_SIMPLEX;
+    }
+    for (int i = 0; i < na && i < XFTP_APPROVED_MAX; i++) {
+        static const char *const kinds[] = { "no host", "a host under simplex.im", "a host under simplexonflux.com",
+                                             "an onion", "an IP address", "another name" };
+        int k = xftp_policy_approval_kind(i);
+        RLOGI("servers: approval %d: %s", i + 1, kinds[k >= 0 && k <= 5 ? k : 0]);
+    }
+    int used = xftp_policy_ops_used();
+    RLOGI("servers: the relays use %s%s%s; %d server(s) approved: %d Flux preset(s), %d SimpleX preset(s), %d other(s)",
+          used & XFTP_OP_SIMPLEX ? "SimpleX Chat" : "", (used & 3) == 3 ? " and " : "",
+          used & XFTP_OP_FLUX ? "Flux" : used ? "" : "no operator", na, nf, ns, na - nf - ns);
     sodium_memzero(keys, sizeof(keys));
     sodium_memzero(hosts_h, sizeof(hosts_h));
 }

@@ -29,6 +29,20 @@ extern "C" {
 bool xftp_policy_allowed(const xftp_server_t *srv, bool tor);
 bool xftp_policy_known(const xftp_server_t *srv);
 bool xftp_policy_approved(const xftp_server_t *srv);
+
+/* For a test log, never a host: the operators the profile's relays
+ * belong to (XFTP_OP_*), and the operator whose preset a server is (0:
+ * none), by key hash and port. */
+int xftp_policy_ops_used(void);
+int xftp_policy_preset_op(const xftp_server_t *srv);
+/* the approvals: how many, and for each the operator whose preset its
+ * shown host is (0: none) */
+int xftp_policy_approvals(uint8_t *ops, int cap);
+/* what kind of host approval i shows: 1 under simplex.im, 2 under
+ * simplexonflux.com, 3 an onion, 4 an IP address, 5 another name, 0 none */
+int xftp_policy_approval_kind(int i);
+/* the server's first host is the shown host of an approval (index, -1) */
+int xftp_policy_host_approval(const xftp_server_t *srv);
 int  xftp_policy_approve(const xftp_server_t *srv);
 /* SHA-256 over key hash, port and hosts: what an approval stores */
 void xftp_policy_identity(const xftp_server_t *srv, uint8_t out[32]);

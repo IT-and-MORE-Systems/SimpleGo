@@ -907,6 +907,8 @@ bool p4_files_test_line(const char *line)
         int n = diag_walk(0, 0, 0);
         ESP_LOGI(TAG, "pics: %d photo(s) in the vault", n);
     } else if (strcmp(line, "files servers") == 0) sg_xftp_rx_log_servers(tor_mode());
+    /* the newest approval goes (a test starts again from an unknown server) */
+    else if (strcmp(line, "files untrust") == 0) ESP_LOGI(TAG, "untrust: %d", sg_xftp_trusted_remove(0));
     else if (strcmp(line, "files sha") == 0) test_sha();
     else if (strcmp(line, "files keep") == 0) test_keep();
     else if (strcmp(line, "files scan") == 0) test_scan();

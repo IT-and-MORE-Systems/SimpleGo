@@ -154,6 +154,22 @@ bool xftp_policy_known(const xftp_server_t *srv)
     return false;
 }
 
+int xftp_policy_ops_used(void)
+{
+    return ops_used();
+}
+
+int xftp_policy_preset_op(const xftp_server_t *srv)
+{
+    for (size_t i = 0; srv && i < sizeof(PRESETS) / sizeof(PRESETS[0]); i++) {
+        xftp_server_t k;
+        if (xftp_server_parse(PRESETS[i].addr, strlen(PRESETS[i].addr), &k) == XFTP_D_OK &&
+            sodium_memcmp(srv->key_hash, k.key_hash, 32) == 0 && srv->port == k.port)
+            return PRESETS[i].op;
+    }
+    return 0;
+}
+
 void xftp_policy_identity(const xftp_server_t *srv, uint8_t out[32])
 {
     crypto_hash_sha256_state st;
@@ -300,6 +316,54 @@ int xftp_policy_approve(const xftp_server_t *srv)
         return -1;
     }
     return 0;
+}
+
+int xftp_policy_approvals(uint8_t *ops, int cap)
+{
+    load();
+    for (int i = 0; i < s_napproved && i < cap; i++) {
+        ops[i] = 0;
+        size_t hl = strlen(s_host[i]);
+        for (size_t k = 0; hl && k < sizeof(PRESETS) / sizeof(PRESETS[0]) && !ops[i]; k++) {
+            xftp_server_t p;
+            if (xftp_server_parse(PRESETS[k].addr, strlen(PRESETS[k].addr), &p) == XFTP_D_OK &&
+                host_in(p.hosts, s_host[i], hl))
+                ops[i] = PRESETS[k].op;
+        }
+    }
+    return s_napproved;
+}
+
+static bool ends_with(const char *s, const char *tail)
+{
+    size_t a = strlen(s), b = strlen(tail);
+    return a >= b && strcmp(s + a - b, tail) == 0;
+}
+
+int xftp_policy_approval_kind(int i)
+{
+    load();
+    if (i < 0 || i >= s_napproved || !s_host[i][0]) return 0;
+    const char *h = s_host[i];
+    if (ends_with(h, ".simplex.im")) return 1;
+    if (ends_with(h, ".simplexonflux.com")) return 2;
+    if (ends_with(h, ".onion")) return 3;
+    bool ip = true;
+    for (const char *c = h; *c; c++) ip &= (*c >= '0' && *c <= '9') || *c == '.' || *c == ':' || *c == '[' || *c == ']';
+    return ip ? 4 : 5;
+}
+
+int xftp_policy_host_approval(const xftp_server_t *srv)
+{
+    if (!srv) return -1;
+    load();
+    char h[SG_XFTP_HOST_MAX];
+    first_host(srv, h);
+    int r = -1;
+    for (int i = 0; i < s_napproved && r < 0; i++)
+        if (strcmp(h, s_host[i]) == 0) r = i;
+    sodium_memzero(h, sizeof(h));
+    return r;
 }
 
 int sg_xftp_trusted_list(sg_xftp_trusted_t *out, int cap)

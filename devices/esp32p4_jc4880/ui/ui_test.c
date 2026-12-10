@@ -997,12 +997,44 @@ static bool do_lang(const char *s)
     return true;
 }
 
+/* Phone 18: "find TEXT" logs where the first visible label whose text
+ * begins with TEXT is (its centre, for "tap"): a page that shows a server
+ * or a name is never photographed for a button's place. Only the UI's own
+ * words are looked for; the label's text is not logged. */
+static lv_obj_t *find_label(lv_obj_t *o, const char *text)
+{
+    if (lv_obj_is_hidden(o)) return NULL;
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        const char *t = lv_label_get_text(o);
+        if (t && strncmp(t, text, strlen(text)) == 0) return o;
+    }
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *r = find_label(lv_obj_get_child(o, (int32_t)i), text);
+        if (r) return r;
+    }
+    return NULL;
+}
+
+static void find_text(const char *text)
+{
+    lvgl_port_lock(0);
+    lv_obj_t *l = text[0] ? find_label(lv_screen_active(), text) : NULL;
+    lv_area_t a = { 0 };
+    if (l) lv_obj_get_coords(l, &a);
+    lvgl_port_unlock();
+    if (l) ESP_LOGI(TAG, "find: at %d %d", (int)((a.x1 + a.x2) / 2), (int)((a.y1 + a.y2) / 2));
+    else ESP_LOGI(TAG, "find: not on the screen");
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
     bool ok = true;
     if (sscanf(line, "tap %d %d", &a, &b) == 2) {
         tap(a, b);
+    } else if (strncmp(line, "find ", 5) == 0) {
+        find_text(line + 5);
     } else if ((e = 0, sscanf(line, "swipe %d %d %d %d %d", &a, &b, &c, &d, &e)) >= 4) {
         swipe(a, b, c, d, e ? e : 250);
     } else if (strcmp(line, "go tap") == 0) {

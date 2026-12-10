@@ -965,6 +965,9 @@ typedef struct {
     bool counting;
     const char *phase;          /* what is measured: the pinch, the drag, the spring */
     const lv_image_dsc_t *src; /* the picture as decoded */
+    int hd;                     /* the sharper one (P4_PIC_VIEWER_HD), asked once zoomed */
+    const lv_image_dsc_t *hsrc;
+    uint32_t t_still;           /* when the last gesture ended */
     lv_draw_buf_t *vb;          /* zoomed: the screen, composed by the PPA */
     float zq_drawn, px_drawn, py_drawn;
     uint32_t n_comp, comp_us, comp_max, f_last, t_last, gap_max;  /* the gesture's frames */
@@ -1033,6 +1036,11 @@ static float z_quant(float z)
 
 static bool z_compose(viewer_ctx_t *c, float zq, int32_t px, int32_t py)
 {
+    /* the sharper picture when it is there: the same geometry, scaled from
+     * its own size */
+    const lv_image_dsc_t *src = c->hsrc ? c->hsrc : c->src;
+    int32_t sw = (int32_t)src->header.w, sh = (int32_t)src->header.h;
+    if (c->hsrc) zq = z_quant(zq * c->iw / sw);
     if (!s_vz_ppa) {
         ppa_client_config_t cc = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
         if (ppa_register_client(&cc, &s_vz_ppa) != ESP_OK) return false;
@@ -1040,20 +1048,22 @@ static bool z_compose(viewer_ctx_t *c, float zq, int32_t px, int32_t py)
         if (ppa_register_client(&cc, &s_vz_fill) != ESP_OK) return false;
     }
     if (!c->vb) {
-        c->vb = ui_big_buf(UI_W, UI_H, LV_COLOR_FORMAT_RGB888);
+        /* the heap's, not the shared block's: the sharper picture is
+         * decoded and kept in the block while zoomed */
+        c->vb = lv_draw_buf_create(UI_W, UI_H, LV_COLOR_FORMAT_RGB888, 0);
         if (!c->vb) return false;
         /* from here only the PPA writes it */
         esp_cache_msync(c->vb->data, c->vb->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
     }
     /* the part of the picture on the screen, and where it goes */
-    int32_t w = (int32_t)lroundf(c->iw * zq), h = (int32_t)lroundf(c->ih * zq);
+    int32_t w = (int32_t)lroundf(sw * zq), h = (int32_t)lroundf(sh * zq);
     int32_t ox0 = px < 0 ? 0 : px, oy0 = py < 0 ? 0 : py;
     int32_t ox1 = px + w > UI_W ? UI_W : px + w, oy1 = py + h > UI_H ? UI_H : py + h;
     if (ox1 <= ox0 || oy1 <= oy0) return false;
     int32_t sx0 = (int32_t)floorf((ox0 - px) / zq), sy0 = (int32_t)floorf((oy0 - py) / zq);
     int32_t sx1 = (int32_t)ceilf((ox1 - px) / zq), sy1 = (int32_t)ceilf((oy1 - py) / zq);
-    if (sx1 > c->iw) sx1 = c->iw;
-    if (sy1 > c->ih) sy1 = c->ih;
+    if (sx1 > sw) sx1 = sw;
+    if (sy1 > sh) sy1 = sh;
     /* the block the PPA writes stays inside the screen */
     while (sx1 > sx0 && ox0 + (int32_t)lroundf((sx1 - sx0) * zq) > UI_W) sx1--;
     while (sy1 > sy0 && oy0 + (int32_t)lroundf((sy1 - sy0) * zq) > UI_H) sy1--;
@@ -1066,9 +1076,9 @@ static bool z_compose(viewer_ctx_t *c, float zq, int32_t px, int32_t py)
     z_black(c, ox0 + bw, oy0, UI_W - ox0 - bw, bh);
     ppa_srm_oper_config_t sc = {
         .in = {
-            .buffer = c->src->data,
-            .pic_w = (uint32_t)c->iw,
-            .pic_h = (uint32_t)c->ih,
+            .buffer = src->data,
+            .pic_w = (uint32_t)sw,
+            .pic_h = (uint32_t)sh,
             .block_w = (uint32_t)(sx1 - sx0),
             .block_h = (uint32_t)(sy1 - sy0),
             .block_offset_x = (uint32_t)sx0,
@@ -1266,8 +1276,37 @@ static void z_tick(lv_timer_t *t)
         z_apply(c);
         if (ms >= total) {
             c->anim = false;
+            c->t_still = lv_tick_get();
             if (!c->down) z_count(c, false);
         }
+    }
+    /* zoomed and still: the sharper picture is asked for; back at 1x it
+     * goes (its memory back) */
+    bool still = !c->down && !c->pinch && !c->anim;
+    if (still && c->z >= 1.25f && !c->hd && lv_tick_elaps(c->t_still) > 250 && c->a)
+        c->hd = c->a->item ? p4_files_pic_item(c->a->item, P4_PIC_VIEWER_HD)
+                           : p4_files_pic_get(c->a->slot, c->a->id, P4_PIC_VIEWER_HD);
+    if (c->hsrc && p4_files_pic_state(c->hd, NULL) != P4_PIC_READY) {
+        /* the block was needed elsewhere: back to the picture of its own */
+        c->hsrc = NULL;
+        c->zq_drawn = 0;
+        ESP_LOGI("UI_FILES", "viewer: the sharper picture went (the block was needed)");
+    }
+    if (c->hd && !c->hsrc) {
+        const lv_image_dsc_t *h = NULL;
+        p4_pic_state_t hs = p4_files_pic_state(c->hd, &h);
+        if (hs == P4_PIC_READY && h) {
+            esp_cache_msync((void *)h->data, h->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+            c->hsrc = h;
+            c->zq_drawn = 0;            /* drawn again from it */
+            ESP_LOGI("UI_FILES", "viewer: the sharper picture %ux%u", (unsigned)h->header.w, (unsigned)h->header.h);
+        }
+    }
+    if (still && c->z <= 1.001f && c->hd) {
+        c->hsrc = NULL;
+        c->zq_drawn = 0;
+        p4_files_pic_release(c->hd);
+        c->hd = 0;
     }
     /* what a skipped frame left undrawn (one composition a frame) */
     z_apply(c);
@@ -1325,6 +1364,7 @@ static void z_press(lv_event_t *e)
     }
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         c->down = false;
+        c->t_still = lv_tick_get();
         if (c->pinch) return;
         if (!c->moved && lv_tick_elaps(c->t_down) < 300) {
             /* a tap; two close together: 1x and 2.5x at the tapped point */
@@ -1578,6 +1618,9 @@ static void viewer_destroy(ui_page_t *p)
     if (c->vb) lv_draw_buf_destroy(c->vb);
     c->vb = NULL;
     c->src = NULL;
+    c->hsrc = NULL;
+    if (c->hd) p4_files_pic_release(c->hd);
+    c->hd = 0;
     lv_image_set_src(c->pv, NULL);
     if (c->pic) p4_files_pic_release(c->pic);
     if (c->prev) p4_files_pic_release(c->prev);

@@ -28,6 +28,7 @@
 #include "sg_transport.h"
 
 #include <string.h>
+#include <math.h>
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -995,10 +996,65 @@ static pic_t *pic_by_handle(int handle)
     return NULL;
 }
 
+/* ---- the sharper picture lives in the shared block (addendum 3) ----
+ * Decoded in the block with its pixels at the block's top end, then kept
+ * there while the viewer zooms (no heap: in a chat full of pictures the
+ * heap had no room for it). Whoever needs the block (a page change, an
+ * unlock's Argon2id) gets it at once: the picture is zeroed and dropped,
+ * the viewer falls back to its own. */
+#define HD_MAX      (3u * 1024 * 1024)
+static uint8_t *s_hd_px;
+static size_t s_hd_n, s_hd_dirty;
+static bool s_hd_holds;                 /* the block is held for it */
+
+static void *hd_take(void *ctx, size_t n)
+{
+    uint8_t *base = ctx;
+    size_t sz = sg_mem_arena_size();
+    if (!base || n > HD_MAX || n > sz) return NULL;
+    s_hd_px = base + ((sz - n) & ~(size_t)127);
+    s_hd_n = n;
+    return s_hd_px;
+}
+
+static void hd_give(void *ctx, void *p, size_t n)
+{
+    (void)ctx;
+    if (p) sodium_memzero(p, n);
+}
+
+static sg_image_out_alloc_t s_hd_alloc = { .take = hd_take, .give = hd_give };
+
+/* the block back (the picture's pixels zeroed already), under the lock */
+static void hd_release_block(void)
+{
+    if (!s_hd_holds) return;
+    s_hd_holds = false;
+    s_hd_px = NULL;
+    sg_mem_arena_give(SG_ARENA_DECODE, s_hd_dirty);
+}
+
 static void pic_clear(pic_t *p)
 {
+    bool hd = p->which == P4_PIC_VIEWER_HD && p->img.out_alloc == &s_hd_alloc;
     sg_image_free(&p->img);
+    if (hd) hd_release_block();
     memset(p, 0, sizeof(*p));
+}
+
+/* someone needs the block: the sharper picture goes at once (its entry
+ * stays, not ready, so the viewer lets go of it) */
+static void hd_drop(void)
+{
+    for (int i = 0; s_pic && i < PIC_MAX; i++) {
+        pic_t *p = &s_pic[i];
+        if (p->used && p->which == P4_PIC_VIEWER_HD && p->img.out_alloc == &s_hd_alloc) {
+            sg_image_free(&p->img);
+            memset(&p->dsc, 0, sizeof(p->dsc));
+            p->state = P4_PIC_BAD;
+        }
+    }
+    hd_release_block();
 }
 
 #define PIC_GRACE_US    (2000 * 1000)   /* a conversation drawn again takes its pictures back */
@@ -1167,9 +1223,14 @@ static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, ui
 
 static void arena_asked(bool now)
 {
-    /* an unlock's Argon2id needs the block at once: the decode stops and
-     * runs again later */
+    /* an unlock's Argon2id or a page change needs the block: the decode
+     * stops and runs again later; a sharper picture kept in it goes */
     if (now) sg_image_cancel_all();
+    if (s_hd_holds) {
+        lock();
+        hd_drop();
+        unlock();
+    }
 }
 
 /* ---- the chat's pictures in a place of their own (addendum 3) ----
@@ -1217,6 +1278,28 @@ static void slot_free(void *ctx, void *p, size_t n)
 
 static const sg_image_out_alloc_t SLOT_ALLOC = { .take = slot_alloc, .give = slot_free };
 
+/* the sharper picture for a zoom: twice the viewer's box, else 1.5 times,
+ * never past the picture's own size, and only while 4 MB of PSRAM stay
+ * free beside it (the 17b memory rule) */
+static bool hd_box(const uint8_t *buf, size_t len, uint16_t *bw, uint16_t *bh, size_t *bytes)
+{
+    sg_image_info_t in;
+    if (sg_image_probe(buf, len, &in) != SG_IMAGE_OK || !in.width || !in.height) return false;
+    /* twice the viewer's box, never past the picture's own size, at most
+     * HD_MAX of the block (the rest is the decode's) */
+    float sc = (float)(P4_PIC_VIEWER_W * 2) / in.width;
+    if ((float)(P4_PIC_VIEWER_H * 2) / in.height < sc) sc = (float)(P4_PIC_VIEWER_H * 2) / in.height;
+    if (sc > 1) sc = 1;
+    float area = (float)in.width * in.height * sc * sc * 3;
+    if (area > HD_MAX) sc *= sqrtf(HD_MAX / area) * 0.99f;
+    uint32_t fw = (uint32_t)(in.width * sc), fh = (uint32_t)(in.height * sc);
+    if (fw <= P4_PIC_VIEWER_W && fh <= P4_PIC_VIEWER_H) return false;   /* no sharper than the viewer's */
+    *bw = (uint16_t)fw;
+    *bh = (uint16_t)fh;
+    *bytes = (size_t)fw * fh * 3;
+    return true;
+}
+
 static void decode_one(pic_t *p)
 {
     int slot = p->slot;
@@ -1244,17 +1327,38 @@ static void decode_one(pic_t *p)
             size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             sg_image_limits_t lim = decode_limits(block, &used);
             if (which == P4_PIC_BUBBLE || which == P4_PIC_PREVIEW) lim.out_alloc = &SLOT_ALLOC;
-            bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV;
+            bool hd = which == P4_PIC_VIEWER_HD;
+            bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV || hd;
             bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
             uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_W;
             uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_H;
-            rc = sg_image_decode_ex(buf, len, bw, bh, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888, &lim,
-                                    &img);
-            sg_mem_arena_give(SG_ARENA_DECODE, used);
+            size_t hd_bytes = 0;
+            if (hd && !hd_box(buf, len, &bw, &bh, &hd_bytes)) {
+                rc = SG_IMAGE_ERR_NOMEM;        /* nothing sharper to have: the viewer keeps its picture */
+            } else {
+                if (hd) {
+                    /* the result at the block's top end, the decode below it */
+                    lim.pool_size = (sg_mem_arena_size() - hd_bytes) & ~(size_t)127;
+                    s_hd_alloc.ctx = block;
+                    lim.out_alloc = &s_hd_alloc;
+                }
+                rc = sg_image_decode_ex(buf, len, bw, bh, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
+                                        &lim, &img);
+            }
+            if (hd && rc == SG_IMAGE_OK && img.out_alloc == &s_hd_alloc) {
+                /* kept in the block while the viewer zooms */
+                lock();
+                s_hd_holds = true;
+                s_hd_dirty = used;
+                unlock();
+            } else {
+                sg_mem_arena_give(SG_ARENA_DECODE, used);
+            }
             int64_t t2 = esp_timer_get_time();
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s%s in %lld ms (waited %lld ms for the block, %u KB "
                      "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)",
                      which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_VIEWPREV ? "viewer's preview" :
+                     which == P4_PIC_VIEWER_HD ? "viewer, sharper" :
                      which == P4_PIC_PREVIEW ? "preview" :
                      which == P4_PIC_CHIP ? "chip" : which == P4_PIC_THUMB ? "thumbnail" :
                      which == P4_PIC_ROW ? "row" : "bubble",
@@ -1279,7 +1383,9 @@ static void decode_one(pic_t *p)
     lock();
     p->busy = false;
     if (p->refs == 0 || !s_run) {
+        bool hd = img.out_alloc == &s_hd_alloc;
         sg_image_free(&img);
+        if (hd) hd_release_block();     /* nobody wants it any more */
         pic_clear(p);
     } else if (retry) {
         sg_image_free(&img);
@@ -1320,7 +1426,8 @@ static void img_task(void *arg)
             for (int i = 0; i < PIC_MAX; i++) {
                 pic_t *c = &s_pic[i];
                 if (c->used && c->state == P4_PIC_WAIT && !c->busy && c->refs > 0 &&
-                    (!p || c->which == P4_PIC_VIEWER || c->which == P4_PIC_VIEWPREV || c->handle > p->handle))
+                    (!p || c->which == P4_PIC_VIEWER || c->which == P4_PIC_VIEWPREV || c->which == P4_PIC_VIEWER_HD ||
+                     c->handle > p->handle))
                     p = c;
             }
             if (!p) break;

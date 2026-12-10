@@ -73,7 +73,8 @@ static void mx_give(void) {}
 #endif
 
 #define IDX_MAGIC     "SGF1"
-#define IDX_VERSION   2             /* 2 (addendum 4): a stored file's type and mark, an item's ttl */
+#define IDX_VERSION   3             /* 2 (addendum 4): a stored file's type and mark, an item's ttl;
+                                     * 3 (addendum 5): the same, sound files typed again for Audio */
 #define IDX_NO_COPY   0x01          /* flags: auto copy off */
 #define IDX_CLEAN     0x02          /* flags: remove metadata from received files (addendum 4) */
 #define IDX_MAX_BYTES (4u * 1024u * 1024u)
@@ -370,7 +371,7 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
     /* version 1 (before addendum 4): no types, marks or ttl (all 0: read
      * again by sg_files_classify) */
     uint32_t ver = (uint32_t)get_le(&r, 1);
-    if (ver != 1 && ver != IDX_VERSION) return false;
+    if (ver < 1 || ver > IDX_VERSION) return false;
     bool v2 = ver >= 2;
     x->flags = (uint8_t)get_le(&r, 1);
     x->next_id = (uint32_t)get_le(&r, 4);
@@ -389,6 +390,14 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
         if (v2) {
             bl->ftype = (uint8_t)get_le(&r, 1);
             bl->mark = (uint8_t)get_le(&r, 1);
+            /* version 2 knew no Audio area: files it found nothing in, sound
+             * files and videos (an MP4 may hold sound only) are read again
+             * by sg_files_classify (addendum 5) */
+            if (ver == 2 && (bl->ftype == SG_FT_OTHER || bl->ftype == SG_FT_MP3 || bl->ftype == SG_FT_M4A ||
+                             bl->ftype == SG_FT_MP4)) {
+                bl->ftype = SG_FT_UNCHECKED;
+                bl->mark = SG_MARK_UNCHECKED;       /* read again with its new type */
+            }
         }
     }
     for (uint32_t i = 0; i < x->nnodes; i++) {

@@ -137,10 +137,35 @@ int main(void)
     n = zip_entry(0, "readme.txt", "hello");
     row(SG_FT_ZIP, SG_AREA_FILES, n, "a.zip", "a plain ZIP");
     row(SG_FT_ZIP, SG_AREA_FILES, n, "a.docx", "a plain ZIP named .docx");
+    /* Audio (addendum 5) */
     memcpy(s_b, "ID3\x04\0\0\0\0\0\0", 10);
-    row(SG_FT_MP3, SG_AREA_FILES, 64, "s.mp3", "MP3 (ID3): Files");
+    row(SG_FT_MP3, SG_AREA_AUDIO, 64, "s.mp3", "MP3 (ID3)");
+    row(SG_FT_MP3, SG_AREA_AUDIO, 64, "song.bin", "MP3 named .bin");
+    memset(s_b, 0, 64);
+    memcpy(s_b, "\xFF\xFB\x90\x64", 4);
+    row(SG_FT_MP3, SG_AREA_AUDIO, 64, "frame", "MP3 (a frame sync)");
     n = ftyp("M4A ", "isom");
-    row(SG_FT_M4A, SG_AREA_FILES, n, "s.m4a", "M4A: Files");
+    row(SG_FT_M4A, SG_AREA_AUDIO, n, "s.m4a", "M4A (ftyp M4A)");
+    n = ftyp("M4B ", "isom");
+    row(SG_FT_M4A, SG_AREA_AUDIO, n, "s.m4b", "M4B (an audio book)");
+    /* mp42 with a sound track only, then with a video track too */
+    n = ftyp("mp42", "isom");
+    n = put(n, "\0\0\0\x21hdlr\0\0\0\0\0\0\0\0soun", 20);
+    row(SG_FT_M4A, SG_AREA_AUDIO, n, "rec.mp4", "MP4 (mp42) with a sound track only");
+    n = put(n, "\0\0\0\x21hdlr\0\0\0\0\0\0\0\0vide", 20);
+    row(SG_FT_MP4, SG_AREA_VIDEOS, n, "clip.mp4", "MP4 with sound and video");
+    memset(s_b, 0, 64);
+    memcpy(s_b, "OggS\0\x02", 6);
+    row(SG_FT_OGG, SG_AREA_AUDIO, 64, "v.opus", "Ogg (OggS)");
+    memcpy(s_b, "fLaC\0\0\0\x22", 8);
+    row(SG_FT_FLAC, SG_AREA_AUDIO, 64, "x.flac", "FLAC (fLaC)");
+    memcpy(s_b, "RIFF\x24\0\0\0WAVEfmt ", 16);
+    row(SG_FT_WAV, SG_AREA_AUDIO, 64, "r.wav", "WAV (RIFF....WAVE)");
+    memset(s_b, 0, 64);
+    memcpy(s_b, "\xFF\xF1\x50\x80", 4);
+    row(SG_FT_AAC, SG_AREA_AUDIO, 64, "a.aac", "AAC (ADTS)");
+    memcpy(s_b, "\xFF\xF9\x50\x80", 4);
+    row(SG_FT_AAC, SG_AREA_AUDIO, 64, "a.bin", "AAC (ADTS, MPEG-2) named .bin");
     memset(s_b, 0, 64);
     memcpy(s_b, "MZ\x90\0", 4);
     row(SG_FT_OTHER, SG_AREA_FILES, 64, "p.exe", "a program: Files");

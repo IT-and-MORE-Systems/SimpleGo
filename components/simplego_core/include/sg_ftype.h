@@ -41,6 +41,10 @@ typedef enum {
     SG_FT_MP3,
     SG_FT_M4A,
     SG_FT_ZIP,                  /* an archive (Files) */
+    SG_FT_OGG,                  /* addendum 5: Ogg (Vorbis, Opus) */
+    SG_FT_FLAC,
+    SG_FT_WAV,
+    SG_FT_AAC,                  /* AAC in ADTS frames */
     SG_FT_COUNT
 } sg_ftype_t;
 
@@ -50,7 +54,7 @@ typedef enum {
 sg_ftype_t sg_ftype_sniff(const uint8_t *head, size_t n, const char *name);
 
 /* Its vault area (sg_area_t): a voice message by the message's kind, all
- * else by the type: Photos, Videos, Documents, else Files */
+ * else by the type: Photos, Videos, Audio, Documents, else Files */
 int sg_ftype_area(sg_ftype_t t, sg_xftp_kind_t kind);
 
 /* A short label ("JPEG", "PDF", "DOCX"); NULL for unchecked and other */

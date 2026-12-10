@@ -63,8 +63,9 @@ typedef enum {
     SG_FILES_ERR_TOO_LARGE = -9,
 } sg_files_err_t;
 
-/* The values are stored: the two of addendum 4 come after the first four.
- * Shown in the order Photos, Videos, Documents, Files, Notes, Voice. */
+/* The values are stored: those of addenda 4 and 5 come after the first
+ * four. Shown 2 x 4: Photos, Videos, Audio, Voice messages, Documents,
+ * Files, Notes (and a free slot). */
 typedef enum {
     SG_AREA_PHOTOS = 0,
     SG_AREA_NOTES,
@@ -72,6 +73,7 @@ typedef enum {
     SG_AREA_VOICE,
     SG_AREA_VIDEOS,             /* Phone 18 addendum 4 */
     SG_AREA_DOCUMENTS,
+    SG_AREA_AUDIO,              /* addendum 5: music and recordings sent as files */
     SG_AREA_COUNT
 } sg_area_t;
 

@@ -34,6 +34,23 @@ static bool brand_in(const uint8_t *b, const char *const *list)
     return false;
 }
 
+/* the handler types of the tracks of a movie box that lies in the first
+ * bytes: true when there are tracks and all are sound ("soun"). A movie
+ * box beyond the start (written at the end) is not seen: a video then. */
+static bool sound_only(const uint8_t *h, size_t n)
+{
+    int sound = 0, other = 0;
+    /* hdlr boxes: size, "hdlr", version/flags, pre_defined, handler_type */
+    for (size_t i = 4; i + 16 <= n; i++) {
+        if (h[i] != 'h' || memcmp(h + i, "hdlr", 4)) continue;
+        const uint8_t *t = h + i + 12;
+        if (!memcmp(t, "soun", 4)) sound++;
+        else if (!memcmp(t, "vide", 4) || !memcmp(t, "pict", 4)) other++;
+        i += 15;
+    }
+    return sound > 0 && other == 0;
+}
+
 /* an ISO base media file (ftyp at 4): HEIF, an audio M4A, or a video */
 static sg_ftype_t ftyp(const uint8_t *h, size_t n)
 {
@@ -51,15 +68,16 @@ static sg_ftype_t ftyp(const uint8_t *h, size_t n)
     if (brand_in(major, heif)) return SG_FT_HEIF;
     if (brand_in(major, audio)) return SG_FT_M4A;
     if (brand_in(major, video)) {
-        /* a video file may list a HEIF brand too: the major decides */
-        return SG_FT_MP4;
+        /* a video file may list a HEIF brand too: the major decides; an
+         * MP4 with sound tracks only (addendum 5) is audio */
+        return sound_only(h, n) ? SG_FT_M4A : SG_FT_MP4;
     }
     for (uint32_t o = 16; o + 4 <= size; o += 4) {
         if (brand_in(h + o, heif)) return SG_FT_HEIF;
     }
     for (uint32_t o = 16; o + 4 <= size; o += 4) {
         if (brand_in(h + o, audio)) return SG_FT_M4A;
-        if (brand_in(h + o, video)) return SG_FT_MP4;
+        if (brand_in(h + o, video)) return sound_only(h, n) ? SG_FT_M4A : SG_FT_MP4;
     }
     return SG_FT_OTHER;
 }
@@ -140,6 +158,8 @@ static sg_ftype_t by_name(const char *ext)
         { "odp", SG_FT_ODF }, { "epub", SG_FT_EPUB }, { "doc", SG_FT_OLE }, { "xls", SG_FT_OLE },
         { "ppt", SG_FT_OLE }, { "rtf", SG_FT_RTF }, { "txt", SG_FT_TEXT }, { "md", SG_FT_TEXT },
         { "csv", SG_FT_TEXT }, { "mp3", SG_FT_MP3 }, { "m4a", SG_FT_M4A }, { "zip", SG_FT_ZIP },
+        { "ogg", SG_FT_OGG }, { "opus", SG_FT_OGG }, { "oga", SG_FT_OGG }, { "flac", SG_FT_FLAC },
+        { "wav", SG_FT_WAV }, { "aac", SG_FT_AAC }, { "m4b", SG_FT_M4A },
     };
     for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
         if (strcmp(ext, map[i].e) == 0) return map[i].t;
@@ -184,6 +204,11 @@ sg_ftype_t sg_ftype_sniff(const uint8_t *h, size_t n, const char *name)
     if (n >= 8 && memcmp(h, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8) == 0) return SG_FT_OLE;
     if (n >= 5 && memcmp(h, "{\\rtf", 5) == 0) return SG_FT_RTF;
     if (n >= 3 && memcmp(h, "ID3", 3) == 0) return SG_FT_MP3;
+    /* addendum 5: Ogg, FLAC, WAV, AAC in ADTS */
+    if (n >= 4 && memcmp(h, "OggS", 4) == 0) return SG_FT_OGG;
+    if (n >= 4 && memcmp(h, "fLaC", 4) == 0) return SG_FT_FLAC;
+    if (n >= 12 && memcmp(h, "RIFF", 4) == 0 && memcmp(h + 8, "WAVE", 4) == 0) return SG_FT_WAV;
+    if (n >= 2 && h[0] == 0xFF && (h[1] & 0xF6) == 0xF0) return SG_FT_AAC;    /* sync, layer 0 */
     if (n >= 2 && h[0] == 0xFF && (h[1] & 0xE0) == 0xE0 && (h[1] & 0x18) != 0x08 && (h[1] & 0x06) != 0)
         return SG_FT_MP3;      /* an MPEG audio frame: a valid version and layer */
     /* text: by its bytes and its name together */
@@ -210,6 +235,13 @@ int sg_ftype_area(sg_ftype_t t, sg_xftp_kind_t kind)
     case SG_FT_MP4:
     case SG_FT_MKV:
         return SG_AREA_VIDEOS;
+    case SG_FT_MP3:
+    case SG_FT_M4A:
+    case SG_FT_OGG:
+    case SG_FT_FLAC:
+    case SG_FT_WAV:
+    case SG_FT_AAC:
+        return SG_AREA_AUDIO;
     case SG_FT_PDF:
     case SG_FT_DOCX:
     case SG_FT_XLSX:
@@ -232,7 +264,8 @@ const char *sg_ftype_label(sg_ftype_t t)
         [SG_FT_HEIF] = "HEIC", [SG_FT_MP4] = "MP4", [SG_FT_MKV] = "MKV", [SG_FT_PDF] = "PDF",
         [SG_FT_DOCX] = "DOCX", [SG_FT_XLSX] = "XLSX", [SG_FT_PPTX] = "PPTX", [SG_FT_ODF] = "ODF",
         [SG_FT_EPUB] = "EPUB", [SG_FT_OLE] = "DOC", [SG_FT_RTF] = "RTF", [SG_FT_TEXT] = "TXT",
-        [SG_FT_MP3] = "MP3", [SG_FT_M4A] = "M4A", [SG_FT_ZIP] = "ZIP",
+        [SG_FT_MP3] = "MP3", [SG_FT_M4A] = "M4A", [SG_FT_ZIP] = "ZIP", [SG_FT_OGG] = "OGG",
+        [SG_FT_FLAC] = "FLAC", [SG_FT_WAV] = "WAV", [SG_FT_AAC] = "AAC",
     };
     return t < SG_FT_COUNT ? L[t] : NULL;
 }

@@ -661,6 +661,29 @@ static void test_files(void)
               sg_files_count_area(SG_AREA_NOTES) == 2,
           "files: everything else back after the reopen");
 
+    /* addendum 5: a sound file sent as a file goes to Audio; a voice
+     * message stays a voice message; one typed before goes to Audio */
+    {
+        static uint8_t snd[400];
+        memcpy(snd, "ID3\x03\0\0\0\0\0\0", 10);
+        memcpy(snd + 10, "\xFF\xFB\x90\x64", 4);
+        offer(9, "msgA1", SG_XFTP_KIND_FILE, "song.mp3", sizeof(snd));
+        offer(9, "msgA2", SG_XFTP_KIND_VOICE, "voice.m4a", sizeof(snd));
+        sg_files_node_t an;
+        CHECK(download(9, "msgA1", "Ida", snd, sizeof(snd), false) == 0 && sg_files_chat_get(9, "msgA1", &ci) == 0 &&
+                  sg_files_get(ci.item, &an) == 0 && an.area == SG_AREA_AUDIO && an.ftype == SG_FT_MP3 &&
+                  find_named(SG_AREA_AUDIO, 0, "Ida", NULL),
+              "audio: a sound file sent as a file, in the contact's folder of Audio");
+        uint32_t song = ci.item;
+        CHECK(download(9, "msgA2", "Ida", snd, sizeof(snd), false) == 0 && sg_files_chat_get(9, "msgA2", &ci) == 0 &&
+                  sg_files_get(ci.item, &an) == 0 && an.area == SG_AREA_VOICE,
+              "audio: a voice message stays in Voice messages, whatever its bytes");
+        int mv = 0;
+        CHECK(sg_files_test_refile(song, SG_AREA_FILES, 9, "Ida") == 0 && sg_files_classify(16, &mv) == 1 && mv == 1 &&
+                  sg_files_get(song, &an) == 0 && an.area == SG_AREA_AUDIO && !find_named(SG_AREA_FILES, 0, "Ida", NULL),
+              "audio: one filed under Files before goes to Audio");
+    }
+
     /* addendum 4: an attachment of a disappearing message keeps its ttl */
     {
         sg_xftp_rx_info_t ti = { 0 };

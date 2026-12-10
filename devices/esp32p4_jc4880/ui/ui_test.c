@@ -1001,25 +1001,29 @@ static bool do_lang(const char *s)
  * begins with TEXT is (its centre, for "tap"): a page that shows a server
  * or a name is never photographed for a button's place. Only the UI's own
  * words are looked for; the label's text is not logged. */
-static lv_obj_t *find_label(lv_obj_t *o, const char *text)
+static lv_obj_t *find_label(lv_obj_t *o, const char *text, bool last)
 {
     if (lv_obj_is_hidden(o)) return NULL;
+    lv_obj_t *r = NULL;
     if (lv_obj_check_type(o, &lv_label_class)) {
         const char *t = lv_label_get_text(o);
-        if (t && strncmp(t, text, strlen(text)) == 0) return o;
+        if (t && strncmp(t, text, strlen(text)) == 0) r = o;
+        if (r && !last) return r;
     }
     uint32_t n = lv_obj_get_child_count(o);
     for (uint32_t i = 0; i < n; i++) {
-        lv_obj_t *r = find_label(lv_obj_get_child(o, (int32_t)i), text);
-        if (r) return r;
+        lv_obj_t *c = find_label(lv_obj_get_child(o, (int32_t)i), text, last);
+        if (c) r = c;
+        if (r && !last) return r;
     }
-    return NULL;
+    return r;
 }
 
-static void find_text(const char *text)
+/* last: the last such label in the tree (the newest message's time) */
+static void find_text(const char *text, bool last)
 {
     lvgl_port_lock(0);
-    lv_obj_t *l = text[0] ? find_label(lv_screen_active(), text) : NULL;
+    lv_obj_t *l = text[0] ? find_label(lv_screen_active(), text, last) : NULL;
     lv_area_t a = { 0 };
     if (l) lv_obj_get_coords(l, &a);
     lvgl_port_unlock();
@@ -1034,7 +1038,9 @@ bool ui_test_line(const char *line)
     if (sscanf(line, "tap %d %d", &a, &b) == 2) {
         tap(a, b);
     } else if (strncmp(line, "find ", 5) == 0) {
-        find_text(line + 5);
+        find_text(line + 5, false);
+    } else if (strncmp(line, "findlast ", 9) == 0) {
+        find_text(line + 9, true);
     } else if ((e = 0, sscanf(line, "swipe %d %d %d %d %d", &a, &b, &c, &d, &e)) >= 4) {
         swipe(a, b, c, d, e ? e : 250);
     } else if (strcmp(line, "go tap") == 0) {

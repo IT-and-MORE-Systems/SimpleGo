@@ -356,7 +356,12 @@ static void ui_poll_timer_cb(lv_timer_t *t)
             case SG_EVT_BOOT_STATUS:
                 break;  /* handled in core_event_handler, never queued */
             case SG_EVT_TEST_LINE:
-                break;  /* no test commands of its own on the T-Deck */
+#if CONFIG_SIMPLEGO_TEST_LINK_PASTE
+                /* Phone 18t: "wifi off" / "wifi on" (no network data logged) */
+                if (strcmp(evt.text, "wifi off") == 0) wifi_manager_test_off();
+                else if (strcmp(evt.text, "wifi on") == 0) wifi_manager_test_on();
+#endif
+                break;
             case SG_EVT_CHATS_CHANGED:
                 break;  /* the T-Deck does not load the chat summaries */
             case SG_EVT_ENTROPY_FAILED:

@@ -1172,6 +1172,51 @@ static void arena_asked(bool now)
     if (now) sg_image_cancel_all();
 }
 
+/* ---- the chat's pictures in a place of their own (addendum 3) ----
+ * A chat full of pictures keeps a bubble picture (300 x 200) for every
+ * row, and pictures come and go as rows are drawn: in the heap they left
+ * it in pieces (4 MB free, the largest 368 KB, so the viewer's picture
+ * found no room). They get fixed places in one block reserved at the
+ * unlock, while the heap is still in one piece; past them, the heap. */
+#define SLOT_BYTES  ((size_t)P4_PIC_BUBBLE_W * P4_PIC_BUBBLE_H * 3)
+#define SLOT_N      16
+static uint8_t *s_slots;
+static uint32_t s_slot_used;            /* a bit a place */
+static int s_slot_peak;
+
+static void *slot_alloc(void *ctx, size_t n)
+{
+    (void)ctx;
+    if (!s_slots || n != SLOT_BYTES) return NULL;
+    void *p = NULL;
+    lock();
+    for (int i = 0; i < SLOT_N; i++) {
+        if (!(s_slot_used & (1u << i))) {
+            s_slot_used |= 1u << i;
+            p = s_slots + (size_t)i * SLOT_BYTES;
+            int k = __builtin_popcount(s_slot_used);
+            if (k > s_slot_peak) s_slot_peak = k;
+            break;
+        }
+    }
+    unlock();
+    return p;
+}
+
+static void slot_free(void *ctx, void *p, size_t n)
+{
+    (void)ctx;
+    (void)n;
+    if (!s_slots || !p) return;
+    size_t off = (size_t)((uint8_t *)p - s_slots);
+    sodium_memzero(p, SLOT_BYTES);
+    lock();
+    if (off < (size_t)SLOT_N * SLOT_BYTES) s_slot_used &= ~(1u << (off / SLOT_BYTES));
+    unlock();
+}
+
+static const sg_image_out_alloc_t SLOT_ALLOC = { .take = slot_alloc, .give = slot_free };
+
 static void decode_one(pic_t *p)
 {
     int slot = p->slot;
@@ -1198,6 +1243,7 @@ static void decode_one(pic_t *p)
             size_t used = 0;
             size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             sg_image_limits_t lim = decode_limits(block, &used);
+            if (which == P4_PIC_BUBBLE || which == P4_PIC_PREVIEW) lim.out_alloc = &SLOT_ALLOC;
             bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV;
             bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
             uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_W;
@@ -1306,7 +1352,10 @@ void p4_files_start(void)
     lock();
     s_ent = heap_caps_calloc(ENT_MAX, sizeof(ent_t), MALLOC_CAP_SPIRAM);
     s_pic = heap_caps_calloc(PIC_MAX, sizeof(pic_t), MALLOC_CAP_SPIRAM);
+    if (!s_slots) s_slots = heap_caps_calloc(SLOT_N, SLOT_BYTES, MALLOC_CAP_SPIRAM);
+    s_slot_used = 0;
     unlock();
+    if (!s_slots) ESP_LOGW(TAG, "no block for the bubble pictures: they come from the heap");
     if (!s_ent || !s_pic) {
         ESP_LOGE(TAG, "no memory for the file table");
         return;
@@ -1372,6 +1421,12 @@ void p4_files_wipe(void)
     heap_caps_free(s_ent);
     s_pic = NULL;
     s_ent = NULL;
+    if (s_slots) {
+        sodium_memzero(s_slots, (size_t)SLOT_N * SLOT_BYTES);
+        heap_caps_free(s_slots);
+    }
+    s_slots = NULL;
+    s_slot_used = 0;
     s_seq = 0;
     unlock();
     changed();

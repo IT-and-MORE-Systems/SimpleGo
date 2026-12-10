@@ -90,7 +90,7 @@ static int by_time(const void *a, const void *b)
     return strcasecmp(x->name, y->name);
 }
 
-static int by_name(const void *a, const void *b)
+static int sort_name(const void *a, const void *b)
 {
     const entry_t *x = a, *y = b;
     int c = strcasecmp(x->name, y->name);
@@ -269,8 +269,8 @@ static void list_fill(ui_page_t *p)
         ui_contact_name(i, e[n].name, sizeof(e[n].name));
         n++;
     }
-    bool name = c->mode == 0 && ui_contacts_by_name();
-    qsort(e, n, sizeof(entry_t), name ? by_name : by_time);
+    bool az = c->mode == 0 && ui_contacts_by_name();
+    qsort(e, n, sizeof(entry_t), az ? sort_name : by_time);
     for (int i = 0; i < n; i++) ui_chat_row(c->list, e[i].idx, false, true);
     lv_free(e);
     if (n == 0) {
@@ -282,7 +282,7 @@ static void list_fill(ui_page_t *p)
     lv_obj_update_layout(c->list);
     lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
     ESP_LOGI(TAG, "list (%s): %d contact(s) in %lld ms%s",
-             c->mode == 1 ? "unread" : name ? "contacts by name" : "contacts by the last message", n,
+             c->mode == 1 ? "unread" : az ? "contacts A-Z" : "contacts by the last message", n,
              (esp_timer_get_time() - t0) / 1000,
              ui_nav_rows_running(p) ? " (its rows were still coming in)" : "");
 }

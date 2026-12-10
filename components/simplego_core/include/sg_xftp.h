@@ -150,6 +150,7 @@ typedef struct {
     uint64_t size;                     /* announced file size */
     char name[SG_XFTP_NAME_MAX];
     int32_t duration;                  /* voice, video: seconds; -1 */
+    int32_t ttl;                       /* a disappearing message's time to live (s); 0 none */
     bool has_preview;
     bool preview_png;                  /* else JPEG */
 } sg_xftp_rx_info_t;

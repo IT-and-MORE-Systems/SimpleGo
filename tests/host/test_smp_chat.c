@@ -32,6 +32,7 @@ typedef struct {
     char reaction;
     int add;
     char call_id[40];
+    int ttl;
 } ev_t;
 static ev_t g_ev[MAXEV];
 static int g_n;
@@ -58,6 +59,7 @@ static void cb(const chat_event_t *e, void *ctx)
     v->reaction = e->reaction;
     v->add = e->add;
     cpy(v->call_id, sizeof(v->call_id), e->call_id ? e->call_id : "(null)");
+    v->ttl = e->ttl;
 }
 
 static int dec(const void *b, size_t n)
@@ -185,7 +187,12 @@ int main(void)
               "\"file\":{\"fileName\":\"IMG_1.jpg\",\"fileSize\":123456,\"fileDigest\":\"x\"}}}");
     CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && strcmp(g_ev[0].name, "IMG_1.jpg") == 0 &&
           g_ev[0].size == 123456ULL && strcmp(g_ev[0].text, "look") == 0 &&
-          strcmp(g_ev[0].msg_id, "f1") == 0, "file: name, size, caption");
+          strcmp(g_ev[0].msg_id, "f1") == 0 && g_ev[0].ttl == 0, "file: name, size, caption");
+    /* a disappearing message's file (Phone 18 addendum 4) */
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"f2\",\"event\":\"x.msg.new\",\"params\":{\"content\":"
+              "{\"type\":\"file\",\"text\":\"\"},\"ttl\":300,"
+              "\"file\":{\"fileName\":\"a.pdf\",\"fileSize\":10,\"fileDigest\":\"x\"}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && g_ev[0].ttl == 300, "file: a disappearing message's ttl");
 
     /* 7. Call invitation, then call signalling ignored */
     r = dec_s("{\"v\":\"1-22\",\"msgId\":\"c1\",\"event\":\"x.call.inv\",\"params\":{\"callId\":\"Y2FsbA==\","

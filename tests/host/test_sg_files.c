@@ -661,6 +661,24 @@ static void test_files(void)
               sg_files_count_area(SG_AREA_NOTES) == 2,
           "files: everything else back after the reopen");
 
+    /* addendum 4: an attachment of a disappearing message keeps its ttl */
+    {
+        sg_xftp_rx_info_t ti = { 0 };
+        ti.contact = 8;
+        ti.kind = SG_XFTP_KIND_FILE;
+        ti.size = 100;
+        ti.duration = -1;
+        ti.ttl = 300;
+        snprintf(ti.name, sizeof(ti.name), "%s", "gone.bin");
+        sg_files_chat_offer(8, "msgT", &ti, DESCR, sizeof(DESCR) - 1, NULL, 0);
+        sg_files_node_t tn;
+        CHECK(download(8, "msgT", "Hans", pic, 100, false) == 0 && sg_files_chat_get(8, "msgT", &ci) == 0 &&
+                  sg_files_get(ci.item, &tn) == 0 && tn.ttl == 300,
+              "ttl: an attachment of a disappearing message is filed with its time to live");
+        sg_files_close();
+        CHECK(sg_files_open() == 0 && sg_files_get(ci.item, &tn) == 0 && tn.ttl == 300, "ttl: kept across a reopen");
+    }
+
     /* Phone 18 addendum 4: a video has an area of its own; an item filed
      * before its bytes were read moves where they say */
     offer(6, "msgV", SG_XFTP_KIND_VIDEO, "clip.mp4", 30000);

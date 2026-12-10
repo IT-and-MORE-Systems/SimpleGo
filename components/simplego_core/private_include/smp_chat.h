@@ -75,6 +75,7 @@ typedef struct {
     const char *content_type; /* "image", "file", "voice", "video", ... ("" if none) */
     const char *image;     /* image and video: the data URI preview, NULL if none */
     int32_t duration;      /* voice and video: seconds, -1 if none */
+    int32_t ttl;           /* a disappearing message's time to live (s), 0 none */
     bool has_descr;        /* the file comes with a fileDescr: it travels by XFTP */
 
     /* CHAT_EV_FILE (part 0, inline) and CHAT_EV_FILE_DESCR */

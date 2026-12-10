@@ -1814,6 +1814,7 @@ int sg_files_chat_offer(int slot, const char *msg_id, const sg_xftp_rx_info_t *i
         c->kind = (uint8_t)info->kind;
         c->size = info->size;
         c->duration = info->duration;
+        c->ttl = info->ttl > 0 ? info->ttl : 0;     /* a disappearing message (addendum 4) */
         copy_name(c->name, info->name);
         c->descr = d;
         c->preview = p;

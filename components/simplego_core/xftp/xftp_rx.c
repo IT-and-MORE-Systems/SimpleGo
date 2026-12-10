@@ -261,6 +261,7 @@ int xftp_rx_on_chat_event(int contact, const chat_event_t *ev)
         f->info.state = SG_XFTP_RX_WAITING;
         f->info.size = ev->size;
         f->info.duration = ev->duration;
+        f->info.ttl = ev->ttl;
         copy_name(f->info.name, sizeof(f->info.name), ev->name ? ev->name : "");
         f->part_no = -1;
 #if CONFIG_SIMPLEGO_FILES

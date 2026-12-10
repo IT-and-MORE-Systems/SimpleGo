@@ -292,6 +292,10 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
             const cJSON *dur = content ? cJSON_GetObjectItemCaseSensitive(content, "duration") : NULL;
             if (cJSON_IsNumber(dur) && dur->valuedouble >= 0 && dur->valuedouble <= 86400)
                 ev.duration = (int32_t)dur->valuedouble;
+            /* a disappearing message (ExtMsgContent's ttl, seconds) */
+            const cJSON *ttl = cJSON_GetObjectItemCaseSensitive(params, "ttl");
+            if (cJSON_IsNumber(ttl) && ttl->valuedouble > 0 && ttl->valuedouble < 2147483647.0)
+                ev.ttl = (int32_t)ttl->valuedouble;
             const cJSON *fd = jobj(file, "fileDescr");
             if (fd) {
                 ev.has_descr = true;

@@ -322,7 +322,16 @@ static bool peer_prepare_for_contact(contact_t *contact) {
 static void peer_note_send_failure(contact_t *contact)
 {
     smp_err_t err;
-    if (!handshake_last_send_error(&err)) return;   /* no answer: retried later */
+    if (!handshake_last_send_error(&err)) {
+        /* no answer: if not a byte came back since the command, the
+         * connection's receive direction is suspect (smp_rx_watch.h): the
+         * next send opens a new one instead of writing into it again */
+        if (peer_state.connected && smp_tls_unanswered_ms(peer_state.s.tls) > 0) {
+            ESP_LOGW(TAG, "no answer on the contact's relay connection: closed");
+            peer_disconnect();
+        }
+        return;
+    }
     int idx = (int)(contact - &contacts_db.contacts[0]);
     switch (err.kind) {
     case SMP_ERR_AUTH:

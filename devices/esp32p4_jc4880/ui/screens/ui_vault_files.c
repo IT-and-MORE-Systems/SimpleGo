@@ -135,10 +135,8 @@ static struct {
     int n;
     const ui_page_def_t *origin;    /* the page to go back to when done */
     bool located;                   /* addendum 4: the items with a location (VaultHome's card) */
+    ui_page_t *inplace;             /* the area or folder page choosing on itself (Sascha: no new page) */
 } s_sel;
-
-/* a long press chose an item: the click that follows it is not a tap */
-static bool s_held;
 
 /* Clean on several (addendum 4): how far it is, for the progress line */
 static volatile int s_clean_cur, s_clean_total;
@@ -362,13 +360,9 @@ static void tap_node(lv_event_t *e)
 {
     uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
     ui_page_t *p = ui_nav_top();
-    if (s_held) {
-        s_held = false;
-        return;
-    }
     if (!p || ui_nav_busy()) return;
     list_ctx_t *c = p->ctx;
-    if (p->def == &ui_pg_vault_select) {
+    if (p->def == &ui_pg_vault_select || s_sel.inplace == p) {
         sel_toggle(id);
         ui_nav_rebuild(p);
         (void)c;
@@ -380,23 +374,45 @@ static void tap_node(lv_event_t *e)
     else open_item(id);
 }
 
+/* choosing several on the page itself: it is built again with the boxes,
+ * no transition, no new page (first: the item a long press chose, or 0) */
+static void sel_enter(ui_page_t *p, uint32_t first)
+{
+    list_ctx_t *c = p->ctx;
+    memset(&s_sel, 0, sizeof(s_sel));
+    s_sel.area = c->area;
+    s_sel.parent = c->parent;
+    s_sel.origin = p->def;          /* Move and Copy come back here */
+    s_sel.inplace = p;
+    if (first) s_sel.ids[s_sel.n++] = first;
+    ui_nav_rebuild(p);
+}
+
+static ui_page_t *s_hold_page;
+static uint32_t s_hold_id;
+
+static void hold_async(void *arg)
+{
+    (void)arg;
+    ui_page_t *p = s_hold_page;
+    s_hold_page = NULL;
+    if (p && ui_nav_top() == p && !ui_nav_busy()) sel_enter(p, s_hold_id);
+}
+
 /* a long press on an item in an area or folder: choosing several starts
  * with it (VaultSelectMeta) */
 static void hold_node(lv_event_t *e)
 {
     uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
     ui_page_t *p = ui_nav_top();
-    if (!p || ui_nav_busy() || p->def == &ui_pg_vault_select) return;
+    if (!p || ui_nav_busy() || p->def == &ui_pg_vault_select || s_sel.inplace == p) return;
     if (p->def != &ui_pg_vault_area && p->def != &ui_pg_vault_folder) return;
-    list_ctx_t *c = p->ctx;
-    s_held = true;
-    memset(&s_sel, 0, sizeof(s_sel));
-    s_sel.area = c->area;
-    s_sel.parent = c->parent;
-    s_sel.origin = p->def;
-    s_sel.ids[s_sel.n++] = id;
     ESP_LOGI(TAG, "vault: choosing several, from a long press");
-    ui_nav_push(&ui_pg_vault_select, 0, UI_TR_PUSH);
+    /* after this event: the rebuild deletes the pressed item (no click
+     * follows it then) */
+    s_hold_page = p;
+    s_hold_id = id;
+    lv_async_call(hold_async, NULL);
 }
 
 /* the shield of a stored file's details, at the bottom right of its
@@ -822,13 +838,32 @@ static void list_destroy(ui_page_t *p)
     items_free(c);
 }
 
+static void select_build(ui_page_t *p);
+static void sel_cancel(lv_event_t *e);
+
 static void area_build(ui_page_t *p)
 {
+    if (s_sel.inplace == p) {
+        select_build(p);
+        return;
+    }
     list_build(p, (int)p->arg, 0);
+}
+
+/* Back while choosing ends the choosing, not the page */
+static bool list_back(ui_page_t *p)
+{
+    if (s_sel.inplace != p) return false;
+    sel_cancel(NULL);
+    return true;
 }
 
 static void folder_build(ui_page_t *p)
 {
+    if (s_sel.inplace == p) {
+        select_build(p);
+        return;
+    }
     sg_files_node_t n;
     int area = sg_files_get((uint32_t)p->arg, &n) == SG_FILES_OK ? n.area : SG_AREA_FILES;
     list_build(p, area, (uint32_t)p->arg);
@@ -847,6 +882,7 @@ const ui_page_def_t ui_pg_vault_area = {
     .build = area_build,
     .destroy = list_destroy,
     .shown = list_shown,
+    .back = list_back,
     .ctx_size = sizeof(list_ctx_t),
 };
 
@@ -855,6 +891,7 @@ const ui_page_def_t ui_pg_vault_folder = {
     .build = folder_build,
     .destroy = list_destroy,
     .shown = list_shown,
+    .back = list_back,
     .ctx_size = sizeof(list_ctx_t),
 };
 
@@ -969,6 +1006,12 @@ static void op_done(void *arg)
     else if (o->rc == SG_FILES_ERR_FULL) ui_toast(ui_str(S_VAULT_FULL));
     if (o->back_to) ui_nav_pop_to(o->back_to);
     else for (int i = 0; i < o->pops; i++) ui_nav_pop();
+    if (s_sel.inplace) {
+        /* chosen on the page itself: the page without the boxes again */
+        ui_page_t *ip = s_sel.inplace;
+        memset(&s_sel, 0, sizeof(s_sel));
+        if (ui_nav_top() == ip) ui_nav_rebuild(ip);
+    }
     ui_nav_rebuild_kind(&ui_pg_vault_area);
     ui_nav_rebuild_kind(&ui_pg_vault_folder);
     sodium_memzero(o, sizeof(*o));
@@ -1162,17 +1205,19 @@ static void select_start(lv_event_t *e)
     (void)e;
     ui_page_t *p = ui_nav_top();
     if (!p || ui_nav_busy()) return;
-    list_ctx_t *c = p->ctx;
-    memset(&s_sel, 0, sizeof(s_sel));
-    s_sel.area = c->area;
-    s_sel.parent = c->parent;
-    s_sel.origin = p->def;
-    ui_nav_push(&ui_pg_vault_select, 0, UI_TR_PUSH);
+    sel_enter(p, 0);
 }
 
 static void sel_cancel(lv_event_t *e)
 {
     (void)e;
+    if (s_sel.inplace) {
+        /* the page as it was, without the boxes */
+        ui_page_t *p = s_sel.inplace;
+        memset(&s_sel, 0, sizeof(s_sel));
+        ui_nav_rebuild(p);
+        return;
+    }
     s_sel.n = 0;
     ui_nav_pop();
 }
@@ -1222,14 +1267,16 @@ static void field(lv_obj_t *bar, const lv_image_dsc_t *img, ui_str_t label, lv_e
     lv_obj_set_size(a, UI_W / 4, 104);
     lv_obj_set_flex_flow(a, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(a, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(a, 6, 0);
     if (lv_obj_get_child_count(bar) > 1) {
         lv_obj_set_style_border_side(a, LV_BORDER_SIDE_LEFT, 0);
         lv_obj_set_style_border_width(a, 1, 0);
         lv_obj_set_style_border_color(a, UI_COL(UI_C_LINE), 0);
     }
+    /* centred as a whole: the ring 52 px (its own size: a smaller box let
+     * it overlap the label), 10 px, the label (Sascha: crammed) */
+    lv_obj_set_style_pad_row(a, 10, 0);
     ui_overflow(a, 12);
-    ui_icon(a, img, 44);
+    ui_icon(a, img, 52);
     ui_label(a, UI_F_LABEL_S, UI_C_TEXT, 19, ui_str(label));
     lv_obj_set_clickable(a, on);
     if (on) ui_style_pressable(a, UI_C_LINE);

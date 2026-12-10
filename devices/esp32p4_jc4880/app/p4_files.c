@@ -1024,6 +1024,14 @@ static void dl_task(void *arg)
 {
     (void)arg;
     restore_all();
+    /* addendum 4: stored files from before their type was read go where
+     * their bytes say (once; counts only) */
+    int moved = 0, typed = -1, k;
+    while (s_run && (k = sg_files_classify(16, &moved)) > 0) {
+        if (typed < 0) typed = k;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (typed > 0) ESP_LOGI(TAG, "classify: %d stored file(s) typed by their bytes, %d item(s) moved", typed, moved);
     while (s_run) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE

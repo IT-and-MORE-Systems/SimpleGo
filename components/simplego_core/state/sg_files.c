@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "sg_files.h"
+#include "sg_ftype.h"
 #include "sg_store.h"
 #include "sg_vault.h"
 #include "sg_profile.h"
@@ -71,7 +72,7 @@ static void mx_give(void) {}
 #endif
 
 #define IDX_MAGIC     "SGF1"
-#define IDX_VERSION   1
+#define IDX_VERSION   2             /* 2 (addendum 4): a stored file's type and mark, an item's ttl */
 #define IDX_NO_COPY   0x01          /* flags: auto copy off */
 #define IDX_MAX_BYTES (4u * 1024u * 1024u)
 
@@ -83,6 +84,8 @@ typedef struct {
     uint16_t refs;
     uint8_t state;
     uint8_t kind;
+    uint8_t ftype;              /* sg_ftype_t (addendum 4) */
+    uint8_t mark;               /* sg_files_mark_t */
 } blob_t;
 
 typedef struct {
@@ -97,6 +100,7 @@ typedef struct {
     int64_t added;
     int32_t duration;
     uint64_t blob;
+    int32_t ttl;                /* a disappearing message's (s), 0 none */
     char name[SG_FILES_NAME_MAX];
 } node_t;
 
@@ -109,6 +113,7 @@ typedef struct {
     uint32_t item;
     uint64_t size;
     int32_t duration;
+    int32_t ttl;
     char name[SG_FILES_NAME_MAX];
 } cref_t;
 
@@ -132,6 +137,8 @@ struct sg_files_dl {
     uint64_t size;
     volatile uint64_t written;
     bool committed;
+    uint8_t *head;              /* its first bytes (sg_ftype_sniff), in memory only */
+    size_t head_n, head_cap;
 };
 
 /* ---------------------------------------------------------------------
@@ -141,8 +148,8 @@ struct sg_files_dl {
 sg_area_t sg_files_area_of(sg_xftp_kind_t kind)
 {
     switch (kind) {
-    case SG_XFTP_KIND_IMAGE:
-    case SG_XFTP_KIND_VIDEO: return SG_AREA_PHOTOS;     /* Photos & videos (Phone 18 addendum 3) */
+    case SG_XFTP_KIND_IMAGE: return SG_AREA_PHOTOS;
+    case SG_XFTP_KIND_VIDEO: return SG_AREA_VIDEOS;     /* addendum 4: an area of its own */
     case SG_XFTP_KIND_VOICE: return SG_AREA_VOICE;
     default: return SG_AREA_FILES;
     }
@@ -311,6 +318,8 @@ static void serialise(const idx_t *x, wbuf_t *w)
         put_le(w, b->refs, 2);
         put_le(w, b->state, 1);
         put_le(w, b->kind, 1);
+        put_le(w, b->ftype, 1);
+        put_le(w, b->mark, 1);
     }
     for (uint32_t i = 0; i < x->nnodes; i++) {
         const node_t *n = &x->nodes[i];
@@ -326,6 +335,7 @@ static void serialise(const idx_t *x, wbuf_t *w)
         put_le(w, (uint64_t)n->added, 8);
         put_le(w, (uint32_t)n->duration, 4);
         put_le(w, n->blob, 8);
+        put_le(w, (uint32_t)n->ttl, 4);
         put_str(w, n->name, sizeof(n->name));
     }
     for (uint32_t i = 0; i < x->nrefs; i++) {
@@ -340,6 +350,7 @@ static void serialise(const idx_t *x, wbuf_t *w)
         put_le(w, c->item, 4);
         put_le(w, c->size, 8);
         put_le(w, (uint32_t)c->duration, 4);
+        put_le(w, (uint32_t)c->ttl, 4);
         put_str(w, c->name, sizeof(c->name));
     }
 }
@@ -349,7 +360,11 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
     rbuf_t r = { .b = b, .len = len };
     if (len < 4 || memcmp(b, IDX_MAGIC, 4) != 0) return false;
     r.pos = 4;
-    if (get_le(&r, 1) != IDX_VERSION) return false;
+    /* version 1 (before addendum 4): no types, marks or ttl (all 0: read
+     * again by sg_files_classify) */
+    uint32_t ver = (uint32_t)get_le(&r, 1);
+    if (ver != 1 && ver != IDX_VERSION) return false;
+    bool v2 = ver >= 2;
     x->flags = (uint8_t)get_le(&r, 1);
     x->next_id = (uint32_t)get_le(&r, 4);
     x->nblobs = (uint32_t)get_le(&r, 4);
@@ -364,6 +379,10 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
         bl->refs = (uint16_t)get_le(&r, 2);
         bl->state = (uint8_t)get_le(&r, 1);
         bl->kind = (uint8_t)get_le(&r, 1);
+        if (v2) {
+            bl->ftype = (uint8_t)get_le(&r, 1);
+            bl->mark = (uint8_t)get_le(&r, 1);
+        }
     }
     for (uint32_t i = 0; i < x->nnodes; i++) {
         node_t *n = &x->nodes[i];
@@ -379,6 +398,7 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
         n->added = (int64_t)get_le(&r, 8);
         n->duration = (int32_t)(uint32_t)get_le(&r, 4);
         n->blob = get_le(&r, 8);
+        if (v2) n->ttl = (int32_t)(uint32_t)get_le(&r, 4);
         get_str(&r, n->name, sizeof(n->name));
         if (n->area >= SG_AREA_COUNT || n->id == 0) r.bad = true;
     }
@@ -394,6 +414,7 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
         c->item = (uint32_t)get_le(&r, 4);
         c->size = get_le(&r, 8);
         c->duration = (int32_t)(uint32_t)get_le(&r, 4);
+        if (v2) c->ttl = (int32_t)(uint32_t)get_le(&r, 4);
         get_str(&r, c->name, sizeof(c->name));
     }
     return !r.bad && r.pos == len;
@@ -641,7 +662,13 @@ static void to_pub(const node_t *n, sg_files_node_t *o)
     o->size = n->size;
     o->added = n->added;
     o->duration = n->duration;
+    o->ttl = n->ttl;
     memcpy(o->name, n->name, sizeof(o->name));
+    const blob_t *b = !n->folder && n->blob ? blob_find(n->blob) : NULL;
+    if (b) {
+        o->ftype = b->ftype;
+        o->mark = b->mark;
+    }
 }
 
 /* ---------------------------------------------------------------------
@@ -650,39 +677,6 @@ static void to_pub(const node_t *n, sg_files_node_t *o)
 
 static uint32_t contact_folder(uint8_t area, int slot, const char *name);
 static void node_remove(uint32_t id);
-
-/* Phone 18 addendum 3: videos are filed with the photos ("Photos &
- * videos"); one filed under Files before moves there, into the contact's
- * folder if it was in one. True: something moved. */
-static bool migrate_videos(void)
-{
-    bool moved = false;
-    for (uint32_t i = 0; i < s_x->nnodes; i++) {
-        node_t *n = &s_x->nodes[i];
-        if (n->folder || n->kind != SG_XFTP_KIND_VIDEO || n->area != SG_AREA_FILES) continue;
-        uint32_t parent = 0, old = n->parent;
-        const node_t *f = old ? node_find(old) : NULL;
-        bool from_contact = f && (f->flags & SG_FILES_FOLDER_CONTACT);
-        if (from_contact) {
-            char name[SG_FILES_NAME_MAX];
-            memcpy(name, f->name, sizeof(name));
-            parent = contact_folder(SG_AREA_PHOTOS, f->contact, name);
-            sodium_memzero(name, sizeof(name));
-            n = &s_x->nodes[i];        /* a new folder may have moved the array */
-        }
-        n->area = SG_AREA_PHOTOS;
-        n->parent = parent;
-        moved = true;
-        /* a contact folder the move emptied goes */
-        bool empty = from_contact;
-        for (uint32_t k = 0; k < s_x->nnodes && empty; k++) empty = s_x->nodes[k].parent != old;
-        if (empty) {
-            node_remove(old);
-            i = (uint32_t)-1;          /* the array changed: from the start */
-        }
-    }
-    return moved;
-}
 
 static void migrate_notes(void)
 {
@@ -752,7 +746,7 @@ int sg_files_open(void)
         }
     }
     s_x = x;
-    bool dirty = migrate_videos();
+    bool dirty = false;
     if (rc == 0) {
         migrate_notes();
         /* a new index is written once it holds something: a profile that
@@ -918,39 +912,102 @@ static int count_in(uint32_t folder)
     return c;
 }
 
-static void count_kinds_in(uint32_t folder, int *pic, int *vid)
+/* an item to another area (addendum 4): into the contact's folder there if
+ * it was in one, else the area's top; a contact folder it emptied goes */
+static void move_area(uint32_t id, sg_area_t to)
 {
-    for (uint32_t i = 0; i < s_x->nnodes; i++) {
-        node_t *n = &s_x->nodes[i];
-        if (n->parent != folder) continue;
-        if (n->folder) count_kinds_in(n->id, pic, vid);
-        else if (n->kind == SG_XFTP_KIND_VIDEO) (*vid)++;
-        else (*pic)++;
+    node_t *n = node_find(id);
+    if (!n || n->folder || n->area == to) return;
+    uint32_t old = n->parent, parent = 0;
+    const node_t *f = old ? node_find(old) : NULL;
+    bool from_contact = f && (f->flags & SG_FILES_FOLDER_CONTACT);
+    if (from_contact) {
+        char name[SG_FILES_NAME_MAX];
+        memcpy(name, f->name, sizeof(name));
+        parent = contact_folder((uint8_t)to, f->contact, name);
+        sodium_memzero(name, sizeof(name));
     }
+    n = node_find(id);
+    if (!n) return;
+    n->area = (uint8_t)to;
+    n->parent = parent;
+    bool empty = from_contact;
+    for (uint32_t k = 0; k < s_x->nnodes && empty; k++) empty = s_x->nodes[k].parent != old;
+    if (empty) node_remove(old);
 }
 
-int sg_files_count_kinds(sg_area_t area, uint32_t folder, int *pictures, int *videos)
+int sg_files_classify(int max, int *moved)
 {
-    if (!pictures || !videos) return SG_FILES_ERR_ARG;
-    *pictures = *videos = 0;
-    if (!enter()) return SG_FILES_ERR_CLOSED;
-    if (folder) {
-        count_kinds_in(folder, pictures, videos);
-    } else {
-        for (uint32_t i = 0; i < s_x->nnodes; i++) {
-            node_t *n = &s_x->nodes[i];
-            if (n->area != area || n->folder) continue;
-            if (n->kind == SG_XFTP_KIND_VIDEO) (*videos)++;
-            else (*pictures)++;
+    if (!enter()) return 0;
+    /* the stored files not typed yet, and a name for each (the extension
+     * when the bytes say nothing) */
+    int pending = 0, n = 0;
+    uint64_t ids[16];
+    char names[16][SG_FILES_NAME_MAX];
+    if (max > 16) max = 16;
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        const blob_t *b = &s_x->blobs[i];
+        if (b->state != BLOB_OK || b->ftype != SG_FT_UNCHECKED) continue;
+        /* a file (a vault item's or a chat's), not a description or a preview */
+        const char *nm = NULL;
+        for (uint32_t k = 0; k < s_x->nnodes && !nm; k++) {
+            if (!s_x->nodes[k].folder && s_x->nodes[k].blob == b->id) nm = s_x->nodes[k].name;
         }
+        for (uint32_t k = 0; k < s_x->nrefs && !nm; k++) {
+            if (s_x->refs[k].blob == b->id) nm = s_x->refs[k].name;
+        }
+        if (!nm) continue;
+        pending++;
+        if (n >= max) continue;
+        ids[n] = b->id;
+        copy_name(names[n], nm);
+        n++;
     }
     mx_give();
-    return SG_FILES_OK;
+    uint8_t *head = n ? malloc(SG_FTYPE_HEAD) : NULL;
+    for (int i = 0; i < n; i++) {
+        size_t got = 0;
+        sg_store_r_t *r = NULL;
+        if (head && sg_store_open(ids[i], &r) == SG_STORE_OK) {
+            while (got < SG_FTYPE_HEAD) {
+                size_t k = 0;
+                if (sg_store_read(r, head + got, SG_FTYPE_HEAD - got, &k) != SG_STORE_OK || k == 0) break;
+                got += k;
+            }
+            sg_store_close(r);
+        }
+        sg_ftype_t t = sg_ftype_sniff(head, got, names[i]);
+        if (t == SG_FT_UNCHECKED) t = SG_FT_OTHER;
+        if (!enter()) break;
+        blob_t *b = blob_find(ids[i]);
+        if (b) {
+            b->ftype = (uint8_t)t;
+            /* every item of it where its bytes say (notes are none) */
+            for (uint32_t k = 0; k < s_x->nnodes; k++) {
+                node_t *nd = &s_x->nodes[k];
+                if (nd->folder || nd->blob != ids[i] || nd->area == SG_AREA_NOTES) continue;
+                sg_area_t to = (sg_area_t)sg_ftype_area(t, (sg_xftp_kind_t)nd->kind);
+                if (to != nd->area) {
+                    move_area(nd->id, to);
+                    if (moved) (*moved)++;
+                    k = (uint32_t)-1;       /* the array may have changed */
+                }
+            }
+        }
+        idx_save();
+        mx_give();
+    }
+    if (head) {
+        sodium_memzero(head, SG_FTYPE_HEAD);
+        free(head);
+    }
+    sodium_memzero(names, sizeof(names));
+    return pending;
 }
 
 #ifdef SG_FILES_TEST_HOOKS
 /* host test only: an item as an older version filed it (in area, in the
- * contact folder of slot there) */
+ * contact folder of slot there, its type not read) */
 int sg_files_test_refile(uint32_t id, sg_area_t area, int slot, const char *name)
 {
     if (!enter()) return SG_FILES_ERR_CLOSED;
@@ -959,6 +1016,8 @@ int sg_files_test_refile(uint32_t id, sg_area_t area, int slot, const char *name
     if (n && f) {
         n->area = (uint8_t)area;
         n->parent = f;
+        blob_t *b = blob_find(n->blob);
+        if (b) b->ftype = SG_FT_UNCHECKED;      /* its type not read yet */
     }
     int rc = n && f ? idx_save() : SG_FILES_ERR_NOT_FOUND;
     mx_give();
@@ -1538,13 +1597,22 @@ int sg_files_chat_remove(int slot, const char *msg_id)
     return rc;
 }
 
+/* the area a chat's file goes to: its bytes' (addendum 4), else its kind's */
+static sg_area_t cref_area(const cref_t *c)
+{
+    const blob_t *b = c->blob ? blob_find(c->blob) : NULL;
+    if (!b || b->ftype == SG_FT_UNCHECKED) return sg_files_area_of((sg_xftp_kind_t)c->kind);
+    return (sg_area_t)sg_ftype_area((sg_ftype_t)b->ftype, (sg_xftp_kind_t)c->kind);
+}
+
 /* a new item for blob in folder (0: the area's top) */
 static node_t *item_add(const cref_t *c, uint32_t folder)
 {
     node_t *n = node_add();
     if (!n) return NULL;
-    n->area = (uint8_t)sg_files_area_of((sg_xftp_kind_t)c->kind);
+    n->area = (uint8_t)cref_area(c);
     n->parent = folder;
+    n->ttl = c->ttl;
     n->kind = c->kind;
     n->size = c->size;
     n->duration = c->duration;
@@ -1563,7 +1631,7 @@ int sg_files_chat_save(int slot, const char *msg_id, uint32_t folder, uint32_t *
         rc = SG_FILES_ERR_NOT_FOUND;
     } else if (folder) {
         node_t *p = node_find(folder);
-        if (!p || !p->folder || p->area != sg_files_area_of((sg_xftp_kind_t)c->kind)) rc = SG_FILES_ERR_NOT_FOUND;
+        if (!p || !p->folder || p->area != cref_area(c)) rc = SG_FILES_ERR_NOT_FOUND;
     }
     if (rc == SG_FILES_OK) {
         node_t *n = item_add(c, folder);
@@ -1651,7 +1719,21 @@ static int dl_begin(void *ctx, uint64_t size, const char *name)
     dl->blob = id;
     dl->size = size;
     dl->written = 0;
+    /* its first bytes for its type (addendum 4) */
+    dl->head_cap = size < SG_FTYPE_HEAD ? (size_t)size : SG_FTYPE_HEAD;
+    dl->head_n = 0;
+    dl->head = dl->head_cap ? malloc(dl->head_cap) : NULL;
     return 0;
+}
+
+static void dl_head_free(sg_files_dl_t *dl)
+{
+    if (dl->head) {
+        sodium_memzero(dl->head, dl->head_cap);
+        free(dl->head);
+    }
+    dl->head = NULL;
+    dl->head_n = dl->head_cap = 0;
 }
 
 static int dl_write(void *ctx, const uint8_t *d, size_t n)
@@ -1659,6 +1741,11 @@ static int dl_write(void *ctx, const uint8_t *d, size_t n)
     sg_files_dl_t *dl = ctx;
     if (!dl->w || dl->written + n > dl->size) return -1;
     if (sg_store_write(dl->w, d, n) != SG_STORE_OK) return -1;
+    if (dl->head && dl->head_n < dl->head_cap) {
+        size_t k = dl->head_cap - dl->head_n < n ? dl->head_cap - dl->head_n : n;
+        memcpy(dl->head + dl->head_n, d, k);
+        dl->head_n += k;
+    }
     dl->written += n;
     return 0;
 }
@@ -1701,13 +1788,16 @@ static int dl_commit(void *ctx)
         b->state = BLOB_OK;
         b->kind = c->kind;
         b->refs = 1;
+        /* what it really is, from its first bytes (addendum 4) */
+        b->ftype = (uint8_t)sg_ftype_sniff(dl->head, dl->head_n, c->name);
+        if (b->ftype == SG_FT_UNCHECKED) b->ftype = SG_FT_OTHER;
         blob_unref(c->descr);
         c->descr = 0;
         c->blob = dl->blob;
         c->state = SG_FILES_CHAT_STORED;
         c->size = dl->size;
         if (!(s_x->flags & IDX_NO_COPY)) {
-            uint8_t area = (uint8_t)sg_files_area_of((sg_xftp_kind_t)c->kind);
+            uint8_t area = (uint8_t)cref_area(c);
             uint32_t folder = contact_folder(area, dl->slot, dl->contact);
             node_t *n = folder ? item_add(c, folder) : NULL;
             if (n) c->item = n->id;
@@ -1734,6 +1824,7 @@ static void dl_abort(void *ctx)
     }
     if (!dl->committed) dl_forget_blob(dl);
     dl->written = 0;
+    dl_head_free(dl);
 }
 
 int sg_files_download_begin(int slot, const char *msg_id, const char *contact_name, sg_files_dl_t **out,
@@ -1769,6 +1860,7 @@ void sg_files_download_end(sg_files_dl_t *dl)
 {
     if (!dl) return;
     if (dl->w) dl_abort(dl);
+    dl_head_free(dl);
     sodium_memzero(dl, sizeof(*dl));
     free(dl);
 }

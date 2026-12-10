@@ -122,7 +122,7 @@ static void recent_tick(lv_timer_t *t)
 static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
 {
     lv_obj_t *t = ui_box(grid);
-    lv_obj_set_size(t, (UI_W - 48 - 12) / 2, 112);
+    lv_obj_set_size(t, (UI_W - 48 - 12) / 2, 104);       /* Vault6Home: 104 px */
     lv_obj_set_style_radius(t, UI_RADIUS_CARD, 0);
     lv_obj_set_style_bg_color(t, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
@@ -179,7 +179,7 @@ static void recent_rows(ui_vault_home_t *h, lv_obj_t *col)
         lv_obj_move_to_index(m, 0);
         lv_obj_t *im = lv_image_create(m);
         lv_obj_center(im);
-        if (r[i].area == SG_AREA_PHOTOS) {
+        if (r[i].area == SG_AREA_PHOTOS || r[i].area == SG_AREA_VIDEOS) {
             h->pic[i] = p4_files_pic_item(r[i].id, P4_PIC_ROW);
             h->pic_img[i] = im;
         } else {
@@ -241,7 +241,7 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
         return v;
     }
 
-    /* the four areas, two by two */
+    /* the six areas, two by three (addendum 4, Vault6Home) */
     lv_obj_t *grid = ui_box(col);
     lv_obj_set_size(grid, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
@@ -249,8 +249,10 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     lv_obj_set_style_pad_row(grid, 12, 0);
     ui_overflow(grid, 16);
     area_tile(grid, SG_AREA_PHOTOS, &ui_img_lr_photo_44);
-    area_tile(grid, SG_AREA_NOTES, &ui_img_lr_note_44);
+    area_tile(grid, SG_AREA_VIDEOS, &ui_img_lr_video_44);
+    area_tile(grid, SG_AREA_DOCUMENTS, &ui_img_lr_docs_44);
     area_tile(grid, SG_AREA_FILES, &ui_img_lr_doc_44);
+    area_tile(grid, SG_AREA_NOTES, &ui_img_lr_pencil_44);
     area_tile(grid, SG_AREA_VOICE, &ui_img_lr_mic_44);
     recent_rows(v, col);
     v->t = lv_timer_create(recent_tick, 60, v);
@@ -279,9 +281,10 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     lv_image_set_src(plus, &ui_img_plus_dark);
     lv_obj_move_to_index(plus, 0);
     lv_obj_set_style_pad_column(row, 8, 0);
-    ESP_LOGI(TAG, "vault: %d photo(s), %d note(s), %d file(s), %d voice message(s)",
-             sg_files_count_area(SG_AREA_PHOTOS), sg_files_count_area(SG_AREA_NOTES),
-             sg_files_count_area(SG_AREA_FILES), sg_files_count_area(SG_AREA_VOICE));
+    ESP_LOGI(TAG, "vault: %d photo(s), %d video(s), %d document(s), %d file(s), %d note(s), %d voice message(s)",
+             sg_files_count_area(SG_AREA_PHOTOS), sg_files_count_area(SG_AREA_VIDEOS),
+             sg_files_count_area(SG_AREA_DOCUMENTS), sg_files_count_area(SG_AREA_FILES),
+             sg_files_count_area(SG_AREA_NOTES), sg_files_count_area(SG_AREA_VOICE));
     return v;
 }
 

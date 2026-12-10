@@ -63,16 +63,30 @@ typedef enum {
     SG_FILES_ERR_TOO_LARGE = -9,
 } sg_files_err_t;
 
+/* The values are stored: the two of addendum 4 come after the first four.
+ * Shown in the order Photos, Videos, Documents, Files, Notes, Voice. */
 typedef enum {
     SG_AREA_PHOTOS = 0,
     SG_AREA_NOTES,
     SG_AREA_FILES,
     SG_AREA_VOICE,
+    SG_AREA_VIDEOS,             /* Phone 18 addendum 4 */
+    SG_AREA_DOCUMENTS,
     SG_AREA_COUNT
 } sg_area_t;
 
-/* The area a kind of attachment is filed in. */
+/* The area a kind of attachment goes to while its bytes are not read yet
+ * (a stored file's area follows its bytes: sg_ftype.h). */
 sg_area_t sg_files_area_of(sg_xftp_kind_t kind);
+
+/* Addendum 4: what a stored file's details show (sg_meta.h); stored */
+typedef enum {
+    SG_MARK_UNCHECKED = 0,      /* not read yet */
+    SG_MARK_CLEAN,              /* nothing identifying found */
+    SG_MARK_META,               /* metadata present */
+    SG_MARK_LOCATION,           /* a location present */
+    SG_MARK_UNREADABLE,         /* a type the phone cannot read yet */
+} sg_files_mark_t;
 
 /*----------------------------------------------------------------------------
  * Opening (the device: after an unlock, before a lock)
@@ -82,6 +96,14 @@ sg_area_t sg_files_area_of(sg_xftp_kind_t kind);
  *  notes taken into the Notes area). Files left half-written by a lock or
  *  a power cut are removed. */
 int sg_files_open(void);
+/** Addendum 4: items stored before their type was read (an older index):
+ *  up to max of their stored files read (the first bytes, decrypted in
+ *  memory, never logged), typed, and each item moved to the area its bytes
+ *  say (into the contact's folder there if it was in one, else the area's
+ *  top). Returns how many stored files were unchecked before the call (0:
+ *  all done); *moved adds the items moved. Reads the card: not on the UI's
+ *  task. */
+int sg_files_classify(int max, int *moved);
 /** Drop the index from RAM (wiped). The lock calls it. */
 void sg_files_close(void);
 bool sg_files_ready(void);
@@ -109,6 +131,9 @@ typedef struct {
     int64_t added;             /* Unix seconds */
     int32_t duration;          /* voice items: seconds, -1 */
     char name[SG_FILES_NAME_MAX];
+    uint8_t ftype;             /* items: sg_ftype_t of the stored file (addendum 4) */
+    uint8_t mark;              /* items: sg_files_mark_t */
+    int32_t ttl;               /* items: a disappearing message's time to live (s), 0 none */
 } sg_files_node_t;
 
 /** The children of parent (0: the area's top): contact folders by name,
@@ -119,9 +144,6 @@ int sg_files_get(uint32_t id, sg_files_node_t *out);
 /** Items in an area (all folders), or in a folder and its subfolders. */
 int sg_files_count_area(sg_area_t area);
 int sg_files_count_in(uint32_t folder);
-/** Pictures and videos in an area (folder 0) or a folder and its
- *  subfolders (Photos & videos: the header's counts). */
-int sg_files_count_kinds(sg_area_t area, uint32_t folder, int *pictures, int *videos);
 /** The preview the message of an item carried (a video's picture), free
  *  with sg_files_free; SG_FILES_ERR_NOT_FOUND if there is none. */
 int sg_files_item_preview(uint32_t id, uint8_t **buf, size_t *len);

@@ -10,6 +10,7 @@
  */
 #include "sg_store.h"
 #include "sg_files.h"
+#include "sg_ftype.h"
 #include "sg_vault.h"
 #include "sg_entropy.h"
 #include "sg_profile_keys.h"
@@ -455,6 +456,7 @@ static void test_files(void)
     /* a picture from slot 3 */
     static uint8_t pic[70000], back[70000];
     randombytes_buf(pic, sizeof(pic));
+    pic[0] = 0;             /* bytes that say nothing (sg_ftype): the names decide */
     CHECK(offer(3, "msgA", SG_XFTP_KIND_IMAGE, "IMG_1.jpg", sizeof(pic)) == 0, "files: a picture offered, kept");
     sg_files_chat_t ci;
     CHECK(sg_files_chat_get(3, "msgA", &ci) == 0 && ci.state == SG_FILES_CHAT_PENDING && ci.has_preview &&
@@ -505,7 +507,7 @@ static void test_files(void)
     /* a second picture lands in the same folder, a file elsewhere */
     offer(3, "msgB", SG_XFTP_KIND_IMAGE, "IMG_2.jpg", 5000);
     download(3, "msgB", "Anna B", pic, 5000, false);
-    offer(3, "msgC", SG_XFTP_KIND_FILE, "report.pdf", 9000);
+    offer(3, "msgC", SG_XFTP_KIND_FILE, "report.bin", 9000);
     download(3, "msgC", "Anna B", pic, 9000, false);
     offer(4, "msgD", SG_XFTP_KIND_VOICE, "voice.m4a", 3000);
     download(4, "msgD", "Ben", pic, 3000, false);
@@ -565,7 +567,7 @@ static void test_files(void)
     sg_files_node_t f2;
     find_named(SG_AREA_FILES, 0, "Anna B", &f2);
     sg_files_node_t pdf;
-    find_named(SG_AREA_FILES, f2.id, "report.pdf", &pdf);
+    find_named(SG_AREA_FILES, f2.id, "report.bin", &pdf);
     CHECK(sg_files_move(pdf.id, chain[6]) == 0 && sg_files_count_in(side) == 1 && sg_files_count_in(chain[5]) == 1,
           "files: an item moved deep down, counted in every folder above");
     uint32_t c2 = 0;
@@ -658,20 +660,16 @@ static void test_files(void)
               sg_files_count_area(SG_AREA_NOTES) == 2,
           "files: everything else back after the reopen");
 
-    /* Phone 18 addendum 3: videos go with the photos ("Photos & videos") */
+    /* Phone 18 addendum 4: a video has an area of its own; an item filed
+     * before its bytes were read moves where they say */
     offer(6, "msgV", SG_XFTP_KIND_VIDEO, "clip.mp4", 30000);
     CHECK(download(6, "msgV", "Emil", pic, 30000, false) == 0 && sg_files_chat_get(6, "msgV", &ci) == 0 && ci.item,
           "videos: a video downloaded and filed");
     sg_files_node_t ef, vid;
-    CHECK(find_named(SG_AREA_PHOTOS, 0, "Emil", &ef) && (ef.flags & SG_FILES_FOLDER_CONTACT) &&
-              find_named(SG_AREA_PHOTOS, ef.id, "clip.mp4", &vid) && vid.kind == SG_XFTP_KIND_VIDEO &&
-              vid.duration == 12 && !find_named(SG_AREA_FILES, 0, "Emil", NULL),
-          "videos: in the contact's folder of Photos & videos, with its length");
-    int kp = -1, kv = -1, fp = -1, fv = -1;
-    sg_files_count_kinds(SG_AREA_PHOTOS, 0, &kp, &kv);
-    sg_files_count_kinds(SG_AREA_PHOTOS, ef.id, &fp, &fv);
-    CHECK(kv == 1 && kp == sg_files_count_area(SG_AREA_PHOTOS) - 1 && fp == 0 && fv == 1,
-          "videos: counted by kind in the area and in the folder");
+    CHECK(find_named(SG_AREA_VIDEOS, 0, "Emil", &ef) && (ef.flags & SG_FILES_FOLDER_CONTACT) &&
+              find_named(SG_AREA_VIDEOS, ef.id, "clip.mp4", &vid) && vid.kind == SG_XFTP_KIND_VIDEO &&
+              vid.duration == 12 && vid.ftype == SG_FT_MP4 && !find_named(SG_AREA_PHOTOS, 0, "Emil", NULL),
+          "videos: in the contact's folder of Videos, typed by its name (its bytes say nothing), with its length");
     static const uint8_t vprev[] = { 0xff, 0xd8, 0xff, 0xe0, 1, 2, 3 };
     CHECK(sg_files_item_preview(vid.id, &b, &bl) == 0 && bl == sizeof(vprev) && !memcmp(b, vprev, bl),
           "videos: the item's preview is the message's");
@@ -683,19 +681,16 @@ static void test_files(void)
     sg_files_free(b, bl);
     CHECK(sg_files_chat_preview(6, "msgV", &b, &bl) != 0 && sg_files_chat_get(6, "msgV", &ci) == 0 && !ci.has_preview,
           "videos: the chat shows no preview for the removed message");
-    sg_files_free(b, bl);
-    /* one filed under Files (before addendum 3) moves on the next open */
-    CHECK(sg_files_test_refile(vid.id, SG_AREA_FILES, 6, "Emil") == 0 && find_named(SG_AREA_FILES, 0, "Emil", NULL) &&
-              sg_files_count_kinds(SG_AREA_PHOTOS, 0, &kp, &kv) == 0 && kv == 0,
-          "videos: (a video filed under Files, as before)");
+    /* filed under Photos before its type was read (as addendum 3 did) */
+    int moved = 0;
+    CHECK(sg_files_test_refile(vid.id, SG_AREA_PHOTOS, 6, "Emil") == 0 && find_named(SG_AREA_PHOTOS, 0, "Emil", NULL) &&
+              sg_files_classify(16, &moved) == 1 && moved == 1 && !find_named(SG_AREA_PHOTOS, 0, "Emil", NULL) &&
+              find_named(SG_AREA_VIDEOS, ef.id, "clip.mp4", NULL),
+          "videos: read again, moved into the contact's folder of Videos, the emptied folder gone");
+    CHECK(sg_files_classify(16, &moved) == 0, "videos: nothing left to read");
     sg_files_close();
-    CHECK(sg_files_open() == 0 && !find_named(SG_AREA_FILES, 0, "Emil", NULL) &&
-              find_named(SG_AREA_PHOTOS, ef.id, "clip.mp4", NULL) &&
-              sg_files_count_kinds(SG_AREA_PHOTOS, 0, &kp, &kv) == 0 && kv == 1,
-          "videos: moved on open into the contact's folder of Photos & videos, the emptied folder gone");
-    sg_files_close();
-    CHECK(sg_files_open() == 0 && find_named(SG_AREA_PHOTOS, ef.id, "clip.mp4", NULL),
-          "videos: the move was stored");
+    CHECK(sg_files_open() == 0 && find_named(SG_AREA_VIDEOS, ef.id, "clip.mp4", &vid) && vid.ftype == SG_FT_MP4,
+          "videos: the move and the type were stored");
     nf = dir_files(NULL, NULL);
     CHECK(sg_files_delete(vid.id) == 0 && dir_files(NULL, NULL) == nf - 2 && sg_files_item_preview(vid.id, &b, &bl) != 0,
           "videos: deleted from the vault, the video and its preview gone from the card");

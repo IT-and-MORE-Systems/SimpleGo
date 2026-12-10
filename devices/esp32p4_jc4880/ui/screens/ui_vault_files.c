@@ -28,6 +28,7 @@
 #include "fonts/ui_fonts.h"
 #include "p4_files.h"
 #include "sg_files.h"
+#include "sg_ftype.h"
 #include "sg_vault.h"
 
 #include <string.h>
@@ -46,7 +47,8 @@ static const char *TAG = "UI_VAULTF";
 #define SEL_MAX         256
 #define TILE_BG         0x1D190E
 
-static const ui_str_t s_area_name[SG_AREA_COUNT] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE };
+static const ui_str_t s_area_name[SG_AREA_COUNT] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE,
+                                                      S_AREA_VIDEOS, S_AREA_DOCUMENTS };
 
 const char *ui_vault_area_name(int area)
 {
@@ -56,35 +58,16 @@ const char *ui_vault_area_name(int area)
 /* "24 photos", "1 note" */
 void ui_vault_count(int area, int n, char *out, size_t cap)
 {
-    static const ui_str_t one[] = { S_N_PHOTOS_1, S_N_NOTES_1, S_N_FILES_1, S_N_VOICE_1 };
-    static const ui_str_t many[] = { S_N_PHOTOS, S_N_NOTES, S_N_FILES, S_N_VOICE };
+    static const ui_str_t one[] = { S_N_PHOTOS_1, S_N_NOTES_1, S_N_FILES_1, S_N_VOICE_1, S_N_VIDEOS_1, S_N_DOCS_1 };
+    static const ui_str_t many[] = { S_N_PHOTOS, S_N_NOTES, S_N_FILES, S_N_VOICE, S_N_VIDEOS, S_N_DOCS };
     int a = area >= 0 && area < SG_AREA_COUNT ? area : -1;
     if (n == 1) snprintf(out, cap, "%s", ui_str(a >= 0 ? one[a] : S_N_ITEMS_1));
     else snprintf(out, cap, ui_str(a >= 0 ? many[a] : S_N_ITEMS), n);
 }
 
-/* "12 photos · 2 videos", "3 photos", "1 video" (Photos & videos) */
-static void count_media(int pics, int vids, char *out, size_t cap)
-{
-    char a[32], b[32];
-    if (pics == 1) snprintf(a, sizeof(a), "%s", ui_str(S_N_PHOTOS_1));
-    else snprintf(a, sizeof(a), ui_str(S_N_PHOTOS), pics);
-    if (vids == 1) snprintf(b, sizeof(b), "%s", ui_str(S_N_VIDEOS_1));
-    else snprintf(b, sizeof(b), ui_str(S_N_VIDEOS), vids);
-    if (!vids) snprintf(out, cap, "%s", a);
-    else if (!pics) snprintf(out, cap, "%s", b);
-    else snprintf(out, cap, "%s · %s", a, b);
-}
-
-/* what an area (folder 0) or a folder holds: by kind in Photos & videos */
+/* what an area (folder 0) or a folder holds */
 void ui_vault_count_in(int area, uint32_t folder, char *out, size_t cap)
 {
-    if (area == SG_AREA_PHOTOS) {
-        int pics = 0, vids = 0;
-        sg_files_count_kinds((sg_area_t)area, folder, &pics, &vids);
-        count_media(pics, vids, out, cap);
-        return;
-    }
     int n = folder ? sg_files_count_in(folder) : sg_files_count_area((sg_area_t)area);
     ui_vault_count(area, n < 0 ? 0 : n, out, cap);
 }
@@ -116,7 +99,6 @@ typedef struct {
     lv_timer_t *t;
     bool select;                /* VaultSelect */
     lv_obj_t *count;            /* VaultSelect: "3 selected" */
-    lv_obj_t *seg;              /* Photos & videos: All · Photos · Videos */
     lv_obj_t *view, *view_img;  /* the view switch (addendum 3) */
     lv_obj_t *items;            /* the first card or grid of items (their rows come in) */
     /* the items still to build (the first ITEMS_FIRST at once, the rest
@@ -132,46 +114,6 @@ typedef struct {
 #define ITEMS_FIRST     24          /* more than a screenful (8 rows of tiles, 10 of rows) */
 #define ITEMS_MORE      12
 
-/* ---- Photos & videos: which kind a place shows (addendum 3) ----
- * kept per place (the area's top or a folder) while the vault is open, so
- * a rebuild, the selection and the way back show the same; All at first */
-enum { KIND_ALL, KIND_PHOTOS, KIND_VIDEOS };
-#define KINDS_KEPT 8
-static struct {
-    uint32_t parent;
-    uint8_t kind;
-    bool used;
-} s_kinds[KINDS_KEPT];
-static int s_kind_next;
-
-static int kind_get(int area, uint32_t parent)
-{
-    if (area != SG_AREA_PHOTOS) return KIND_ALL;
-    for (int i = 0; i < KINDS_KEPT; i++) {
-        if (s_kinds[i].used && s_kinds[i].parent == parent) return s_kinds[i].kind;
-    }
-    return KIND_ALL;
-}
-
-static void kind_set(uint32_t parent, int kind)
-{
-    for (int i = 0; i < KINDS_KEPT; i++) {
-        if (s_kinds[i].used && s_kinds[i].parent == parent) {
-            s_kinds[i].kind = (uint8_t)kind;
-            return;
-        }
-    }
-    s_kinds[s_kind_next].used = true;
-    s_kinds[s_kind_next].parent = parent;
-    s_kinds[s_kind_next].kind = (uint8_t)kind;
-    s_kind_next = (s_kind_next + 1) % KINDS_KEPT;
-}
-
-static bool kind_shows(int kind, const sg_files_node_t *n)
-{
-    if (n->folder || kind == KIND_ALL) return true;
-    return (n->kind == SG_XFTP_KIND_VIDEO) == (kind == KIND_VIDEOS);
-}
 
 static uint32_t s_serial;
 static uint32_t s_vgen = 1;     /* every change of the vault made here */
@@ -320,7 +262,8 @@ static void item_sub(const sg_files_node_t *n, char *out, size_t cap)
     }
     ui_size_text(n->size, sz, sizeof(sz));
     if (n->kind == SG_XFTP_KIND_VOICE) snprintf(ty, sizeof(ty), "%s", ui_str(S_FILE_VOICE));
-    else ui_file_type(n->name, ty, sizeof(ty));
+    else if (sg_ftype_label((sg_ftype_t)n->ftype)) snprintf(ty, sizeof(ty), "%s", sg_ftype_label((sg_ftype_t)n->ftype));
+    else ui_file_type(n->name, ty, sizeof(ty));      /* what its bytes are (addendum 4), else its name */
     if ((n->kind == SG_XFTP_KIND_VOICE || n->kind == SG_XFTP_KIND_VIDEO) && n->duration >= 0)
         snprintf(len, sizeof(len), "%ld:%02ld · ", (long)(n->duration / 60), (long)(n->duration % 60));
     snprintf(out, cap, "%s · %s%s · %s", ty, len, sz, when);
@@ -446,6 +389,12 @@ static void video_mark(lv_obj_t *box, int32_t secs)
     }
 }
 
+/* an item shown as its picture: a photo, or a video (its preview) */
+static bool pictured(const sg_files_node_t *f)
+{
+    return f->area == SG_AREA_PHOTOS || f->area == SG_AREA_VIDEOS;
+}
+
 /* the selection's look on a cell: the accent border over it, or dimmed */
 static void cell_select(cell_t *k, lv_obj_t *box, uint32_t id)
 {
@@ -477,7 +426,7 @@ static void grid_cell(list_ctx_t *c, lv_obj_t *grid, const sg_files_node_t *f)
     lv_obj_set_clickable(box, true);
     lv_obj_add_event_cb(box, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
     cell_t *k = NULL;
-    if (f->area == SG_AREA_PHOTOS) {
+    if (pictured(f)) {
         k = cell_add(c, f->id, box);
         if (f->kind == SG_XFTP_KIND_VIDEO) video_mark(box, f->duration);
     } else {
@@ -515,7 +464,7 @@ static void list_row(list_ctx_t *c, lv_obj_t *card, const sg_files_node_t *f)
     lv_obj_t *r;
     row_new(card, &r, title, sub, false);
     lv_obj_t *mk;
-    if (f->area == SG_AREA_PHOTOS) {
+    if (pictured(f)) {
         mk = ui_box(r);
         lv_obj_set_size(mk, 48, 48);
         lv_obj_set_style_radius(mk, 12, 0);       /* the picture comes rounded (p4_files) */
@@ -588,12 +537,6 @@ static void list_fill(ui_page_t *p, list_ctx_t *c)
     if (!nodes) return;
     int n = sg_files_list((sg_area_t)c->area, c->parent, nodes, LIST_MAX);
     if (n > LIST_MAX) n = LIST_MAX;
-    /* Photos & videos: the kind the segment bar shows */
-    int kind = kind_get(c->area, c->parent), k = 0;
-    for (int i = 0; i < n; i++) {
-        if (kind_shows(kind, &nodes[i])) nodes[k++] = nodes[i];
-    }
-    n = k;
     bool top = c->parent == 0;
     char sub[96], t[64];
     /* the folders: contact folders and own ones (at the top), or all */
@@ -692,29 +635,16 @@ static void title_two(lv_obj_t *bar, const char *title, const char *sub)
 
 static void folder_menu(lv_event_t *e);
 
-/* the list again in the same column (the segment bar stays) */
+/* the list again in the same column */
 static void list_refill(ui_page_t *p)
 {
     list_ctx_t *c = p->ctx;
     /* the cells' pictures first: their images go with the rows */
     cells_free(c);
     c->items = NULL;
-    for (int i = (int)lv_obj_get_child_count(c->col) - 1; i >= 0; i--) {
-        lv_obj_t *o = lv_obj_get_child(c->col, i);
-        if (o != c->seg) lv_obj_delete(o);
-    }
+    lv_obj_clean(c->col);
     list_fill(p, c);
     lv_obj_scroll_to_y(c->col, 0, LV_ANIM_OFF);
-}
-
-static void kind_changed(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    list_ctx_t *c = p->ctx;
-    int k = ui_segment_get(lv_event_get_current_target(e));
-    kind_set(c->parent, k);
-    ESP_LOGI(TAG, "photos & videos: showing %s", k == KIND_VIDEOS ? "videos" : k == KIND_PHOTOS ? "photos" : "all");
-    list_refill(p);
 }
 
 /* the view switch shows the view it switches to */
@@ -762,16 +692,6 @@ static void view_button(ui_page_t *p, lv_obj_t *bar, bool folder)
     view_paint(c);
 }
 
-/* Photos & videos: All · Photos · Videos under the title */
-static void kind_bar(ui_page_t *p)
-{
-    list_ctx_t *c = p->ctx;
-    if (c->area != SG_AREA_PHOTOS) return;
-    const char *segs[3] = { ui_str(S_KIND_ALL), ui_str(S_KIND_PHOTOS), ui_str(S_KIND_VIDEOS) };
-    c->seg = ui_segment(c->col, segs, 3, kind_get(c->area, c->parent), kind_changed, p);
-    lv_obj_set_width(c->seg, lv_pct(100));
-}
-
 static void list_build(ui_page_t *p, int area, uint32_t parent)
 {
     list_ctx_t *c = p->ctx;
@@ -782,12 +702,6 @@ static void list_build(ui_page_t *p, int area, uint32_t parent)
     sg_files_node_t fn;
     bool folder = parent && sg_files_get(parent, &fn) == SG_FILES_OK;
     lv_obj_t *bar = ui_topbar(p->root, folder ? fn.name : ui_vault_area_name(area), back, NULL);
-    if (!folder && area == SG_AREA_PHOTOS) {
-        /* the counts per kind in the header line */
-        char sub[64];
-        ui_vault_count_in(area, 0, sub, sizeof(sub));
-        title_two(bar, ui_vault_area_name(area), sub);
-    }
     if (folder) {
         char sub[64];
         if (fn.flags & SG_FILES_FOLDER_CONTACT) snprintf(sub, sizeof(sub), ui_str(S_FROM_CHAT), ui_vault_area_name(area));
@@ -804,7 +718,6 @@ static void list_build(ui_page_t *p, int area, uint32_t parent)
     }
     view_button(p, bar, folder);
     c->col = list_col(p, 32 + 58 + 18);
-    kind_bar(p);
     list_fill(p, c);
     plates(p);
     c->t = lv_timer_create(cells_tick, 100, p);
@@ -1125,11 +1038,8 @@ static void sel_all(lv_event_t *e)
     sg_files_node_t *nodes = heap_caps_calloc(LIST_MAX, sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
     if (!nodes) return;
     int n = sg_files_list((sg_area_t)s_sel.area, s_sel.parent, nodes, LIST_MAX);
-    int kind = kind_get(s_sel.area, s_sel.parent);
     s_sel.n = 0;
-    for (int i = 0; i < n && i < LIST_MAX && s_sel.n < SEL_MAX; i++) {
-        if (kind_shows(kind, &nodes[i])) s_sel.ids[s_sel.n++] = nodes[i].id;    /* what is shown */
-    }
+    for (int i = 0; i < n && i < LIST_MAX && s_sel.n < SEL_MAX; i++) s_sel.ids[s_sel.n++] = nodes[i].id;
     heap_caps_free(nodes);
     ui_page_t *p = ui_nav_top();
     if (p) ui_nav_rebuild(p);
@@ -1191,7 +1101,6 @@ static void select_build(ui_page_t *p)
     lv_obj_add_event_cb(al, sel_all, LV_EVENT_CLICKED, NULL);
     /* the list, then the bar: Move, Copy, Delete */
     c->col = list_col(p, 120);
-    kind_bar(p);
     list_fill(p, c);
     lv_obj_t *ab = ui_box(p->root);
     lv_obj_set_size(ab, UI_W, 120);
@@ -1359,19 +1268,7 @@ static void move_build(ui_page_t *p)
     c->area = s_mv.area;
     c->gen = s_vgen;
     char count[48], t[96];
-    if (s_mv.area == SG_AREA_PHOTOS) {
-        /* "Move 3 photos · 1 video" */
-        int pics = 0, vids = 0;
-        for (int i = 0; i < s_sel.n; i++) {
-            sg_files_node_t sn;
-            bool v = sg_files_get(s_sel.ids[i], &sn) == SG_FILES_OK && !sn.folder && sn.kind == SG_XFTP_KIND_VIDEO;
-            if (v) vids++;
-            else pics++;
-        }
-        count_media(pics, vids, count, sizeof(count));
-    } else {
-        ui_vault_count(s_mv.area, s_sel.n, count, sizeof(count));
-    }
+    ui_vault_count(s_mv.area, s_sel.n, count, sizeof(count));
     if (s_mv.kind == OP_SAVE) snprintf(t, sizeof(t), "%s", ui_str(S_SAVE_TITLE));
     else snprintf(t, sizeof(t), ui_str(s_mv.kind == OP_COPY ? S_COPY_TITLE : S_MOVE_TITLE), count);
     ui_topbar(p->root, t, back, NULL);
@@ -1685,7 +1582,7 @@ static void open_item(uint32_t id)
 {
     sg_files_node_t n;
     if (sg_files_get(id, &n) != SG_FILES_OK) return;
-    if (n.area == SG_AREA_PHOTOS) ui_files_view_item(id, n.added);
+    if (n.area == SG_AREA_PHOTOS || n.area == SG_AREA_VIDEOS) ui_files_view_item(id, n.added);
     else if (n.area == SG_AREA_NOTES && n.note) ui_nav_push(&ui_pg_note, (intptr_t)n.note, UI_TR_PUSH);
     else ui_vault_file_detail(id, -1, NULL, NULL);
 }
@@ -1701,6 +1598,4 @@ void ui_vault_files_wipe(void)
     sodium_memzero(&s_mv, sizeof(s_mv));
     sodium_memzero(&s_name, sizeof(s_name));
     sodium_memzero(&s_sel, sizeof(s_sel));
-    memset(s_kinds, 0, sizeof(s_kinds));
-    s_kind_next = 0;
 }

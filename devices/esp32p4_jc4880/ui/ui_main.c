@@ -117,7 +117,7 @@ void ui_appear_load(void)
         s_appear.go_field = a.go_field ? 1 : 0;
         s_appear.by_name = a.version == APPEAR_VERSION && a.by_name == 1 ? 1 : 0;
         if (a.version == APPEAR_VERSION && bg_valid(&a.bg)) s_appear.bg = a.bg;
-        if (a.version == APPEAR_VERSION) s_appear.vault_view = a.vault_view & 0x0F;
+        if (a.version == APPEAR_VERSION) s_appear.vault_view = a.vault_view & 0x3F;
     }
     ui_accent_apply_now(s_appear.accent);
     ui_go_accent();
@@ -200,14 +200,14 @@ bool ui_contacts_by_name(void)
  * detail list, unless chosen otherwise */
 bool ui_vault_grid(int area)
 {
-    if (area < 0 || area > 3) return false;
-    bool def = area == 0;       /* SG_AREA_PHOTOS */
+    if (area < 0 || area > 5) return false;
+    bool def = area == 0 || area == 4;      /* SG_AREA_PHOTOS, SG_AREA_VIDEOS: thumbnails */
     return (s_appear.vault_view & (1u << area)) ? !def : def;
 }
 
 void ui_vault_grid_set(int area, bool grid)
 {
-    if (area < 0 || area > 3 || ui_vault_grid(area) == grid) return;
+    if (area < 0 || area > 5 || ui_vault_grid(area) == grid) return;
     s_appear.vault_view ^= (uint8_t)(1u << area);
     appear_save();
 }

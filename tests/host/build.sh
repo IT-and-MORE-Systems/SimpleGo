@@ -223,7 +223,9 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
 # on a host directory; the profile's keys are stubbed in the test
 mkdir -p "$OUT/store"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$SC/util/sg_ftype.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
+# test_sg_ftype   a file's type and vault area from its first bytes (addendum 4)
+gcc -O1 -Wall -Wextra -I "$SC/include" -idirafter "$HERE/stub" "$SC/util/sg_ftype.c" "$HERE/test_sg_ftype.c" -o "$OUT/test_sg_ftype"
 
 # Picture decoding (components/sg_image): the libjpeg-turbo decoder in 8 bits,
 # LodePNG's decoder, sg_image; every heap block counted (sg_image_host_alloc)
@@ -259,4 +261,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_sg_files $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

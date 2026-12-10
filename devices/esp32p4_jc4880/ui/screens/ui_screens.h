@@ -130,7 +130,15 @@ void ui_calc_privacy_sub(char *out, size_t cap);
 /* The vault (ui_vault.c): the notes (Vault.dc.html), a note
  * (NoteView.dc.html, arg: note id), editing (NoteEdit.dc.html, arg: note
  * id, 0 for a new note) */
-extern const ui_page_def_t ui_pg_vault;
+/* Phone 18: VaultHome, the chat list's Vault tab (ui_vault.c): built into
+ * col (a scrolling column with a 12 px gap); free it before col is
+ * cleaned or deleted; stale once the vault or the files changed */
+typedef struct ui_vault_home ui_vault_home_t;
+ui_vault_home_t *ui_vault_home_build(lv_obj_t *col);
+void ui_vault_home_free(ui_vault_home_t *h);
+bool ui_vault_home_stale(const ui_vault_home_t *h);
+/* the chat list on its Vault tab, from any page (the GO menu's tile) */
+void ui_chats_open_vault(void);
 extern const ui_page_def_t ui_pg_note;
 extern const ui_page_def_t ui_pg_note_edit;
 

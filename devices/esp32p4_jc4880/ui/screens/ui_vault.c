@@ -3,9 +3,10 @@
  * The vault: notes that stay on this device (sg_vault.h), sealed under
  * the open profile's keys on the SD card.
  *
- *  Vault       Vault.dc.html: the header card, the notes, Lock now (with
- *              the calculator on) and New note; without the SD card the
- *              page says the vault needs it (built from the tokens)
+ *  VaultHome   the chat list's Vault tab (Phone 18): the header card, the
+ *              areas, "Recently added", Lock now (with the calculator on)
+ *              and New note; without the SD card it says the vault needs
+ *              it
  *  Note        NoteView.dc.html: edited when, the text, Edit, Delete note
  *              (a sheet asks first)
  *  Note edit   NoteEdit.dc.html: title and text with the keyboard, Save
@@ -73,26 +74,25 @@ static void utf8_copy(char *out, size_t cap, const char *in)
 }
 
 /* ======================================================================
- * Vault (Phone 18: VaultHome): the header card, the four areas as tiles,
- * "Recently added", Lock now (with the calculator on) and New note;
- * without the SD card the page says the vault needs it
+ * VaultHome (Phone 18), the chat list's Vault tab: the header card, the
+ * four areas as tiles, "Recently added", then Lock now (with the
+ * calculator on) and New note at the end; without the SD card it says
+ * the vault needs it
  * ====================================================================*/
 
 #define RECENT_N    3
 
-typedef struct {
-    uint32_t serial;
+struct ui_vault_home {
     uint32_t gen, fgen;         /* the vault's changes and the files' when built */
-    lv_obj_t *col;
     int pic[RECENT_N];
     lv_obj_t *pic_img[RECENT_N];
     lv_timer_t *t;
-} vault_ctx_t;
+};
 
 static void new_note(lv_event_t *e)
 {
     (void)e;
-    ui_nav_push(&ui_pg_note_edit, 0, UI_TR_PUSH);
+    if (!ui_nav_busy()) ui_nav_push(&ui_pg_note_edit, 0, UI_TR_PUSH);
 }
 
 static void open_area(lv_event_t *e)
@@ -107,14 +107,13 @@ static void open_recent(lv_event_t *e)
 
 static void recent_tick(lv_timer_t *t)
 {
-    ui_page_t *p = lv_timer_get_user_data(t);
-    vault_ctx_t *c = p->ctx;
+    ui_vault_home_t *h = lv_timer_get_user_data(t);
     for (int i = 0; i < RECENT_N; i++) {
-        if (!c->pic[i] || lv_image_get_src(c->pic_img[i])) continue;
+        if (!h->pic[i] || lv_image_get_src(h->pic_img[i])) continue;
         const lv_image_dsc_t *img = NULL;
-        if (p4_files_pic_state(c->pic[i], &img) == P4_PIC_READY && img) {
-            lv_image_set_src(c->pic_img[i], img);
-            lv_obj_center(c->pic_img[i]);
+        if (p4_files_pic_state(h->pic[i], &img) == P4_PIC_READY && img) {
+            lv_image_set_src(h->pic_img[i], img);
+            lv_obj_center(h->pic_img[i]);
         }
     }
 }
@@ -143,9 +142,8 @@ static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
     ui_label(t, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, cnt);
 }
 
-static void recent_rows(ui_page_t *p, lv_obj_t *col)
+static void recent_rows(ui_vault_home_t *h, lv_obj_t *col)
 {
-    vault_ctx_t *c = p->ctx;
     sg_files_node_t r[RECENT_N];
     int n = sg_files_recent(r, RECENT_N);
     if (n <= 0) return;
@@ -175,8 +173,8 @@ static void recent_rows(ui_page_t *p, lv_obj_t *col)
         lv_obj_t *im = lv_image_create(m);
         lv_obj_center(im);
         if (r[i].area == SG_AREA_PHOTOS) {
-            c->pic[i] = p4_files_pic_item(r[i].id, P4_PIC_ROW);
-            c->pic_img[i] = im;
+            h->pic[i] = p4_files_pic_item(r[i].id, P4_PIC_ROW);
+            h->pic_img[i] = im;
         } else {
             lv_image_set_src(im, r[i].area == SG_AREA_VOICE ? &ui_img_mic_22
                                  : r[i].area == SG_AREA_NOTES ? &ui_img_lr_note_44 : &ui_img_doc_20);
@@ -186,27 +184,14 @@ static void recent_rows(ui_page_t *p, lv_obj_t *col)
     }
 }
 
-static void vault_build(ui_page_t *p)
+ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
 {
-    vault_ctx_t *c = p->ctx;
-    c->serial = ++s_serial;
-    c->gen = ui_vault_gen();
-    c->fgen = p4_files_gen();
+    ui_vault_home_t *v = lv_malloc_zeroed(sizeof(*v));
+    if (!v) return NULL;
+    v->gen = ui_vault_gen();
+    v->fgen = p4_files_gen();
     bool avail = sg_vault_available() && sg_files_ready();
     bool calc = sg_profile_calc_enabled();
-    ui_topbar(p->root, ui_str(S_VAULT), back, NULL);
-    lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    /* padding 18 24, gap 12; the plates below */
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H - (avail ? 32 + 58 + 18 : 0));
-    lv_obj_set_style_pad_top(col, 18, 0);
-    lv_obj_set_style_pad_hor(col, 24, 0);
-    lv_obj_set_style_pad_bottom(col, avail ? 12 : 32, 0);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, 12, 0);
-    ui_scroll_ver(col);
-    lv_obj_move_background(col);
-    c->col = col;
 
     /* the header card: 2 px #2A2416 border, a dark gold gradient */
     lv_obj_t *h = ui_box(col);
@@ -245,8 +230,7 @@ static void vault_build(ui_page_t *p)
         ui_icon(box, &ui_img_lr_storage_44, 44);
         ui_label_center(box, UI_F_TITLE, UI_C_TEXT, 28, UI_W - 48, ui_str(S_VAULT_SD_TITLE));
         ui_label_center(box, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48, ui_str(S_VAULT_SD_TEXT));
-        ui_nav_ready(p);
-        return;
+        return v;
     }
 
     /* the four areas, two by two */
@@ -260,60 +244,54 @@ static void vault_build(ui_page_t *p)
     area_tile(grid, SG_AREA_NOTES, &ui_img_lr_note_44);
     area_tile(grid, SG_AREA_FILES, &ui_img_lr_doc_44);
     area_tile(grid, SG_AREA_VOICE, &ui_img_lr_mic_44);
-    lv_obj_t *gap = ui_box(col);
-    lv_obj_set_size(gap, 1, 6);
-    recent_rows(p, col);
-    c->t = lv_timer_create(recent_tick, 60, p);
+    recent_rows(v, col);
+    v->t = lv_timer_create(recent_tick, 60, v);
 
-    /* Lock now (only with the calculator: without it there is no lock)
-     * and New note, side by side */
-    lv_obj_t *add = ui_plate(p->root, ui_str(S_NEW_NOTE), new_note, NULL);
+    /* at the end, above the dock: Lock now (only with the calculator:
+     * without it there is no lock) and New note, side by side */
+    lv_obj_t *pr = ui_box(col);
+    lv_obj_set_size(pr, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(pr, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pr, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(pr, 12, 0);
+    lv_obj_set_style_pad_top(pr, 8, 0);
+    lv_obj_set_style_pad_bottom(pr, 24, 0);
+    ui_overflow(pr, 32);
+    int w = calc ? (UI_W - 48 - 12) / 2 : UI_W - 48;
+    if (calc) {
+        lv_obj_t *lk = ui_plate_outline(pr, ui_str(S_LOCK_NOW), lock_now, NULL);
+        lv_obj_set_ignore_layout(lk, false);
+        lv_obj_set_width(lk, w);
+    }
+    lv_obj_t *add = ui_plate(pr, ui_str(S_NEW_NOTE), new_note, NULL);
+    lv_obj_set_ignore_layout(add, false);
+    lv_obj_set_width(add, w);
     lv_obj_t *row = lv_obj_get_child(add, 0);
     lv_obj_t *plus = lv_image_create(row);
     lv_image_set_src(plus, &ui_img_plus_dark);
     lv_obj_move_to_index(plus, 0);
     lv_obj_set_style_pad_column(row, 8, 0);
-    if (calc) {
-        int w = (UI_W - 48 - 12) / 2;
-        lv_obj_set_width(add, w);
-        lv_obj_align(add, LV_ALIGN_BOTTOM_RIGHT, -24, -32);
-        lv_obj_t *lk = ui_plate_outline(p->root, ui_str(S_LOCK_NOW), lock_now, NULL);
-        lv_obj_set_width(lk, w);
-        lv_obj_align(lk, LV_ALIGN_BOTTOM_LEFT, 24, -32);
-    }
     ESP_LOGI(TAG, "vault: %d photo(s), %d note(s), %d file(s), %d voice message(s)",
              sg_files_count_area(SG_AREA_PHOTOS), sg_files_count_area(SG_AREA_NOTES),
              sg_files_count_area(SG_AREA_FILES), sg_files_count_area(SG_AREA_VOICE));
-    ui_nav_ready(p);
+    return v;
 }
 
-static void vault_destroy(ui_page_t *p)
+void ui_vault_home_free(ui_vault_home_t *v)
 {
-    vault_ctx_t *c = p->ctx;
-    if (c->t) lv_timer_delete(c->t);
-    c->t = NULL;
+    if (!v) return;
+    if (v->t) lv_timer_delete(v->t);
     for (int i = 0; i < RECENT_N; i++) {
-        if (c->pic_img[i]) lv_image_set_src(c->pic_img[i], NULL);
-        if (c->pic[i]) p4_files_pic_release(c->pic[i]);
-        c->pic[i] = 0;
+        if (v->pic_img[i] && lv_obj_is_valid(v->pic_img[i])) lv_image_set_src(v->pic_img[i], NULL);
+        if (v->pic[i]) p4_files_pic_release(v->pic[i]);
     }
+    lv_free(v);
 }
 
-static void vault_shown(ui_page_t *p)
+bool ui_vault_home_stale(const ui_vault_home_t *v)
 {
-    /* back from an area or a note: the counts and the recent items now */
-    vault_ctx_t *c = p->ctx;
-    if (c->gen != ui_vault_gen() || c->fgen != p4_files_gen()) ui_nav_rebuild(p);
+    return !v || v->gen != ui_vault_gen() || v->fgen != p4_files_gen();
 }
-
-const ui_page_def_t ui_pg_vault = {
-    .name = "vault",
-    .build = vault_build,
-    .destroy = vault_destroy,
-    .shown = vault_shown,
-    .ctx_size = sizeof(vault_ctx_t),
-    .wait_ready = true,
-};
 
 /* ======================================================================
  * Note
@@ -404,7 +382,7 @@ static void delete_done(void *arg)
         ((note_ctx_t *)p->ctx)->busy = false;
         if (j->rc == 0) {
             ESP_LOGI(TAG, "note deleted");
-            ui_nav_pop_to(&ui_pg_vault);
+            ui_nav_pop();
         } else {
             ui_toast(ui_str(S_NOTE_FAILED));
         }

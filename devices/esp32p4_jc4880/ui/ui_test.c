@@ -917,7 +917,6 @@ static bool do_open(const char *s)
         { "about", &ui_pg_set_about, 0 },
         { "storage", &ui_pg_set_storage, 0 },   /* Phone 18 */
         { "relays", &ui_pg_set_relays, 0 },
-        { "vault", &ui_pg_vault, 0 },
         { "lock", &ui_pg_set_lock, 0 },
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
@@ -925,6 +924,11 @@ static bool do_open(const char *s)
             ui_nav_push(pages[i].def, pages[i].arg, UI_TR_PUSH);
             return true;
         }
+    }
+    /* Phone 18: the vault is the chat list's Vault tab */
+    if (strcmp(s, "vault") == 0) {
+        ui_chats_open_vault();
+        return true;
     }
     /* Phone 18: "open chat N" opens the conversation of contact slot N
      * (tests open their own test contacts without the list on screen) */

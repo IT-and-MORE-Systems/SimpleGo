@@ -7,7 +7,8 @@
  * (sg_contact_state), and the last message, time and unread count from
  * the chat summaries the core keeps in RAM (sg_chat_summary). "All" lists
  * every contact by last activity, "Contacts" by name. The "Vault" segment
- * and the vault row come with Phone 14.
+ * shows VaultHome itself (Phone 18); the vault row at the end of "All"
+ * opens that tab.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -225,7 +226,8 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
 
 typedef struct {
     lv_obj_t *seg, *list;
-    int mode;                   /* 0 all, 1 contacts */
+    int mode;                   /* 0 all, 1 contacts, 2 the vault */
+    ui_vault_home_t *home;      /* the Vault tab's content */
     bool refresh_due;
     bool shown;                 /* shown once: the list was built for it */
     lv_timer_t *refresh;
@@ -234,15 +236,17 @@ typedef struct {
 static bool s_sheen_done;
 static int s_mode;              /* the segment survives the page */
 
+static void show_tab(ui_page_t *p, int mode);
+
 static void open_vault(lv_event_t *e)
 {
-    (void)e;
-    ui_nav_push(&ui_pg_vault, 0, UI_TR_PUSH);
+    ui_page_t *p = lv_event_get_user_data(e);
+    if (p && !ui_nav_busy()) show_tab(p, 2);
 }
 
 /* Main.dc.html: the vault after the chats (80 px, Leuchtring 52, 17/22
  * and 15/20) */
-static void vault_row(lv_obj_t *list)
+static void vault_row(ui_page_t *p, lv_obj_t *list)
 {
     lv_obj_t *r = ui_box(list);
     lv_obj_set_size(r, lv_pct(100), 80);
@@ -251,7 +255,7 @@ static void vault_row(lv_obj_t *list)
     lv_obj_set_style_pad_column(r, 16, 0);
     ui_overflow(r, 16);
     ui_style_pressable(r, UI_C_BACKGROUND);
-    lv_obj_add_event_cb(r, open_vault, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(r, open_vault, LV_EVENT_CLICKED, p);
     ui_icon(r, &ui_img_lr_vault_52, 52);
     lv_obj_t *col = ui_box(r);
     lv_obj_set_flex_grow(col, 1);
@@ -270,10 +274,15 @@ static void list_fill(ui_page_t *p)
     chats_ctx_t *c = p->ctx;
     int64_t t0 = esp_timer_get_time();
     int32_t sy = lv_obj_get_scroll_y(c->list);
+    ui_vault_home_free(c->home);
+    c->home = NULL;
     lv_obj_clean(c->list);
+    lv_obj_set_style_pad_row(c->list, c->mode == 2 ? 12 : 0, 0);
     if (c->mode == 2) {
-        /* the Vault segment */
-        vault_row(c->list);
+        /* the Vault segment: VaultHome itself */
+        c->home = ui_vault_home_build(c->list);
+        lv_obj_update_layout(c->list);
+        lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
         return;
     }
     entry_t *e = lv_malloc(sizeof(entry_t) * SG_MAX_CONTACTS);
@@ -296,21 +305,43 @@ static void list_fill(ui_page_t *p)
         lv_obj_set_style_pad_top(l, 48, 0);
         lv_obj_set_style_pad_bottom(l, 48, 0);
     }
-    if (c->mode == 0) vault_row(c->list);
+    if (c->mode == 0) vault_row(p, c->list);
     lv_obj_update_layout(c->list);
     lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
     ESP_LOGI(TAG, "list: %d contact(s) in %lld ms%s", n, (esp_timer_get_time() - t0) / 1000,
              ui_nav_rows_running(p) ? " (its rows were still coming in)" : "");
 }
 
-static void seg_changed(lv_event_t *e)
+static void show_tab(ui_page_t *p, int mode)
 {
-    ui_page_t *p = lv_event_get_user_data(e);
     chats_ctx_t *c = p->ctx;
-    c->mode = s_mode = ui_segment_get(lv_event_get_current_target(e));
+    c->mode = s_mode = mode;
+    if (ui_segment_get(c->seg) != mode) ui_segment_set(c->seg, mode);
     lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
     list_fill(p);
     ui_nav_rows_play(p, c->list);
+}
+
+static void seg_changed(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    show_tab(p, ui_segment_get(lv_event_get_current_target(e)));
+}
+
+void ui_chats_open_vault(void)
+{
+    s_mode = 2;
+    ui_page_t *p = ui_nav_find(&ui_pg_chats);
+    if (p && p->ctx) {
+        chats_ctx_t *c = p->ctx;
+        if (c->mode != 2) {
+            c->mode = 2;
+            ui_segment_set(c->seg, 2);
+            lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
+            list_fill(p);
+        }
+    }
+    if (ui_nav_top() != p) ui_nav_pop_to(&ui_pg_chats);
 }
 
 /* A flick sends BEGIN and END twice, nested (the drag, then the throw):
@@ -383,6 +414,8 @@ static void chats_destroy(ui_page_t *p)
     chats_ctx_t *c = p->ctx;
     if (c->refresh) lv_timer_delete(c->refresh);
     c->refresh = NULL;
+    ui_vault_home_free(c->home);
+    c->home = NULL;
 }
 
 static void chats_shown(ui_page_t *p)
@@ -396,6 +429,8 @@ static void chats_shown(ui_page_t *p)
     chats_ctx_t *c = p->ctx;
     if (!c->shown) {
         c->shown = true;
+    } else if (c->mode == 2 && !ui_vault_home_stale(c->home)) {
+        /* back to the Vault tab: nothing changed there */
     } else if (ui_nav_rows_running(p)) {
         refresh_soon(c);
     } else {
@@ -416,8 +451,9 @@ static void chats_event(ui_page_t *p, const sg_event_t *e)
     case SG_EVT_SET_CONTACT:
     case SG_EVT_UPDATE_STATUS:
     case SG_EVT_CHATS_CHANGED:
-        /* many events come in bursts: one refresh after them */
-        refresh_soon(c);
+        /* many events come in bursts: one refresh after them (not on the
+         * Vault tab: it shows no chat) */
+        if (c->mode != 2) refresh_soon(c);
         break;
     default:
         break;
@@ -481,10 +517,11 @@ static void menu_settings(lv_event_t *e)
     if (!tile_back(&ui_pg_settings)) ui_nav_push(&ui_pg_settings, 0, UI_TR_PUSH);
 }
 
+/* Phone 18: the vault is the chat list's Vault tab */
 static void menu_vault(lv_event_t *e)
 {
     (void)e;
-    if (!tile_back(&ui_pg_vault)) ui_nav_push(&ui_pg_vault, 0, UI_TR_PUSH);
+    ui_chats_open_vault();
 }
 
 /* Phone 17b: the way from the menu to the chat list, from any page */

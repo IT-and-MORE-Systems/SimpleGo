@@ -625,7 +625,6 @@ static void op_done(void *arg)
     else for (int i = 0; i < o->pops; i++) ui_nav_pop();
     ui_nav_rebuild_kind(&ui_pg_vault_area);
     ui_nav_rebuild_kind(&ui_pg_vault_folder);
-    ui_nav_rebuild_kind(&ui_pg_vault);
     sodium_memzero(o, sizeof(*o));
     lv_free(o);
 }

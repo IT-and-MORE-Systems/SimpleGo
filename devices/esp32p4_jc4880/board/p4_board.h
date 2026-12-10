@@ -65,6 +65,14 @@ void p4_backlight_set(int percent);
  *  panel. Under the LVGL lock, after the screen is built. */
 void p4_board_reveal(void);
 
+/** Phone 18 addendum 3: the points the touch panel reports now, at most
+ *  cap of them (two for the picture viewer's pinch); LVGL itself gets the
+ *  first point only, as before. Returns how many (0: no finger). A test
+ *  lays its own points over the panel's with p4_board_touch_inject (n < 0:
+ *  the panel's again). Any task. */
+int p4_board_touch_points(int16_t *x, int16_t *y, int cap);
+void p4_board_touch_inject(int n, const int16_t *x, const int16_t *y);
+
 /** The newest complete frame (RGB888, 480 x 800): the one on the panel,
  *  or the one waiting for the next frame start. LVGL task. */
 const uint8_t *p4_board_fb_shown(void);

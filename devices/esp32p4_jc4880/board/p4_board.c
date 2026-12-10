@@ -33,6 +33,64 @@ static lv_display_t *s_disp;
 static esp_lcd_touch_handle_t s_touch;
 static unsigned s_touch_presses;
 
+/* Phone 18 addendum 3: up to two points for the viewer's pinch */
+#define TOUCH_PTS 2
+static portMUX_TYPE s_tp_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_tp_n, s_tp_inject = -1;
+static int16_t s_tp_x[TOUCH_PTS], s_tp_y[TOUCH_PTS], s_ti_x[TOUCH_PTS], s_ti_y[TOUCH_PTS];
+
+int p4_board_touch_points(int16_t *x, int16_t *y, int cap)
+{
+    portENTER_CRITICAL(&s_tp_mux);
+    bool inj = s_tp_inject >= 0;
+    int n = inj ? s_tp_inject : s_tp_n;
+    if (n > cap) n = cap;
+    for (int i = 0; i < n; i++) {
+        x[i] = inj ? s_ti_x[i] : s_tp_x[i];
+        y[i] = inj ? s_ti_y[i] : s_tp_y[i];
+    }
+    portEXIT_CRITICAL(&s_tp_mux);
+    return n;
+}
+
+void p4_board_touch_inject(int n, const int16_t *x, const int16_t *y)
+{
+    if (n > TOUCH_PTS) n = TOUCH_PTS;
+    portENTER_CRITICAL(&s_tp_mux);
+    s_tp_inject = n;
+    for (int i = 0; i < n; i++) {
+        s_ti_x[i] = x[i];
+        s_ti_y[i] = y[i];
+    }
+    portEXIT_CRITICAL(&s_tp_mux);
+}
+
+/* in place of the LVGL port's touch read: the same for LVGL (the first
+ * point), and the first two points kept for p4_board_touch_points */
+static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    esp_lcd_touch_point_data_t pt[CONFIG_ESP_LCD_TOUCH_MAX_POINTS] = { 0 };
+    uint8_t n = 0;
+    if (esp_lcd_touch_read_data(s_touch) != ESP_OK ||
+        esp_lcd_touch_get_data(s_touch, pt, &n, CONFIG_ESP_LCD_TOUCH_MAX_POINTS) != ESP_OK)
+        n = 0;
+    portENTER_CRITICAL(&s_tp_mux);
+    s_tp_n = n < TOUCH_PTS ? n : TOUCH_PTS;
+    for (int i = 0; i < s_tp_n; i++) {
+        s_tp_x[i] = (int16_t)pt[i].x;
+        s_tp_y[i] = (int16_t)pt[i].y;
+    }
+    portEXIT_CRITICAL(&s_tp_mux);
+    if (n > 0) {
+        data->point.x = pt[0].x;
+        data->point.y = pt[0].y;
+        data->state = LV_INDEV_STATE_PRESSED;
+    } else {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
+}
+
 i2c_master_bus_handle_t p4_board_i2c(void)
 {
     return s_i2c;
@@ -337,10 +395,15 @@ static esp_err_t touch_init(void)
     lv_indev_t *indev = lvgl_port_add_touch(&lv_cfg);
     ESP_RETURN_ON_FALSE(indev, ESP_FAIL, TAG, "touch input device");
     lvgl_port_lock(0);
+    lv_indev_set_read_cb(indev, touch_read);
     lv_indev_add_event_cb(indev, touch_event_cb, LV_EVENT_PRESSED, NULL);
     lv_indev_add_event_cb(indev, touch_event_cb, LV_EVENT_RELEASED, NULL);
     lvgl_port_unlock();
-    ESP_LOGI(TAG, "GT911 touch at 0x%02X, polled", (unsigned)io_cfg.dev_addr);
+    /* how many points the chip's configuration lets it report (0x804C) */
+    uint8_t maxpts = 0;
+    if (esp_lcd_panel_io_rx_param(tp_io, 0x804C, &maxpts, 1) != ESP_OK) maxpts = 0;
+    ESP_LOGI(TAG, "GT911 touch at 0x%02X, polled, up to %u point(s)", (unsigned)io_cfg.dev_addr,
+             (unsigned)(maxpts & 0x0F));
     return ESP_OK;
 }
 

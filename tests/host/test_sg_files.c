@@ -423,6 +423,13 @@ static int find_named(sg_area_t area, uint32_t parent, const char *name, sg_file
 
 static void test_files(void)
 {
+    /* a profile that never stores anything leaves the card as it was */
+    profile(2);
+    dir_clear();
+    s_nnotes = 0;
+    CHECK(sg_files_open() == SG_FILES_OK && sg_files_ready() && dir_files(NULL, NULL) == 0,
+          "files: an empty profile's index is not written (nothing on the card)");
+    sg_files_close();
     profile(1);
     dir_clear();
     s_nnotes = 2;

@@ -718,7 +718,10 @@ int sg_files_open(void)
     bool dirty = false;
     if (rc == 0) {
         migrate_notes();
-        dirty = true;
+        /* a new index is written once it holds something: a profile that
+         * never stored a file or a note (an emergency profile not used)
+         * leaves nothing on the card */
+        dirty = s_x->nnodes > 0;
     }
     /* files a lock or a power cut left half-written */
     for (uint32_t i = 0; i < s_x->nblobs;) {

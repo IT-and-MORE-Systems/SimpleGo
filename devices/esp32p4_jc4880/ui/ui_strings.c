@@ -670,6 +670,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_REMOVE_SERVER]   = { "Remove this server?", "Diesen Server entfernen?" },
     [S_REMOVE_SERVER_TEXT] = { "The next file from it asks again.", "Die nächste Datei von dort fragt wieder." },
     [S_MY_FOLDERS]      = { "My folders", "Meine Ordner" },
+    [S_FS_DELETE_SUB_GONE] = { "Not in the vault: the file goes", "Nicht im Tresor: Die Datei wird gelöscht" },
     [S_VAULT_ROW_SUB_18] = { "Photos, files and notes, only on this device",
                              "Fotos, Dateien und Notizen, nur auf diesem Gerät" },
     [S_USI_PRACTICE_5]  = { "Files are checked when they arrive: a changed file is refused, not shown.",

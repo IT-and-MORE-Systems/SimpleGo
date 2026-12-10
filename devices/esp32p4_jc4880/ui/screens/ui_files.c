@@ -361,7 +361,8 @@ static void fb_held(lv_event_t *e)
         lv_obj_t *c2 = ui_card(pn);
         lv_obj_set_width(c2, lv_pct(100));
         lv_obj_move_to_index(c2, (int32_t)at + 1);
-        fs_row(c2, &ui_img_lr_trash_44, ui_str(S_FS_DELETE), ui_str(S_FS_DELETE_SUB), false, fs_delete);
+        fs_row(c2, &ui_img_lr_trash_44, ui_str(S_FS_DELETE), ui_str(st.item ? S_FS_DELETE_SUB : S_FS_DELETE_SUB_GONE),
+               false, fs_delete);
     }
 }
 

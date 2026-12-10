@@ -494,6 +494,7 @@ typedef enum {
     S_REMOVE_SERVER_TEXT,
     S_VAULT_ROW_SUB_18,
     S_MY_FOLDERS,
+    S_FS_DELETE_SUB_GONE,
     S_COUNT
 } ui_str_t;
 

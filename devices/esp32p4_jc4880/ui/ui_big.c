@@ -80,6 +80,12 @@ static void *range_get(size_t n)
     }
     if (!s_base) {
         uint8_t *b = sg_mem_arena_take(SG_ARENA_UI, 0);
+        if (!b && sg_mem_arena_holder() == SG_ARENA_DECODE) {
+            /* a picture decodes: it stops at once and runs again later; the
+             * page change (the viewer opening over the chat) goes first
+             * (Phone 18 addendum 3) */
+            if (sg_mem_arena_reclaim(SG_ARENA_UI, 30)) b = sg_mem_arena_take(SG_ARENA_UI, 0);
+        }
         if (b) {
             s_size = sg_mem_arena_size();
             s_base = b;

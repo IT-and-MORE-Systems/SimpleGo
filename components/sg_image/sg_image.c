@@ -27,6 +27,11 @@
 #include "sg_image.h"
 #include "sg_image_int.h"
 
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
 #define MAX_SCANS 500 /* progressive scans, as TurboJPEG's scan limit */
 #define MAX_WARNINGS 100
 
@@ -402,6 +407,17 @@ static void j_progress(j_common_ptr ci)
         e->fail = SG_IMAGE_ERR_CORRUPT;
         longjmp(e->jb, 1);
     }
+#ifdef ESP_PLATFORM
+    /* a long decode (a large progressive picture takes seconds) gives way
+     * for a tick every 100 ms: the idle task of its core (the task
+     * watchdog) and the tasks below it run */
+    static __thread TickType_t t_yield;
+    TickType_t now = xTaskGetTickCount();
+    if (now - t_yield >= pdMS_TO_TICKS(100)) {
+        if (t_yield) vTaskDelay(1);
+        t_yield = xTaskGetTickCount();
+    }
+#endif
 }
 
 static int j_map(const jerr_t *e)

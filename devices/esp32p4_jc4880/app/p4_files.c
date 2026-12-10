@@ -1109,7 +1109,7 @@ static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, ui
         }
         return false;
     }
-    if (which == P4_PIC_PREVIEW || which == P4_PIC_CHIP) {
+    if (which == P4_PIC_PREVIEW || which == P4_PIC_CHIP || which == P4_PIC_VIEWPREV) {
         if (sg_files_ready() && sg_files_chat_preview(slot, id, buf, len) == SG_FILES_OK) {
             *store_buf = true;
             return true;
@@ -1183,7 +1183,7 @@ static void decode_one(pic_t *p)
             size_t used = 0;
             size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             sg_image_limits_t lim = decode_limits(block, &used);
-            bool viewer = which == P4_PIC_VIEWER;
+            bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV;
             bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
             uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_W;
             uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_H;
@@ -1193,7 +1193,8 @@ static void decode_one(pic_t *p)
             int64_t t2 = esp_timer_get_time();
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s%s in %lld ms (waited %lld ms for the block, %u KB "
                      "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)",
-                     which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_PREVIEW ? "preview" :
+                     which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_VIEWPREV ? "viewer's preview" :
+                     which == P4_PIC_PREVIEW ? "preview" :
                      which == P4_PIC_CHIP ? "chip" : which == P4_PIC_THUMB ? "thumbnail" :
                      which == P4_PIC_ROW ? "row" : "bubble",
                      (unsigned)len, sg_image_strerror(rc), img.width, img.height,
@@ -1258,7 +1259,7 @@ static void img_task(void *arg)
             for (int i = 0; i < PIC_MAX; i++) {
                 pic_t *c = &s_pic[i];
                 if (c->used && c->state == P4_PIC_WAIT && !c->busy && c->refs > 0 &&
-                    (!p || c->which == P4_PIC_VIEWER || c->handle > p->handle))
+                    (!p || c->which == P4_PIC_VIEWER || c->which == P4_PIC_VIEWPREV || c->handle > p->handle))
                     p = c;
             }
             if (!p) break;

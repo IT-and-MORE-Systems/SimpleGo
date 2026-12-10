@@ -134,32 +134,42 @@ int m_put(const sg_meta_out_t *o, const void *d, size_t n)
     return o->write(o->ctx, d, n) == 0 ? 0 : SG_META_ERR_IO;
 }
 
+/* the buffers are the heap's: the walks run on small task stacks (the
+ * P4's worker has 8 KB) */
+#define COPY_BUF 4096
+
 int m_copy(const sg_meta_src_t *s, uint64_t off, uint64_t n, const sg_meta_out_t *o)
 {
-    uint8_t buf[4096];
-    while (n) {
-        size_t k = n < sizeof(buf) ? (size_t)n : sizeof(buf);
-        int rc = m_read(s, off, buf, k);
+    if (!n) return 0;
+    uint8_t *buf = malloc(COPY_BUF);
+    if (!buf) return SG_META_ERR_NOMEM;
+    int rc = 0;
+    while (n && !rc) {
+        size_t k = n < COPY_BUF ? (size_t)n : COPY_BUF;
+        rc = m_read(s, off, buf, k);
         if (!rc) rc = m_put(o, buf, k);
-        if (rc) return rc;
         off += k;
         n -= k;
     }
-    return 0;
+    free(buf);
+    return rc;
 }
 
 int m_hash(crypto_hash_sha256_state *h, const sg_meta_src_t *s, uint64_t off, uint64_t n)
 {
-    uint8_t buf[4096];
-    while (n) {
-        size_t k = n < sizeof(buf) ? (size_t)n : sizeof(buf);
-        int rc = m_read(s, off, buf, k);
-        if (rc) return rc;
-        crypto_hash_sha256_update(h, buf, k);
+    if (!n) return 0;
+    uint8_t *buf = malloc(COPY_BUF);
+    if (!buf) return SG_META_ERR_NOMEM;
+    int rc = 0;
+    while (n && !rc) {
+        size_t k = n < COPY_BUF ? (size_t)n : COPY_BUF;
+        rc = m_read(s, off, buf, k);
+        if (!rc) crypto_hash_sha256_update(h, buf, k);
         off += k;
         n -= k;
     }
-    return 0;
+    free(buf);
+    return rc;
 }
 
 /* ======================================================================
@@ -372,15 +382,27 @@ static bool j_meta(const sg_meta_src_t *s, uint64_t off, uint32_t len, int marke
     return marker >= 0xE1 && marker <= 0xEF;
 }
 
+static int j_scan(const sg_meta_src_t *s, j_cb cb, void *ctx, m_br_t *bp);
+
 static int j_walk(const sg_meta_src_t *s, j_cb cb, void *ctx)
 {
     uint8_t h[4];
     if (m_read(s, 0, h, 2) || h[0] != 0xFF || h[1] != 0xD8) return SG_META_ERR_FORMAT;
+    m_br_t *bp = calloc(1, sizeof(*bp));
+    if (!bp) return SG_META_ERR_NOMEM;
+    bp->s = s;
+    int rc = j_scan(s, cb, ctx, bp);
+    free(bp);
+    return rc;
+}
+
+static int j_scan(const sg_meta_src_t *s, j_cb cb, void *ctx, m_br_t *bp)
+{
+    uint8_t h[4];
     int rc = cb(ctx, J_KEEP, 0, 2, 0xD8);
     uint64_t p = 2;
-    m_br_t br = { .s = s };
     while (!rc) {
-        int a = m_byte(&br, p), b = m_byte(&br, p + 1);
+        int a = m_byte(bp, p), b = m_byte(bp, p + 1);
         if (a != 0xFF || b < 0) return SG_META_ERR_FORMAT;
         if (b == 0xFF) {        /* fill */
             p++;
@@ -406,10 +428,10 @@ static int j_walk(const sg_meta_src_t *s, j_cb cb, void *ctx)
          * stuffed byte */
         uint64_t q = p;
         for (;;) {
-            int c = m_byte(&br, q);
+            int c = m_byte(bp, q);
             if (c < 0) return SG_META_ERR_FORMAT;
             if (c == 0xFF) {
-                int d = m_byte(&br, q + 1);
+                int d = m_byte(bp, q + 1);
                 if (d < 0) return SG_META_ERR_FORMAT;
                 if (d != 0x00 && !(d >= 0xD0 && d <= 0xD7)) break;
                 q += 2;
@@ -721,38 +743,58 @@ static int gif_walk(const sg_meta_src_t *s, gif_cb cb, void *ctx)
     uint64_t p = 13;
     if (h[10] & 0x80) p += 3u << ((h[10] & 7) + 1);
     int rc = cb(ctx, 0, p, 0);
-    m_br_t br = { .s = s };
+    m_br_t *br = calloc(1, sizeof(*br));
+    if (!br) return SG_META_ERR_NOMEM;
+    br->s = s;
     while (!rc) {
-        int b = m_byte(&br, p);
-        if (b < 0) return SG_META_ERR_FORMAT;
+        int b = m_byte(br, p);
+        if (b < 0) {
+            rc = SG_META_ERR_FORMAT;
+            break;
+        }
         uint64_t q = p;
         int what = 0;
         if (b == 0x3B) {
-            return cb(ctx, p, 1, 0);
+            rc = cb(ctx, p, 1, 0);
+            break;
         } else if (b == 0x21) {
-            int label = m_byte(&br, p + 1);
+            int label = m_byte(br, p + 1);
             q = p + 2;
             if (label == 0xFE) {
                 what = 1;
             } else if (label == 0xFF) {
                 uint8_t id[12];
-                if (m_read(s, p + 2, id, 12)) return SG_META_ERR_FORMAT;
+                if (m_read(s, p + 2, id, 12)) {
+                    rc = SG_META_ERR_FORMAT;
+                    break;
+                }
                 if (id[0] == 11 && !memcmp(id + 1, "XMP DataXMP", 11)) what = 2;
             }
-            if (gif_sub(&br, &q)) return SG_META_ERR_FORMAT;
+            if (gif_sub(br, &q)) {
+                rc = SG_META_ERR_FORMAT;
+                break;
+            }
         } else if (b == 0x2C) {
             uint8_t d[10];
-            if (m_read(s, p, d, 10)) return SG_META_ERR_FORMAT;
+            if (m_read(s, p, d, 10)) {
+                rc = SG_META_ERR_FORMAT;
+                break;
+            }
             q = p + 10;
             if (d[9] & 0x80) q += 3u << ((d[9] & 7) + 1);
             q++;            /* the LZW code size */
-            if (gif_sub(&br, &q)) return SG_META_ERR_FORMAT;
+            if (gif_sub(br, &q)) {
+                rc = SG_META_ERR_FORMAT;
+                break;
+            }
         } else {
-            return SG_META_ERR_FORMAT;
+            rc = SG_META_ERR_FORMAT;
+            break;
         }
         rc = cb(ctx, p, q - p, what);
         p = q;
     }
+    free(br);
     return rc;
 }
 
@@ -899,18 +941,29 @@ static int mp3_read(const sg_meta_src_t *s, sg_meta_t *m)
  * RTF: the {\info ...} group
  * ====================================================================*/
 
+static int rtf_scan(const sg_meta_src_t *s, uint64_t *at, uint64_t *len, m_br_t *br);
+
 static int rtf_info(const sg_meta_src_t *s, uint64_t *at, uint64_t *len)
 {
-    m_br_t br = { .s = s };
+    m_br_t *br = calloc(1, sizeof(*br));
+    if (!br) return SG_META_ERR_NOMEM;
+    br->s = s;
+    int rc = rtf_scan(s, at, len, br);
+    free(br);
+    return rc;
+}
+
+static int rtf_scan(const sg_meta_src_t *s, uint64_t *at, uint64_t *len, m_br_t *br)
+{
     *len = 0;
     for (uint64_t p = 0; p + 6 <= s->size; p++) {
-        if (m_byte(&br, p) != '{') continue;
+        if (m_byte(br, p) != '{') continue;
         uint8_t t[6];
         if (m_read(s, p, t, 6)) return SG_META_ERR_IO;
         if (memcmp(t, "{\\info", 6) != 0) continue;
         int depth = 0;
         for (uint64_t q = p; q < s->size; q++) {
-            int c = m_byte(&br, q);
+            int c = m_byte(br, q);
             if (c == '\\') {
                 q++;
                 continue;
@@ -1131,13 +1184,14 @@ int sg_meta_clean(sg_ftype_t t, const sg_meta_src_t *src, const sg_meta_out_t *o
     if (!sg_meta_cleanable(t)) return SG_META_ERR_UNSUPPORTED;
     switch (t) {
     case SG_FT_JPEG: {
-        sg_meta_t m;
-        memset(&m, 0, sizeof(m));
-        j_ctx_t r = { .s = src, .m = &m };
+        sg_meta_t *m = calloc(1, sizeof(*m));
+        if (!m) return SG_META_ERR_NOMEM;
+        j_ctx_t r = { .s = src, .m = m };
         int rc = j_walk(src, j_read_cb, &r);        /* the orientation to keep */
-        j_ctx_t c = { .s = src, .m = &m, .o = out };
+        j_ctx_t c = { .s = src, .m = m, .o = out };
         if (!rc) rc = j_walk(src, j_clean_cb, &c);
-        sodium_memzero(&m, sizeof(m));
+        sodium_memzero(m, sizeof(*m));
+        free(m);
         return rc;
     }
     case SG_FT_PNG: {

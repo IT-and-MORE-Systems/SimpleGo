@@ -78,13 +78,16 @@ typedef struct {
     uint8_t by_name;            /* 1: the chat list's Contacts by name (A-Z);
                                  * 0 (older records too): by the last message */
     ui_bg_prefs_t bg;           /* version 2 */
-    uint8_t pad[2];
+    uint8_t vault_view;         /* Phone 18 addendum 3: bit (1 << area) set: the area
+                                 * shows the other view than its default (0 in
+                                 * older records: the defaults) */
+    uint8_t pad[1];
 } appear_t;
 
 /* Phone 17b: the starry sky in the dock and the chats (Subtle), shooting
  * stars rare, white and gold */
 #define BG_DEFAULT { UI_BG_STARS, UI_BG_STARS, UI_BG_STRENGTH_SUBTLE, 1, UI_BG_METEOR_RARE, UI_BG_METEOR_BOTH }
-#define APPEAR_DEFAULT { APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0, BG_DEFAULT, { 0, 0 } }
+#define APPEAR_DEFAULT { APPEAR_VERSION, UI_ACCENT_GOLD, 0, 0, BG_DEFAULT, 0, { 0 } }
 
 static appear_t s_appear = APPEAR_DEFAULT;
 
@@ -114,6 +117,7 @@ void ui_appear_load(void)
         s_appear.go_field = a.go_field ? 1 : 0;
         s_appear.by_name = a.version == APPEAR_VERSION && a.by_name == 1 ? 1 : 0;
         if (a.version == APPEAR_VERSION && bg_valid(&a.bg)) s_appear.bg = a.bg;
+        if (a.version == APPEAR_VERSION) s_appear.vault_view = a.vault_view & 0x0F;
     }
     ui_accent_apply_now(s_appear.accent);
     ui_go_accent();
@@ -190,6 +194,22 @@ void ui_go_in_field_set(bool on)
 bool ui_contacts_by_name(void)
 {
     return s_appear.by_name != 0;
+}
+
+/* the vault's areas: Photos & videos as thumbnails, the others as the
+ * detail list, unless chosen otherwise */
+bool ui_vault_grid(int area)
+{
+    if (area < 0 || area > 3) return false;
+    bool def = area == 0;       /* SG_AREA_PHOTOS */
+    return (s_appear.vault_view & (1u << area)) ? !def : def;
+}
+
+void ui_vault_grid_set(int area, bool grid)
+{
+    if (area < 0 || area > 3 || ui_vault_grid(area) == grid) return;
+    s_appear.vault_view ^= (uint8_t)(1u << area);
+    appear_save();
 }
 
 void ui_contacts_by_name_set(bool on)

@@ -116,7 +116,7 @@ typedef enum {
     P4_PIC_VIEWER,          /* the file, 480 x 800, fit */
     P4_PIC_CHIP,            /* the preview, 44 x 44, cover (the unknown server's warning) */
     P4_PIC_THUMB,           /* a vault item, 136 x 136, cover (the grid) */
-    P4_PIC_ROW,             /* a vault item, 44 x 44, cover (a row) */
+    P4_PIC_ROW,             /* a vault item, 48 x 48, cover (a row; 44 shown in VaultHome's) */
     P4_PIC_VIEWER_HD,       /* the file, sharper for a zoom: fitted into twice the viewer's size
                              * (1.5 times if PSRAM is short; never past its own size), kept
                              * only if 4 MB of PSRAM stay free (addendum 3) */

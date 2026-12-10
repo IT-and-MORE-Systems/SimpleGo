@@ -1032,11 +1032,10 @@ static lv_obj_t *find_label(lv_obj_t *o, const char *text, bool last)
 {
     if (lv_obj_is_hidden(o)) return NULL;
     lv_obj_t *r = NULL;
-    if (lv_obj_check_type(o, &lv_label_class)) {
-        const char *t = lv_label_get_text(o);
-        if (t && strncmp(t, text, strlen(text)) == 0) r = o;
-        if (r && !last) return r;
-    }
+    /* a label's text, or a control's name (ui_a11y_name) */
+    const char *t = lv_obj_check_type(o, &lv_label_class) ? lv_label_get_text(o) : ui_a11y_name_of(o);
+    if (t && strncmp(t, text, strlen(text)) == 0) r = o;
+    if (r && !last) return r;
     uint32_t n = lv_obj_get_child_count(o);
     for (uint32_t i = 0; i < n; i++) {
         lv_obj_t *c = find_label(lv_obj_get_child(o, (int32_t)i), text, last);
@@ -1051,8 +1050,8 @@ static lv_obj_t *find_label(lv_obj_t *o, const char *text, bool last)
 static void find_all_in(lv_obj_t *o, const char *text, char *line, size_t cap, int *n)
 {
     if (lv_obj_is_hidden(o) || *n >= 8) return;
-    if (lv_obj_check_type(o, &lv_label_class)) {
-        const char *t = lv_label_get_text(o);
+    const char *t = lv_obj_check_type(o, &lv_label_class) ? lv_label_get_text(o) : ui_a11y_name_of(o);
+    if (t) {
         lv_area_t a;
         lv_obj_get_coords(o, &a);
         int x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;

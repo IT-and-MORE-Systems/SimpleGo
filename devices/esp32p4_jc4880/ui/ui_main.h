@@ -69,6 +69,10 @@ bool ui_appear_busy(void);
  *  message, the default); stored with the accent */
 bool ui_contacts_by_name(void);
 void ui_contacts_by_name_set(bool on);
+/** Phone 18 addendum 3: a vault area (sg_area_t) shows thumbnails (true)
+ *  or the detail list; kept per profile */
+bool ui_vault_grid(int area);
+void ui_vault_grid_set(int area, bool grid);
 
 /** GO in the field of a conversation (false: GO in the dock) */
 bool ui_go_in_field(void);

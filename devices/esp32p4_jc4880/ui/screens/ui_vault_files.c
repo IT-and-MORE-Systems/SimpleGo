@@ -117,7 +117,20 @@ typedef struct {
     bool select;                /* VaultSelect */
     lv_obj_t *count;            /* VaultSelect: "3 selected" */
     lv_obj_t *seg;              /* Photos & videos: All · Photos · Videos */
+    lv_obj_t *view, *view_img;  /* the view switch (addendum 3) */
+    lv_obj_t *items;            /* the first card or grid of items (their rows come in) */
+    /* the items still to build (the first ITEMS_FIRST at once, the rest
+     * ITEMS_MORE a tick once the page is still), and where they go */
+    sg_files_node_t *rest;
+    int n_rest, i_rest;
+    int b_group;
+    int32_t b_today;
+    bool b_top;
+    lv_obj_t *b_grid, *b_card;
 } list_ctx_t;
+
+#define ITEMS_FIRST     24          /* more than a screenful (8 rows of tiles, 10 of rows) */
+#define ITEMS_MORE      12
 
 /* ---- Photos & videos: which kind a place shows (addendum 3) ----
  * kept per place (the area's top or a folder) while the vault is open, so
@@ -196,20 +209,24 @@ static void sel_toggle(uint32_t id)
     if (s_sel.n < SEL_MAX) s_sel.ids[s_sel.n++] = id;
 }
 
-static lv_obj_t *icon_tile(lv_obj_t *parent, const lv_image_dsc_t *img, uint32_t bg)
+static lv_obj_t *icon_tile_n(lv_obj_t *parent, const lv_image_dsc_t *img, uint32_t bg, int32_t size)
 {
     lv_obj_t *t = ui_box(parent);
-    lv_obj_set_size(t, 44, 44);
+    lv_obj_set_size(t, size, size);
     lv_obj_set_style_radius(t, 12, 0);
     lv_obj_set_style_bg_color(t, UI_COL(bg), 0);
     lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
-    lv_obj_set_style_clip_corner(t, true, 0);
     if (img) {
         lv_obj_t *i = lv_image_create(t);
         lv_image_set_src(i, img);
         lv_obj_center(i);
     }
     return t;
+}
+
+static lv_obj_t *icon_tile(lv_obj_t *parent, const lv_image_dsc_t *img, uint32_t bg)
+{
+    return icon_tile_n(parent, img, bg, 44);
 }
 
 /* a contact folder's mark: the initial (44) with a folder badge */
@@ -261,6 +278,7 @@ static lv_obj_t *row_new(lv_obj_t *card, lv_obj_t **mark_box, const char *title,
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
     if (sub && sub[0]) {
         lv_obj_t *s = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
+        ui_meta(s);
         lv_obj_set_width(s, lv_pct(100));
         lv_label_set_long_mode(s, LV_LABEL_LONG_MODE_DOTS);
     }
@@ -291,26 +309,24 @@ static lv_obj_t *check_mark(lv_obj_t *parent, bool on)
     return m;
 }
 
-static void item_sub(const sg_files_node_t *n, bool with_path, char *out, size_t cap)
+/* an item's line: type · (length ·) size · date; a note: its date */
+static void item_sub(const sg_files_node_t *n, char *out, size_t cap)
 {
-    char when[40] = "", sz[16] = "";
+    char when[40] = "", sz[16] = "", ty[24] = "", len[16] = "";
     ui_time_list(n->added, when, sizeof(when));
     if (n->area == SG_AREA_NOTES) {
         snprintf(out, cap, "%s", when);
         return;
     }
     ui_size_text(n->size, sz, sizeof(sz));
-    if (n->area == SG_AREA_VOICE && n->duration >= 0) {
-        snprintf(out, cap, "%ld:%02ld · %s", (long)(n->duration / 60), (long)(n->duration % 60), when);
-    } else if (with_path) {
-        char path[96] = "";
-        sg_files_folder_path(n->id, path, sizeof(path));
-        if (path[0]) snprintf(out, cap, "%s / %s · %s", ui_vault_area_name(n->area), path, when);
-        else snprintf(out, cap, "%s · %s", ui_vault_area_name(n->area), when);
-    } else {
-        snprintf(out, cap, "%s · %s", sz, when);
-    }
+    if (n->kind == SG_XFTP_KIND_VOICE) snprintf(ty, sizeof(ty), "%s", ui_str(S_FILE_VOICE));
+    else ui_file_type(n->name, ty, sizeof(ty));
+    if ((n->kind == SG_XFTP_KIND_VOICE || n->kind == SG_XFTP_KIND_VIDEO) && n->duration >= 0)
+        snprintf(len, sizeof(len), "%ld:%02ld · ", (long)(n->duration / 60), (long)(n->duration % 60));
+    snprintf(out, cap, "%s · %s%s · %s", ty, len, sz, when);
 }
+
+static void items_build(list_ctx_t *c, int max);
 
 /* the pictures of the cells near the screen: decoded while they are */
 static void cells_tick(lv_timer_t *t)
@@ -318,6 +334,8 @@ static void cells_tick(lv_timer_t *t)
     ui_page_t *p = lv_timer_get_user_data(t);
     list_ctx_t *c = p->ctx;
     if (!c->col || ui_nav_busy()) return;
+    /* the rest of the items, once the rows are in and no finger is down */
+    if (c->rest && !ui_nav_rows_running(p) && lv_display_get_inactive_time(NULL) > 150) items_build(c, ITEMS_MORE);
     lv_area_t va;
     lv_obj_get_coords(c->col, &va);
     int32_t margin = lv_obj_get_height(c->col) / 2;
@@ -428,6 +446,142 @@ static void video_mark(lv_obj_t *box, int32_t secs)
     }
 }
 
+/* the selection's look on a cell: the accent border over it, or dimmed */
+static void cell_select(cell_t *k, lv_obj_t *box, uint32_t id)
+{
+    bool on = sel_has(id);
+    if (on) {
+        lv_obj_set_style_border_width(box, 3, 0);
+        lv_obj_set_style_border_color(box, UI_COL(UI_C_ACC), 0);
+        lv_obj_set_style_border_post(box, true, 0);     /* over the picture */
+    } else {
+        lv_obj_set_style_opa(box, 184, 0);
+    }
+    lv_obj_t *m = check_mark(box, on);
+    lv_obj_align(m, LV_ALIGN_TOP_RIGHT, -8, 8);
+    if (k) k->mark = m;
+}
+
+/* Thumbnails (addendum 3): a photo or video as its picture (a video with
+ * the play mark and its length), any other item as its type's icon, its
+ * name in one line and its size (a note: its date) */
+static void grid_cell(list_ctx_t *c, lv_obj_t *grid, const sg_files_node_t *f)
+{
+    /* no clip_corner: a picture comes with its corners rounded into the
+     * page's ground (p4_files), the rest stays inside */
+    lv_obj_t *box = ui_box(grid);
+    lv_obj_set_size(box, CELL, CELL);
+    lv_obj_set_style_radius(box, 14, 0);
+    lv_obj_set_style_bg_color(box, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(box, true);
+    lv_obj_add_event_cb(box, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
+    cell_t *k = NULL;
+    if (f->area == SG_AREA_PHOTOS) {
+        k = cell_add(c, f->id, box);
+        if (f->kind == SG_XFTP_KIND_VIDEO) video_mark(box, f->duration);
+    } else {
+        lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_hor(box, 10, 0);
+        lv_obj_set_style_pad_row(box, 4, 0);
+        lv_obj_t *mk;
+        if (f->area == SG_AREA_NOTES) mk = ui_icon(box, &ui_img_lr_note_44, 44);
+        else mk = icon_tile(box, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : &ui_img_doc_20, 0x26262A);
+        lv_obj_set_style_margin_bottom(mk, 4, 0);
+        const char *title = f->area == SG_AREA_VOICE ? ui_str(S_FILE_VOICE) : f->name;
+        lv_obj_t *t = ui_label(box, UI_F_LABEL_S, UI_C_TEXT, 19, title);
+        lv_obj_set_width(t, lv_pct(100));
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+        char s[40];
+        if (f->area == SG_AREA_NOTES) ui_time_list(f->added, s, sizeof(s));
+        else ui_size_text(f->size, s, sizeof(s));
+        lv_obj_t *l = ui_label(box, UI_F_META, UI_C_META, 19, s);
+        lv_obj_set_width(l, lv_pct(100));
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    }
+    if (c->select) cell_select(k, box, f->id);
+}
+
+/* The detail list (addendum 3): rows of 72 px, a 48 px thumbnail or type
+ * icon, the name (16 px, 600, one line) and type · size · date below */
+static void list_row(list_ctx_t *c, lv_obj_t *card, const sg_files_node_t *f)
+{
+    char sub[96];
+    item_sub(f, sub, sizeof(sub));
+    const char *title = f->area == SG_AREA_VOICE ? ui_str(S_FILE_VOICE) : f->name;
+    lv_obj_t *r;
+    row_new(card, &r, title, sub, false);
+    lv_obj_t *mk;
+    if (f->area == SG_AREA_PHOTOS) {
+        mk = ui_box(r);
+        lv_obj_set_size(mk, 48, 48);
+        lv_obj_set_style_radius(mk, 12, 0);       /* the picture comes rounded (p4_files) */
+        lv_obj_set_style_bg_color(mk, UI_COL(0x1E1E21), 0);
+        lv_obj_set_style_bg_opa(mk, LV_OPA_COVER, 0);
+        cell_add(c, f->id, mk);
+        if (f->kind == SG_XFTP_KIND_VIDEO) {
+            lv_obj_t *pl = lv_image_create(mk);
+            lv_image_set_src(pl, &ui_img_play);
+            lv_obj_align(pl, LV_ALIGN_CENTER, 1, 0);
+        }
+    } else if (f->area == SG_AREA_NOTES) {
+        mk = ui_icon(r, &ui_img_lr_note_44, 48);
+    } else {
+        mk = icon_tile_n(r, f->area == SG_AREA_VOICE ? &ui_img_mic_22 : &ui_img_doc_20, 0x1E1E21, 48);
+    }
+    lv_obj_move_to_index(mk, 0);
+    if (c->select) check_mark(r, sel_has(f->id));
+    lv_obj_add_event_cb(r, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
+}
+
+static void items_free(list_ctx_t *c)
+{
+    if (c->rest) {
+        sodium_memzero(c->rest, (size_t)c->n_rest * sizeof(sg_files_node_t));
+        heap_caps_free(c->rest);
+    }
+    c->rest = NULL;
+    c->n_rest = c->i_rest = 0;
+}
+
+/* up to max more items (c->rest from c->i_rest), with their day captions */
+static void items_build(list_ctx_t *c, int max)
+{
+    bool grid_view = ui_vault_grid(c->area);
+    for (int k = 0; k < max && c->rest && c->i_rest < c->n_rest; k++) {
+        const sg_files_node_t *f = &c->rest[c->i_rest++];
+        if (!c->b_top) {
+            int32_t d = c->b_today - ui_day_of(f->added);
+            int g = d <= 0 ? 0 : d == 1 ? 1 : d <= 7 ? 2 : 3;
+            if (g != c->b_group) {
+                static const ui_str_t cap[] = { S_CAP_TODAY, S_CAP_YESTERDAY, S_CAP_WEEK, S_CAP_EARLIER };
+                ui_cap(c->col, ui_str(cap[g]));
+                c->b_group = g;
+                c->b_grid = c->b_card = NULL;
+            }
+        }
+        if (grid_view) {
+            if (!c->b_grid) {
+                c->b_grid = ui_box(c->col);
+                lv_obj_set_size(c->b_grid, lv_pct(100), LV_SIZE_CONTENT);
+                lv_obj_set_flex_flow(c->b_grid, LV_FLEX_FLOW_ROW_WRAP);
+                lv_obj_set_style_pad_column(c->b_grid, CELL_GAP, 0);
+                lv_obj_set_style_pad_row(c->b_grid, CELL_GAP, 0);
+            }
+            if (!c->items) c->items = c->b_grid;
+            grid_cell(c, c->b_grid, f);
+        } else {
+            if (!c->b_card) c->b_card = ui_card(c->col);
+            if (!c->items) c->items = c->b_card;
+            list_row(c, c->b_card, f);
+        }
+    }
+    if (c->rest && c->i_rest >= c->n_rest) items_free(c);
+}
+
 static void list_fill(ui_page_t *p, list_ctx_t *c)
 {
     sg_files_node_t *nodes = heap_caps_calloc(LIST_MAX, sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
@@ -440,7 +594,7 @@ static void list_fill(ui_page_t *p, list_ctx_t *c)
         if (kind_shows(kind, &nodes[i])) nodes[k++] = nodes[i];
     }
     n = k;
-    bool photos = c->area == SG_AREA_PHOTOS, top = c->parent == 0;
+    bool top = c->parent == 0;
     char sub[96], t[64];
     /* the folders: contact folders and own ones (at the top), or all */
     lv_obj_t *card_c = NULL, *card_f = NULL;
@@ -465,79 +619,23 @@ static void list_fill(ui_page_t *p, list_ctx_t *c)
     /* the items: at the top "not in a folder", in a folder by day */
     int items = 0;
     for (int i = 0; i < n; i++) items += !nodes[i].folder;
-    int32_t today = ui_day_of((int64_t)time(NULL));
-    int group = -1;
-    lv_obj_t *grid = NULL, *card = NULL;
     if (items && top) {
         snprintf(t, sizeof(t), ui_str(S_CAP_LOOSE), items);
         ui_cap(c->col, t);
     }
-    for (int i = 0; i < n; i++) {
-        const sg_files_node_t *f = &nodes[i];
-        if (f->folder) continue;
-        if (!top) {
-            int32_t d = today - ui_day_of(f->added);
-            int g = d <= 0 ? 0 : d == 1 ? 1 : d <= 7 ? 2 : 3;
-            if (g != group) {
-                static const ui_str_t cap[] = { S_CAP_TODAY, S_CAP_YESTERDAY, S_CAP_WEEK, S_CAP_EARLIER };
-                ui_cap(c->col, ui_str(cap[g]));
-                group = g;
-                grid = card = NULL;
-            }
-        }
-        if (photos) {
-            if (!grid) {
-                grid = ui_box(c->col);
-                lv_obj_set_size(grid, lv_pct(100), LV_SIZE_CONTENT);
-                lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-                lv_obj_set_style_pad_column(grid, CELL_GAP, 0);
-                lv_obj_set_style_pad_row(grid, CELL_GAP, 0);
-            }
-            lv_obj_t *box = ui_box(grid);
-            lv_obj_set_size(box, CELL, CELL);
-            lv_obj_set_style_radius(box, 14, 0);
-            lv_obj_set_style_clip_corner(box, true, 0);
-            lv_obj_set_style_bg_color(box, UI_COL(UI_C_SURFACE), 0);
-            lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-            lv_obj_set_clickable(box, true);
-            lv_obj_add_event_cb(box, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
-            cell_t *k = cell_add(c, f->id, box);
-            if (f->kind == SG_XFTP_KIND_VIDEO) video_mark(box, f->duration);
-            if (c->select) {
-                bool on = sel_has(f->id);
-                if (on) {
-                    lv_obj_set_style_border_width(box, 3, 0);
-                    lv_obj_set_style_border_color(box, UI_COL(UI_C_ACC), 0);
-                    lv_obj_set_style_border_post(box, true, 0);     /* over the picture */
-                } else {
-                    lv_obj_set_style_opa(box, 184, 0);
-                }
-                lv_obj_t *m = check_mark(box, on);
-                lv_obj_align(m, LV_ALIGN_TOP_RIGHT, -8, 8);
-                if (k) k->mark = m;
-            }
-        } else {
-            if (!card) card = ui_card(c->col);
-            item_sub(f, false, sub, sizeof(sub));
-            lv_obj_t *r;
-            const char *title = f->name;
-            char vt[48];
-            if (f->area == SG_AREA_VOICE) {
-                snprintf(vt, sizeof(vt), "%s", ui_str(S_FILE_VOICE));
-                title = vt;
-            }
-            row_new(card, &r, title, sub, false);
-            lv_obj_t *mk = icon_tile(r, f->area == SG_AREA_VOICE ? &ui_img_mic_22
-                                         : f->area == SG_AREA_NOTES ? NULL : &ui_img_doc_20, 0x1E1E21);
-            if (f->area == SG_AREA_NOTES) {
-                lv_obj_delete(mk);
-                mk = ui_icon(r, &ui_img_lr_note_44, 44);
-            }
-            lv_obj_move_to_index(mk, 0);
-            if (c->select) check_mark(r, sel_has(f->id));
-            lv_obj_add_event_cb(r, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
-        }
+    /* the first screenfuls now, the rest after (items_more): a view
+     * switch or a page shows at once (addendum 3: 100 entries took 460 to
+     * 740 ms to build and lay out) */
+    items_free(c);
+    if (items) c->rest = heap_caps_malloc((size_t)items * sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
+    for (int i = 0; c->rest && i < n; i++) {
+        if (!nodes[i].folder) c->rest[c->n_rest++] = nodes[i];
     }
+    c->b_today = ui_day_of((int64_t)time(NULL));
+    c->b_group = -1;
+    c->b_top = top;
+    c->b_grid = c->b_card = NULL;
+    items_build(c, ITEMS_FIRST);
     sodium_memzero(nodes, LIST_MAX * sizeof(sg_files_node_t));
     heap_caps_free(nodes);
 }
@@ -579,15 +677,17 @@ static void title_two(lv_obj_t *bar, const char *title, const char *sub)
 {
     lv_obj_t *h = lv_obj_get_child(bar, 1);
     if (h) lv_obj_set_hidden(h, true);
+    /* room for Back on the left, the view switch and a folder's menu on
+     * the right (addendum 3) */
     lv_obj_t *box = ui_box(bar);
-    lv_obj_set_size(box, UI_W - 2 * 76, LV_SIZE_CONTENT);
+    lv_obj_set_size(box, UI_W - 2 * 124, LV_SIZE_CONTENT);
     lv_obj_center(box);
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *t = ui_label(box, UI_F_TITLE, UI_C_TEXT, 28, title);
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_max_width(t, UI_W - 2 * 76, 0);
-    ui_label(box, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, sub);
+    lv_obj_set_style_max_width(t, UI_W - 2 * 124, 0);
+    ui_meta(ui_label(box, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, sub));
 }
 
 static void folder_menu(lv_event_t *e);
@@ -598,6 +698,7 @@ static void list_refill(ui_page_t *p)
     list_ctx_t *c = p->ctx;
     /* the cells' pictures first: their images go with the rows */
     cells_free(c);
+    c->items = NULL;
     for (int i = (int)lv_obj_get_child_count(c->col) - 1; i >= 0; i--) {
         lv_obj_t *o = lv_obj_get_child(c->col, i);
         if (o != c->seg) lv_obj_delete(o);
@@ -614,6 +715,51 @@ static void kind_changed(lv_event_t *e)
     kind_set(c->parent, k);
     ESP_LOGI(TAG, "photos & videos: showing %s", k == KIND_VIDEOS ? "videos" : k == KIND_PHOTOS ? "photos" : "all");
     list_refill(p);
+}
+
+/* the view switch shows the view it switches to */
+static void view_paint(list_ctx_t *c)
+{
+    if (!c->view) return;
+    bool grid = ui_vault_grid(c->area);
+    lv_image_set_src(c->view_img, grid ? &ui_img_view_list : &ui_img_view_grid);
+    ui_a11y_name(c->view, ui_str(grid ? S_VIEW_LIST : S_VIEW_GRID));
+}
+
+static void view_switch(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    if (!p || ui_nav_top() != p || ui_nav_busy()) return;
+    list_ctx_t *c = p->ctx;
+    bool grid = !ui_vault_grid(c->area);
+    ui_vault_grid_set(c->area, grid);
+    ESP_LOGI(TAG, "vault area %d: %s", c->area, grid ? "thumbnails" : "the detail list");
+    view_paint(c);
+    list_refill(p);
+    /* at once, with the list rows' motion: the rows or tiles in view (not
+     * the card of all of them as one) */
+    ui_nav_rows_play(p, c->items ? c->items : c->col);
+}
+
+/* round, 44 px, its tap area 60 x 60, at the header's right (left of a
+ * folder's menu) */
+static void view_button(ui_page_t *p, lv_obj_t *bar, bool folder)
+{
+    list_ctx_t *c = p->ctx;
+    lv_obj_t *b = ui_box(bar);
+    lv_obj_set_size(b, 44, 44);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(b, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(b, true);
+    lv_obj_set_ext_click_area(b, 8);
+    ui_style_pressable(b, UI_C_LINE);
+    lv_obj_align(b, LV_ALIGN_RIGHT_MID, folder ? -12 - 48 - 6 : -16, 0);
+    c->view = b;
+    c->view_img = lv_image_create(b);
+    lv_obj_center(c->view_img);
+    lv_obj_add_event_cb(b, view_switch, LV_EVENT_CLICKED, p);
+    view_paint(c);
 }
 
 /* Photos & videos: All · Photos · Videos under the title */
@@ -656,6 +802,7 @@ static void list_build(ui_page_t *p, int area, uint32_t parent)
         lv_obj_center(lv_obj_get_child(d, 0));
         lv_obj_add_event_cb(d, folder_menu, LV_EVENT_CLICKED, p);
     }
+    view_button(p, bar, folder);
     c->col = list_col(p, 32 + 58 + 18);
     kind_bar(p);
     list_fill(p, c);
@@ -669,6 +816,7 @@ static void list_destroy(ui_page_t *p)
     if (c->t) lv_timer_delete(c->t);
     c->t = NULL;
     cells_free(c);
+    items_free(c);
 }
 
 static void area_build(ui_page_t *p)

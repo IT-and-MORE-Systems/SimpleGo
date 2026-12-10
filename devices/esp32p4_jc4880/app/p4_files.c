@@ -22,6 +22,7 @@
 #include "p4_files.h"
 #include "p4_wifi.h"
 #include "ui_main.h"
+#include "theme/ui_tokens.h"
 #include "sg_files.h"
 #include "sg_image.h"
 #include "sg_mem.h"
@@ -910,9 +911,72 @@ static int diag_walk(uint32_t parent, int idx, int depth)
     return idx;
 }
 
+/* "files fill AREA N": an own folder "T100" in AREA filled with copies of
+ * the area's items up to N (a copy shares the stored file: nothing more on
+ * the card); "files unfill AREA": that folder goes (addendum 3: the views
+ * with 100 entries). Counts only in the log. */
+static int fill_collect(int area, uint32_t parent, uint32_t *ids, int n, int cap, int depth)
+{
+    if (depth > SG_FILES_DEPTH_MAX) return n;
+    sg_files_node_t *v = heap_caps_calloc(128, sizeof(*v), MALLOC_CAP_SPIRAM);
+    if (!v) return n;
+    int k = sg_files_list((sg_area_t)area, parent, v, 128);
+    for (int i = 0; i < k && i < 128 && n < cap; i++) {
+        if (v[i].folder) {
+            if (strcmp(v[i].name, "T100") != 0) n = fill_collect(area, v[i].id, ids, n, cap, depth + 1);
+        } else {
+            ids[n++] = v[i].id;
+        }
+    }
+    sodium_memzero(v, 128 * sizeof(*v));
+    heap_caps_free(v);
+    return n;
+}
+
+static uint32_t fill_folder(int area)
+{
+    sg_files_node_t *v = heap_caps_calloc(128, sizeof(*v), MALLOC_CAP_SPIRAM);
+    uint32_t id = 0;
+    int k = v ? sg_files_list((sg_area_t)area, 0, v, 128) : 0;
+    for (int i = 0; i < k && i < 128 && !id; i++) {
+        if (v[i].folder && strcmp(v[i].name, "T100") == 0) id = v[i].id;
+    }
+    if (v) heap_caps_free(v);
+    return id;
+}
+
+static void test_fill(int area, int want)
+{
+    uint32_t src[64];
+    int ns = fill_collect(area, 0, src, 0, 64, 0);
+    uint32_t f = fill_folder(area);
+    if (!f && sg_files_folder_new((sg_area_t)area, 0, "T100", &f) != SG_FILES_OK) f = 0;
+    if (!ns || !f) {
+        ESP_LOGW(TAG, "fill: %d item(s) to copy, folder %s", ns, f ? "there" : "not made");
+        return;
+    }
+    int64_t t0 = esp_timer_get_time();
+    int have = sg_files_count_in(f), made = 0;
+    for (int i = 0; have < want && i < want * 2; i++) {
+        uint32_t c = 0;
+        if (sg_files_copy(src[i % ns], f, &c) == SG_FILES_OK) {
+            have++;
+            made++;
+        }
+    }
+    ESP_LOGI(TAG, "fill: %d copies made, %d in the test folder, %lld ms", made, have,
+             (long long)((esp_timer_get_time() - t0) / 1000));
+}
+
 bool p4_files_test_line(const char *line)
 {
-    if (strcmp(line, "files pics") == 0) {
+    int fa = 0, fn = 0;
+    if (sscanf(line, "files fill %d %d", &fa, &fn) == 2 && fa >= 0 && fa < SG_AREA_COUNT && fn > 0 && fn <= 200) {
+        test_fill(fa, fn);
+    } else if (sscanf(line, "files unfill %d", &fa) == 1 && fa >= 0 && fa < SG_AREA_COUNT) {
+        uint32_t f = fill_folder(fa);
+        ESP_LOGI(TAG, "unfill: %s", !f ? "no test folder" : sg_files_delete(f) == SG_FILES_OK ? "gone" : "failed");
+    } else if (strcmp(line, "files pics") == 0) {
         int n = diag_walk(0, 0, 0);
         ESP_LOGI(TAG, "pics: %d photo(s) in the vault", n);
     } else if (strcmp(line, "files servers") == 0) sg_xftp_rx_log_servers(tor_mode());
@@ -1166,6 +1230,44 @@ void p4_files_pic_release(int handle)
     unlock();
 }
 
+/* the picture task waits a little at each decode step while the screen is
+ * touched or just was (a scroll and its throw keep PSRAM's bandwidth:
+ * addendum 3, the vault's lists at 60 fps while thumbnails decode) */
+static volatile bool s_img_may_pause;    /* the decode running: a vault thumbnail */
+
+static void img_pause(void)
+{
+    if (s_img_may_pause && lv_display_get_inactive_time(NULL) < 400) vTaskDelay(pdMS_TO_TICKS(8));
+}
+
+/* A vault thumbnail's corners rounded into the colour it is shown on (the
+ * grid: the page's ground; a row: a card), anti-aliased (4 x 4 samples):
+ * the tiles need no clip_corner, which drew a mask layer per tile and held
+ * the grid's scroll at 47 fps (addendum 3). BGR888. */
+static void round_corners(const sg_image_t *img, int r, uint32_t rgb)
+{
+    if (!img->pixels || img->width < 2 * r || img->height < 2 * r) return;
+    const uint8_t bg[3] = { (uint8_t)(rgb & 0xFF), (uint8_t)((rgb >> 8) & 0xFF), (uint8_t)((rgb >> 16) & 0xFF) };
+    int w = img->width, h = img->height;
+    for (int y = 0; y < r; y++) {
+        for (int x = 0; x < r; x++) {
+            int in = 0;
+            for (int sy = 0; sy < 4; sy++) {
+                for (int sx = 0; sx < 4; sx++) {
+                    float dx = r - (x + (sx + 0.5f) / 4), dy = r - (y + (sy + 0.5f) / 4);
+                    in += dx * dx + dy * dy <= (float)(r * r);
+                }
+            }
+            if (in == 16) continue;
+            int cx[4] = { x, w - 1 - x, x, w - 1 - x }, cy[4] = { y, y, h - 1 - y, h - 1 - y };
+            for (int k = 0; k < 4; k++) {
+                uint8_t *p = img->pixels + (size_t)cy[k] * img->stride + (size_t)cx[k] * 3;
+                for (int c = 0; c < 3; c++) p[c] = (uint8_t)((p[c] * in + bg[c] * (16 - in) + 8) / 16);
+            }
+        }
+    }
+}
+
 /* the bytes of a picture to decode (a copy the caller frees) */
 static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, uint8_t **buf, size_t *len,
                      bool *store_buf)
@@ -1338,8 +1440,9 @@ static void decode_one(pic_t *p)
             bool hd = which == P4_PIC_VIEWER_HD;
             bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV || hd;
             bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
-            uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_W;
-            uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? 44 : thumb ? 136 : P4_PIC_BUBBLE_H;
+            uint16_t sm = which == P4_PIC_ROW ? 48 : 44;       /* a row's thumbnail: 48 (addendum 3) */
+            uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? sm : thumb ? 136 : P4_PIC_BUBBLE_W;
+            uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? sm : thumb ? 136 : P4_PIC_BUBBLE_H;
             size_t hd_bytes = 0;
             if (hd && !hd_box(buf, len, &bw, &bh, &hd_bytes)) {
                 rc = SG_IMAGE_ERR_NOMEM;        /* nothing sharper to have: the viewer keeps its picture */
@@ -1350,8 +1453,10 @@ static void decode_one(pic_t *p)
                     s_hd_alloc.ctx = block;
                     lim.out_alloc = &s_hd_alloc;
                 }
+                s_img_may_pause = which == P4_PIC_THUMB || which == P4_PIC_ROW;
                 rc = sg_image_decode_ex(buf, len, bw, bh, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
                                         &lim, &img);
+                s_img_may_pause = false;
             }
             if (hd && rc == SG_IMAGE_OK && img.out_alloc == &s_hd_alloc) {
                 /* kept in the block while the viewer zooms */
@@ -1376,6 +1481,8 @@ static void decode_one(pic_t *p)
                      (long long)((t1 - t0) / 1000), (unsigned)(used / 1024), (unsigned)(img.heap_peak / 1024),
                      (unsigned)((ps_free - img.heap_peak - img.len) / 1024));
             if (rc == SG_IMAGE_ERR_CANCELLED && s_run) retry = true;
+            if (rc == SG_IMAGE_OK && which == P4_PIC_THUMB) round_corners(&img, 14, UI_C_BACKGROUND);
+            if (rc == SG_IMAGE_OK && which == P4_PIC_ROW) round_corners(&img, 12, UI_C_SURFACE);
         }
     }
     if (buf) {
@@ -1470,6 +1577,7 @@ void p4_files_start(void)
     if (!s_slots) s_slots = heap_caps_calloc(SLOT_N, SLOT_BYTES, MALLOC_CAP_SPIRAM);
     s_slot_used = 0;
     unlock();
+    sg_image_set_pause(img_pause);
     if (!s_slots) ESP_LOGW(TAG, "no block for the bubble pictures: they come from the heap");
     if (!s_ent || !s_pic) {
         ESP_LOGE(TAG, "no memory for the file table");

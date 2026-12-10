@@ -863,7 +863,8 @@ static bool do_page(const char *s)
 {
     (void)s;
     ui_page_t *p = ui_nav_top();
-    ESP_LOGI(TAG, "page %s", p ? p->def->name : "-");  // log-ok: fixed page name, no user data
+    ESP_LOGI(TAG, "page %s (transition %d, busy %d, calm %d)", p ? p->def->name : "-", ui_nav_tr_now(),  // log-ok: fixed page name, no user data
+             ui_nav_busy(), ui_nav_calm());
     return true;
 }
 
@@ -1031,6 +1032,29 @@ static void find_text(const char *text, bool last)
     else ESP_LOGI(TAG, "find: not on the screen");
 }
 
+/* "hit X Y": what a press at X,Y would reach: the object and its parents,
+ * their kind and whether they take presses (no text) */
+static void hit_test(int x, int y)
+{
+    lvgl_port_lock(0);
+    lv_point_t pt = { x, y };
+    lv_obj_t *o = lv_indev_search_obj(lv_screen_active(), &pt);
+    lv_obj_t *top = lv_layer_top() ? lv_indev_search_obj(lv_layer_top(), &pt) : NULL;
+    char line[256];
+    int n = snprintf(line, sizeof(line), "hit: %s", top ? "top layer, " : "");
+    for (int depth = 0; o && depth < 8 && n < (int)sizeof(line) - 40; depth++, o = lv_obj_get_parent(o)) {
+        const lv_obj_class_t *k = lv_obj_get_class(o);
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        n += snprintf(line + n, sizeof(line) - (size_t)n, "%s%s%s(%dx%d)", depth ? " < " : "",
+                      k == &lv_label_class ? "label" : k == &lv_image_class ? "image" : k == &lv_arc_class ? "arc" : "obj",
+                      lv_obj_is_clickable(o) ? "*" : "", (int)lv_area_get_width(&a),
+                      (int)lv_area_get_height(&a));
+    }
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "%s", line);
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
@@ -1039,6 +1063,8 @@ bool ui_test_line(const char *line)
         tap(a, b);
     } else if (strncmp(line, "find ", 5) == 0) {
         find_text(line + 5, false);
+    } else if (sscanf(line, "hit %d %d", &a, &b) == 2) {
+        hit_test(a, b);
     } else if (strncmp(line, "findlast ", 9) == 0) {
         find_text(line + 9, true);
     } else if ((e = 0, sscanf(line, "swipe %d %d %d %d %d", &a, &b, &c, &d, &e)) >= 4) {

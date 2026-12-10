@@ -213,6 +213,11 @@ ui_page_t *ui_nav_find(const ui_page_def_t *def)
     return NULL;
 }
 
+int ui_nav_tr_now(void)
+{
+    return s_tr.on ? (int)s_tr.tr : -1;
+}
+
 bool ui_nav_busy(void)
 {
     /* the rows' composition never holds anything up */

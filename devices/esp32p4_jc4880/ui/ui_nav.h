@@ -247,6 +247,9 @@ typedef struct {
 bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *bands, int n,
                   lv_obj_t *const *els, const uint16_t *delays, const uint8_t *kinds, int n_els, uint32_t ms);
 
+/** For a test: the transition running (ui_tr_t), -1 none */
+int ui_nav_tr_now(void);
+
 /** A sheet over the top page p moves in the composer (ms: its rise).
  *  in: the backdrop bd (laid out with the panel pn at rest) shows: the
  *  page dims to UI_C_DIM_OPA, pn rises from below the screen with its

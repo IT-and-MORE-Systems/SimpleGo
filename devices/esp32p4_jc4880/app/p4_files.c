@@ -370,6 +370,16 @@ bool p4_files_unknown_host(int slot, const char *msg_id, char *out, size_t cap)
     return ok;
 }
 
+int p4_files_unknown_count(int slot, const char *msg_id)
+{
+    if (!s_mx || !id_ok(slot, msg_id)) return 0;
+    lock();
+    int h = sg_xftp_rx_find(slot, msg_id);
+    int n = h >= 0 ? sg_xftp_rx_unapproved(h, tor_mode()) : 0;
+    unlock();
+    return n < 0 ? 0 : n;
+}
+
 bool p4_files_take_ask(int slot, char *msg_id)
 {
     if (!s_mx || !s_ent || !msg_id) return false;

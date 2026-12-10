@@ -335,17 +335,24 @@ static void warn_build(ui_page_t *p)
     lv_obj_t *ct = ui_label(cc, UI_F_LABEL, UI_C_TEXT, 21, t);
     lv_obj_set_width(ct, lv_pct(100));
     lv_label_set_long_mode(ct, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_t *hl = ui_label(cc, UI_F_MONO, UI_C_TEXT_SECONDARY_STRONG, 19, host);
+    /* a file on several servers it does not know: how many (one
+     * "Always" trusts all of them) */
+    int nsrv = s_warn.id[0] ? p4_files_unknown_count(s_warn.slot, s_warn.id) : 0;
+    char hosts[SG_XFTP_HOST_MAX + 40];
+    if (nsrv > 1) snprintf(hosts, sizeof(hosts), ui_str(S_US_HOSTS_MORE), host, nsrv - 1);
+    else snprintf(hosts, sizeof(hosts), "%s", host);
+    lv_obj_t *hl = ui_label(cc, UI_F_MONO, UI_C_TEXT_SECONDARY_STRONG, 19, hosts);
     lv_obj_set_width(hl, lv_pct(100));
     lv_label_set_long_mode(hl, LV_LABEL_LONG_MODE_DOTS);
     sodium_memzero(host, sizeof(host));
+    sodium_memzero(hosts, sizeof(hosts));
 
     lv_obj_t *gap = ui_box(col);
     lv_obj_set_width(gap, 1);
     lv_obj_set_flex_grow(gap, 1);
 
     /* the choices: the gold plate with its line, the outlined one, Not now */
-    lv_obj_t *always = ui_plate(col, ui_str(S_US_ALWAYS), tap_always, NULL);
+    lv_obj_t *always = ui_plate(col, ui_str(nsrv > 1 ? S_US_ALWAYS_N : S_US_ALWAYS), tap_always, NULL);
     lv_obj_set_ignore_layout(always, false);    /* in the column, not at the bottom */
     lv_obj_set_size(always, lv_pct(100), 62);
     lv_obj_t *arow = lv_obj_get_child(always, 0);

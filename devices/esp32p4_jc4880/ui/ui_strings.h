@@ -403,7 +403,9 @@ typedef enum {
     S_US_CHIP_FILE,
     S_US_CHIP_VOICE,
     S_US_ALWAYS,
+    S_US_ALWAYS_N,              /* the file comes from several unknown servers */
     S_US_ALWAYS_SUB,
+    S_US_HOSTS_MORE,            /* %s: the first host, %d: how many more servers */
     S_US_ONCE,
     S_US_NOT_NOW,
     S_USI_TITLE,

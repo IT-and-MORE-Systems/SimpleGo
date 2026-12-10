@@ -99,6 +99,8 @@ void p4_files_cancel(int slot, const char *msg_id);
 void p4_files_decline(int slot, const char *msg_id);
 /* The host the warning names (shown, never logged). */
 bool p4_files_unknown_host(int slot, const char *msg_id, char *out, size_t cap);
+/* How many of the file's servers need the warning (0: none) */
+int p4_files_unknown_count(int slot, const char *msg_id);
 /* A file of this chat whose warning was not shown yet: its message id
  * (SG_XFTP_MSGID_MAX + 1); it counts as shown from now on. */
 bool p4_files_take_ask(int slot, char *msg_id);

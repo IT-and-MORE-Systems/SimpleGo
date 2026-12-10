@@ -75,7 +75,8 @@ typedef struct {
     uint8_t version;
     uint8_t accent;             /* 0 gold .. UI_ACCENT_COUNT-1 */
     uint8_t go_field;           /* 1: GO in the conversation's field */
-    uint8_t reserved;
+    uint8_t by_name;            /* 1: the chat list's Contacts by name (A-Z);
+                                 * 0 (older records too): by the last message */
     ui_bg_prefs_t bg;           /* version 2 */
     uint8_t pad[2];
 } appear_t;
@@ -111,6 +112,7 @@ void ui_appear_load(void)
          * place, the backgrounds as by default */
         s_appear.accent = a.accent;
         s_appear.go_field = a.go_field ? 1 : 0;
+        s_appear.by_name = a.version == APPEAR_VERSION && a.by_name == 1 ? 1 : 0;
         if (a.version == APPEAR_VERSION && bg_valid(&a.bg)) s_appear.bg = a.bg;
     }
     ui_accent_apply_now(s_appear.accent);
@@ -182,6 +184,18 @@ void ui_go_in_field_set(bool on)
 {
     if ((s_appear.go_field != 0) == on) return;
     s_appear.go_field = on ? 1 : 0;
+    appear_save();
+}
+
+bool ui_contacts_by_name(void)
+{
+    return s_appear.by_name != 0;
+}
+
+void ui_contacts_by_name_set(bool on)
+{
+    if ((s_appear.by_name != 0) == on) return;
+    s_appear.by_name = on ? 1 : 0;
     appear_save();
 }
 

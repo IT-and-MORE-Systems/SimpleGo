@@ -302,6 +302,9 @@ typedef enum {
     S_CAP_ACCENT,
     S_ACCENT_NOTE,
     S_CAP_IN_CONV,
+    S_CAP_SORT,                 /* how the chat list's Contacts are sorted */
+    S_SORT_LAST,
+    S_SORT_NAME,
     S_GO_IN_DOCK,
     S_GO_IN_FIELD,
     /* Phone 17: a conversation's field */

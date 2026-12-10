@@ -65,6 +65,11 @@ void ui_appear_set_accent(int accent);
 bool ui_appear_pick(int accent);
 bool ui_appear_busy(void);
 
+/** The chat list's Contacts sorted by name, A-Z (false: by the last
+ *  message, the default); stored with the accent */
+bool ui_contacts_by_name(void);
+void ui_contacts_by_name_set(bool on);
+
 /** GO in the field of a conversation (false: GO in the dock) */
 bool ui_go_in_field(void);
 void ui_go_in_field_set(bool on);

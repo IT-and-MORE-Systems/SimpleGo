@@ -381,6 +381,12 @@ typedef struct {
     lv_obj_t *pos[2];
 } appear_ctx_t;
 
+/* the chat list's Contacts: by the last message or by name */
+static void sort_changed(lv_event_t *e)
+{
+    ui_contacts_by_name_set(ui_segment_get(lv_event_get_current_target(e)) == 1);
+}
+
 static void appear_pick(lv_event_t *e)
 {
     ui_appear_pick(ui_accent_grid_index(e));
@@ -497,6 +503,13 @@ static void appear_build(ui_page_t *p)
     c->pos[1] = pos_card(p, row, true);
     pos_paint(c->pos[0], !ui_go_in_field());
     pos_paint(c->pos[1], ui_go_in_field());
+    /* Sascha (addendum 2): some like their contacts A-Z */
+    lv_obj_t *gap2 = ui_box(col);
+    lv_obj_set_size(gap2, 1, 4);
+    cap_gap(col, ui_str(S_CAP_SORT), true);
+    const char *sorts[2] = { ui_str(S_SORT_LAST), ui_str(S_SORT_NAME) };
+    lv_obj_t *seg = ui_segment(col, sorts, 2, ui_contacts_by_name() ? 1 : 0, sort_changed, p);
+    lv_obj_set_width(seg, lv_pct(100));
 }
 
 const ui_page_def_t ui_pg_set_appear = {

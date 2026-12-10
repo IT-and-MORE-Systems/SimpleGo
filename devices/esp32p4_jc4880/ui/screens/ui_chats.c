@@ -7,7 +7,7 @@
  * (sg_contact_state), and the last message, time and unread count from
  * the chat summaries the core keeps in RAM (sg_chat_summary). Three
  * segments (Sascha, Phone 18 addendum 2): "Contacts" lists every contact,
- * by the last message; "Unread" only
+ * by the last message or by name (Settings > Appearance); "Unread" only
  * those with messages not read yet, by the last message; "Vault" shows
  * VaultHome itself. The vault has no row among the chats.
  *
@@ -269,7 +269,7 @@ static void list_fill(ui_page_t *p)
         ui_contact_name(i, e[n].name, sizeof(e[n].name));
         n++;
     }
-    bool name = false;     /* Contacts: by the last message */
+    bool name = c->mode == 0 && ui_contacts_by_name();
     qsort(e, n, sizeof(entry_t), name ? by_name : by_time);
     for (int i = 0; i < n; i++) ui_chat_row(c->list, e[i].idx, false, true);
     lv_free(e);

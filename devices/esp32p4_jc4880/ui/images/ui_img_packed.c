@@ -154,6 +154,8 @@ extern const uint8_t ui_img_lr_move_52_z[4393];
 extern const uint8_t ui_img_lr_copy_52_z[4299];
 extern const uint8_t ui_img_lr_pencil_52_z[4163];
 extern const uint8_t ui_img_lr_trash_52_z[4253];
+extern const uint8_t ui_img_lr_shield_52_z[4449];
+extern const uint8_t ui_img_shield_dark_20_z[277];
 extern const uint8_t ui_img_lr_amber_96_z[11144];
 extern const uint8_t ui_img_amber_halo_z[3692];
 extern const uint8_t ui_img_lr_help_40_z[3715];
@@ -176,6 +178,13 @@ extern const uint8_t ui_img_lr_mic_44_z[3667];
 extern const uint8_t ui_img_lr_plus_44_z[3436];
 extern const uint8_t ui_img_doc_20_z[118];
 extern const uint8_t ui_img_lr_video_44_z[3793];
+extern const uint8_t ui_img_shield_clean_z[735];
+extern const uint8_t ui_img_shield_meta_z[675];
+extern const uint8_t ui_img_shield_loc_z[748];
+extern const uint8_t ui_img_shield_unknown_z[769];
+extern const uint8_t ui_img_shield_clean_14_z[203];
+extern const uint8_t ui_img_shield_meta_14_z[157];
+extern const uint8_t ui_img_shield_loc_14_z[205];
 extern const uint8_t ui_img_lr_docs_44_z[3911];
 extern const uint8_t ui_img_lr_pencil_44_z[3812];
 extern const uint8_t ui_img_mic_22_z[226];
@@ -371,6 +380,8 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_copy_52, ui_img_lr_copy_52_z, 4299 },
     { &ui_img_lr_pencil_52, ui_img_lr_pencil_52_z, 4163 },
     { &ui_img_lr_trash_52, ui_img_lr_trash_52_z, 4253 },
+    { &ui_img_lr_shield_52, ui_img_lr_shield_52_z, 4449 },
+    { &ui_img_shield_dark_20, ui_img_shield_dark_20_z, 277 },
     { &ui_img_lr_amber_96, ui_img_lr_amber_96_z, 11144 },
     { &ui_img_amber_halo, ui_img_amber_halo_z, 3692 },
     { &ui_img_lr_help_40, ui_img_lr_help_40_z, 3715 },
@@ -393,6 +404,13 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_plus_44, ui_img_lr_plus_44_z, 3436 },
     { &ui_img_doc_20, ui_img_doc_20_z, 118 },
     { &ui_img_lr_video_44, ui_img_lr_video_44_z, 3793 },
+    { &ui_img_shield_clean, ui_img_shield_clean_z, 735 },
+    { &ui_img_shield_meta, ui_img_shield_meta_z, 675 },
+    { &ui_img_shield_loc, ui_img_shield_loc_z, 748 },
+    { &ui_img_shield_unknown, ui_img_shield_unknown_z, 769 },
+    { &ui_img_shield_clean_14, ui_img_shield_clean_14_z, 203 },
+    { &ui_img_shield_meta_14, ui_img_shield_meta_14_z, 157 },
+    { &ui_img_shield_loc_14, ui_img_shield_loc_14_z, 205 },
     { &ui_img_lr_docs_44, ui_img_lr_docs_44_z, 3911 },
     { &ui_img_lr_pencil_44, ui_img_lr_pencil_44_z, 3812 },
     { &ui_img_mic_22, ui_img_mic_22_z, 226 },

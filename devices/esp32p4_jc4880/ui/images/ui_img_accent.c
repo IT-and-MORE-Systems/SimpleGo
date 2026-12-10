@@ -115,6 +115,7 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_lr_copy_52,
     &ui_img_lr_pencil_52,
     &ui_img_lr_trash_52,
+    &ui_img_lr_shield_52,
     &ui_img_lr_help_40,
     &ui_img_server_16,
     &ui_img_lock_16,

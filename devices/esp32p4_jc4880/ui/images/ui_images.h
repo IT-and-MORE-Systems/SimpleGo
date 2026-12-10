@@ -200,6 +200,8 @@ extern lv_image_dsc_t ui_img_lr_move_52;   /* 80x80, FileDetail, VaultSelect: mo
 extern lv_image_dsc_t ui_img_lr_copy_52;   /* 80x80, FileDetail, VaultSelect: copy (accent) */
 extern lv_image_dsc_t ui_img_lr_pencil_52;   /* 80x80, FileDetail: rename (accent) */
 extern lv_image_dsc_t ui_img_lr_trash_52;   /* 80x80, FileDetail, VaultSelect: delete (accent) */
+extern lv_image_dsc_t ui_img_lr_shield_52;   /* 80x80, VaultSelectMeta: clean (addendum 4) (accent) */
+extern lv_image_dsc_t ui_img_shield_dark_20;   /* 20x20, FileMeta: Remove metadata */
 extern lv_image_dsc_t ui_img_lr_amber_96;   /* 152x152, UnknownServerFull: the warning ring */
 extern lv_image_dsc_t ui_img_amber_halo;   /* 236x236, UnknownServerFull: the glow behind the ring (drawn in amber) */
 extern lv_image_dsc_t ui_img_lr_help_40;   /* 68x68, UnknownServerFull: about file servers (accent) */
@@ -222,6 +224,13 @@ extern lv_image_dsc_t ui_img_lr_mic_44;   /* 72x72, VaultHome: Voice messages (a
 extern lv_image_dsc_t ui_img_lr_plus_44;   /* 72x72, VaultMove: new folder (accent) */
 extern lv_image_dsc_t ui_img_doc_20;   /* 20x20, vault rows: a file (accent) */
 extern lv_image_dsc_t ui_img_lr_video_44;   /* 72x72, Vault6Home: Videos (accent) */
+extern lv_image_dsc_t ui_img_shield_clean;   /* 30x30, Vault: nothing identifying found */
+extern lv_image_dsc_t ui_img_shield_meta;   /* 30x30, Vault: metadata present */
+extern lv_image_dsc_t ui_img_shield_loc;   /* 30x30, Vault: a location present */
+extern lv_image_dsc_t ui_img_shield_unknown;   /* 30x30, Vault: a type not read yet */
+extern lv_image_dsc_t ui_img_shield_clean_14;   /* 16x16, Vault6Home legend: clean */
+extern lv_image_dsc_t ui_img_shield_meta_14;   /* 16x16, Vault6Home legend: metadata */
+extern lv_image_dsc_t ui_img_shield_loc_14;   /* 16x16, Vault6Home legend: location */
 extern lv_image_dsc_t ui_img_lr_docs_44;   /* 72x72, Vault6Home: Documents (accent) */
 extern lv_image_dsc_t ui_img_lr_pencil_44;   /* 72x72, Vault6Home: Notes (accent) */
 extern lv_image_dsc_t ui_img_mic_22;   /* 22x22, vault rows: a voice message (accent) */
@@ -298,7 +307,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 215
+#define UI_IMG_PACKED_N 224
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -307,7 +316,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 150
+#define UI_IMG_ACCENT_N 151
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

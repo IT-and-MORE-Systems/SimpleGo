@@ -70,6 +70,9 @@ WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 # images without gold: never recoloured for an accent
 NEUTRAL = {
     'ui_img_play', 'ui_img_play_32',
+    'ui_img_shield_dark_20',
+    'ui_img_shield_clean', 'ui_img_shield_meta', 'ui_img_shield_loc', 'ui_img_shield_unknown',
+    'ui_img_shield_clean_14', 'ui_img_shield_meta_14', 'ui_img_shield_loc_14',
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
     'ui_img_key_shift_on', 'ui_img_key_backspace', 'ui_img_plate_arrow', 'ui_img_plate_arrow_off',
     'ui_img_plus_dark', 'ui_img_calc_del', 'ui_img_lr_warning_72', 'ui_img_check_dark_26',
@@ -108,6 +111,8 @@ ICONS = {
     # Phone 18 addendum 4 (Vault6Home): the six areas
     'video': '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M10.2 9.3v5.4l4.6-2.7z"/>',
     'doc_lines': '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 12.5h7M9 15.5h7M9 18.5h4.5"/>',
+    'shield_tick': '<path d="M12 3l7.5 2.8v5.7c0 4.6-3.2 8-7.5 9.4-4.3-1.4-7.5-4.8-7.5-9.4V5.8z"/>'
+                   '<path d="M8.8 12l2.3 2.3 4.2-4.4"/>',
     'pencil_line': '<path d="M4 21h16"/><path d="M7.5 17.5l-.6-3.6L15.2 5.6a1.9 1.9 0 012.7 0l.9.9a1.9 1.9 0 010 2.7l-8.3 8.3z"/>',
     'clock18': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>',
     'ban': '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7"/>',
@@ -537,6 +542,36 @@ def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_o
             g = blur(sm, 2)           # drop-shadow(0 0 4px gold .8)
             img = over(img, layer(ring_rgb, scale_alpha(g, 0.8)))
         img = over(img, layer(icon_rgb, sm))
+    return img
+
+
+SHIELD = '<path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z"/>'
+SHIELD_GLYPH = {
+    'tick': '<path d="M8.3 12.2l2.5 2.5 4.9-5.1"/>',
+    'bang': '<path d="M12 7.4v5.2M12 16.2h.01"/>',
+    'pin': '<path d="M12 16.6s-2.9-2.9-2.9-5.3a2.9 2.9 0 015.8 0c0 2.4-2.9 5.3-2.9 5.3z"/>',
+    'ask': '<path d="M9.9 9.4a2.2 2.2 0 014.2.8c0 1.5-2.1 1.9-2.1 3.2M12 16.3h.01"/>',
+}
+
+
+def shield_mark(px, rgb, glyph, glow=True):
+    """Addendum 4 (VaultSelectMeta): a shield filled in rgb with a dark
+    glyph, px high, with a soft glow of its colour (0 0 6px at .45)."""
+    m = 4 if glow else 1
+    size = px + 2 * m
+    sc = px / 24
+    s_strokes, s_fills = parse_icon(SHIELD)
+    body = fill_mask(size, s_strokes, sc, m, m)
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    if glow:
+        g = down(blur(body, 3 * SS), size)
+        img = over(img, layer(rgb, scale_alpha(g, 0.45)))
+    img = over(img, layer(rgb, down(body, size)))
+    strokes, fills = parse_icon(SHIELD_GLYPH[glyph])
+    gm = stroke_mask(size, strokes, sc, m, m, 2.2)
+    if fills:
+        gm = ImageChops.lighter(gm, fill_mask(size, fills, sc, m, m))
+    img = over(img, layer((0x0A, 0x0A, 0x0B), down(gm, size)))
     return img
 
 
@@ -1447,6 +1482,8 @@ def main() -> int:
         ('ui_img_lr_copy_52', leuchtring(52, 2.5, 'copy', 22), 'FileDetail, VaultSelect: copy'),
         ('ui_img_lr_pencil_52', leuchtring(52, 2.5, 'pencil', 22), 'FileDetail: rename'),
         ('ui_img_lr_trash_52', leuchtring(52, 2.5, 'trash18', 22), 'FileDetail, VaultSelect: delete'),
+        ('ui_img_lr_shield_52', leuchtring(52, 2.5, 'shield_tick', 22), 'VaultSelectMeta: clean (addendum 4)'),
+        ('ui_img_shield_dark_20', plain_icon('shield_tick', 20, (0x0A, 0x0A, 0x0B), 2.0), 'FileMeta: Remove metadata'),
         # Phone 18 addendum: the unknown file server (UnknownServerFull, UnknownServerInfo)
         ('ui_img_lr_amber_96', amber_ring(), 'UnknownServerFull: the warning ring'),
         ('ui_img_amber_halo', amber_halo(), 'UnknownServerFull: the glow behind the ring (drawn in amber)', 'A8'),
@@ -1471,6 +1508,13 @@ def main() -> int:
         ('ui_img_lr_plus_44', leuchtring(44, 2, 'plus', 20), 'VaultMove: new folder'),
         ('ui_img_doc_20', plain_icon('document', 20, GOLD, 1.8), 'vault rows: a file'),
         ('ui_img_lr_video_44', leuchtring(44, 2, 'video', 20), 'Vault6Home: Videos'),
+        ('ui_img_shield_clean', shield_mark(22, (0x4C, 0xC3, 0x77), 'tick'), 'Vault: nothing identifying found'),
+        ('ui_img_shield_meta', shield_mark(22, (0xF2, 0xA2, 0x3A), 'bang'), 'Vault: metadata present'),
+        ('ui_img_shield_loc', shield_mark(22, (0xF2, 0x64, 0x5A), 'pin'), 'Vault: a location present'),
+        ('ui_img_shield_unknown', shield_mark(22, (0x8A, 0x8A, 0x92), 'ask'), 'Vault: a type not read yet'),
+        ('ui_img_shield_clean_14', shield_mark(14, (0x4C, 0xC3, 0x77), 'tick', False), 'Vault6Home legend: clean'),
+        ('ui_img_shield_meta_14', shield_mark(14, (0xF2, 0xA2, 0x3A), 'bang', False), 'Vault6Home legend: metadata'),
+        ('ui_img_shield_loc_14', shield_mark(14, (0xF2, 0x64, 0x5A), 'pin', False), 'Vault6Home legend: location'),
         ('ui_img_lr_docs_44', leuchtring(44, 2, 'doc_lines', 20), 'Vault6Home: Documents'),
         ('ui_img_lr_pencil_44', leuchtring(44, 2, 'pencil_line', 20), 'Vault6Home: Notes'),
         ('ui_img_mic_22', plain_icon('mic', 22, GOLD, 1.8), 'vault rows: a voice message'),

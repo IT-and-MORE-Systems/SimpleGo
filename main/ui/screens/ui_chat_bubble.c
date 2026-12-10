@@ -265,7 +265,9 @@ static void bubble_draw_cb(lv_event_t *e)
  * delivery_status controls behavior:
  *   -1  = LIVE    -> show "...", track for updates
  *    0  = HISTORY -> show single check (sent)
- *    1+ = HISTORY -> show double check (delivered)
+ *    HISTORY_STATUS_PENDING -> "..." (waits for the contact's relay)
+ *    HISTORY_STATUS_FAILED  -> X (not sent)
+ *    other 1+ = HISTORY -> show double check (delivered)
  * ============================================================ */
 
 /* ============== Links in received messages ============== */
@@ -461,6 +463,14 @@ static void create_bubble_internal(lv_obj_t *container, const char *text,
                     break;
                 }
             }
+        } else if (delivery_status == HISTORY_STATUS_PENDING) {
+            /* HISTORY: waits for the contact's relay (sent later) */
+            lv_label_set_text(st, ST_SENDING);
+            lv_obj_set_style_text_color(st, UI_COLOR_META_DIM, 0);
+        } else if (delivery_status == HISTORY_STATUS_FAILED) {
+            /* HISTORY: not sent */
+            lv_label_set_text(st, ST_FAILED);
+            lv_obj_set_style_text_color(st, UI_COLOR_ERROR, 0);
         } else if (delivery_status >= 1) {
             /* HISTORY: delivered */
             lv_label_set_text(st, ST_DELIVERED);

@@ -21,6 +21,7 @@
 #include "reply_queue.h"   // Session 34 Phase 6: per-contact reply queues
 #include "smp_storage.h"  // 36a: smp_storage_delete for NVS key cleanup
 #include "smp_ratchet.h"  // Bug #26: ratchet_wipe_slot for contact deletion
+#include "smp_outbox.h"
 #include "smp_history.h"  // Bug #26: smp_history_delete for SD card cleanup
 #include "smp_rotation.h" // Session 49: skip RQ SUB during rotation
 #include "smp_contact_hs.h" // queues known to be gone are not subscribed
@@ -225,6 +226,7 @@ void contact_delete_local_state(int idx)
         sodium_memzero(&reply_queue_db->queues[idx], sizeof(reply_queue_t));
     }
     smp_history_delete((uint8_t)idx);   // SD file and history salt
+    outbox_delete(idx);                 // messages that waited for it
     smp_clear_42d(idx);                 // allow 42d re-handshake in this slot
     sg_core_slot_freed(idx);            // new isolation generation, its streams end
     ESP_LOGI(TAG, "Slot [%d]: NVS keys, ratchet, reply queue and history deleted", idx);

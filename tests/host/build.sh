@@ -16,6 +16,9 @@
 #                 a poisoning allocator
 # test_rx_watch   a connection that answers nothing for 60 s after a command
 #                 is lost; a slow one that answers within the limit is not
+# test_outbox     a message sent without a connection waits (PENDING) and
+#                 goes out once, in order, also after a restart; the 33rd
+#                 waiting one is refused
 # test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, LKEY, LGET, LNK, authorised
 #                 SEND, private header, queue info, queue URI mode, retry)
 # test_smp_chat   chat message bodies: JSON, JSON batch, compressed batch
@@ -79,6 +82,10 @@ gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components
 
 # a connection whose receive direction died (smp_rx_watch.h), on a virtual clock
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/private_include" "$HERE/test_rx_watch.c" -o "$OUT/test_rx_watch"
+
+# messages that wait for their contact's relay (smp_outbox.c), store and peer in memory
+gcc -O1 -Wall -Wextra -idirafter "$HERE/stub" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
+    "$R/components/simplego_core/state/smp_outbox.c" "$HERE/test_outbox.c" -o "$OUT/test_outbox"
 
 J="$IDF_PATH/components/json/cJSON"
 gcc -c -O2 -w -I "$R/components/zstd/include" "$R/components/zstd/zstd.c" -o "$OUT/zstd.o"
@@ -186,4 +193,4 @@ P4W="$R/devices/esp32p4_jc4880/ui/widgets"
 gcc -O1 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -I "$P4W" "$P4W/ui_calc_engine.c" "$HERE/test_calc.c" -o "$OUT/test_calc" -lm
 python "$HERE/calc_ref.py" "$OUT/calc_cases.txt"
 
-echo "built: $OUT/test_rx_watch $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_outbox $OUT/test_rx_watch $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

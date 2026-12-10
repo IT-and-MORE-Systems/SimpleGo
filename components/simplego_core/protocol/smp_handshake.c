@@ -104,9 +104,18 @@ void handshake_set_active(uint8_t idx) {
  *   [N+1..]  text    msgBody (UTF-8)
  */
 static char s_last_chat_msg_id[17];
+static char s_next_chat_msg_id[17];     /* handshake_use_chat_msg_id: one-shot */
 
 const char *handshake_last_chat_msg_id(void) {
     return s_last_chat_msg_id;
+}
+
+void handshake_use_chat_msg_id(const char *msg_id) {
+    if (msg_id && strlen(msg_id) == sizeof(s_next_chat_msg_id) - 1) {
+        memcpy(s_next_chat_msg_id, msg_id, sizeof(s_next_chat_msg_id));
+    } else {
+        s_next_chat_msg_id[0] = '\0';
+    }
 }
 
 static int build_chat_message(const char *message, uint8_t *output, int max_len) {
@@ -115,7 +124,10 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     // msgBody carries a random msgId the peer's reactions refer to. It is
     // drawn first, so a failed entropy pool aborts before the message
     // counter moves.
-    if (!chat_rx_new_msg_id(s_last_chat_msg_id)) {
+    if (s_next_chat_msg_id[0]) {
+        memcpy(s_last_chat_msg_id, s_next_chat_msg_id, sizeof(s_last_chat_msg_id));
+        s_next_chat_msg_id[0] = '\0';
+    } else if (!chat_rx_new_msg_id(s_last_chat_msg_id)) {
         ESP_LOGE(TAG, "no random bytes: A_MSG aborted");
         return -1;
     }

@@ -810,23 +810,28 @@ int peer_link_data(uint8_t *block, const uint8_t *link_id, uint8_t link_id_len,
 // ============== Send Chat Message ==============
 
 bool peer_send_chat_message(contact_t *contact, const char *message) {
+    return peer_send_chat_message_ex(contact, message, NULL) == PEER_SEND_OK;
+}
+
+peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *message,
+                                             const char *msg_id) {
     // Load correct peer state for THIS contact
     if (!peer_prepare_for_contact(contact)) {
         ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: peer_prepare failed!");
-        return false;
+        return PEER_SEND_FAILED;
     }
 
     // Reconnect to peer if needed
     if (!peer_state.connected) {
         if (peer_state.last_host[0] == '\0' || peer_state.last_port == 0) {
             ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: no saved peer host/port!");
-            return false;
+            return PEER_SEND_FAILED;
         }
         ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
                  peer_state.last_host, peer_state.last_port);
         if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: reconnect failed!");
-            return false;
+            return PEER_SEND_NO_CONNECTION;     /* nothing encrypted yet */
         }
         ESP_LOGI(TAG, "   [OK] Peer reconnected!");
         ESP_LOGI(TAG, "   New peer session ID prefix: %02x%02x%02x%02x",
@@ -836,13 +841,13 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
 
     if (!pending_peer.valid || !pending_peer.has_dh) {
         ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: no pending peer data!");
-        return false;
+        return PEER_SEND_FAILED;
     }
 
     uint8_t *block = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_8BIT);
     if (!block) {
         ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: malloc failed!");
-        return false;
+        return PEER_SEND_FAILED;
     }
 
     uint8_t our_dh_private[32];
@@ -859,9 +864,11 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
         ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: no reply queue for this contact");
         sodium_memzero(our_dh_private, sizeof(our_dh_private));
         free(block);
-        return false;
+        return PEER_SEND_FAILED;
     }
 
+    /* from here the message is encrypted (the ratchet moves) and written */
+    handshake_use_chat_msg_id(msg_id);
     bool ok = send_chat_message(
         peer_state.s.tls,
         block,
@@ -897,10 +904,11 @@ bool peer_send_chat_message(contact_t *contact, const char *message) {
         }
     }
 
+    handshake_use_chat_msg_id(NULL);
     if (!ok) peer_note_send_failure(contact);
     sodium_memzero(our_dh_private, sizeof(our_dh_private));
     free(block);
-    return ok;
+    return ok ? PEER_SEND_OK : PEER_SEND_FAILED;
 }
 
 // ============== Send Delivery Receipt ==============

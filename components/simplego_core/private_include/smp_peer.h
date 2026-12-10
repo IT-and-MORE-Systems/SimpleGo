@@ -88,6 +88,19 @@ bool peer_confirmation_refused(void);
 // Auftrag 44a: Send chat message to peer
 bool peer_send_chat_message(contact_t *contact, const char *message);
 
+/* Phone 18t: why a chat message was not sent */
+typedef enum {
+    PEER_SEND_OK = 0,
+    PEER_SEND_NO_CONNECTION,   /* the contact's relay was not reachable; nothing of the
+                                * message was encrypted or written (it may wait, smp_outbox.h) */
+    PEER_SEND_FAILED,          /* refused, or failed after it was encrypted or written */
+} peer_send_result_t;
+
+/** peer_send_chat_message with the reason, and the chat message id to use
+ *  (msg_id: 16 characters, or NULL for a new one). */
+peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *message,
+                                             const char *msg_id);
+
 // Auftrag 49b: Send delivery receipt to peer (enables checkmarks)
 bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8_t *msg_hash);
 

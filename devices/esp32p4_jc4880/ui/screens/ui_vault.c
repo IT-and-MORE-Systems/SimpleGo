@@ -136,9 +136,8 @@ static void area_tile(lv_obj_t *grid, int area, const lv_image_dsc_t *icon)
     ui_icon(t, icon, 44);
     lv_obj_t *n = ui_label(t, UI_F_HEAD, UI_C_TEXT, 22, ui_vault_area_name(area));
     lv_obj_set_style_pad_top(n, 6, 0);
-    char cnt[40];
-    int k = sg_files_count_area((sg_area_t)area);
-    ui_vault_count(area, k < 0 ? 0 : k, cnt, sizeof(cnt));
+    char cnt[64];
+    ui_vault_count_in(area, 0, cnt, sizeof(cnt));
     ui_label(t, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, cnt);
 }
 

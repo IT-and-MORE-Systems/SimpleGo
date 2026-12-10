@@ -440,6 +440,10 @@ typedef enum {
     S_N_FILES_1, S_N_FILES,
     S_N_VOICE_1, S_N_VOICE,
     S_N_ITEMS_1, S_N_ITEMS,
+    /* Phone 18 addendum 3: Photos & videos */
+    S_N_VIDEOS_1, S_N_VIDEOS,       /* "1 video", "%d videos" */
+    S_KIND_ALL, S_KIND_PHOTOS, S_KIND_VIDEOS,   /* the area's segment bar */
+    S_VIDEO_LATER,                  /* the viewer on a video */
     S_CAP_RECENT,
     S_CAP_CONTACTS,
     S_CAP_MY_FOLDERS,

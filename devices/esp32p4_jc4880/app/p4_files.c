@@ -902,6 +902,7 @@ static int diag_walk(uint32_t parent, int idx, int depth)
     int k = sg_files_list(SG_AREA_PHOTOS, parent, n, 128);
     for (int i = 0; i < k && i < 128; i++) {
         if (n[i].folder) idx = diag_walk(n[i].id, idx, depth + 1);
+        else if (n[i].kind == SG_XFTP_KIND_VIDEO) ESP_LOGI(TAG, "pics: #%d is a video (its preview is shown)", idx++);
         else diag_pic(n[i].id, idx++);
     }
     sodium_memzero(n, 128 * sizeof(*n));
@@ -1173,7 +1174,14 @@ static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, ui
     *len = 0;
     *store_buf = false;
     if (slot < 0) {
-        /* a vault item: its stored file */
+        /* a vault item: its stored file; a video: the preview its message
+         * carried (addendum 3; the video itself is not decoded) */
+        sg_files_node_t n;
+        if (sg_files_ready() && sg_files_get(item, &n) == SG_FILES_OK && n.kind == SG_XFTP_KIND_VIDEO) {
+            if (sg_files_item_preview(item, buf, len) != SG_FILES_OK) return false;
+            *store_buf = true;
+            return true;
+        }
         if (sg_files_ready() && sg_files_load(item, LOAD_MAX, buf, len) == SG_FILES_OK) {
             *store_buf = true;
             return true;

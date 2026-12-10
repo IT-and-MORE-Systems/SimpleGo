@@ -63,6 +63,32 @@ void ui_vault_count(int area, int n, char *out, size_t cap)
     else snprintf(out, cap, ui_str(a >= 0 ? many[a] : S_N_ITEMS), n);
 }
 
+/* "12 photos · 2 videos", "3 photos", "1 video" (Photos & videos) */
+static void count_media(int pics, int vids, char *out, size_t cap)
+{
+    char a[32], b[32];
+    if (pics == 1) snprintf(a, sizeof(a), "%s", ui_str(S_N_PHOTOS_1));
+    else snprintf(a, sizeof(a), ui_str(S_N_PHOTOS), pics);
+    if (vids == 1) snprintf(b, sizeof(b), "%s", ui_str(S_N_VIDEOS_1));
+    else snprintf(b, sizeof(b), ui_str(S_N_VIDEOS), vids);
+    if (!vids) snprintf(out, cap, "%s", a);
+    else if (!pics) snprintf(out, cap, "%s", b);
+    else snprintf(out, cap, "%s · %s", a, b);
+}
+
+/* what an area (folder 0) or a folder holds: by kind in Photos & videos */
+void ui_vault_count_in(int area, uint32_t folder, char *out, size_t cap)
+{
+    if (area == SG_AREA_PHOTOS) {
+        int pics = 0, vids = 0;
+        sg_files_count_kinds((sg_area_t)area, folder, &pics, &vids);
+        count_media(pics, vids, out, cap);
+        return;
+    }
+    int n = folder ? sg_files_count_in(folder) : sg_files_count_area((sg_area_t)area);
+    ui_vault_count(area, n < 0 ? 0 : n, out, cap);
+}
+
 static void back(lv_event_t *e)
 {
     (void)e;
@@ -90,7 +116,49 @@ typedef struct {
     lv_timer_t *t;
     bool select;                /* VaultSelect */
     lv_obj_t *count;            /* VaultSelect: "3 selected" */
+    lv_obj_t *seg;              /* Photos & videos: All · Photos · Videos */
 } list_ctx_t;
+
+/* ---- Photos & videos: which kind a place shows (addendum 3) ----
+ * kept per place (the area's top or a folder) while the vault is open, so
+ * a rebuild, the selection and the way back show the same; All at first */
+enum { KIND_ALL, KIND_PHOTOS, KIND_VIDEOS };
+#define KINDS_KEPT 8
+static struct {
+    uint32_t parent;
+    uint8_t kind;
+    bool used;
+} s_kinds[KINDS_KEPT];
+static int s_kind_next;
+
+static int kind_get(int area, uint32_t parent)
+{
+    if (area != SG_AREA_PHOTOS) return KIND_ALL;
+    for (int i = 0; i < KINDS_KEPT; i++) {
+        if (s_kinds[i].used && s_kinds[i].parent == parent) return s_kinds[i].kind;
+    }
+    return KIND_ALL;
+}
+
+static void kind_set(uint32_t parent, int kind)
+{
+    for (int i = 0; i < KINDS_KEPT; i++) {
+        if (s_kinds[i].used && s_kinds[i].parent == parent) {
+            s_kinds[i].kind = (uint8_t)kind;
+            return;
+        }
+    }
+    s_kinds[s_kind_next].used = true;
+    s_kinds[s_kind_next].parent = parent;
+    s_kinds[s_kind_next].kind = (uint8_t)kind;
+    s_kind_next = (s_kind_next + 1) % KINDS_KEPT;
+}
+
+static bool kind_shows(int kind, const sg_files_node_t *n)
+{
+    if (n->folder || kind == KIND_ALL) return true;
+    return (n->kind == SG_XFTP_KIND_VIDEO) == (kind == KIND_VIDEOS);
+}
 
 static uint32_t s_serial;
 static uint32_t s_vgen = 1;     /* every change of the vault made here */
@@ -335,12 +403,43 @@ static void tap_node(lv_event_t *e)
 static void new_folder(lv_event_t *e);
 static void select_start(lv_event_t *e);
 
+/* a video's tile: a play mark and, if the message carried it, its length */
+static void video_mark(lv_obj_t *box, int32_t secs)
+{
+    lv_obj_t *m = ui_box(box);
+    lv_obj_set_size(m, 32, 32);
+    lv_obj_set_style_radius(m, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(m, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(m, 150, 0);
+    lv_obj_align(m, LV_ALIGN_BOTTOM_LEFT, 8, -8);
+    lv_obj_t *pl = lv_image_create(m);
+    lv_image_set_src(pl, &ui_img_play);
+    lv_obj_align(pl, LV_ALIGN_CENTER, 1, 0);
+    if (secs >= 0) {
+        char t[16];
+        snprintf(t, sizeof(t), "%ld:%02ld", (long)(secs / 60), (long)(secs % 60));
+        lv_obj_t *l = ui_label(box, UI_F_LABEL_S, UI_C_TEXT, 0, t);
+        lv_obj_set_style_bg_color(l, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(l, 150, 0);
+        lv_obj_set_style_radius(l, 8, 0);
+        lv_obj_set_style_pad_hor(l, 6, 0);
+        lv_obj_set_style_pad_ver(l, 2, 0);
+        lv_obj_align(l, LV_ALIGN_BOTTOM_RIGHT, -8, -10);
+    }
+}
+
 static void list_fill(ui_page_t *p, list_ctx_t *c)
 {
     sg_files_node_t *nodes = heap_caps_calloc(LIST_MAX, sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
     if (!nodes) return;
     int n = sg_files_list((sg_area_t)c->area, c->parent, nodes, LIST_MAX);
     if (n > LIST_MAX) n = LIST_MAX;
+    /* Photos & videos: the kind the segment bar shows */
+    int kind = kind_get(c->area, c->parent), k = 0;
+    for (int i = 0; i < n; i++) {
+        if (kind_shows(kind, &nodes[i])) nodes[k++] = nodes[i];
+    }
+    n = k;
     bool photos = c->area == SG_AREA_PHOTOS, top = c->parent == 0;
     char sub[96], t[64];
     /* the folders: contact folders and own ones (at the top), or all */
@@ -354,8 +453,7 @@ static void list_fill(ui_page_t *p, list_ctx_t *c)
             ui_cap(c->col, ui_str(contact ? S_CAP_CONTACTS : top ? S_CAP_MY_FOLDERS : S_CAP_FOLDERS));
             *card = ui_card(c->col);
         }
-        int cnt = sg_files_count_in(f->id);
-        ui_vault_count(c->area, cnt < 0 ? 0 : cnt, sub, sizeof(sub));
+        ui_vault_count_in(c->area, f->id, sub, sizeof(sub));
         lv_obj_t *r;
         row_new(*card, &r, f->name, sub, !c->select);
         lv_obj_t *mk = (f->flags & SG_FILES_FOLDER_CONTACT) ? contact_mark(r, f->name)
@@ -404,6 +502,7 @@ static void list_fill(ui_page_t *p, list_ctx_t *c)
             lv_obj_set_clickable(box, true);
             lv_obj_add_event_cb(box, tap_node, LV_EVENT_CLICKED, (void *)(uintptr_t)f->id);
             cell_t *k = cell_add(c, f->id, box);
+            if (f->kind == SG_XFTP_KIND_VIDEO) video_mark(box, f->duration);
             if (c->select) {
                 bool on = sel_has(f->id);
                 if (on) {
@@ -493,6 +592,40 @@ static void title_two(lv_obj_t *bar, const char *title, const char *sub)
 
 static void folder_menu(lv_event_t *e);
 
+/* the list again in the same column (the segment bar stays) */
+static void list_refill(ui_page_t *p)
+{
+    list_ctx_t *c = p->ctx;
+    /* the cells' pictures first: their images go with the rows */
+    cells_free(c);
+    for (int i = (int)lv_obj_get_child_count(c->col) - 1; i >= 0; i--) {
+        lv_obj_t *o = lv_obj_get_child(c->col, i);
+        if (o != c->seg) lv_obj_delete(o);
+    }
+    list_fill(p, c);
+    lv_obj_scroll_to_y(c->col, 0, LV_ANIM_OFF);
+}
+
+static void kind_changed(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    list_ctx_t *c = p->ctx;
+    int k = ui_segment_get(lv_event_get_current_target(e));
+    kind_set(c->parent, k);
+    ESP_LOGI(TAG, "photos & videos: showing %s", k == KIND_VIDEOS ? "videos" : k == KIND_PHOTOS ? "photos" : "all");
+    list_refill(p);
+}
+
+/* Photos & videos: All · Photos · Videos under the title */
+static void kind_bar(ui_page_t *p)
+{
+    list_ctx_t *c = p->ctx;
+    if (c->area != SG_AREA_PHOTOS) return;
+    const char *segs[3] = { ui_str(S_KIND_ALL), ui_str(S_KIND_PHOTOS), ui_str(S_KIND_VIDEOS) };
+    c->seg = ui_segment(c->col, segs, 3, kind_get(c->area, c->parent), kind_changed, p);
+    lv_obj_set_width(c->seg, lv_pct(100));
+}
+
 static void list_build(ui_page_t *p, int area, uint32_t parent)
 {
     list_ctx_t *c = p->ctx;
@@ -503,6 +636,12 @@ static void list_build(ui_page_t *p, int area, uint32_t parent)
     sg_files_node_t fn;
     bool folder = parent && sg_files_get(parent, &fn) == SG_FILES_OK;
     lv_obj_t *bar = ui_topbar(p->root, folder ? fn.name : ui_vault_area_name(area), back, NULL);
+    if (!folder && area == SG_AREA_PHOTOS) {
+        /* the counts per kind in the header line */
+        char sub[64];
+        ui_vault_count_in(area, 0, sub, sizeof(sub));
+        title_two(bar, ui_vault_area_name(area), sub);
+    }
     if (folder) {
         char sub[64];
         if (fn.flags & SG_FILES_FOLDER_CONTACT) snprintf(sub, sizeof(sub), ui_str(S_FROM_CHAT), ui_vault_area_name(area));
@@ -518,6 +657,7 @@ static void list_build(ui_page_t *p, int area, uint32_t parent)
         lv_obj_add_event_cb(d, folder_menu, LV_EVENT_CLICKED, p);
     }
     c->col = list_col(p, 32 + 58 + 18);
+    kind_bar(p);
     list_fill(p, c);
     plates(p);
     c->t = lv_timer_create(cells_tick, 100, p);
@@ -837,8 +977,11 @@ static void sel_all(lv_event_t *e)
     sg_files_node_t *nodes = heap_caps_calloc(LIST_MAX, sizeof(sg_files_node_t), MALLOC_CAP_SPIRAM);
     if (!nodes) return;
     int n = sg_files_list((sg_area_t)s_sel.area, s_sel.parent, nodes, LIST_MAX);
+    int kind = kind_get(s_sel.area, s_sel.parent);
     s_sel.n = 0;
-    for (int i = 0; i < n && i < LIST_MAX && s_sel.n < SEL_MAX; i++) s_sel.ids[s_sel.n++] = nodes[i].id;
+    for (int i = 0; i < n && i < LIST_MAX && s_sel.n < SEL_MAX; i++) {
+        if (kind_shows(kind, &nodes[i])) s_sel.ids[s_sel.n++] = nodes[i].id;    /* what is shown */
+    }
     heap_caps_free(nodes);
     ui_page_t *p = ui_nav_top();
     if (p) ui_nav_rebuild(p);
@@ -900,6 +1043,7 @@ static void select_build(ui_page_t *p)
     lv_obj_add_event_cb(al, sel_all, LV_EVENT_CLICKED, NULL);
     /* the list, then the bar: Move, Copy, Delete */
     c->col = list_col(p, 120);
+    kind_bar(p);
     list_fill(p, c);
     lv_obj_t *ab = ui_box(p->root);
     lv_obj_set_size(ab, UI_W, 120);
@@ -1067,7 +1211,19 @@ static void move_build(ui_page_t *p)
     c->area = s_mv.area;
     c->gen = s_vgen;
     char count[48], t[96];
-    ui_vault_count(s_mv.area, s_sel.n, count, sizeof(count));
+    if (s_mv.area == SG_AREA_PHOTOS) {
+        /* "Move 3 photos · 1 video" */
+        int pics = 0, vids = 0;
+        for (int i = 0; i < s_sel.n; i++) {
+            sg_files_node_t sn;
+            bool v = sg_files_get(s_sel.ids[i], &sn) == SG_FILES_OK && !sn.folder && sn.kind == SG_XFTP_KIND_VIDEO;
+            if (v) vids++;
+            else pics++;
+        }
+        count_media(pics, vids, count, sizeof(count));
+    } else {
+        ui_vault_count(s_mv.area, s_sel.n, count, sizeof(count));
+    }
     if (s_mv.kind == OP_SAVE) snprintf(t, sizeof(t), "%s", ui_str(S_SAVE_TITLE));
     else snprintf(t, sizeof(t), ui_str(s_mv.kind == OP_COPY ? S_COPY_TITLE : S_MOVE_TITLE), count);
     ui_topbar(p->root, t, back, NULL);
@@ -1109,8 +1265,7 @@ static void move_build(ui_page_t *p)
                 ui_cap(c->col, ui_str(S_CAP_CONTACTS));
                 theirs = ui_card(c->col);
             }
-            int cnt = sg_files_count_in(f->id);
-            ui_vault_count(s_mv.area, cnt < 0 ? 0 : cnt, count, sizeof(count));
+            ui_vault_count_in(s_mv.area, f->id, count, sizeof(count));
             if (contact) snprintf(sub, sizeof(sub), ui_str(S_FROM_CHAT_N), count);
             else snprintf(sub, sizeof(sub), "%s", count);
             lv_obj_t *r;
@@ -1398,4 +1553,6 @@ void ui_vault_files_wipe(void)
     sodium_memzero(&s_mv, sizeof(s_mv));
     sodium_memzero(&s_name, sizeof(s_name));
     sodium_memzero(&s_sel, sizeof(s_sel));
+    memset(s_kinds, 0, sizeof(s_kinds));
+    s_kind_next = 0;
 }

@@ -212,6 +212,7 @@ typedef struct {
     char contact[SG_FILES_NAME_MAX];    /* the contact, or the photo's name */
     char caption[SG_INFO_CAPTION_MAX];
     int64_t ts;
+    bool video;                 /* a vault video: its preview, not played yet */
 } viewer_arg_t;
 
 /* the picture the viewer shows (one viewer at a time; kept for a rebuild
@@ -238,7 +239,10 @@ void ui_files_view_item(uint32_t item, int64_t ts)
     a->item = item;
     snprintf(a->id, sizeof(a->id), "-");
     sg_files_node_t n;
-    if (sg_files_get(item, &n) == SG_FILES_OK) snprintf(a->contact, sizeof(a->contact), "%s", n.name);
+    if (sg_files_get(item, &n) == SG_FILES_OK) {
+        snprintf(a->contact, sizeof(a->contact), "%s", n.name);
+        a->video = n.kind == SG_XFTP_KIND_VIDEO;
+    }
     a->ts = ts;
     ui_nav_push(&ui_pg_viewer, 0, UI_TR_PUSH);
 }
@@ -972,6 +976,7 @@ typedef struct {
     float zq_drawn, px_drawn, py_drawn;
     uint32_t n_comp, comp_us, comp_max, f_last, t_last, gap_max;  /* the gesture's frames */
     uint32_t t_first, f_first, f_drawn;
+    lv_obj_t *vmark, *vlater;   /* a video: the play mark, "Video playback comes later" */
 } viewer_ctx_t;
 
 /* ---- zoom: pinch, drag, double tap, swipe down (addendum 3) ---- */
@@ -1226,7 +1231,7 @@ static void z_tick(lv_timer_t *t)
 {
     ui_page_t *p = lv_timer_get_user_data(t);
     viewer_ctx_t *c = p->ctx;
-    if (!c->full || ui_nav_top() != p) return;
+    if (!c->full || c->vmark || ui_nav_top() != p) return;
     int16_t x[2], y[2];
     int n = p4_board_touch_points(x, y, 2);
     if (n == 2) {
@@ -1316,7 +1321,7 @@ static void z_press(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
     viewer_ctx_t *c = p->ctx;
-    if (!c->full) return;
+    if (!c->full || c->vmark) return;      /* a video's preview: no zoom */
     lv_event_code_t code = lv_event_get_code(e);
     lv_point_t pt;
     lv_indev_get_point(lv_indev_active(), &pt);
@@ -1413,6 +1418,38 @@ static void z_start(ui_page_t *p, const lv_image_dsc_t *img)
     if (!c->zt) c->zt = lv_timer_create(z_tick, 8, p);
 }
 
+/* a video (addendum 3): its preview, fitted into the screen (scaled up by
+ * the PPA once, in 1/16 steps), the play mark over it and the line that
+ * playback comes later */
+static void video_show(viewer_ctx_t *c, const lv_image_dsc_t *img)
+{
+    c->src = img;
+    c->iw = (int16_t)img->header.w;
+    c->ih = (int16_t)img->header.h;
+    esp_cache_msync((void *)img->data, img->data_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    float z = fminf((float)UI_W / c->iw, (float)UI_H / c->ih);
+    z = floorf(z * 16) / 16;
+    int32_t w = c->iw, h = c->ih;
+    if (z > 1) {
+        w = (int32_t)lroundf(c->iw * z);
+        h = (int32_t)lroundf(c->ih * z);
+    }
+    if (z > 1 && z_compose(c, z, (UI_W - w) / 2, (UI_H - h) / 2)) {
+        lv_image_set_src(c->img, c->vb);
+        lv_obj_set_size(c->img, UI_W, UI_H);
+        lv_obj_set_pos(c->img, 0, 0);
+    } else {
+        w = c->iw;
+        h = c->ih;
+        lv_image_set_src(c->img, img);
+    }
+    lv_obj_invalidate(c->img);
+    ESP_LOGI("UI_FILES", "viewer: a video's preview %dx%d shown %ldx%ld at %ld,%ld", c->iw, c->ih, (long)w, (long)h,
+             (long)(UI_W - w) / 2, (long)(UI_H - h) / 2);
+    lv_obj_set_hidden(c->vmark, false);
+    lv_obj_set_hidden(c->vlater, false);
+}
+
 static void viewer_back(lv_event_t *e)
 {
     (void)e;
@@ -1460,9 +1497,13 @@ static void viewer_poll(lv_timer_t *t)
     p4_pic_state_t st = c->pic ? p4_files_pic_state(c->pic, &img) : P4_PIC_WAIT;
     if (st == P4_PIC_READY && img) {
         /* the picture over the preview, which goes */
-        lv_image_set_src(c->img, img);
-        z_start(p, img);
-        ESP_LOGI("UI_FILES", "viewer: the picture %ux%u at %d,%d", (unsigned)img->header.w, (unsigned)img->header.h,
+        if (c->vmark) {
+            video_show(c, img);
+        } else {
+            lv_image_set_src(c->img, img);
+            z_start(p, img);
+        }
+        if (!c->vmark) ESP_LOGI("UI_FILES", "viewer: the picture %ux%u at %d,%d", (unsigned)img->header.w, (unsigned)img->header.h,
                  (int)(UI_W - (int)img->header.w) / 2, (int)(UI_H - (int)img->header.h) / 2);
         lv_image_set_src(c->pv, NULL);
         lv_obj_set_hidden(c->pv, true);
@@ -1560,6 +1601,24 @@ static void viewer_build(ui_page_t *p)
     c->arc = ring(c->ringc, 58, 4, UI_C_GOLD_LIGHT, 46, true);
     lv_obj_center(c->arc);
     lv_obj_set_hidden(c->ringc, true);
+    if (c->a && c->a->video) {
+        /* a video: the play mark (64 px, as the ring) and the honest line */
+        c->vmark = pill(p->root, UI_C_ON_GOLD, 140);
+        lv_obj_set_size(c->vmark, RING_PIC, RING_PIC);
+        lv_obj_center(c->vmark);
+        lv_obj_set_clickable(c->vmark, false);
+        lv_obj_t *pl = lv_image_create(c->vmark);
+        lv_image_set_src(pl, &ui_img_play_32);
+        lv_obj_align(pl, LV_ALIGN_CENTER, 2, 0);
+        lv_obj_set_hidden(c->vmark, true);
+        c->vlater = ui_label_center(p->root, UI_F_BODY, UI_C_TEXT, 22, UI_W - 48, ui_str(S_VIDEO_LATER));
+        lv_obj_set_style_bg_color(c->vlater, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(c->vlater, 160, 0);
+        lv_obj_set_style_radius(c->vlater, 12, 0);
+        lv_obj_set_style_pad_ver(c->vlater, 8, 0);
+        lv_obj_align(c->vlater, LV_ALIGN_BOTTOM_MID, 0, -40);
+        lv_obj_set_hidden(c->vlater, true);
+    }
     c->wait = ui_label_center(p->root, UI_F_BODY, UI_C_TEXT_SECONDARY, 22, UI_W - 48, ui_str(S_FILE_TOO_LARGE));
     lv_obj_align(c->wait, LV_ALIGN_CENTER, 0, RING_PIC);
     lv_obj_set_hidden(c->wait, true);

@@ -78,6 +78,8 @@ extern const ui_page_def_t ui_pg_vault_name;
 extern const ui_page_def_t ui_pg_file_detail;
 const char *ui_vault_area_name(int area);
 void ui_vault_count(int area, int n, char *out, size_t cap);
+/* what an area (folder 0) or a folder holds ("12 photos · 2 videos") */
+void ui_vault_count_in(int area, uint32_t folder, char *out, size_t cap);
 /* "Save to another folder": the folder picker for an attachment */
 void ui_vault_save_chat(int slot, const char *msg_id, int area);
 /* a file's page: a vault item, or an attachment only in the chat (item 0) */

@@ -895,6 +895,8 @@ typedef struct {
   int8_t slot[MAX_COMPONENTS][DCTSIZE2]; /* kept index of a coefficient, -1 */
   size_t bpb[MAX_COMPONENTS];            /* bytes a block: mask + kept */
   boolean full[MAX_COMPONENTS];          /* all 64 kept: the block as is */
+  uint8_t kept[MAX_COMPONENTS][DCTSIZE2];  /* natural index of kept value k */
+  int nkept[MAX_COMPONENTS];
   uint8_t **rows[MAX_COMPONENTS];        /* block rows */
   JBLOCK scratch[D_MAX_BLOCKS_IN_MCU];
   uint8_t *mcu_src[D_MAX_BLOCKS_IN_MCU];
@@ -960,47 +962,92 @@ sg_jcoef_compact_bytes(j_decompress_ptr cinfo)
   return total;
 }
 
+/* for the IDCT: the kept coefficients, as stored (a value is kept exactly,
+ * zero or not); the IDCT of this scale reads no other */
 LOCAL(void)
-cc_unfold(const uint8_t *src, const int8_t *slot, boolean full, JCOEF *out)
+cc_unfold_out(const uint8_t *src, const uint8_t *kept, int nkept, boolean full, JCOEF *out)
 {
-  uint64_t mask;
   const uint8_t *v = src + 8;
+  int j;
 
   if (full) {
     memcpy(out, src, sizeof(JBLOCK));
     return;
   }
-  memcpy(&mask, src, 8);
+  for (j = 0; j < nkept; j++) {
+    JCOEF x;
+
+    memcpy(&x, v + 2 * j, sizeof(x));
+    out[kept[j]] = x;
+  }
+}
+
+/* a scan reads and writes only its band (Ss..Se, in zigzag order): the
+ * scratch block gets only the band's coefficients and gives back only
+ * those; the mask keeps its other bits */
+/* the lowest set bit's index without a count-trailing-zeros instruction
+ * (the P4's core has none): a De Bruijn multiply */
+static const uint8_t cc_db32[32] = {
+  0, 1, 28, 2, 29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4, 8,
+  31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9
+};
+#define CC_CTZ32(x)  (cc_db32[(((x) & (0u - (x))) * 0x077CB531u) >> 27])
+
+LOCAL(void)
+cc_unfold_band(const uint8_t *src, const int8_t *slot, boolean full, uint64_t bandmask, JCOEF *out)
+{
+  uint64_t mask;
+  uint32_t m[2];
+  const uint8_t *v = src + 8;
+  int h;
+
+  if (full) {
+    memcpy(out, src, sizeof(JBLOCK));
+    return;
+  }
+  /* the band zero, then its coefficients that are not */
   memset(out, 0, sizeof(JBLOCK));
-  while (mask) {
-    int i = __builtin_ctzll(mask), k = slot[i];
+  memcpy(&mask, src, 8);
+  mask &= bandmask;
+  m[0] = (uint32_t)mask;
+  m[1] = (uint32_t)(mask >> 32);
+  for (h = 0; h < 2; h++) {
+    uint32_t x = m[h];
 
-    mask &= mask - 1;
-    if (k >= 0) {
-      JCOEF x;
+    while (x) {
+      int i = CC_CTZ32(x) + 32 * h, k = slot[i];
 
-      memcpy(&x, v + 2 * k, sizeof(x));
-      out[i] = x;
-    } else
-      out[i] = 1;               /* not zero: all a later scan asks */
+      x &= x - 1;
+      if (k >= 0) {
+        JCOEF c;
+
+        memcpy(&c, v + 2 * k, sizeof(c));
+        out[i] = c;
+      } else
+        out[i] = 1;             /* not zero: all a later scan asks */
+    }
   }
 }
 
 LOCAL(void)
-cc_fold(const JCOEF *in, const int8_t *slot, boolean full, uint8_t *dst)
+cc_fold_band(const JCOEF *in, const int8_t *slot, boolean full, const uint8_t *band, int nband,
+             uint64_t bandmask, uint8_t *dst)
 {
-  uint64_t mask = 0;
+  uint64_t mask;
   uint8_t *v = dst + 8;
-  int i;
+  int j;
 
   if (full) {
     memcpy(dst, in, sizeof(JBLOCK));
     return;
   }
+  memcpy(&mask, dst, 8);
+  mask &= ~bandmask;
+  for (j = 0; j < nband; j++) {
+    int i = band[j], k = slot[i];
 
-  for (i = 0; i < DCTSIZE2; i++) {
     if (in[i]) mask |= (uint64_t)1 << i;
-    if (slot[i] >= 0) memcpy(v + 2 * slot[i], &in[i], sizeof(JCOEF));
+    if (k >= 0) memcpy(v + 2 * k, &in[i], sizeof(JCOEF));
   }
   memcpy(dst, &mask, 8);
 }
@@ -1014,7 +1061,14 @@ consume_data_cc(j_decompress_ptr cinfo)
   int blkn, ci, xindex, yindex, yoffset, b;
   JDIMENSION start_col, brow;
   jpeg_component_info *compptr;
+  uint64_t bandmask = 0;
+  uint8_t band[DCTSIZE2];
+  int nband = 0;
 
+  for (b = cinfo->Ss; b <= cinfo->Se && b < DCTSIZE2; b++) {
+    band[nband++] = (uint8_t)jpeg_natural_order[b];
+    bandmask |= (uint64_t)1 << jpeg_natural_order[b];
+  }
   for (yoffset = coef->MCU_vert_offset; yoffset < coef->MCU_rows_per_iMCU_row;
        yoffset++) {
     for (MCU_col_num = coef->MCU_ctr; MCU_col_num < cinfo->MCUs_per_row;
@@ -1035,7 +1089,7 @@ consume_data_cc(j_decompress_ptr cinfo)
           for (xindex = 0; xindex < compptr->MCU_width; xindex++) {
             uint8_t *src = rowp + (size_t)(start_col + xindex) * cc->bpb[c];
 
-            cc_unfold(src, cc->slot[c], cc->full[c], cc->scratch[blkn]);
+            cc_unfold_band(src, cc->slot[c], cc->full[c], bandmask, cc->scratch[blkn]);
             cc->mcu_src[blkn] = src;
             cc->mcu_comp[blkn] = c;
             coef->MCU_buffer[blkn] = &cc->scratch[blkn];
@@ -1052,8 +1106,8 @@ consume_data_cc(j_decompress_ptr cinfo)
         return JPEG_SUSPENDED;
       }
       for (b = 0; b < blkn; b++)
-        cc_fold(cc->scratch[b], cc->slot[cc->mcu_comp[b]],
-                cc->full[cc->mcu_comp[b]], cc->mcu_src[b]);
+        cc_fold_band(cc->scratch[b], cc->slot[cc->mcu_comp[b]],
+                     cc->full[cc->mcu_comp[b]], band, nband, bandmask, cc->mcu_src[b]);
     }
     coef->MCU_ctr = 0;
   }
@@ -1105,8 +1159,8 @@ decompress_data_cc(j_decompress_ptr cinfo, _JSAMPIMAGE output_buf)
       output_col = 0;
       for (block_num = cinfo->master->first_MCU_col[ci];
            block_num <= cinfo->master->last_MCU_col[ci]; block_num++) {
-        cc_unfold(rowp + (size_t)block_num * cc->bpb[ci], cc->slot[ci],
-                  cc->full[ci], coef->workspace);
+        cc_unfold_out(rowp + (size_t)block_num * cc->bpb[ci], cc->kept[ci],
+                      cc->nkept[ci], cc->full[ci], coef->workspace);
         (*inverse_DCT) (cinfo, compptr, coef->workspace, output_ptr,
                         output_col);
         output_col += compptr->_DCT_scaled_size;
@@ -1142,6 +1196,9 @@ cc_init(j_decompress_ptr cinfo, my_coef_ptr coef)
 
     cc->bpb[ci] = cc_bpb(kept);
     cc->full[ci] = kept == DCTSIZE2;
+    cc->nkept[ci] = kept;
+    for (r = 0; r < DCTSIZE2; r++)
+      if (cc->slot[ci][r] >= 0) cc->kept[ci][cc->slot[ci][r]] = (uint8_t)r;
     cc->rows[ci] = (uint8_t **)(*cinfo->mem->alloc_small)
       ((j_common_ptr)cinfo, JPOOL_IMAGE, (size_t)h * sizeof(uint8_t *));
     for (r = 0; r < h; r++) {

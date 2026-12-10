@@ -22,6 +22,8 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_mark_glow,
     &ui_img_mark_qr,
     &ui_img_chevron_gold,
+    &ui_img_view_grid,
+    &ui_img_view_list,
     &ui_img_lock_small,
     &ui_img_search,
     &ui_img_field_smiley,

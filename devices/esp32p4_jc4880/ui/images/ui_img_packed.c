@@ -23,6 +23,10 @@ extern const uint8_t ui_img_chevron_row_z[56];
 extern const uint8_t ui_img_eye_z[196];
 extern const uint8_t ui_img_eye_off_z[289];
 extern const uint8_t ui_img_dots_z[81];
+extern const uint8_t ui_img_view_grid_z[208];
+extern const uint8_t ui_img_view_list_z[78];
+extern const uint8_t ui_img_play_z[67];
+extern const uint8_t ui_img_play_32_z[125];
 extern const uint8_t ui_img_search_z[251];
 extern const uint8_t ui_img_key_shift_z[131];
 extern const uint8_t ui_img_key_shift_on_z[101];
@@ -233,6 +237,10 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_eye, ui_img_eye_z, 196 },
     { &ui_img_eye_off, ui_img_eye_off_z, 289 },
     { &ui_img_dots, ui_img_dots_z, 81 },
+    { &ui_img_view_grid, ui_img_view_grid_z, 208 },
+    { &ui_img_view_list, ui_img_view_list_z, 78 },
+    { &ui_img_play, ui_img_play_z, 67 },
+    { &ui_img_play_32, ui_img_play_32_z, 125 },
     { &ui_img_search, ui_img_search_z, 251 },
     { &ui_img_key_shift, ui_img_key_shift_z, 131 },
     { &ui_img_key_shift_on, ui_img_key_shift_on_z, 101 },

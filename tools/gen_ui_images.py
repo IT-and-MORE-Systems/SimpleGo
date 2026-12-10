@@ -69,6 +69,7 @@ WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 
 # images without gold: never recoloured for an accent
 NEUTRAL = {
+    'ui_img_play', 'ui_img_play_32',
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
     'ui_img_key_shift_on', 'ui_img_key_backspace', 'ui_img_plate_arrow', 'ui_img_plate_arrow_off',
     'ui_img_plus_dark', 'ui_img_calc_del', 'ui_img_lr_warning_72', 'ui_img_check_dark_26',
@@ -98,6 +99,12 @@ ICONS = {
     'help': '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 014.8.9c0 1.7-2.4 2.2-2.4 3.7M12 17.3h.01"/>',
     'warning18': '<path d="M12 3.5l9 16H3z"/><path d="M12 10v4.5M12 17.5h.01"/>',
     'star': '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>',
+    # Phone 18 addendum 3: the vault's view switch (the view it switches
+    # to) and the video mark
+    'view_grid': '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/>'
+                 '<rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+    'view_list': '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/>',
+    'play': '<path d="M8 5.5l11 6.5-11 6.5z" fill="#fff"/>',
     'clock18': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>',
     'ban': '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7"/>',
     'shield_check': '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
@@ -1302,6 +1309,10 @@ def main() -> int:
         ('ui_img_eye', plain_icon('eye', 22, SECONDARY, 1.9), 'Setup3bPassword: show password'),
         ('ui_img_eye_off', plain_icon('eye_off', 22, SECONDARY, 1.9), 'Setup3bPassword: hide password'),
         ('ui_img_dots', plain_icon(None, 22, SECONDARY, 0, dots=True), 'Conversation: menu'),
+        ('ui_img_view_grid', plain_icon('view_grid', 22, GOLD, 2.0), 'Vault area: show as grid (addendum 3)'),
+        ('ui_img_view_list', plain_icon('view_list', 22, GOLD, 2.0), 'Vault area: show as list (addendum 3)'),
+        ('ui_img_play', plain_icon('play', 16, TEXT, 1.2), 'Vault: a video\'s mark (addendum 3)'),
+        ('ui_img_play_32', plain_icon('play', 32, TEXT, 1.2), 'Viewer: a video\'s mark (addendum 3)'),
         ('ui_img_lock_small', plain_icon('lock_small', 12, GOLD, 2.4), 'Conversation: encryption line'),
         ('ui_img_search', plain_icon('search', 22, GOLD, 2.0), 'Search: field'),
         ('ui_img_key_shift', plain_icon('shift', 22, TEXT, 1.9), 'keyboard: shift'),

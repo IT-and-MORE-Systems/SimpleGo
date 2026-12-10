@@ -34,6 +34,10 @@ extern lv_image_dsc_t ui_img_chevron_gold;   /* 14x14, Menu: "Your profile" (acc
 extern lv_image_dsc_t ui_img_eye;   /* 22x22, Setup3bPassword: show password */
 extern lv_image_dsc_t ui_img_eye_off;   /* 22x22, Setup3bPassword: hide password */
 extern lv_image_dsc_t ui_img_dots;   /* 22x22, Conversation: menu */
+extern lv_image_dsc_t ui_img_view_grid;   /* 22x22, Vault area: show as grid (addendum 3) (accent) */
+extern lv_image_dsc_t ui_img_view_list;   /* 22x22, Vault area: show as list (addendum 3) (accent) */
+extern lv_image_dsc_t ui_img_play;   /* 16x16, Vault: a video's mark (addendum 3) */
+extern lv_image_dsc_t ui_img_play_32;   /* 32x32, Viewer: a video's mark (addendum 3) */
 extern lv_image_dsc_t ui_img_lock_small;   /* 12x12, Conversation: encryption line (accent) */
 extern lv_image_dsc_t ui_img_search;   /* 22x22, Search: field (accent) */
 extern lv_image_dsc_t ui_img_key_shift;   /* 22x22, keyboard: shift */
@@ -291,7 +295,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 208
+#define UI_IMG_PACKED_N 212
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -300,7 +304,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 145
+#define UI_IMG_ACCENT_N 147
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

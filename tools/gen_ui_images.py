@@ -70,7 +70,7 @@ WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 # images without gold: never recoloured for an accent
 NEUTRAL = {
     'ui_img_play', 'ui_img_play_32',
-    'ui_img_shield_dark_20', 'ui_img_timer_14',
+    'ui_img_shield_dark_20', 'ui_img_timer_14', 'ui_img_free_slot_40',
     'ui_img_shield_clean', 'ui_img_shield_meta', 'ui_img_shield_loc', 'ui_img_shield_unknown',
     'ui_img_shield_clean_14', 'ui_img_shield_meta_14', 'ui_img_shield_loc_14',
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
@@ -113,6 +113,7 @@ ICONS = {
     'doc_lines': '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 12.5h7M9 15.5h7M9 18.5h4.5"/>',
     'shield_tick': '<path d="M12 3l7.5 2.8v5.7c0 4.6-3.2 8-7.5 9.4-4.3-1.4-7.5-4.8-7.5-9.4V5.8z"/>'
                    '<path d="M8.8 12l2.3 2.3 4.2-4.4"/>',
+    'music': '<path d="M9.5 17.5V6.2l9-2v11"/><circle cx="7" cy="17.5" r="2.5"/><circle cx="16" cy="15.2" r="2.5"/>',
     'timer': '<circle cx="12" cy="13.2" r="7.6"/><path d="M12 9.6v3.6l2.4 1.7M9.4 2.8h5.2"/>',
     'pencil_line': '<path d="M4 21h16"/><path d="M7.5 17.5l-.6-3.6L15.2 5.6a1.9 1.9 0 012.7 0l.9.9a1.9 1.9 0 010 2.7l-8.3 8.3z"/>',
     'clock18': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>',
@@ -512,7 +513,7 @@ def lr_disc_rgb(size, cx, cy, d):
 
 
 def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_opa=0.25,
-               glow_y=0, icon_glow=True, margin=None, tone=None):
+               glow_y=0, icon_glow=True, margin=None, tone=None, centre=False):
     """A Leuchtring circle of diameter d (and its icon), with its glow.
     tone: (ring and glow, icon) colours; default gold. The warning tone is
     for warnings only, as the token says."""
@@ -538,6 +539,12 @@ def leuchtring(d, border, icon=None, icon_px=0, stroke=1.8, glow_blur=14, glow_o
         sm = stroke_mask(size, strokes, sc, ox, oy, stroke)
         if fills:
             sm = ImageChops.lighter(sm, fill_mask(size, fills, sc, ox, oy))
+        if centre:
+            # centred by its drawn shape, not its 24 x 24 box (addendum 5)
+            bb = sm.getbbox()
+            if bb:
+                W = size * SS
+                sm = ImageChops.offset(sm, round(W / 2 - (bb[0] + bb[2]) / 2), round(W / 2 - (bb[1] + bb[3]) / 2))
         sm = down(sm, size)
         if icon_glow:
             g = blur(sm, 2)           # drop-shadow(0 0 4px gold .8)
@@ -553,6 +560,21 @@ SHIELD_GLYPH = {
     'pin': '<path d="M12 16.6s-2.9-2.9-2.9-5.3a2.9 2.9 0 015.8 0c0 2.4-2.9 5.3-2.9 5.3z"/>',
     'ask': '<path d="M9.9 9.4a2.2 2.2 0 014.2.8c0 1.5-2.1 1.9-2.1 3.2M12 16.3h.01"/>',
 }
+
+
+def dashed_ring(d, width, rgb, dashes=14):
+    """Addendum 5: a circle of diameter d, a dashed line of width px."""
+    W = d * SS
+    m = Image.new('L', (W, W), 0)
+    dr = ImageDraw.Draw(m)
+    r = (d - width) / 2 * SS
+    c = W / 2
+    step = 360 / dashes
+    for k in range(dashes):
+        a0 = k * step
+        dr.arc([c - r - width * SS / 2, c - r - width * SS / 2, c + r + width * SS / 2, c + r + width * SS / 2],
+               a0, a0 + step * 0.55, fill=255, width=int(width * SS))
+    return layer(rgb, down(m, d))
 
 
 def shield_mark(px, rgb, glyph, glow=True):
@@ -1510,6 +1532,16 @@ def main() -> int:
         ('ui_img_lr_plus_44', leuchtring(44, 2, 'plus', 20), 'VaultMove: new folder'),
         ('ui_img_doc_20', plain_icon('document', 20, GOLD, 1.8), 'vault rows: a file'),
         ('ui_img_lr_video_44', leuchtring(44, 2, 'video', 20), 'Vault6Home: Videos'),
+        # addendum 5 (Vault8-B): 40 px, each icon centred by its drawn shape
+        ('ui_img_lr_photo_40', leuchtring(40, 2, 'photo', 18, centre=True), 'Vault8: Photos'),
+        ('ui_img_lr_video_40', leuchtring(40, 2, 'video', 18, centre=True), 'Vault8: Videos'),
+        ('ui_img_lr_music_40', leuchtring(40, 2, 'music', 18, centre=True), 'Vault8: Audio'),
+        ('ui_img_lr_mic_40', leuchtring(40, 2, 'mic', 18, centre=True), 'Vault8: Voice messages'),
+        ('ui_img_lr_docs_40', leuchtring(40, 2, 'doc_lines', 18, centre=True), 'Vault8: Documents'),
+        ('ui_img_lr_doc_40', leuchtring(40, 2, 'document', 18, centre=True), 'Vault8: Files'),
+        ('ui_img_lr_pencil_40', leuchtring(40, 2, 'pencil_line', 18, centre=True), 'Vault8: Notes'),
+        ('ui_img_free_slot_40', dashed_ring(40, 2, (0x3A, 0x3A, 0x40)), 'Vault8: the free slot'),
+        ('ui_img_music_22', plain_icon('music', 22, GOLD, 1.8), 'vault rows: an audio file'),
         ('ui_img_shield_clean', shield_mark(22, (0x4C, 0xC3, 0x77), 'tick'), 'Vault: nothing identifying found'),
         ('ui_img_shield_meta', shield_mark(22, (0xF2, 0xA2, 0x3A), 'bang'), 'Vault: metadata present'),
         ('ui_img_shield_loc', shield_mark(22, (0xF2, 0x64, 0x5A), 'pin'), 'Vault: a location present'),

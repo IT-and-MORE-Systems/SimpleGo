@@ -178,6 +178,15 @@ extern const uint8_t ui_img_lr_mic_44_z[3667];
 extern const uint8_t ui_img_lr_plus_44_z[3436];
 extern const uint8_t ui_img_doc_20_z[118];
 extern const uint8_t ui_img_lr_video_44_z[3793];
+extern const uint8_t ui_img_lr_photo_40_z[3552];
+extern const uint8_t ui_img_lr_video_40_z[3425];
+extern const uint8_t ui_img_lr_music_40_z[3503];
+extern const uint8_t ui_img_lr_mic_40_z[3350];
+extern const uint8_t ui_img_lr_docs_40_z[3521];
+extern const uint8_t ui_img_lr_doc_40_z[3480];
+extern const uint8_t ui_img_lr_pencil_40_z[3437];
+extern const uint8_t ui_img_free_slot_40_z[501];
+extern const uint8_t ui_img_music_22_z[222];
 extern const uint8_t ui_img_shield_clean_z[735];
 extern const uint8_t ui_img_shield_meta_z[675];
 extern const uint8_t ui_img_shield_loc_z[748];
@@ -404,6 +413,15 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_plus_44, ui_img_lr_plus_44_z, 3436 },
     { &ui_img_doc_20, ui_img_doc_20_z, 118 },
     { &ui_img_lr_video_44, ui_img_lr_video_44_z, 3793 },
+    { &ui_img_lr_photo_40, ui_img_lr_photo_40_z, 3552 },
+    { &ui_img_lr_video_40, ui_img_lr_video_40_z, 3425 },
+    { &ui_img_lr_music_40, ui_img_lr_music_40_z, 3503 },
+    { &ui_img_lr_mic_40, ui_img_lr_mic_40_z, 3350 },
+    { &ui_img_lr_docs_40, ui_img_lr_docs_40_z, 3521 },
+    { &ui_img_lr_doc_40, ui_img_lr_doc_40_z, 3480 },
+    { &ui_img_lr_pencil_40, ui_img_lr_pencil_40_z, 3437 },
+    { &ui_img_free_slot_40, ui_img_free_slot_40_z, 501 },
+    { &ui_img_music_22, ui_img_music_22_z, 222 },
     { &ui_img_shield_clean, ui_img_shield_clean_z, 735 },
     { &ui_img_shield_meta, ui_img_shield_meta_z, 675 },
     { &ui_img_shield_loc, ui_img_shield_loc_z, 748 },

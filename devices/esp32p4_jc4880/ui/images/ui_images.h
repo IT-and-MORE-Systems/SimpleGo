@@ -225,6 +225,15 @@ extern lv_image_dsc_t ui_img_lr_mic_44;   /* 72x72, VaultHome: Voice messages (a
 extern lv_image_dsc_t ui_img_lr_plus_44;   /* 72x72, VaultMove: new folder (accent) */
 extern lv_image_dsc_t ui_img_doc_20;   /* 20x20, vault rows: a file (accent) */
 extern lv_image_dsc_t ui_img_lr_video_44;   /* 72x72, Vault6Home: Videos (accent) */
+extern lv_image_dsc_t ui_img_lr_photo_40;   /* 68x68, Vault8: Photos (accent) */
+extern lv_image_dsc_t ui_img_lr_video_40;   /* 68x68, Vault8: Videos (accent) */
+extern lv_image_dsc_t ui_img_lr_music_40;   /* 68x68, Vault8: Audio (accent) */
+extern lv_image_dsc_t ui_img_lr_mic_40;   /* 68x68, Vault8: Voice messages (accent) */
+extern lv_image_dsc_t ui_img_lr_docs_40;   /* 68x68, Vault8: Documents (accent) */
+extern lv_image_dsc_t ui_img_lr_doc_40;   /* 68x68, Vault8: Files (accent) */
+extern lv_image_dsc_t ui_img_lr_pencil_40;   /* 68x68, Vault8: Notes (accent) */
+extern lv_image_dsc_t ui_img_free_slot_40;   /* 40x40, Vault8: the free slot */
+extern lv_image_dsc_t ui_img_music_22;   /* 22x22, vault rows: an audio file (accent) */
 extern lv_image_dsc_t ui_img_shield_clean;   /* 30x30, Vault: nothing identifying found */
 extern lv_image_dsc_t ui_img_shield_meta;   /* 30x30, Vault: metadata present */
 extern lv_image_dsc_t ui_img_shield_loc;   /* 30x30, Vault: a location present */
@@ -308,7 +317,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 224
+#define UI_IMG_PACKED_N 233
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -317,7 +326,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 151
+#define UI_IMG_ACCENT_N 159
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

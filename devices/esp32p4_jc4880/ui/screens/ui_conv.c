@@ -120,6 +120,7 @@ typedef struct {
 #define ROW_MSG     ((void *)1)
 #define ROW_FADE    ((void *)2)
 #define ROW_MSG_OUT ((void *)3)         /* an own message */
+#define ROW_FILE    ((void *)4)         /* Phone 18: an attachment (rises unscaled: it is large) */
 
 /* above the serial test hook's own numbers ("msg N text") */
 static uint32_t s_seq = 0x10000;
@@ -865,7 +866,7 @@ static void in_add(conv_ctx_t *c, lv_obj_t *row, bool out)
 {
     if (!row || c->n_in >= UI_SLIDE_EL_MAX) return;
     c->in_row[c->n_in] = row;
-    c->in_kind[c->n_in] = out ? UI_RISE_MSG_OUT : UI_RISE_MSG;
+    c->in_kind[c->n_in] = lv_obj_get_user_data(row) == ROW_FILE ? UI_RISE_ITEM : out ? UI_RISE_MSG_OUT : UI_RISE_MSG;
     c->n_in++;
 }
 
@@ -906,8 +907,10 @@ static void fly_in(ui_page_t *p)
         lv_area_t a;
         lv_obj_get_coords(o, &a);
         if (a.y2 <= la.y1) break;
-        if (kind == ROW_MSG || kind == ROW_MSG_OUT) {
-            ui_nav_rise(p, o, delay, kind == ROW_MSG_OUT ? UI_RISE_MSG_OUT : UI_RISE_MSG);
+        if (kind == ROW_MSG || kind == ROW_MSG_OUT || kind == ROW_FILE) {
+            /* an attachment rises like an item: scaling its large image in
+             * every frame would cost frames */
+            ui_nav_rise(p, o, delay, kind == ROW_FILE ? UI_RISE_ITEM : kind == ROW_MSG_OUT ? UI_RISE_MSG_OUT : UI_RISE_MSG);
             below = delay;
             delay += 40;
         } else {
@@ -970,7 +973,7 @@ static void render_rows(ui_page_t *p)
                 /* Phone 18: a picture, file or voice message */
                 if (h->timestamp > 0) day_separator(c, h->timestamp);
                 row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp);
-                if (row) lv_obj_set_user_data(row, ROW_MSG);
+                if (row) lv_obj_set_user_data(row, ROW_FILE);
             } else {
                 bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
                        h->reactions, &row);

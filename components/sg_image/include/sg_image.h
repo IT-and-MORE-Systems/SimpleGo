@@ -150,6 +150,11 @@ int sg_image_probe(const uint8_t *data, size_t len, sg_image_info_t *info);
  * what it held (a profile lock). sg_image_busy() counts the decodes still
  * running: the lock waits for 0 before it releases the tracked memory. */
 void sg_image_cancel_all(void);
+
+/* Called between the steps of every decode (the platform may wait a
+ * moment there, while its UI moves: a scroll keeps the memory's
+ * bandwidth); NULL: none */
+void sg_image_set_pause(void (*pause)(void));
 int sg_image_busy(void);
 
 const char *sg_image_strerror(int err);

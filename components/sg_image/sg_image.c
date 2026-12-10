@@ -39,6 +39,12 @@
 
 static uint32_t s_cancel_gen;
 static int s_busy;
+static void (*s_pause)(void);
+
+void sg_image_set_pause(void (*pause)(void))
+{
+    s_pause = pause;
+}
 
 void sg_image_cancel_all(void)
 {
@@ -293,6 +299,7 @@ static int resample(ctx_t *c, const src_t *s, uint8_t orientation)
         if (!dst) rc = SG_IMAGE_ERR_NOMEM;
     }
     for (uint32_t y = 0; rc == SG_IMAGE_OK && y < dh; y++) {
+        if (s_pause) s_pause();
         if (img_cancelled(m)) {
             rc = SG_IMAGE_ERR_CANCELLED;
             break;
@@ -423,6 +430,7 @@ static void j_progress(j_common_ptr ci)
     jprog_t *p = (jprog_t *)ci->progress;
     jerr_t *e = (jerr_t *)ci->err;
     j_decompress_ptr d = (j_decompress_ptr)ci;
+    if (s_pause) s_pause();
     if (img_cancelled(&p->c->mem)) {
         e->fail = SG_IMAGE_ERR_CANCELLED;
         longjmp(e->jb, 1);

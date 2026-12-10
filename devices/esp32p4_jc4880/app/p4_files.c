@@ -1224,6 +1224,11 @@ static void img_task(void *arg)
             if (!p) break;
             p->busy = true;
             decode_one(p);              /* unlocks while it works */
+            /* a chat full of pictures decodes for seconds: core 0's idle
+             * task (the task watchdog) and the tasks below get their turn */
+            unlock();
+            vTaskDelay(1);
+            lock();
         }
         unlock();
     }

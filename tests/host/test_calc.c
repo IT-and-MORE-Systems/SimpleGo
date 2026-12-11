@@ -87,7 +87,9 @@ static int run_cases(const char *path)
     return n;
 }
 
-/* keys as characters: digits . + - * / % ( C D(elete) = */
+/* keys as characters: digits . + - * / % ( C D(elete) =; Phone 19: S O T
+ * sin cos tan, ^ power, L lg, N ln, [ ] parentheses, R square root, Q x²,
+ * P pi, E e, I 1/x, Z 2nd, G deg, m MC, r MR, p M+, n M-, ~ ± */
 static void keys(calc_t *c, const char *k)
 {
     for (; *k; k++) {
@@ -104,6 +106,27 @@ static void keys(calc_t *c, const char *k)
         case 'C': key = CALC_CLEAR; break;
         case 'D': key = CALC_DEL; break;
         case '=': key = CALC_EQ; break;
+        case ' ': continue;
+        case 'S': key = CALC_SIN; break;
+        case 'O': key = CALC_COS; break;
+        case 'T': key = CALC_TAN; break;
+        case '^': key = CALC_POW; break;
+        case 'L': key = CALC_LG; break;
+        case 'N': key = CALC_LN; break;
+        case '[': key = CALC_OPEN; break;
+        case ']': key = CALC_CLOSE; break;
+        case 'R': key = CALC_SQRT; break;
+        case 'Q': key = CALC_SQR; break;
+        case 'P': key = CALC_PI; break;
+        case 'E': key = CALC_E; break;
+        case 'I': key = CALC_INV; break;
+        case 'Z': key = CALC_2ND; break;
+        case 'G': key = CALC_DEG; break;
+        case 'm': key = CALC_MC; break;
+        case 'r': key = CALC_MR; break;
+        case 'p': key = CALC_MPLUS; break;
+        case 'n': key = CALC_MMINUS; break;
+        case '~': key = CALC_NEG; break;
         default: key = (calc_key_t)(*k - '0'); break;
         }
         calc_key(c, key);
@@ -146,6 +169,83 @@ static const seq_t SEQ[] = {
     { "007+0042=", NULL, "49", "7+42" },
     { "%", "", NULL, NULL },
     { "=", "", NULL, NULL },
+    /* Phone 19: the scientific keys (DEG unless G) */
+    { "S30)*128=", NULL, "64", "" },
+    { "S30*128", "s(30*128", NULL, NULL },
+    { "S30=", NULL, "0.5", "" },
+    { "O90=", NULL, "0", "" },
+    { "S180=", NULL, "0", "" },
+    { "O-180=", NULL, "-1", "" },
+    { "T45=", NULL, "1", "" },
+    { "T90=", NULL, NULL, "" },
+    { "ZS0.5=", NULL, "30", "" },
+    { "ZO0=", NULL, "90", "" },
+    { "ZT1=", NULL, "45", "" },
+    { "ZS2=", NULL, NULL, "" },
+    { "GOP=", NULL, "-1", "" },
+    { "GO0=", NULL, "1", "" },
+    { "GZT1=", NULL, "0.785398163", "" },
+    { "GG S30=", NULL, "0.5", "" },
+    { "2^10=", NULL, "1,024", "" },
+    { "2^-1=", NULL, "0.5", "" },
+    { "2^-1", "2^-1", NULL, NULL },
+    { "-2^2=", NULL, "-4", "" },
+    { "2^3^2=", NULL, "512", "" },
+    { "0^-1=", NULL, NULL, "" },
+    { "2^+", "2+", NULL, NULL },
+    { "L1000=", NULL, "3", "" },
+    { "L0=", NULL, NULL, "" },
+    { "NE=", NULL, "1", "" },
+    { "ZL3=", NULL, "1,000", "" },
+    { "ZN1=", NULL, "2.718281828", "" },
+    { "ZL", "10^(", NULL, NULL },
+    { "R16=", NULL, "4", "" },
+    { "R-4=", NULL, NULL, "" },
+    { "ZR27=", NULL, "3", "" },
+    { "ZR-8=", NULL, "-2", "" },
+    { "3Q=", NULL, "9", "" },
+    { "2ZQ=", NULL, "8", "" },
+    { "ZSZ", "i(", NULL, NULL },
+    { "ZSS", "i(s(", NULL, NULL },
+    { "4I=", NULL, "0.25", "" },
+    { "0I=", NULL, NULL, "" },
+    { "I", "", NULL, NULL },
+    { "P=", NULL, "3.141592654", "" },
+    { "2P=", NULL, "6.283185307", "" },
+    { "P2", "p*2", NULL, NULL },
+    { "2E", "2*e", NULL, NULL },
+    { "2S", "2*s(", NULL, NULL },
+    { "2[3]=", NULL, "6", "" },
+    { "2[", "2*(", NULL, NULL },
+    { "[]", "(", NULL, NULL },
+    { "2]", "2", NULL, NULL },
+    { "[2]5", "(2)*5", NULL, NULL },
+    { "SD", "", NULL, NULL },
+    { "S3D", "s(", NULL, NULL },
+    { "5*S=", NULL, "5", "" },
+    { "5p3*r=", NULL, "15", "" },
+    { "5p2nr=", NULL, "3", "" },
+    { "5pmr=", NULL, "0", "" },
+    { "5p", NULL, "5", "" },
+    { "1+2=p3=r", "M", NULL, NULL },
+    { "1+2=pC r=", NULL, "3", "" },
+    { "4p5p r=", NULL, "9", "" },
+    { "5~", "-5", NULL, NULL },
+    { "5~~", "5", NULL, NULL },
+    { "~", "-", NULL, NULL },
+    { "~~", "", NULL, NULL },
+    { "3+5~=", NULL, "-2", "" },
+    { "3+~", "3+-", NULL, NULL },
+    { "3+~*", "3*", NULL, NULL },
+    { "(2+3)~=", NULL, "-5", "" },
+    { "S30)~=", NULL, "-0.5", "" },
+    { "2^3~=", NULL, "0.125", "" },
+    { "P~", "-p", NULL, NULL },
+    { "1+2=~=", NULL, "-3", "" },
+    { "1+2=Q=", NULL, "9", "" },
+    { "1+2=^2=", NULL, "9", "" },
+    { "1+2=S", "s(", NULL, NULL },
+    { "123+123=", NULL, "246", "123+123" },
 };
 
 static void run_sequences(void)

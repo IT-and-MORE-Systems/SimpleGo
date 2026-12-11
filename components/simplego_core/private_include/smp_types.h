@@ -56,7 +56,14 @@ typedef struct {
     uint8_t srv_dh_public[32];                        // Server DH public key
     uint8_t have_srv_dh;                              // 1 if srv_dh_public is valid
     uint8_t active;                                   // 1=active, 0=slot free
+    // Phone 18s: files sent to this contact lose their metadata as in
+    // Settings (SG_STRIP_INHERIT), always (ON) or never (OFF): sg_send.h.
+    // Appended: a record stored before (CONTACT_V1_SIZE) loads as INHERIT.
+    uint8_t strip_override;
 } contact_t;
+
+/* Size of a contact_t record stored before strip_override existed. */
+#define CONTACT_V1_SIZE  offsetof(contact_t, strip_override)
 
 typedef struct {
     uint8_t num_contacts;

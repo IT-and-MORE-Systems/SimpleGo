@@ -26,6 +26,7 @@
 #include "smp_rotation.h" // Session 49: skip RQ SUB during rotation
 #include "smp_contact_hs.h" // queues known to be gone are not subscribed
 #include "sg_transport_core.h" // slot generation of the isolation tuple
+#include "sg_send.h"        // Phone 18s: the choice for files sent to a contact
 extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 #include "freertos/ringbuf.h"
 
@@ -105,7 +106,12 @@ bool load_contacts_from_nvs(void) {
         size_t required_size = 0;
         esp_err_t err = smp_storage_load_blob(key, &contacts_db.contacts[i], sizeof(contact_t),
                                               &required_size);
-        if (err == ESP_OK && required_size == sizeof(contact_t) &&
+        /* Phone 18s: a record from before strip_override loads as
+         * INHERIT (the rest of the struct is zero from the memset) */
+        bool size_ok = required_size == sizeof(contact_t) || required_size == CONTACT_V1_SIZE;
+        if (err == ESP_OK && required_size == CONTACT_V1_SIZE) contacts_db.contacts[i].strip_override = 0;
+        if (contacts_db.contacts[i].strip_override > 2) contacts_db.contacts[i].strip_override = 0;
+        if (err == ESP_OK && size_ok &&
             contacts_db.contacts[i].active) {
             contacts_db.num_contacts++;
             found_any = true;
@@ -1173,4 +1179,35 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
 
     ESP_LOGI(TAG, "Invite link for [%d] built", slot);
     return true;
+}
+/*============================================================================
+ * Phone 18s: a contact's choice for files sent to it (sg_send.h)
+ *==========================================================================*/
+
+int sg_send_contact_override(int slot)
+{
+    if (!contacts_db.contacts || slot < 0 || slot >= MAX_CONTACTS || !contacts_db.contacts[slot].active)
+        return -1;
+    uint8_t v = contacts_db.contacts[slot].strip_override;
+    return v <= SG_STRIP_OFF ? v : SG_STRIP_INHERIT;
+}
+
+int sg_send_set_contact_override(int slot, uint8_t override)
+{
+    if (override > SG_STRIP_OFF) return -1;
+    if (!contacts_db.contacts || slot < 0 || slot >= MAX_CONTACTS || !contacts_db.contacts[slot].active)
+        return -1;
+    uint8_t old = contacts_db.contacts[slot].strip_override;
+    contacts_db.contacts[slot].strip_override = override;
+    if (!save_contact_single(slot)) {
+        contacts_db.contacts[slot].strip_override = old;
+        return -1;
+    }
+    return 0;
+}
+
+bool sg_send_strip_for(int slot)
+{
+    int ov = sg_send_contact_override(slot);
+    return sg_send_strip_effective(sg_send_strip_global(), ov < 0 ? SG_STRIP_INHERIT : (uint8_t)ov);
 }

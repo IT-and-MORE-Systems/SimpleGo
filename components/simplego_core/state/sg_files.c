@@ -21,6 +21,7 @@
 #include "sg_files.h"
 #include "sg_ftype.h"
 #include "sg_meta.h"
+#include "sg_send.h"
 #include "sg_store.h"
 #include "sg_vault.h"
 #include "sg_profile.h"
@@ -77,6 +78,7 @@ static void mx_give(void) {}
                                      * 3 (addendum 5): the same, sound files typed again for Audio */
 #define IDX_NO_COPY   0x01          /* flags: auto copy off */
 #define IDX_CLEAN     0x02          /* flags: remove metadata from received files (addendum 4) */
+#define IDX_SEND_KEEP 0x04          /* flags: metadata kept when sending (Phone 18s; default: removed) */
 #define IDX_MAX_BYTES (4u * 1024u * 1024u)
 
 enum { BLOB_WRITING = 0, BLOB_OK = 1 };
@@ -1346,6 +1348,162 @@ int sg_files_set_auto_clean(bool on)
     int rc = idx_save();
     if (rc != SG_FILES_OK) s_x->flags = old;
     mx_give();
+    return rc;
+}
+
+/*----------------------------------------------------------------------------
+ * Sending (Phone 18s, sg_send.h)
+ *--------------------------------------------------------------------------*/
+
+bool sg_send_strip_global(void)
+{
+    if (!enter()) return true;
+    bool on = !(s_x->flags & IDX_SEND_KEEP);
+    mx_give();
+    return on;
+}
+
+int sg_send_set_strip_global(bool on)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    uint8_t old = s_x->flags;
+    if (on) s_x->flags &= (uint8_t)~IDX_SEND_KEEP;
+    else s_x->flags |= IDX_SEND_KEEP;
+    int rc = idx_save();
+    if (rc != SG_FILES_OK) s_x->flags = old;
+    mx_give();
+    return rc;
+}
+
+/* a stored file's plan and name; its details read in memory only */
+static int send_prepare_blob(uint64_t blob, uint8_t kind, const char *orig, bool strip, int64_t utc,
+                             sg_send_info_t *out)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    blob_t *b = blob_find(blob);
+    bool ok = b && b->state == BLOB_OK;
+    uint8_t t = ok ? b->ftype : 0;
+    uint64_t size = ok ? b->size : 0;
+    mx_give();
+    if (!ok) return SG_FILES_ERR_NOT_FOUND;
+    if (t == SG_FT_UNCHECKED) {
+        /* not typed yet (an index from before addendum 4): by its bytes */
+        sg_store_r_t *r = NULL;
+        uint8_t *head = malloc(SG_FTYPE_HEAD);
+        size_t got = 0;
+        if (head && sg_store_open(blob, &r) == SG_STORE_OK) {
+            while (got < SG_FTYPE_HEAD) {
+                size_t k = 0;
+                if (sg_store_read(r, head + got, SG_FTYPE_HEAD - got, &k) != SG_STORE_OK || k == 0) break;
+                got += k;
+            }
+            sg_store_close(r);
+        }
+        t = (uint8_t)sg_ftype_sniff(head, got, orig);
+        if (head) {
+            sodium_memzero(head, SG_FTYPE_HEAD);
+            free(head);
+        }
+    }
+    sg_meta_t *m = calloc(1, sizeof(*m));
+    if (!m) return SG_FILES_ERR_NOMEM;
+    if (strip && t != SG_FT_TEXT) blob_meta(blob, t, size, m);
+    memset(out, 0, sizeof(*out));
+    out->blob = blob;
+    out->ftype = t;
+    out->size = size;
+    out->readable = m->readable;
+    out->plan = sg_send_plan_of(strip, (sg_ftype_t)t, m);
+    out->categories = sg_send_categories(m);
+    sodium_memzero(m, sizeof(*m));
+    free(m);
+    if (out->plan == SG_SEND_ORIGINAL) {
+        snprintf(out->name, sizeof(out->name), "%s", orig ? orig : "");
+    } else if (sg_send_name(out->name, sizeof(out->name), (sg_ftype_t)t, (sg_xftp_kind_t)kind, orig, utc,
+                            sg_send_clash(utc)) < 0) {
+        return SG_FILES_ERR_ARG;
+    }
+    return SG_FILES_OK;
+}
+
+int sg_files_send_prepare(uint32_t item, bool strip, int64_t utc, sg_send_info_t *out)
+{
+    if (!out) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(item);
+    uint64_t blob = n && !n->folder ? n->blob : 0;
+    uint8_t kind = n ? n->kind : 0;
+    char name[SG_FILES_NAME_MAX] = "";
+    if (n) snprintf(name, sizeof(name), "%s", n->name);
+    mx_give();
+    if (!blob) return SG_FILES_ERR_NOT_FOUND;
+    return send_prepare_blob(blob, kind, name, strip, utc, out);
+}
+
+int sg_files_chat_send_prepare(int slot, const char *msg_id, bool strip, int64_t utc, sg_send_info_t *out)
+{
+    if (!out) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    uint64_t blob = c && c->state == SG_FILES_CHAT_STORED ? c->blob : 0;
+    uint8_t kind = c ? c->kind : 0;
+    char name[SG_FILES_NAME_MAX] = "";
+    if (c) snprintf(name, sizeof(name), "%s", c->name);
+    mx_give();
+    if (!blob) return SG_FILES_ERR_NOT_FOUND;
+    return send_prepare_blob(blob, kind, name, strip, utc, out);
+}
+
+/* counts what goes to the caller's sink */
+typedef struct {
+    const sg_meta_out_t *out;
+    uint64_t n;
+} send_sink_t;
+
+static int send_write(void *ctx, const uint8_t *d, size_t n)
+{
+    send_sink_t *s = ctx;
+    if (s->out->write(s->out->ctx, d, n)) return -1;
+    s->n += n;
+    return 0;
+}
+
+int sg_files_send_stream(const sg_send_info_t *info, const sg_meta_out_t *out, uint64_t *sent)
+{
+    if (sent) *sent = 0;
+    if (!info || !out || !out->write || !info->blob) return SG_FILES_ERR_ARG;
+    send_sink_t ss = { out, 0 };
+    sg_meta_out_t o = { send_write, &ss };
+    int rc;
+    if (info->plan == SG_SEND_CLEAN) {
+        sg_meta_src_t src;
+        bsrc_t *bs = bsrc_new(info->blob, info->size, &src);
+        if (!bs) return SG_FILES_ERR_NOMEM;
+        int mr = sg_meta_clean((sg_ftype_t)info->ftype, &src, &o);
+        bsrc_free(bs);
+        rc = mr == SG_META_OK ? SG_FILES_OK : mr == SG_META_ERR_NOMEM ? SG_FILES_ERR_NOMEM
+           : mr == SG_META_ERR_TOO_LARGE ? SG_FILES_ERR_TOO_LARGE : SG_FILES_ERR_IO;
+    } else {
+        /* the original's bytes, block by block */
+        sg_store_r_t *r = NULL;
+        if (sg_store_open(info->blob, &r) != SG_STORE_OK) return SG_FILES_ERR_IO;
+        uint8_t *buf = malloc(16384);
+        rc = buf ? SG_FILES_OK : SG_FILES_ERR_NOMEM;
+        uint64_t left = info->size;
+        while (rc == SG_FILES_OK && left) {
+            size_t got = 0;
+            size_t want = left < 16384 ? (size_t)left : 16384;
+            if (sg_store_read(r, buf, want, &got) != SG_STORE_OK || got == 0) rc = SG_FILES_ERR_IO;
+            else if (send_write(&ss, buf, got)) rc = SG_FILES_ERR_IO;
+            else left -= got;
+        }
+        if (buf) {
+            sodium_memzero(buf, 16384);
+            free(buf);
+        }
+        sg_store_close(r);
+    }
+    if (sent) *sent = ss.n;
     return rc;
 }
 

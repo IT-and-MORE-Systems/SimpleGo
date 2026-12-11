@@ -1031,33 +1031,34 @@ static void test_send(int k, int slot)
         ESP_LOGW(TAG, "sendtest: prepare %d", rc);
         return;
     }
-    st_sink_t ss = { .psram0 = p0, .psram_min = p0 };
-    crypto_hash_sha256_init(&ss.h);
+    st_sink_t sk = { .psram0 = p0, .psram_min = p0 };
+    crypto_hash_sha256_init(&sk.h);
     bool verify = si.plan == SG_SEND_CLEAN && si.size <= (32u << 20);
     if (verify) {
-        ss.cap = (size_t)si.size + 65536;
-        ss.keep = heap_caps_malloc(ss.cap, MALLOC_CAP_SPIRAM);
-        if (!ss.keep) verify = false;
-        p0 = ss.psram0 = ss.psram_min = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        sk.cap = (size_t)si.size + 65536;
+        sk.keep = heap_caps_malloc(sk.cap, MALLOC_CAP_SPIRAM);
+        if (!sk.keep) verify = false;
+        p0 = sk.psram0 = sk.psram_min = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     }
-    sg_meta_out_t o = { st_write, &ss };
+    sg_meta_out_t o = { st_write, &sk };
     uint64_t sent = 0;
     rc = sg_files_send_stream(&si, &o, &sent);
     int64_t t2 = esp_timer_get_time();
     uint8_t h[32];
-    crypto_hash_sha256_final(&ss.h, h);
+    crypto_hash_sha256_final(&sk.h, h);
     /* the neutral name is safe to log; an original name is not */
+    // log-ok: the neutral name (type and time of sending), never the original's
     ESP_LOGI(TAG, "sendtest: slot %d %s, plan %d, name %s, categories 0x%02x, %llu -> %llu bytes, rc %d, "
              "prepare %lld ms, stream %lld ms, PSRAM peak %u KB, sha256 %02x%02x%02x%02x",
              slot, strip ? "cleaned" : "kept", si.plan, si.plan == SG_SEND_ORIGINAL ? "(the original's)" : si.name,
              si.categories, (unsigned long long)si.size, (unsigned long long)sent, rc,
-             (long long)(t1 - t0) / 1000, (long long)(t2 - t1) / 1000, (unsigned)((p0 - ss.psram_min) / 1024),
+             (long long)(t1 - t0) / 1000, (long long)(t2 - t1) / 1000, (unsigned)((p0 - sk.psram_min) / 1024),
              h[0], h[1], h[2], h[3]);
     if (verify && rc == SG_FILES_OK) {
         sg_meta_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
         sg_meta_src_t src;
         sg_meta_mem_t mm;
-        sg_meta_src_mem(&src, &mm, ss.keep, (size_t)ss.n);
+        sg_meta_src_mem(&src, &mm, sk.keep, (size_t)sk.n);
         int left = -1;
         if (m && sg_meta_read((sg_ftype_t)si.ftype, &src, m) == SG_META_OK) {
             left = 0;
@@ -1068,10 +1069,10 @@ static void test_send(int k, int slot)
         /* the original's content hash: streamed as it is into the same RAM */
         sg_send_info_t so = si;
         so.plan = SG_SEND_ORIGINAL;
-        ss.n = 0;
-        crypto_hash_sha256_init(&ss.h);
+        sk.n = 0;
+        crypto_hash_sha256_init(&sk.h);
         if (!hr && sg_files_send_stream(&so, &o, NULL) == SG_FILES_OK) {
-            sg_meta_src_mem(&src, &mm, ss.keep, (size_t)ss.n);
+            sg_meta_src_mem(&src, &mm, sk.keep, (size_t)sk.n);
             hr = sg_meta_content_hash((sg_ftype_t)si.ftype, &src, h1);
         } else {
             hr = -1;
@@ -1083,9 +1084,9 @@ static void test_send(int k, int slot)
             heap_caps_free(m);
         }
     }
-    if (ss.keep) {
-        sodium_memzero(ss.keep, ss.cap);
-        heap_caps_free(ss.keep);
+    if (sk.keep) {
+        sodium_memzero(sk.keep, sk.cap);
+        heap_caps_free(sk.keep);
     }
 }
 

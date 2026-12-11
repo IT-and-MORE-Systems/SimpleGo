@@ -22,6 +22,7 @@
 #include "ui_screens.h"
 #include "ui_main.h"
 #include "widgets/ui_go.h"
+#include "ui_dock.h"
 #include "sg_files.h"
 #include "sg_xftp.h"
 #include "esp_heap_caps.h"
@@ -266,9 +267,10 @@ static void storage_check(void)
  * ====================================================================*/
 
 static void bg_summary(char *out, size_t cap);
+static lv_obj_t *switch_row(lv_obj_t *card, ui_str_t title, ui_str_t sub_s, bool on, lv_obj_t **sw);
 
 typedef struct {
-    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub, *appear_sub, *bg_sub;
+    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub, *appear_sub, *bg_sub, *go_sub;
 } settings_ctx_t;
 
 static void open_wifi(lv_event_t *e)
@@ -309,6 +311,8 @@ static void settings_paint(ui_page_t *p)
     lv_label_set_text(c->display_sub, t);
     ui_calc_privacy_sub(t, sizeof(t));
     lv_label_set_text(c->calc_sub, t);
+    lv_label_set_text(c->go_sub, ui_str(ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? S_SET_GO_SUB_DEACT
+                                                                                  : S_SET_GO_SUB_STANDBY));
     snprintf(t, sizeof(t), ui_str(S_APPEARANCE_SUB), ui_accent_name(ui_accent()),
              ui_str(ui_go_in_field() ? S_GO_IN_FIELD : S_GO_IN_DOCK));
     lv_label_set_text(c->appear_sub, t);
@@ -337,6 +341,7 @@ static void settings_build(ui_page_t *p)
     cap_gap(col, ui_str(S_CAP_PRIVACY), false);
     card = ui_card(col);
     nav_row(card, &ui_img_lr_lock_44, S_CALCULATOR, "", open_page, (void *)&ui_pg_set_lock, &c->calc_sub);
+    nav_row(card, &ui_img_lr_kb_tap_44, S_SET_GO, "", open_page, (void *)&ui_pg_set_go, &c->go_sub);
     cap_gap(col, ui_str(S_CAP_DEVICE), false);
     card = ui_card(col);
     nav_row(card, &ui_img_lr_palette_44, S_APPEARANCE, "", open_page, (void *)&ui_pg_set_appear, &c->appear_sub);
@@ -378,8 +383,13 @@ const ui_page_def_t ui_pg_settings = {
 
 typedef struct {
     lv_obj_t *grid;
-    lv_obj_t *pos[2];
 } appear_ctx_t;
+
+/* Phone 19: Settings > GO (the position of GO moved here) */
+typedef struct {
+    lv_obj_t *pos[2];
+    lv_obj_t *sb_sw;
+} go_ctx_t;
 
 /* the chat list's Contacts: by the last message or by name */
 static void sort_changed(lv_event_t *e)
@@ -406,7 +416,7 @@ static void pos_paint(lv_obj_t *card, bool on)
 static void appear_pos(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
-    appear_ctx_t *c = p->ctx;
+    go_ctx_t *c = p->ctx;
     bool field = lv_event_get_current_target(e) == c->pos[1];
     ui_go_in_field_set(field);
     /* an open conversation takes the new layout when it shows again */
@@ -492,17 +502,11 @@ static void appear_build(ui_page_t *p)
     lv_obj_t *note = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, ui_str(S_ACCENT_NOTE));
     lv_obj_set_width(note, lv_pct(100));
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+    /* Phone 19: GO's double tap, position and status bar have their own page */
     lv_obj_t *gap = ui_box(col);
     lv_obj_set_size(gap, 1, 4);
-    cap_gap(col, ui_str(S_CAP_IN_CONV), true);
-    lv_obj_t *row = ui_box(col);
-    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, 10, 0);
-    c->pos[0] = pos_card(p, row, false);
-    c->pos[1] = pos_card(p, row, true);
-    pos_paint(c->pos[0], !ui_go_in_field());
-    pos_paint(c->pos[1], ui_go_in_field());
+    card = ui_card(col);
+    nav_row(card, &ui_img_lr_kb_tap_44, S_SET_GO, ui_str(S_AP_GO_SUB), open_page, (void *)&ui_pg_set_go, NULL);
     /* Sascha (addendum 2): some like their contacts A-Z */
     lv_obj_t *gap2 = ui_box(col);
     lv_obj_set_size(gap2, 1, 4);
@@ -516,6 +520,73 @@ const ui_page_def_t ui_pg_set_appear = {
     .name = "appearance",
     .build = appear_build,
     .ctx_size = sizeof(appear_ctx_t),
+};
+
+/* ======================================================================
+ * GO (Phone 19): what the double tap does (also auto-lock and Lock now),
+ * where GO sits in a conversation, the connection status bar
+ * ====================================================================*/
+
+static void go_dt_changed(lv_event_t *e)
+{
+    int i = ui_segment_get(lv_event_get_current_target(e));
+    ui_dock_lock_kind_set(i == 1 ? UI_LOCK_DEACTIVATED : UI_LOCK_STANDBY);
+}
+
+static void go_sb_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    go_ctx_t *c = p->ctx;
+    bool on = !ui_dock_status_bar();
+    ui_dock_status_bar_set(on);
+    ui_switch_set(c->sb_sw, on);
+    ui_go_status_bar_sync();
+}
+
+static lv_obj_t *go_note(lv_obj_t *col, ui_str_t s)
+{
+    lv_obj_t *note = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, ui_str(s));
+    lv_obj_set_width(note, lv_pct(100));
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_pad_hor(note, 6, 0);
+    return note;
+}
+
+static void go_build(ui_page_t *p)
+{
+    go_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_SET_GO));
+    lv_obj_set_style_pad_top(col, 18, 0);
+    lv_obj_set_style_pad_bottom(col, 24, 0);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    cap_gap(col, ui_str(S_CAP_DOUBLE_TAP), true);
+    const char *dt[2] = { ui_str(S_DK_STANDBY), ui_str(S_DK_DEACT) };
+    lv_obj_t *seg = ui_segment(col, dt, 2, ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? 1 : 0, go_dt_changed, p);
+    lv_obj_set_width(seg, lv_pct(100));
+    go_note(col, S_GO_DT_NOTE);
+    lv_obj_t *gap = ui_box(col);
+    lv_obj_set_size(gap, 1, 4);
+    cap_gap(col, ui_str(S_CAP_GO_POS), true);
+    lv_obj_t *row = ui_box(col);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    c->pos[0] = pos_card(p, row, false);
+    c->pos[1] = pos_card(p, row, true);
+    pos_paint(c->pos[0], !ui_go_in_field());
+    pos_paint(c->pos[1], ui_go_in_field());
+    gap = ui_box(col);
+    lv_obj_set_size(gap, 1, 4);
+    lv_obj_t *card = ui_card(col);
+    lv_obj_t *r = switch_row(card, S_CONN_STATUS, S_CONN_STATUS_SUB, ui_dock_status_bar(), &c->sb_sw);
+    lv_obj_add_event_cb(r, go_sb_tapped, LV_EVENT_CLICKED, p);
+    go_note(col, S_CONN_STATUS_NOTE);
+}
+
+const ui_page_def_t ui_pg_set_go = {
+    .name = "set_go",
+    .build = go_build,
+    .ctx_size = sizeof(go_ctx_t),
 };
 
 /* ======================================================================

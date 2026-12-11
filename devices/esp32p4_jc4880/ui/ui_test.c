@@ -57,7 +57,7 @@
 #include "p4_display.h"
 #include <dirent.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
+#include "esp_vfs_fat.h"
 #include "esp_partition.h"
 #include "esp_memory_utils.h"
 #include "nvs.h"
@@ -772,17 +772,15 @@ static void budget_caps(const char *name, uint32_t caps)
 
 static void budget_sd(void)
 {
-    struct statvfs v;
-    if (statvfs("/sdcard", &v) == 0) {
-        ESP_LOGI(TAG, "BUDGET sd: %llu MB total, %llu MB free, cluster %lu",
-                 (unsigned long long)v.f_blocks * v.f_frsize / (1024 * 1024),
-                 (unsigned long long)v.f_bfree * v.f_frsize / (1024 * 1024), (unsigned long)v.f_frsize);
+    uint64_t tot = 0, fr = 0;
+    if (esp_vfs_fat_info("/sdcard", &tot, &fr) == ESP_OK) {
+        ESP_LOGI(TAG, "BUDGET sd: %llu MB total, %llu MB free", (unsigned long long)(tot / (1024 * 1024)),
+                 (unsigned long long)(fr / (1024 * 1024)));
     } else {
-        ESP_LOGI(TAG, "BUDGET sd: not mounted");
-        return;
+        ESP_LOGI(TAG, "BUDGET sd: fat info failed");
     }
     /* top level of the data tree: directory names are fixed, sizes summed (no file names logged) */
-    static const char *const dirs[] = { "/sdcard/simplego", "/sdcard/simplego/data", "/sdcard/simplego/msgs" };
+    static const char *const dirs[] = { "/sdcard", "/sdcard/simplego", "/sdcard/simplego/data", "/sdcard/simplego/msgs" };
     for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); d++) {
         DIR *dir = opendir(dirs[d]);
         if (!dir) continue;
@@ -794,7 +792,10 @@ static void budget_sd(void)
             snprintf(path, sizeof(path), "%s/%s", dirs[d], e->d_name);
             struct stat st;
             if (stat(path, &st) != 0) continue;
-            if (S_ISDIR(st.st_mode)) nd++;
+            if (S_ISDIR(st.st_mode)) {
+                nd++;
+                if (d == 0) ESP_LOGI(TAG, "BUDGET sd root dir: %s", e->d_name);   // log-ok: top-level directory names are fixed
+            }
             else { nf++; bytes += (unsigned long long)st.st_size; }
         }
         closedir(dir);
@@ -846,7 +847,7 @@ static void budget(const char *arg)
     lvgl_port_unlock();
     ESP_LOGI(TAG, "BUDGET lvgl heap: total %u used %u free %u biggest-free %u max-used %u",
              (unsigned)m.total_size, (unsigned)(m.total_size - m.free_size), (unsigned)m.free_size,
-             (unsigned)m.free_biggest_size, (unsigned)((m.total_size * m.max_used) / 100));
+             (unsigned)m.free_biggest_size, (unsigned)m.max_used);
     sg_mem_arena_stats_t a;
     sg_mem_arena_stats(&a);
     ESP_LOGI(TAG, "BUDGET sg_mem arena: %u KB held by %s", (unsigned)(a.size / 1024),

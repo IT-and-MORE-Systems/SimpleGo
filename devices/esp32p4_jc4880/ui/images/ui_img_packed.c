@@ -147,6 +147,7 @@ extern const uint8_t ui_img_x_22_z[95];
 extern const uint8_t ui_img_lr_vault_44_z[3745];
 extern const uint8_t ui_img_lr_folder_44_z[3825];
 extern const uint8_t ui_img_lr_info_44_z[3899];
+extern const uint8_t ui_img_lr_info_40_z[3062];
 extern const uint8_t ui_img_lr_trash_44_z[3738];
 extern const uint8_t ui_img_doc_48_z[158];
 extern const uint8_t ui_img_mic_48_z[379];
@@ -382,6 +383,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_vault_44, ui_img_lr_vault_44_z, 3745 },
     { &ui_img_lr_folder_44, ui_img_lr_folder_44_z, 3825 },
     { &ui_img_lr_info_44, ui_img_lr_info_44_z, 3899 },
+    { &ui_img_lr_info_40, ui_img_lr_info_40_z, 3062 },
     { &ui_img_lr_trash_44, ui_img_lr_trash_44_z, 3738 },
     { &ui_img_doc_48, ui_img_doc_48_z, 158 },
     { &ui_img_mic_48, ui_img_mic_48_z, 379 },

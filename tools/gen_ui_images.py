@@ -97,6 +97,7 @@ ICONS = {
     'pencil': '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 00-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
     'trash18': '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
     'info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    'info_i': '<path d="M12 10.6v6.2M12 7.2h.01"/>',      # Phone 18s: the viewer's "i" (the ring is the circle)
     'server': '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
               '<path d="M8 7.5h.01M8 16.5h.01"/>',
     'help': '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 014.8.9c0 1.7-2.4 2.2-2.4 3.7M12 17.3h.01"/>',
@@ -1498,6 +1499,7 @@ def main() -> int:
         ('ui_img_lr_vault_44', leuchtring(44, 2, 'vault', 20), 'ConvFileSheet: show in the vault; VaultHome'),
         ('ui_img_lr_folder_44', leuchtring(44, 2, 'folder', 20), 'ConvFileSheet: save to another folder'),
         ('ui_img_lr_info_44', leuchtring(44, 2, 'info', 20), 'ConvFileSheet: details'),
+        ('ui_img_lr_info_40', leuchtring(40, 2, 'info_i', 20, 2.4), 'Viewer: details and metadata (Phone 18s)'),
         ('ui_img_lr_trash_44', leuchtring(44, 2, 'trash18', 20), 'ConvFileSheet: delete from this chat'),
         ('ui_img_doc_48', plain_icon('document', 48, GOLD_SOFT, 1.6), 'FileDetail: a file'),
         ('ui_img_mic_48', plain_icon('mic', 48, GOLD_SOFT, 1.6), 'FileDetail: a voice message'),

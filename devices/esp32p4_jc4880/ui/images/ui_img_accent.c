@@ -108,6 +108,7 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_lr_vault_44,
     &ui_img_lr_folder_44,
     &ui_img_lr_info_44,
+    &ui_img_lr_info_40,
     &ui_img_lr_trash_44,
     &ui_img_doc_48,
     &ui_img_mic_48,

@@ -193,6 +193,7 @@ extern lv_image_dsc_t ui_img_x_22;   /* 22x22, picture loading: cancel (accent) 
 extern lv_image_dsc_t ui_img_lr_vault_44;   /* 72x72, ConvFileSheet: show in the vault; VaultHome (accent) */
 extern lv_image_dsc_t ui_img_lr_folder_44;   /* 72x72, ConvFileSheet: save to another folder (accent) */
 extern lv_image_dsc_t ui_img_lr_info_44;   /* 72x72, ConvFileSheet: details (accent) */
+extern lv_image_dsc_t ui_img_lr_info_40;   /* 68x68, Viewer: details and metadata (Phone 18s) (accent) */
 extern lv_image_dsc_t ui_img_lr_trash_44;   /* 72x72, ConvFileSheet: delete from this chat (accent) */
 extern lv_image_dsc_t ui_img_doc_48;   /* 48x48, FileDetail: a file (accent) */
 extern lv_image_dsc_t ui_img_mic_48;   /* 48x48, FileDetail: a voice message (accent) */
@@ -317,7 +318,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 233
+#define UI_IMG_PACKED_N 234
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -326,7 +327,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 159
+#define UI_IMG_ACCENT_N 160
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

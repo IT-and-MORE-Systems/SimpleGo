@@ -2951,6 +2951,7 @@ static struct {
     uint32_t frames, bad_frames, bad_max, checked_min, checked_max;
     uint64_t bad_sum;
     int32_t after_bad;                  /* the page as it is after (-1: not compared) */
+    lv_area_t bad_box;                  /* where differing pixels were (the last compare) */
     uint32_t after_checked;
 } s_chk;
 
@@ -3006,7 +3007,13 @@ static uint32_t chk_compare(const uint8_t *fb, uint32_t stride, uint32_t fh, int
             if (el) continue;
             n++;
             const uint8_t *fp = f + (x - ox) * FB_PX, *rp = r + x * FB_PX;
-            if (fp[0] != rp[0] || fp[1] != rp[1] || fp[2] != rp[2]) bad++;
+            if (fp[0] != rp[0] || fp[1] != rp[1] || fp[2] != rp[2]) {
+                if (!bad) s_chk.bad_box = (lv_area_t){ x, y, x, y };
+                s_chk.bad_box.x1 = LV_MIN(s_chk.bad_box.x1, x);
+                s_chk.bad_box.x2 = LV_MAX(s_chk.bad_box.x2, x);
+                s_chk.bad_box.y2 = y;
+                bad++;
+            }
         }
     }
     *checked = n;
@@ -3076,6 +3083,9 @@ static void chk_report(void)
              (unsigned long)s_chk.frames, (unsigned long)s_chk.checked_max, (unsigned long)s_chk.checked_min,
              (unsigned long)s_chk.bad_frames, (unsigned long)s_chk.bad_max, (unsigned long long)s_chk.bad_sum,
              (long)s_chk.after_bad, (unsigned long)n_after);
+    if (s_chk.after_bad > 0)
+        ESP_LOGI(TAG, "frame check: the page after differs in x %ld..%ld, y %ld..%ld", (long)s_chk.bad_box.x1,
+                 (long)s_chk.bad_box.x2, (long)s_chk.bad_box.y1, (long)s_chk.bad_box.y2);
 }
 
 static bool el_is_msg(const el_t *el)

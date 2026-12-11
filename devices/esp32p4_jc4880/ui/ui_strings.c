@@ -937,6 +937,14 @@ bool ui_status_step(const char *en, char *out, size_t cap, int *kind)
         *kind = s_steps[i].kind;
         return true;
     }
+    /* Phone 19b: the queues' SUBs while they run: "Subscribing... n of m" */
+    int done, total;
+    if (sscanf(en, "Subscribing... %d of %d", &done, &total) == 2 && done >= 0 && total > 0) {
+        if (s_lang == UI_LANG_DE) snprintf(out, cap, "Abonniere … %d von %d", done, total);
+        else snprintf(out, cap, "Subscribing … %d of %d", done, total);
+        *kind = UI_STEP_WORKING;
+        return true;
+    }
     /* the relay's reconnect: "<error>. Retry in N s" */
     const char *r = strstr(en, ". Retry in ");
     unsigned long sec;

@@ -84,6 +84,10 @@ void p4_files_wipe(void);
 /* SG_EVT_FILE (the events task): a description is complete or a file
  * was cancelled. */
 void p4_files_on_event(const sg_event_t *e);
+/** Phone 18s: a disappearing message's time is up (SG_EVT_MSG_EXPIRED):
+ *  its download stops, the device forgets the file (the core removed it
+ *  from the store and the vault). */
+void p4_files_on_expired(int slot, const char *msg_id);
 
 /* The state of the file of a chat message (any task). False: unknown. */
 bool p4_files_get(int slot, const char *msg_id, p4_file_t *out);

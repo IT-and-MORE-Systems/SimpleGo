@@ -27,6 +27,7 @@
 #include "smp_contact_hs.h" // queues known to be gone are not subscribed
 #include "sg_transport_core.h" // slot generation of the isolation tuple
 #include "sg_send.h"        // Phone 18s: the choice for files sent to a contact
+#include "smp_timed.h"      // Phone 18s: its disappearing messages
 extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 #include "freertos/ringbuf.h"
 
@@ -204,6 +205,7 @@ bool save_contact_single(int idx) {
 void contact_delete_local_state(int idx)
 {
     if (idx < 0 || idx >= MAX_CONTACTS) return;
+    timed_slot_gone(idx);
 
     char nkey[16];
     snprintf(nkey, sizeof(nkey), "rat_%02u", (unsigned)idx);

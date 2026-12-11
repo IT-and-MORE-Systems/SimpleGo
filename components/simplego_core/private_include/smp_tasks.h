@@ -196,6 +196,13 @@ void smp_tasks_reset_rotation_guard(void);
  * sg_history_set_live on and slot the chat open on the UI, its history
  * goes to the UI at once (not marked read): true */
 bool smp_history_show_new(int slot);
+
+/** Phone 18s: the wall clock (Unix s) if it is set (sg_time.h), else 0. */
+int64_t sg_wall_now(void);
+
+/** Phone 18s: the disappearing messages that were due go (boot and unlock,
+ *  before the chat summaries are read). */
+void sg_timed_boot_run(void);
 #include "smp_history.h"
 
 #endif // SMP_TASKS_H

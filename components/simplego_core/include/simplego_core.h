@@ -52,6 +52,9 @@ typedef enum {
     SG_EVT_FILE,            /* a received file changed (description complete,
                              * cancelled, refused): contact_idx, text = its
                              * message id (sg_xftp.h) */
+    SG_EVT_MSG_EXPIRED,     /* Phone 18s: a disappearing message's time is up: it is
+                             * gone from the history (and its file from the vault);
+                             * contact_idx, text = its message id */
 } sg_event_type_t;
 
 /** Delivery status of an outgoing message */

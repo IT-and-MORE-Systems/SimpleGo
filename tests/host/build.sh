@@ -16,6 +16,8 @@
 #                 a poisoning allocator
 # test_rx_watch   a connection that answers nothing for 60 s after a command
 #                 is lost; a slow one that answers within the limit is not
+# test_timed      disappearing messages: timers start when read, only what
+#                 is due goes, a restart, no clock, a full list (Phone 18s)
 # test_outbox     a message sent without a connection waits (PENDING) and
 #                 goes out once, in order, also after a restart; the 33rd
 #                 waiting one is refused
@@ -94,6 +96,10 @@ gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components
 
 # a connection whose receive direction died (smp_rx_watch.h), on a virtual clock
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/private_include" "$HERE/test_rx_watch.c" -o "$OUT/test_rx_watch"
+# Phone 18s: disappearing messages (state/smp_timed.c), history and records in memory
+gcc -O1 -Wall -Wextra -DSMP_TIMED_TEST_HOOKS -I "$R/components/simplego_core/include" \
+    -I "$R/components/simplego_core/private_include" -idirafter "$HERE/stub" \
+    "$R/components/simplego_core/state/smp_timed.c" "$HERE/test_timed.c" -o "$OUT/test_timed"
 
 # messages that wait for their contact's relay (smp_outbox.c), store and peer in memory
 gcc -O1 -Wall -Wextra -idirafter "$HERE/stub" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
@@ -287,4 +293,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

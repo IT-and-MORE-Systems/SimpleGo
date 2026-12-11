@@ -368,6 +368,11 @@ static void ui_poll_timer_cb(lv_timer_t *t)
                 break;  /* handled in core_event_handler, never queued */
             case SG_EVT_FILE:
                 break;  /* no file store on the T-Deck */
+            case SG_EVT_MSG_EXPIRED:
+                /* Phone 18s: a disappearing message went: the open chat
+                 * loads its history again (no new screen) */
+                if (evt.contact_idx == smp_get_active_contact()) smp_request_load_history(evt.contact_idx);
+                break;
         }
     }
 }

@@ -53,6 +53,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include "smp_tasks.h"      // Phone 18s: sg_timed_boot_run
 
 static const char *TAG = "HISTORY";
 
@@ -1416,6 +1417,9 @@ void sg_chat_summaries_load(void)
      * device builds its chat list; without it (no card, no key) the App
      * Task tries again (smp_tasks.c app_init_run) */
     if (smp_storage_sd_available() && smp_history_init() == ESP_OK) {
+        /* Phone 18s: disappearing messages that were due while the device
+         * was off or asleep go before the chat list and the vault show */
+        sg_timed_boot_run();
         smp_history_summaries_reload();
     }
 }

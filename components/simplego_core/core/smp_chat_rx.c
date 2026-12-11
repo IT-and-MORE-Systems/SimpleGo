@@ -26,6 +26,7 @@
 #include "smp_peer.h"
 #include "smp_tasks.h"
 #include "smp_types.h"
+#include "smp_timed.h"      // Phone 18s: disappearing messages
 
 static const char *TAG = "CHAT_RX";
 
@@ -238,7 +239,7 @@ void sg_info_format_en(const sg_info_t *info, char *out, size_t cap)
 }
 
 /* A message or a device line: into the chat and the SD history */
-static void store_received(int idx, const char *text, const char *msg_id, uint8_t flags)
+static void store_received(int idx, const char *text, const char *msg_id, uint8_t flags, int32_t ttl)
 {
     history_message_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
     if (!m) {
@@ -255,6 +256,9 @@ static void store_received(int idx, const char *text, const char *msg_id, uint8_
     if (msg_id && strlen(msg_id) < HISTORY_MSG_ID_MAX) {
         strcpy(m->msg_id, msg_id);
     }
+    /* Phone 18s: a disappearing message (with an id to find it again): its
+     * timer starts when it is read */
+    if (ttl > 0 && m->msg_id[0]) m->ttl = ttl;
     if (flags & HISTORY_FLAG_INFO_REC) {
         /* the event carries words: the English line */
         sg_info_t *info = heap_caps_malloc(sizeof(*info), MALLOC_CAP_SPIRAM);
@@ -271,6 +275,7 @@ static void store_received(int idx, const char *text, const char *msg_id, uint8_
         smp_notify_ui_message(m->text, false, 0, idx);
     }
     smp_history_append((uint8_t)idx, m);
+    if (m->ttl > 0) timed_note(idx, m->msg_id, m->ttl, 0);
     smp_history_show_new(idx);
     sodium_memzero(m, sizeof(*m));
     heap_caps_free(m);
@@ -435,7 +440,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
         if (rx->handshake) break;
         unsigned n_bytes = (unsigned)strlen(ev->text);
         ESP_LOGI(TAG, "Message from contact [%d]: %u bytes (not logged)", idx, n_bytes);
-        store_received(idx, ev->text, ev->msg_id, 0);
+        store_received(idx, ev->text, ev->msg_id, 0, ev->ttl);
         break;
     }
 
@@ -461,7 +466,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
         n = info_param(line, n, HISTORY_MAX_TEXT, kind, false);
         info_param(line, n, HISTORY_MAX_TEXT, dur, false);
         ESP_LOGI(TAG, "File offered by contact [%d]", idx);
-        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC);
+        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, ev->ttl);
         sodium_memzero(line, HISTORY_MAX_TEXT);
         heap_caps_free(line);
         /* an XFTP file: kept for a download (sg_xftp.h) */
@@ -498,7 +503,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
     case CHAT_EV_CALL:
         if (rx->handshake) break;
         ESP_LOGI(TAG, "Call from contact [%d]", idx);
-        store_received(idx, "C", ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC);
+        store_received(idx, "C", ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0);
         decline_call(idx, ev->call_id);
         break;
 
@@ -508,7 +513,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
         line[0] = 'G';
         info_param(line, 1, sizeof(line), contacts_db.contacts[idx].name, false);
         ESP_LOGI(TAG, "Group invitation from contact [%d]", idx);
-        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC);
+        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0);
         sodium_memzero(line, sizeof(line));
         break;
     }
@@ -553,7 +558,7 @@ void chat_rx_info(int contact_idx, sg_info_type_t type)
 {
     if (contact_idx < 0 || contact_idx >= MAX_CONTACTS) return;
     const char *rec = type == SG_INFO_RENEGOTIATED ? "R" : type == SG_INFO_RENEG_FAILED ? "N" : NULL;
-    if (rec) store_received(contact_idx, rec, NULL, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC);
+    if (rec) store_received(contact_idx, rec, NULL, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0);
 }
 
 /* ============================================================

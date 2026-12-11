@@ -251,6 +251,21 @@ void p4_files_on_event(const sg_event_t *e)
     changed();
 }
 
+void p4_files_on_expired(int slot, const char *msg_id)
+{
+    if (!s_mx || !id_ok(slot, msg_id)) return;
+    lock();
+    ent_t *e = ent_find(slot, msg_id);
+    if (e) ent_clear(e);
+    int h = sg_xftp_rx_find(slot, msg_id);
+    if (h >= 0) {
+        sg_xftp_rx_cancel(h);
+        sg_xftp_rx_forget(h);
+    }
+    unlock();
+    changed();
+}
+
 /* ======================================================================
  * what the UI reads
  * ====================================================================*/

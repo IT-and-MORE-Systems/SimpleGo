@@ -53,6 +53,8 @@
 #include <inttypes.h>       // PRId64
 #include "core_platform.h"       // network state of the device
 #include "sg_transport_core.h"   // transport readiness, streams of a switch
+#include "smp_timed.h"            // Phone 18s: disappearing messages deleted
+#include "sg_time.h"
 
 
 /* Phone 18t: the outbox's side in the core (defined with the send queue) */
@@ -1279,7 +1281,12 @@ static void history_load(int slot, bool read)
         if (err == ESP_OK && loaded > 0) {
             smp_history_batch_count = loaded;
             smp_history_batch_slot = slot;
-            if (read) smp_history_mark_read((uint8_t)slot);
+            if (read) {
+                smp_history_mark_read((uint8_t)slot);
+                /* Phone 18s: read now, the timers of its disappearing
+                 * messages start (as simplex-chat's APIChatRead) */
+                timed_read(slot, sg_wall_now());
+            }
             ESP_LOGI(TAG_APP, "History: %d messages loaded for slot %d", loaded, slot);
         } else {
             smp_history_batch_count = 0;
@@ -2312,11 +2319,49 @@ static void relay_wait_for_transport(void)
     }
 }
 
+/* Phone 18s: the wall clock if it is set (sg_time.h), else 0 */
+int64_t sg_wall_now(void)
+{
+    sg_time_status_t st;
+    sg_time_status(&st);
+    if (st.validity == SG_TIME_UNSET) return 0;
+    return (int64_t)time(NULL);
+}
+
+static void timed_gone(int slot, const char *msg_id)
+{
+    if (!core_events_on()) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_MSG_EXPIRED;
+    evt.contact_idx = slot;
+    snprintf(evt.text, sizeof(evt.text), "%s", msg_id);
+    core_emit(&evt);
+}
+
+/* Phone 18s: once a second, the disappearing messages whose time is up */
+static void timed_tick(void)
+{
+    static int64_t s_last_us;
+    int64_t t = esp_timer_get_time();
+    if (s_last_us && t - s_last_us < 1000000) return;
+    s_last_us = t;
+    int64_t now = sg_wall_now();
+    int64_t next = timed_next();
+    if (now > 0 && next > 0 && next <= now) timed_run(now, timed_gone);
+}
+
+void sg_timed_boot_run(void)
+{
+    int n = timed_run(sg_wall_now(), NULL);
+    if (n) ESP_LOGI(TAG_APP, "%d disappearing message(s) were overdue: gone before the chat list", n);
+}
+
 /* Work of the App Task that needs no relay connection (Phone 15: it
  * also runs while the core is offline) */
 static void app_local_work(void)
 {
     history_remove_queued();
+    timed_tick();
     if (s_history_load_pending >= 0) {
         int slot = s_history_load_pending;
         s_history_load_pending = -1;

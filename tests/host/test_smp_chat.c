@@ -193,6 +193,13 @@ int main(void)
               "{\"type\":\"file\",\"text\":\"\"},\"ttl\":300,"
               "\"file\":{\"fileName\":\"a.pdf\",\"fileSize\":10,\"fileDigest\":\"x\"}}}");
     CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && g_ev[0].ttl == 300, "file: a disappearing message's ttl");
+    /* Phone 18s: a disappearing text message carries its ttl too */
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"t9\",\"event\":\"x.msg.new\",\"params\":{\"content\":"
+              "{\"type\":\"text\",\"text\":\"gone soon\"},\"ttl\":30}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_TEXT && g_ev[0].ttl == 30, "text: a disappearing message's ttl");
+    r = dec_s("{\"v\":\"1-22\",\"msgId\":\"t8\",\"event\":\"x.msg.new\",\"params\":{\"content\":"
+              "{\"type\":\"text\",\"text\":\"x\"},\"ttl\":-5}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_TEXT && g_ev[0].ttl == 0, "text: a negative ttl is none");
 
     /* 7. Call invitation, then call signalling ignored */
     r = dec_s("{\"v\":\"1-22\",\"msgId\":\"c1\",\"event\":\"x.call.inv\",\"params\":{\"callId\":\"Y2FsbA==\","

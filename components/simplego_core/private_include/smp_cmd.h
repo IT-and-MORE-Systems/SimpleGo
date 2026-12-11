@@ -260,10 +260,55 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
                        const uint8_t *snd_id, uint8_t snd_id_len,
                        const uint8_t dh_x25519[32], bool sender_can_secure);
 
+/* The hosts of one relay address: its first host that is not an onion
+ * address and its first onion address ("" if it lists none). Hosts of 64
+ * bytes or more are skipped. Filled by smp_hosts_add(); the host the core
+ * connects to is smp_host_choose() of the two. */
+#define SMP_HOST_MAX 64
+typedef struct {
+    char clear[SMP_HOST_MAX];
+    char onion[SMP_HOST_MAX];
+} smp_hosts_t;
+
+/** True if host (len bytes, not NUL-terminated) ends in ".onion", case
+ *  ignored. */
+bool smp_host_is_onion(const char *host, size_t len);
+
+/** Note one host of an address in h (kept if it is the first of its kind). */
+void smp_hosts_add(smp_hosts_t *h, const char *host, size_t len);
+
+/** Note a comma-separated host list ("a.example,b.onion", as in a queue
+ *  URI's authority or its "srv=" parameter). */
+void smp_hosts_add_list(smp_hosts_t *h, const char *list, size_t len);
+
+/**
+ * The one choice of a host, used for every relay the core connects to
+ * (own relay, a contact's queues, links): in TOR_STRICT the onion host if
+ * the address lists one, else its other host; in DIRECT the host that is
+ * not an onion address, never an onion one. clear and onion may be NULL or
+ * "". A clear argument that is itself an onion name counts as the onion
+ * host (records stored before Phone 18t kept one host only). NULL if no
+ * host is usable in this mode.
+ */
+const char *smp_host_choose(const char *clear, const char *onion, bool tor_strict);
+
+/** smp_host_choose() of h in the current mode (smp_onion_allowed()). */
+const char *smp_hosts_use(const smp_hosts_t *h);
+
+/**
+ * The server of a decoded queue URI "smp://keyHash@host1,host2[:port]/id
+ * #/?v=..&srv=host3,host4&...": the hosts of the authority and of its
+ * "srv=" parameter (where the apps put the onion host) into *h, the port
+ * (5223 if none) into *port. uri starts at "smp://". Returns 0, or -1 if
+ * there is no authority or no host.
+ */
+int smp_uri_server(const char *uri, size_t len, smp_hosts_t *h, int *port);
+
 /* SMPQueueInfo of the peer (AgentConnInfoReply 'D'). */
 typedef struct {
     uint16_t client_version;
-    char     host[64];              /* the host to use (smp_set_onion_allowed) */
+    char     host[64];              /* the host to use now (smp_hosts_use) */
+    smp_hosts_t hosts;              /* every host kind the address lists */
     uint16_t port;                 /* 5223 if the server leaves it out */
     uint8_t  key_hash[32];
     uint8_t  snd_id[SMP_QUEUE_ID_MAX];

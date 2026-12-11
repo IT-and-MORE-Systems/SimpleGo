@@ -21,6 +21,7 @@
  */
 
 #include "smp_tls.h"
+#include "smp_rx_watch.h"
 #include "sg_time.h"
 
 #include <string.h>
@@ -99,6 +100,7 @@ struct smp_tls {
     smp_tls_reason_t reason;
     uint16_t smp_version;    /* SMP version agreed on this connection */
     char alpn[SMP_TLS_ALPN_MAX + 1];  /* the protocol the server must select */
+    smp_rx_watch_t rx_watch; /* an unanswered command (smp_rx_watch.h) */
 };
 
 static bool s_wolfssl_ready;
@@ -474,7 +476,10 @@ out_fail:
 int smp_tls_read(smp_tls_t *t, uint8_t *buf, size_t len) {
     if (!t || !t->ssl || !buf || len == 0) return SMP_TLS_ERR_ARG;
     int n = wolfSSL_read(t->ssl, buf, (int)(len > 0x7fffffff ? 0x7fffffff : len));
-    if (n > 0) return n;
+    if (n > 0) {
+        smp_rx_watch_received(&t->rx_watch);
+        return n;
+    }
     int e = wolfSSL_get_error(t->ssl, n);
     if (e == WOLFSSL_ERROR_WANT_READ || e == WOLFSSL_ERROR_WANT_WRITE) return SMP_TLS_WANT_IO;
     if (e == WOLFSSL_ERROR_ZERO_RETURN || e == WC_NO_ERR_TRACE(SOCKET_PEER_CLOSED_E)) return SMP_TLS_CLOSED;
@@ -523,6 +528,14 @@ void smp_tls_set_smp_version(smp_tls_t *t, uint16_t version) {
 
 uint16_t smp_tls_smp_version(const smp_tls_t *t) {
     return t ? t->smp_version : 0;
+}
+
+void smp_tls_note_command(smp_tls_t *t) {
+    if (t) smp_rx_watch_sent(&t->rx_watch, now_ms());
+}
+
+uint32_t smp_tls_unanswered_ms(const smp_tls_t *t) {
+    return t ? smp_rx_watch_waiting(&t->rx_watch, now_ms()) : 0;
 }
 
 void smp_tls_close(smp_tls_t *t) {

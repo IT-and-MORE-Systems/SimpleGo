@@ -17,6 +17,14 @@
 // ============== Global Declarations ==============
 
 extern peer_queue_t pending_peer;
+
+/** The host to connect to for q in the current mode (smp_host_choose of
+ *  its hosts), NULL if none is usable. */
+const char *peer_queue_host(const peer_queue_t *q);
+
+/** Set q's hosts from h (the clearnet host in host if there is one, else
+ *  the onion host; the onion host also in onion_host). */
+void peer_queue_set_hosts(peer_queue_t *q, const smp_hosts_t *h);
 /* The pending peer queue is sender-securable ("q=m" in its URI):
  * set by the invitation parser, read by send_agent_confirmation(). */
 extern bool pending_peer_snd_secure;
@@ -79,6 +87,19 @@ bool peer_confirmation_refused(void);
 
 // Auftrag 44a: Send chat message to peer
 bool peer_send_chat_message(contact_t *contact, const char *message);
+
+/* Phone 18t: why a chat message was not sent */
+typedef enum {
+    PEER_SEND_OK = 0,
+    PEER_SEND_NO_CONNECTION,   /* the contact's relay was not reachable; nothing of the
+                                * message was encrypted or written (it may wait, smp_outbox.h) */
+    PEER_SEND_FAILED,          /* refused, or failed after it was encrypted or written */
+} peer_send_result_t;
+
+/** peer_send_chat_message with the reason, and the chat message id to use
+ *  (msg_id: 16 characters, or NULL for a new one). */
+peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *message,
+                                             const char *msg_id);
 
 // Auftrag 49b: Send delivery receipt to peer (enables checkmarks)
 bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8_t *msg_hash);

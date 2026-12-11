@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
+#include "sdkconfig.h"
 #include "sg_transport_core.h"
 #include "sg_transport_direct.h"
 
@@ -58,6 +59,13 @@ static bool s_stopped;                  /* the core stops: no open any more */
 static sg_stream_t *s_reg[SG_CORE_MAX_STREAMS];
 
 static uint32_t s_gen[MAX_CONTACTS];
+
+#if CONFIG_SIMPLEGO_TEST_TRANSPORT
+/* Test builds: opens tried, by transport (0 direct, 1 the Tor one) and by
+ * the kind of name (0 other, 1 onion). Nothing about the name is kept. */
+static volatile unsigned s_tried[2][2];
+
+#endif
 
 static void ensure_init(void)
 {
@@ -154,6 +162,9 @@ static int core_open(const char *host, uint16_t port, const sg_stream_opts_t *op
     }
     const uint32_t e = s_epoch;
     s_opens++;
+#if CONFIG_SIMPLEGO_TEST_TRANSPORT
+    s_tried[tr == sg_transport_direct() ? 0 : 1][sg_host_is_onion(host) ? 1 : 0]++;
+#endif
     unlock();
 
     int rc;
@@ -567,3 +578,16 @@ void sg_core_transport_counts(int *streams, int *opens)
     unlock();
     if (streams) *streams = n;
 }
+
+#if CONFIG_SIMPLEGO_TEST_TRANSPORT
+void sg_core_open_counts(unsigned out[4], bool reset)
+{
+    ensure_init();
+    lock();
+    for (int i = 0; i < 4; i++) {
+        out[i] = s_tried[i / 2][i % 2];
+        if (reset) s_tried[i / 2][i % 2] = 0;
+    }
+    unlock();
+}
+#endif

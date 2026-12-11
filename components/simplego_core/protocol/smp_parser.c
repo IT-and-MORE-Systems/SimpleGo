@@ -383,23 +383,25 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                     }
                                 }
 
+                                pending_peer.host[0] = '\0';      /* no host of an earlier peer */
+                                pending_peer.onion_host[0] = '\0';
                                 if (at && slash) {
-                                    int hostlen = slash - at - 1;
-                                    if (hostlen > 0 && hostlen < 63) {
-                                        memcpy(pending_peer.host, at + 1, hostlen);
-                                        pending_peer.host[hostlen] = 0;
-                                        
-                                        char *colon = strchr(pending_peer.host, ':');
-                                        if (colon) {
-                                            pending_peer.port = atoi(colon + 1);
-                                            *colon = 0;
-                                        } else {
-                                            pending_peer.port = 5223;
-                                        }
-                                        
+                                    /* every host of the authority and of "srv="
+                                     * (the apps put the onion host there); one
+                                     * choice for all of them (smp_host_choose) */
+                                    smp_hosts_t hosts;
+                                    int uport = 5223;
+                                    if (smp_uri_server(smp_start, strlen(smp_start), &hosts, &uport) != 0)
+                                        memset(&hosts, 0, sizeof(hosts));
+                                    pending_peer.port = uport;
+                                    if (smp_hosts_use(&hosts)) {
+                                        peer_queue_set_hosts(&pending_peer, &hosts);
                                         ESP_LOGI(TAG, "");
-                                        ESP_LOGI(TAG, "      🖥️  Peer Server: %s:%d", 
-                                                 pending_peer.host, pending_peer.port);
+                                        ESP_LOGI(TAG, "      🖥️  Peer Server: %s:%d%s",
+                                                 smp_hosts_use(&hosts), pending_peer.port,
+                                                 hosts.onion[0] ? " (also an onion host)" : "");
+                                    } else {
+                                        ESP_LOGW(TAG, "      Peer server: no host usable in this mode");
                                     }
                                     
                                     char *qend = hash ? hash : (slash + strlen(slash));
@@ -490,7 +492,7 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                 smp_notify_ui_status("Connecting to peer...");
                                 
                                 bool sent = false, fast = false;
-                                if (peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash, inv_idx)) {
+                                if (peer_connect(peer_queue_host(&pending_peer), pending_peer.port, pending_peer.key_hash, inv_idx)) {
                                     smp_notify_ui_status("Key exchange...");
                                     // Switch ratchet to this contact's slot
                                     ratchet_set_active(inv_idx);

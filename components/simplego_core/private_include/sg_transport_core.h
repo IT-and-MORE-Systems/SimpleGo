@@ -104,6 +104,12 @@ int sg_core_shutdown_streams(sg_stream_purpose_t purpose, int slot);
 /** Streams in the registry now, and opens in progress (tests, logs). */
 void sg_core_transport_counts(int *streams, int *opens);
 
+/** Test builds (CONFIG_SIMPLEGO_TEST_TRANSPORT): opens tried since the last
+ *  reset: [0] direct to a DNS name or address, [1] direct to an onion name,
+ *  [2] the Tor transport to a DNS name or address, [3] the Tor transport to
+ *  an onion name. reset: start again from 0. */
+void sg_core_open_counts(unsigned out[4], bool reset);
+
 #ifdef __cplusplus
 }
 #endif

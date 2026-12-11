@@ -10,6 +10,8 @@
 #include "smp_frame_pool.h"
 #include "smp_events.h"
 #include "smp_network.h"   // smp_read_block()
+#include "smp_tls.h"       // smp_tls_unanswered_ms()
+#include "smp_rx_watch.h"  // SMP_RX_DEAD_MS
 #include "smp_types.h"     // SMP_BLOCK_SIZE
 #include "smp_contacts.h"  // find_contact_by_recipient_id, contacts_db
 #include "smp_storage.h"   // Session 48: smp_storage_delete for pending contact cleanup
@@ -24,6 +26,7 @@
 #include "sodium.h"        // crypto_box_MACBYTES
 #include "smp_ack.h"       // smp_send_ack()
 #include "smp_peer.h"      // peer_send_chat_message()
+#include "smp_outbox.h"    // messages that wait for their contact's relay
 #include "smp_handshake.h" // handshake_get_last_msg_id()
 #include "smp_ratchet.h"  // ratchet_set_active()
 #include "smp_history.h"  // encrypted chat history on SD
@@ -52,6 +55,9 @@
 #include "sg_transport_core.h"   // transport readiness, streams of a switch
 
 
+/* Phone 18t: the outbox's side in the core (defined with the send queue) */
+static const outbox_ops_t s_outbox_ops;
+
 static const char *TAG = "SMP_TASKS";
 static const char *TAG_APP = "SMP_APP";  // App Task logging
 
@@ -71,6 +77,10 @@ static uint8_t s_session_id[32];  // session ID for ACK signing
 /* One wait of the network task's read: the loop also sends the app task's
  * commands and the keep-alive PING, so it must come back once a second. */
 #define NET_READ_TIMEOUT_MS  1000u
+
+/* The network task's read result for a connection that answered nothing
+ * for SMP_RX_DEAD_MS after a command (smp_rx_watch.h) */
+#define NET_RX_DEAD  (-6)
 
 /* Ownership of the main connection. The network task owns it while it runs
  * its loop; when the connection is lost it sets OWN_TO_APP and waits for
@@ -216,16 +226,21 @@ int simplego_core_send_text(const char *text, uint32_t ui_seq)
     return ok == pdTRUE ? 0 : -1;
 }
 
-// seq <-> msg_id mapping for delivery receipt matching
-#define MAX_MSG_MAPPINGS 16
+// seq <-> msg_id mapping for delivery receipt matching. Room for a full
+// outbox going out at once (OUTBOX_MAX) and the messages around it.
+#define MAX_MSG_MAPPINGS (OUTBOX_MAX + 16)
 
+/* Agent message ids count per contact (every contact's start at 1), so a
+ * receipt is matched by contact and id (Phone 18t) */
 typedef struct {
     uint32_t ui_seq;
     uint64_t msg_id;
+    int16_t contact;
     bool active;
 } msg_mapping_t;
 
 static msg_mapping_t msg_mappings[MAX_MSG_MAPPINGS] = {0};
+static int s_msg_mapping_next;          /* the entry a full table overwrites next */
 
 // Active contact for sending (replaces hardcoded contacts[0])
 static int s_active_contact_idx = 0;
@@ -541,14 +556,13 @@ static void network_task(void *arg)
     smp_tls_set_read_timeout(s_ssl, NET_READ_TIMEOUT_MS);
     ESP_LOGI(TAG, "Network task: read timeout %u ms", (unsigned)NET_READ_TIMEOUT_MS);
 
-    // PING keepalive state
+    // PING keepalive state. A connection that answers nothing at all for
+    // SMP_RX_DEAD_MS after a command (the PING on an idle one) is lost
+    // (smp_rx_watch.h, Phone 18t); before, a missing PONG was only logged.
     TickType_t last_ping_tick = 0;
-    TickType_t last_pong_tick = 0;
     bool first_pong_logged = false;
     bool first_ping_sent = false;
-    bool pong_timeout_warned = false;
     const TickType_t ping_interval_ticks = pdMS_TO_TICKS(30000);  // 30s
-    const TickType_t pong_timeout_ticks = pdMS_TO_TICKS(60000);   // 60s warning
 
     while (!s_stop) {
         // Heartbeat (every ~5 min at 1s loop)
@@ -564,6 +578,18 @@ static void network_task(void *arg)
 
         // === 1. SSL READ (T1, timeout reduced from 5000 to 1000 for T4c) ===
         int content_len = smp_read_block(s_ssl, block, 1000);
+
+        /* Nothing came back for SMP_RX_DEAD_MS after a command: the receive
+         * direction is dead although writes may still pass. A read error,
+         * so the connection takes the "Connection lost" path below. */
+        if (content_len == -2) {
+            uint32_t waited = smp_tls_unanswered_ms(s_ssl);
+            if (waited >= SMP_RX_DEAD_MS) {
+                ESP_LOGW("PING", "No answer for %lu s after a command: receive direction dead",
+                         (unsigned long)(waited / 1000));
+                content_len = NET_RX_DEAD;
+            }
+        }
 
         if (content_len > 0) {
             // PONG detection: parse frame before forwarding
@@ -601,8 +627,6 @@ static void network_task(void *arg)
             }
 
             if (is_pong) {
-                last_pong_tick = xTaskGetTickCount();
-                pong_timeout_warned = false;
                 if (!first_pong_logged) {
                     first_pong_logged = true;
                     ESP_LOGI("PING", "First PONG received");
@@ -641,10 +665,8 @@ static void network_task(void *arg)
 
             /* Reset PING state for fresh connection */
             last_ping_tick     = 0;
-            last_pong_tick     = 0;
             first_pong_logged  = false;
             first_ping_sent    = false;
-            pong_timeout_warned = false;
             loop_count         = 0;
 
             /* Short read wait on the new connection */
@@ -729,17 +751,9 @@ static void network_task(void *arg)
                 smp_write_command_block(s_ssl, block, ping_trans, pp);
                 last_ping_tick = now;
                 first_ping_sent = true;
-                pong_timeout_warned = false;
 
-                ESP_LOGI("PING", "PING sent (tick=%lu)", (unsigned long)now);
-            }
-
-            // Warn once if no PONG within 60s
-            if (first_ping_sent && !pong_timeout_warned &&
-                last_pong_tick < last_ping_tick &&
-                now - last_ping_tick >= pong_timeout_ticks) {
-                ESP_LOGW("PING", "No PONG for 60s! Server may have dropped sub.");
-                pong_timeout_warned = true;
+                ESP_LOGI("PING", "PING sent (tick=%lu, unanswered %lu ms)", (unsigned long)now,
+                         (unsigned long)smp_tls_unanswered_ms(s_ssl));
             }
         }
     }
@@ -1087,34 +1101,35 @@ void smp_notify_ui_connect_done(int contact_idx)
 
 // ============== Message ID Mapping for Receipts ==============
 
-void smp_register_msg_mapping(uint32_t ui_seq, uint64_t protocol_msg_id)
+void smp_register_msg_mapping(int contact, uint32_t ui_seq, uint64_t protocol_msg_id)
 {
-    // Find free slot (oldest gets overwritten if full)
-    int oldest = 0;
+    int slot = -1;
     for (int i = 0; i < MAX_MSG_MAPPINGS; i++) {
         if (!msg_mappings[i].active) {
-            msg_mappings[i].ui_seq = ui_seq;
-            msg_mappings[i].msg_id = protocol_msg_id;
-            msg_mappings[i].active = true;
-            ESP_LOGI("MAP", "Registered seq=%lu -> msg_id=%llu",
-                     (unsigned long)ui_seq, (unsigned long long)protocol_msg_id);
-            return;
+            slot = i;
+            break;
         }
-        oldest = i;
     }
-    // Overwrite oldest if full
-    msg_mappings[oldest].ui_seq = ui_seq;
-    msg_mappings[oldest].msg_id = protocol_msg_id;
-    msg_mappings[oldest].active = true;
-    ESP_LOGW("MAP", "Mapping table full, overwrote slot %d: seq=%lu -> msg_id=%llu",
-             oldest, (unsigned long)ui_seq, (unsigned long long)protocol_msg_id);
+    if (slot < 0) {
+        /* full: the entries are overwritten in turn, the oldest first */
+        slot = s_msg_mapping_next;
+        ESP_LOGW("MAP", "Mapping table full, overwrote slot %d", slot);
+    }
+    s_msg_mapping_next = (slot + 1) % MAX_MSG_MAPPINGS;
+    msg_mappings[slot].ui_seq = ui_seq;
+    msg_mappings[slot].msg_id = protocol_msg_id;
+    msg_mappings[slot].contact = (int16_t)contact;
+    msg_mappings[slot].active = true;
+    ESP_LOGI("MAP", "Registered seq=%lu -> contact [%d] msg_id=%llu",
+             (unsigned long)ui_seq, contact, (unsigned long long)protocol_msg_id);
 }
 
-// Internal: lookup seq by msg_id (for receipt matching, one-shot)
-static uint32_t find_seq_by_msg_id(uint64_t protocol_msg_id)
+// Internal: lookup seq by contact and msg_id (for receipt matching, one-shot)
+static uint32_t find_seq_by_msg_id(int contact, uint64_t protocol_msg_id)
 {
     for (int i = 0; i < MAX_MSG_MAPPINGS; i++) {
-        if (msg_mappings[i].active && msg_mappings[i].msg_id == protocol_msg_id) {
+        if (msg_mappings[i].active && msg_mappings[i].contact == contact &&
+            msg_mappings[i].msg_id == protocol_msg_id) {
             uint32_t seq = msg_mappings[i].ui_seq;
             msg_mappings[i].active = false;  // One-shot: free after match
             return seq;
@@ -1123,16 +1138,16 @@ static uint32_t find_seq_by_msg_id(uint64_t protocol_msg_id)
     return 0;  // Not found
 }
 
-void smp_notify_receipt_received(uint64_t protocol_msg_id)
+void smp_notify_receipt_received(int contact, uint64_t protocol_msg_id)
 {
-    uint32_t seq = find_seq_by_msg_id(protocol_msg_id);
+    uint32_t seq = find_seq_by_msg_id(contact, protocol_msg_id);
     if (seq > 0) {
-        ESP_LOGI("RCPT", "vv Receipt matched! msg_id=%llu -> seq=%lu",
+        ESP_LOGI("RCPT", "vv Receipt matched! contact [%d] msg_id=%llu -> seq=%lu", contact,
                  (unsigned long long)protocol_msg_id, (unsigned long)seq);
         smp_notify_ui_delivery_status(seq, MSG_STATUS_DELIVERED);
     } else {
-        ESP_LOGW("RCPT", "Receipt for unknown msg_id=%llu (no mapping)",
-                 (unsigned long long)protocol_msg_id);
+        ESP_LOGW("RCPT", "Receipt for unknown msg_id=%llu of contact [%d] (no mapping)",
+                 (unsigned long long)protocol_msg_id, contact);
     }
 }
 
@@ -1300,6 +1315,8 @@ static void app_init_run(uint8_t **local_block_out)
 
     invite_init();   /* invitation and join state, in PSRAM */
     chat_rx_init();
+    outbox_set_ops(&s_outbox_ops);
+    outbox_load();   /* Phone 18t: messages that wait for their contact's relay */
     esp_err_t hist_ret = smp_history_init();
     if (hist_ret != ESP_OK)
         ESP_LOGW(TAG_APP, "History init failed -- SD not available?");
@@ -1420,6 +1437,17 @@ static void app_rotation_disconnect(void)
     s_rot_connected = false;
     sodium_memzero(s_rot_session_id, 32);
     ESP_LOGI(TAG_APP, "[ROT] Second TLS connection closed");
+}
+
+/* A rotation connection that answered nothing for SMP_RX_DEAD_MS after a
+ * command is lost: closed, the next step connects again. */
+static void app_rotation_check_alive(void)
+{
+    if (s_rot_connected && s_rot.tls && smp_tls_unanswered_ms(s_rot.tls) >= SMP_RX_DEAD_MS) {
+        ESP_LOGW(TAG_APP, "[ROT] no answer for %lu s after a command: connection lost",
+                 (unsigned long)(smp_tls_unanswered_ms(s_rot.tls) / 1000));
+        app_rotation_disconnect();
+    }
 }
 
 static bool app_rotation_connect(void)
@@ -1725,6 +1753,7 @@ static void app_rotation_step(void)
                 rotation_create_queue_for_contact(i);
 
                 /* Connect rotation TLS for NEW commands */
+                app_rotation_check_alive();
                 if (!s_rot_connected) {
                     if (!app_rotation_connect()) {
                         ESP_LOGW(TAG_APP, "[ROT][%d] Cannot connect for NEWs, retry next loop", i);
@@ -1809,6 +1838,7 @@ static void app_rotation_step(void)
                 ESP_LOGI(TAG_APP, "[ROT] Phase 2 for contact [%d]", i);
 
                 /* Ensure second TLS is still connected (may have timed out) */
+                app_rotation_check_alive();
                 if (!s_rot_connected) {
                     if (!app_rotation_connect()) {
                         ESP_LOGW(TAG_APP, "[ROT][%d] Second TLS reconnect failed, retry next loop", i);
@@ -2359,10 +2389,13 @@ static void app_rq_save(void)
     }
 }
 
+static void app_send_queue_store(void);
+
 /* Phone 15b: the core stops (a profile lock): what waits for the App
  * Task's next turn is stored now */
 static void app_store_pending(void)
 {
+    app_send_queue_store();          /* Phone 18t: typed, not yet sent: pending */
     app_save_contacts();
     smp_history_process_pending();
     app_pending_delete();
@@ -2428,6 +2461,7 @@ static void app_process_deferred_work(void)
             next_try_us = 0;
             smp_relay_set_state(SMP_RELAY_ONLINE, 0);
             smp_notify_ui_status("Relay connected");
+            outbox_connected();              /* waiting messages: try at once */
             ESP_LOGI(TAG_APP, "RECONNECT: Signalling Network Task to resume");
             xEventGroupClearBits(s_owner, OWN_TO_APP);
             xEventGroupSetBits(s_owner, OWN_TO_NET);       /* the Network Task owns it again */
@@ -2478,6 +2512,105 @@ static void app_process_deferred_work(void)
     }
 }
 
+/* ---- Phone 18t: messages that wait for their contact's relay ---- */
+
+static void app_history_outgoing(int slot, const char *text, const char *msg_id,
+                                 uint8_t status, int64_t ts)
+{
+    history_message_t hist_msg = {
+        .direction = HISTORY_DIR_SENT,
+        .delivery_status = status,
+        .timestamp = ts,
+        .text_len = (uint16_t)strlen(text),
+    };
+    if (msg_id) snprintf(hist_msg.msg_id, sizeof(hist_msg.msg_id), "%s", msg_id);
+    if (hist_msg.text_len > HISTORY_MAX_TEXT)
+        hist_msg.text_len = HISTORY_MAX_TEXT;
+    memcpy(hist_msg.text, text, hist_msg.text_len);
+    hist_msg.text[hist_msg.text_len] = '\0';
+    smp_history_append((uint8_t)slot, &hist_msg);
+    sodium_memzero(&hist_msg, sizeof(hist_msg));
+}
+
+static bool hist_set_status(history_message_t *m, void *ctx)
+{
+    uint8_t st = *(const uint8_t *)ctx;
+    if (m->delivery_status == st) return false;
+    m->delivery_status = st;
+    return true;
+}
+
+/* The stored status of a message that waited; the open chat shows it */
+static void app_history_set_status(int slot, const char *msg_id, uint8_t st)
+{
+    if (smp_history_update_by_id((uint8_t)slot, msg_id, hist_set_status, &st) == ESP_OK &&
+        smp_get_active_contact() == slot && !smp_history_show_new(slot)) {
+        smp_request_load_history(slot);
+    }
+}
+
+static outbox_send_t ob_send(int slot, const char *text, const char *msg_id)
+{
+    switch (peer_send_chat_message_ex(&contacts_db.contacts[slot], text, msg_id)) {
+    case PEER_SEND_OK:            return OUTBOX_SEND_OK;
+    case PEER_SEND_NO_CONNECTION: return OUTBOX_SEND_NO_CONNECTION;
+    default:                      return OUTBOX_SEND_FAILED;
+    }
+}
+
+static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited_id)
+{
+    ESP_LOGI(TAG_APP, "   [OK] Message sent! seq=%lu", (unsigned long)seq);
+    if (seq) {
+        smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT);
+        smp_register_msg_mapping(slot, seq, handshake_get_last_msg_id());
+    }
+    if (waited_id) {
+        app_history_set_status(slot, waited_id, HISTORY_STATUS_SENT);
+    } else {
+        /* The chat message id: the peer's reactions refer to it */
+        app_history_outgoing(slot, text, handshake_last_chat_msg_id(), HISTORY_STATUS_SENT,
+                             time(NULL));
+    }
+}
+
+static void ob_pending(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts)
+{
+    ESP_LOGI(TAG_APP, "   [WAIT] contact [%d]: message waits for its relay seq=%lu", slot,
+             (unsigned long)seq);
+    if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_SENDING);
+    app_history_outgoing(slot, text, msg_id, HISTORY_STATUS_PENDING, ts);
+}
+
+static void ob_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full)
+{
+    ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
+    if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
+    if (full) smp_notify_ui_status("32 messages wait for this contact: not sent");
+    // Persist failed message to SD - survives restart with red X
+    if (waited_id) app_history_set_status(slot, waited_id, HISTORY_STATUS_FAILED);
+    else app_history_outgoing(slot, text, NULL, HISTORY_STATUS_FAILED, time(NULL));
+}
+
+static int64_t ob_now_ms(void) { return esp_timer_get_time() / 1000; }
+static int64_t ob_unix(void) { return (int64_t)time(NULL); }
+static bool ob_active(int slot)
+{
+    return slot >= 0 && slot < MAX_CONTACTS && contacts_db.contacts &&
+           contacts_db.contacts[slot].active;
+}
+
+static const outbox_ops_t s_outbox_ops = {
+    .send = ob_send,
+    .sent = ob_sent,
+    .pending = ob_pending,
+    .failed = ob_failed,
+    .new_msg_id = chat_rx_new_msg_id,
+    .now_ms = ob_now_ms,
+    .unix_time = ob_unix,
+    .contact_active = ob_active,
+};
+
 static void app_process_send_queue(void)
 {
     static core_outgoing_t out;
@@ -2489,51 +2622,26 @@ static void app_process_send_queue(void)
         uint32_t seq = out.ui_seq;
         /* Read once: the user may open another chat while this one sends */
         int msg_idx = s_active_contact_idx;
-        contact_t *msg_contact = &contacts_db.contacts[msg_idx];
 
-        if (!msg_contact->active) {
+        if (!ob_active(msg_idx)) {
             ESP_LOGE(TAG_APP, "   [FAIL] Active contact [%d] is not active!", msg_idx);
             smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
             continue;
         }
+        /* sent now, or it waits (no relay connection, nothing of it
+         * encrypted), or refused (smp_outbox.h) */
+        outbox_submit(msg_idx, seq, kbd_msg, app_offline());
+    }
+    sodium_memzero(&out, sizeof(out));
+}
 
-        if (peer_send_chat_message(msg_contact, kbd_msg)) {
-            ESP_LOGI(TAG_APP, "   [OK] Message sent! seq=%lu", (unsigned long)seq);
-            smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT);
-            uint64_t sent_msg_id = handshake_get_last_msg_id();
-            smp_register_msg_mapping(seq, sent_msg_id);
-
-            history_message_t hist_msg = {
-                .direction = HISTORY_DIR_SENT,
-                .delivery_status = HISTORY_STATUS_SENT,
-                .timestamp = time(NULL),
-                .text_len = (uint16_t)strlen(kbd_msg),
-            };
-            /* The chat message id: the peer's reactions refer to it */
-            snprintf(hist_msg.msg_id, sizeof(hist_msg.msg_id), "%s",
-                     handshake_last_chat_msg_id());
-            if (hist_msg.text_len > HISTORY_MAX_TEXT)
-                hist_msg.text_len = HISTORY_MAX_TEXT;
-            memcpy(hist_msg.text, kbd_msg, hist_msg.text_len);
-            hist_msg.text[hist_msg.text_len] = '\0';
-            smp_history_append((uint8_t)msg_idx, &hist_msg);
-        } else {
-            ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
-            smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
-
-            // Persist failed message to SD - survives restart with red X
-            history_message_t hist_msg = {
-                .direction = HISTORY_DIR_SENT,
-                .delivery_status = HISTORY_STATUS_FAILED,
-                .timestamp = time(NULL),
-                .text_len = (uint16_t)strlen(kbd_msg),
-            };
-            if (hist_msg.text_len > HISTORY_MAX_TEXT)
-                hist_msg.text_len = HISTORY_MAX_TEXT;
-            memcpy(hist_msg.text, kbd_msg, hist_msg.text_len);
-            hist_msg.text[hist_msg.text_len] = '\0';
-            smp_history_append((uint8_t)msg_idx, &hist_msg);
-        }
+/* The core stops (a profile lock): what the UI queued is stored as pending */
+static void app_send_queue_store(void)
+{
+    static core_outgoing_t out;
+    QueueHandle_t q = s_send_queue;
+    while (q && xQueueReceive(q, &out, 0) == pdTRUE) {
+        if (ob_active(s_active_contact_idx)) outbox_store(s_active_contact_idx, out.ui_seq, out.text);
     }
     sodium_memzero(&out, sizeof(out));
 }
@@ -2788,9 +2896,10 @@ void smp_app_run(void)
 
     while (!s_stop) {
         app_process_deferred_work();
-        /* Phone 15: a message waits in the queue until the relay is
-         * connected, as it did before the core started offline */
-        if (!app_offline()) app_process_send_queue();
+        /* Phone 18t: without a relay connection a message waits in the
+         * outbox (stored), and is sent after the next connection */
+        app_process_send_queue();
+        outbox_flush(app_offline());
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE && !CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
         app_test_serial_poll();
 #endif

@@ -328,6 +328,24 @@ void wifi_manager_resume_auto_reconnect(void)
     }
 }
 
+/* Test builds: Wi-Fi off and on again from the serial console. Nothing
+ * about the network is logged. */
+void wifi_manager_test_off(void)
+{
+    s_state = WM_IDLE;
+    s_retries = MAX_RETRIES;   /* Block auto-reconnect */
+    esp_wifi_disconnect();
+    ESP_LOGW(TAG, "TEST: Wi-Fi off");
+}
+
+void wifi_manager_test_on(void)
+{
+    s_retries = 0;
+    s_state = WM_IDLE;
+    if (!wifi_connected) esp_wifi_connect();
+    ESP_LOGW(TAG, "TEST: Wi-Fi on");
+}
+
 /* ================================================================
  * Status
  * ================================================================ */

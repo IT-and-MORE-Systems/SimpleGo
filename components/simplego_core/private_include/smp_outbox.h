@@ -1,0 +1,126 @@
+/**
+ * SimpleGo - smp_outbox.h
+ * Messages that wait for their contact's relay (Phone 18t)
+ *
+ * A chat message that could not be sent because the connection was not
+ * there, before anything of it was encrypted (the ratchet did not move for
+ * it), waits here as PENDING instead of failing. It is sent after the next
+ * successful connection to the contact's relay, oldest first; the chat
+ * shows it with the clock of a message being sent.
+ *
+ * Storage: the open profile's sealed records (smp_storage, like the rest of
+ * the profile's secret state): an index per contact slot "obx_XX" (the
+ * order) and one record per message "obm_XXYY". Written before the message
+ * counts as queued, so a restart or a lock loses nothing; nothing of it
+ * stays in RAM.
+ *
+ * At most OUTBOX_MAX messages per contact: the next one is refused at once
+ * (the caller shows it as failed), never dropped silently.
+ *
+ * App Task only.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef SMP_OUTBOX_H
+#define SMP_OUTBOX_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define OUTBOX_MAX       32     /* pending messages per contact */
+#define OUTBOX_TEXT_MAX  256    /* = the core's outgoing text (NUL included) */
+#define OUTBOX_ID_MAX    17     /* chat message id (16 characters + NUL) */
+
+typedef struct {
+    uint32_t ui_seq;                 /* the UI's number; valid only in this run (session) */
+    uint32_t session;
+    int64_t  timestamp;              /* when it was written, Unix seconds */
+    char     msg_id[OUTBOX_ID_MAX];  /* the chat message id it will be sent with */
+    char     text[OUTBOX_TEXT_MAX];
+} outbox_msg_t;
+
+typedef enum {
+    OUTBOX_OK = 0,
+    OUTBOX_FULL = -1,                /* OUTBOX_MAX wait already */
+    OUTBOX_ERR = -2,                 /* not stored (storage, arguments) */
+} outbox_result_t;
+
+/** Read every slot's index (the counts) of the open profile. Call once the
+ *  profile's records can be read, before the first other call. */
+void outbox_load(void);
+
+/** Pending messages of a slot (0 if none or not a slot). */
+int outbox_count(int slot);
+
+/** The next slot at or after from (wrapping) with a pending message, -1
+ *  if none has one. */
+int outbox_next_slot(int from);
+
+/** Store m as the newest pending message of slot (session set by the
+ *  outbox). OUTBOX_OK once it is written. */
+outbox_result_t outbox_add(int slot, const outbox_msg_t *m);
+
+/** The oldest pending message of slot into *out; false if none. *out's
+ *  ui_seq is 0 if it was queued in an earlier run. */
+bool outbox_peek(int slot, outbox_msg_t *out);
+
+/** The oldest pending message of slot was sent: remove it. */
+void outbox_pop(int slot);
+
+/** The contact of slot was deleted: every pending message goes. */
+void outbox_delete(int slot);
+
+/** Forget the counts in RAM (the core stops; the records stay stored). */
+void outbox_reset(void);
+
+/* ---- What the core does with a typed message (App Task) ---- */
+
+typedef enum {
+    OUTBOX_SEND_OK = 0,
+    OUTBOX_SEND_NO_CONNECTION,    /* nothing of it encrypted or written: it may wait */
+    OUTBOX_SEND_FAILED,           /* refused, or failed after it was encrypted */
+} outbox_send_t;
+
+/* The core's side (smp_tasks.c; the host test has its own). */
+typedef struct {
+    /* send text to slot's contact now; msg_id: the chat message id to use
+     * (NULL: a new one) */
+    outbox_send_t (*send)(int slot, const char *text, const char *msg_id);
+    /* sent: the UI's mark (seq 0: unknown), receipts, the history
+     * (waited_id: the id of its PENDING record, NULL: none yet) */
+    void (*sent)(int slot, uint32_t seq, const char *text, const char *waited_id);
+    /* it waits: the UI keeps "sending", a PENDING record in the history */
+    void (*pending)(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts);
+    /* not sent: the UI's failed mark, the history (waited_id as for sent);
+     * full: refused because OUTBOX_MAX wait already */
+    void (*failed)(int slot, uint32_t seq, const char *text, const char *waited_id, bool full);
+    bool (*new_msg_id)(char out[OUTBOX_ID_MAX]);
+    int64_t (*now_ms)(void);      /* monotonic */
+    int64_t (*unix_time)(void);
+    bool (*contact_active)(int slot);
+} outbox_ops_t;
+
+void outbox_set_ops(const outbox_ops_t *ops);
+
+/** A message typed for slot: sent at once, or (no relay connection,
+ *  offline, or older messages of slot still wait) stored as pending, or,
+ *  beyond OUTBOX_MAX, refused at once. */
+void outbox_submit(int slot, uint32_t seq, const char *text, bool offline);
+
+/** A message typed for slot while the core stops: stored as pending
+ *  without a try. */
+void outbox_store(int slot, uint32_t seq, const char *text);
+
+/** Once per App Task turn: the oldest waiting message of the next contact,
+ *  if its pause is over (5 s doubling to 60 s after a relay that was not
+ *  reachable). Nothing while offline. */
+void outbox_flush(bool offline);
+
+/** A new relay connection: waiting messages are tried at once. */
+void outbox_connected(void);
+
+#define OUTBOX_RETRY_FIRST_MS   5000u
+#define OUTBOX_RETRY_MAX_MS    60000u
+
+#endif /* SMP_OUTBOX_H */

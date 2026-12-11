@@ -145,6 +145,14 @@ int smp_tls_peer_key(const smp_tls_t *t, int *alg, uint8_t key[SMP_TLS_LEAF_KEY_
 int smp_tls_cert_key(const uint8_t *der, size_t der_len, int *alg, uint8_t key[SMP_TLS_LEAF_KEY_MAX],
                      size_t *len);
 
+/* An SMP command was written on this connection: from now on an answer is
+ * awaited (smp_rx_watch.h). Any byte received ends the wait. */
+void smp_tls_note_command(smp_tls_t *t);
+
+/* Milliseconds since the first command that no received byte followed,
+ * 0 if none is waiting. At SMP_RX_DEAD_MS the connection is lost. */
+uint32_t smp_tls_unanswered_ms(const smp_tls_t *t);
+
 /* Send close_notify, free everything and close the stream. NULL is fine. */
 void smp_tls_close(smp_tls_t *t);
 

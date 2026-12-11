@@ -104,9 +104,18 @@ void handshake_set_active(uint8_t idx) {
  *   [N+1..]  text    msgBody (UTF-8)
  */
 static char s_last_chat_msg_id[17];
+static char s_next_chat_msg_id[17];     /* handshake_use_chat_msg_id: one-shot */
 
 const char *handshake_last_chat_msg_id(void) {
     return s_last_chat_msg_id;
+}
+
+void handshake_use_chat_msg_id(const char *msg_id) {
+    if (msg_id && strlen(msg_id) == sizeof(s_next_chat_msg_id) - 1) {
+        memcpy(s_next_chat_msg_id, msg_id, sizeof(s_next_chat_msg_id));
+    } else {
+        s_next_chat_msg_id[0] = '\0';
+    }
 }
 
 static int build_chat_message(const char *message, uint8_t *output, int max_len) {
@@ -115,7 +124,10 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     // msgBody carries a random msgId the peer's reactions refer to. It is
     // drawn first, so a failed entropy pool aborts before the message
     // counter moves.
-    if (!chat_rx_new_msg_id(s_last_chat_msg_id)) {
+    if (s_next_chat_msg_id[0]) {
+        memcpy(s_last_chat_msg_id, s_next_chat_msg_id, sizeof(s_last_chat_msg_id));
+        s_next_chat_msg_id[0] = '\0';
+    } else if (!chat_rx_new_msg_id(s_last_chat_msg_id)) {
         ESP_LOGE(TAG, "no random bytes: A_MSG aborted");
         return -1;
     }
@@ -445,11 +457,24 @@ static bool encrypt_and_send_agent_msg(
     ESP_LOGD(TAG, "   [%s] Transmission: %d bytes", label, tp);
     
     // Pre-compute prev_msg_hash BEFORE network write.
-    // On success: used normally by the OK handler below.
-    // On failure: saved in retry buffer for deferred handshake_save_state().
+    // On failure: also kept in the retry buffer.
     uint8_t pre_msg_hash[32];
     sg_sha256(msg_plain, msg_plain_len, pre_msg_hash);
-    
+
+    // Write before send (Phone 18t): this message's id and hash are the
+    // chain's head from now on, stored before a byte leaves. A message
+    // written without an answer may still have arrived; the next one must
+    // not reuse its id (the peer reports a duplicate) nor chain on the one
+    // before it (a bad hash). If it was lost, the peer reports it skipped,
+    // as for any lost message.
+    memcpy(handshake_state.prev_msg_hash, pre_msg_hash, 32);
+    if (!handshake_save_state()) {
+        ESP_LOGE(TAG, "   [%s] message id not stored: not sent", label);
+        free(transmission);
+        sodium_memzero(pre_msg_hash, sizeof(pre_msg_hash));
+        return false;
+    }
+
     // 7. Send!
     int ret = smp_write_command_block(ssl, block, transmission, tp);
 
@@ -498,14 +523,8 @@ static bool encrypt_and_send_agent_msg(
 
     if (smp_response_is_ok(resp, content_len)) {
         ESP_LOGI(TAG, "   [%s] Server accepted!", label);
-
-        // Update prev_msg_hash from pre-computed value
-        memcpy(handshake_state.prev_msg_hash, pre_msg_hash, 32);
+        /* id and hash were stored before the write */
         sodium_memzero(pre_msg_hash, sizeof(pre_msg_hash));
-
-        // Evgeny's Rule: persist before next send
-        handshake_save_state();
-
         return true;
     }
 

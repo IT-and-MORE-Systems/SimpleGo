@@ -39,6 +39,10 @@ void wifi_manager_connect(const char *ssid, const char *password);
 void wifi_manager_disconnect(void);
 void wifi_manager_resume_auto_reconnect(void);
 
+/* Test builds ("wifi off", "wifi on" on the serial console) */
+void wifi_manager_test_off(void);
+void wifi_manager_test_on(void);
+
 /* Status */
 wifi_status_t wifi_manager_get_status(void);
 bool wifi_manager_needs_setup(void);

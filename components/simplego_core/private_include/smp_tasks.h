@@ -152,16 +152,17 @@ void smp_notify_ui_connect_name(int contact_idx, const char *name);
 void smp_notify_ui_connect_done(int contact_idx);
 
 /**
- * @brief Register mapping between UI sequence and protocol msg_id
- * Called after successful send to enable receipt matching
+ * @brief Register mapping between UI sequence and a contact's protocol msg_id
+ * Called after successful send to enable receipt matching (agent msg ids
+ * count per contact, so the contact is part of the key)
  */
-void smp_register_msg_mapping(uint32_t ui_seq, uint64_t protocol_msg_id);
+void smp_register_msg_mapping(int contact, uint32_t ui_seq, uint64_t protocol_msg_id);
 
 /**
  * @brief Notify UI that a delivery receipt was received
- * Looks up the seq by msg_id and pushes DELIVERED status
+ * Looks up the seq by contact and msg_id and pushes DELIVERED status
  */
-void smp_notify_receipt_received(uint64_t protocol_msg_id);
+void smp_notify_receipt_received(int contact, uint64_t protocol_msg_id);
 
 /* smp_set_active_contact, smp_get_active_contact (index into
  * contacts_db.contacts[], 0 if none set), smp_request_add_contact (thread

@@ -131,7 +131,7 @@ void invite_keys_delete(int slot)
 static bool send_inviter_confirmation(int idx, uint16_t agent_version)
 {
     contact_t *c = &contacts_db.contacts[idx];
-    if (!peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash, idx))
+    if (!peer_connect(peer_queue_host(&pending_peer), pending_peer.port, pending_peer.key_hash, idx))
         return false;
     bool ok = peer_send_inviter_confirmation(c, idx, agent_version);
     peer_disconnect();
@@ -169,7 +169,7 @@ bool invite_on_conn_info_reply(contact_t *contact, int idx, uint16_t agent_versi
     if (o < body_len) chat_rx_conn_info(idx, body + o, body_len - o);
 
     memset(&pending_peer, 0, sizeof(pending_peer));
-    snprintf(pending_peer.host, sizeof(pending_peer.host), "%s", first.host);
+    peer_queue_set_hosts(&pending_peer, &first.hosts);
     pending_peer.port = first.port;
     memcpy(pending_peer.key_hash, first.key_hash, 32);
     memcpy(pending_peer.queue_id, first.snd_id, first.snd_id_len);
@@ -205,7 +205,7 @@ typedef struct {
     invite_join_stage_t stage;
     char     type;                  /* 'i' or 'a' */
     char     name[32];
-    char     host[SL_HOST_MAX];     /* the link's (and queue's) server */
+    smp_hosts_t hosts;              /* the link's (and queue's) server */
     uint16_t port;
     uint8_t  key_hash[32];
     uint8_t  q_snd_id[SL_MAX_QUEUE_ID];
@@ -335,7 +335,9 @@ bool invite_link_fetch(const char *text, size_t len, char *name, size_t name_cap
 
     s_join.type = link.type;
     snprintf(s_join.name, sizeof(s_join.name), "%s", nm);
-    snprintf(s_join.host, sizeof(s_join.host), "%s", host);
+    memset(&s_join.hosts, 0, sizeof(s_join.hosts));
+    for (int i = 0; i < link.n_hosts; i++)
+        smp_hosts_add(&s_join.hosts, link.hosts[i], strlen(link.hosts[i]));
     s_join.port = link.port;
     memcpy(s_join.key_hash, link.key_hash, 32);
     memcpy(s_join.q_snd_id, d.q_snd_id, d.q_snd_id_len);
@@ -380,7 +382,7 @@ static bool join_invitation(int slot, char *err, size_t err_cap)
     reply_queue_save(slot);
 
     memset(&pending_peer, 0, sizeof(pending_peer));
-    snprintf(pending_peer.host, sizeof(pending_peer.host), "%s", s_join.host);
+    peer_queue_set_hosts(&pending_peer, &s_join.hosts);
     pending_peer.port = s_join.port;
     memcpy(pending_peer.key_hash, s_join.key_hash, 32);
     memcpy(pending_peer.queue_id, s_join.q_snd_id, s_join.q_snd_id_len);
@@ -394,7 +396,7 @@ static bool join_invitation(int slot, char *err, size_t err_cap)
     pending_peer_snd_secure = true;
     pending_peer_agent_version = s_join.agent_version;
 
-    if (!peer_connect(pending_peer.host, pending_peer.port, pending_peer.key_hash, slot)) {
+    if (!peer_connect(peer_queue_host(&pending_peer), pending_peer.port, pending_peer.key_hash, slot)) {
         set_err(err, err_cap, "Relay of the link not reachable");
         return false;
     }
@@ -458,7 +460,7 @@ static bool join_address(int slot, char *err, size_t err_cap)
     memcpy(env + n, conn_info, (size_t)cl);
     n += (size_t)cl;
 
-    if (!peer_connect(s_join.host, s_join.port, s_join.key_hash, slot)) {
+    if (!peer_connect(smp_hosts_use(&s_join.hosts), s_join.port, s_join.key_hash, slot)) {
         set_err(err, err_cap, "Relay of the address not reachable");
         goto out;
     }

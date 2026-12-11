@@ -18,6 +18,9 @@
  *                      N more bytes read
  *   tt eof             every open stream returns what is buffered, then
  *                      SG_STREAM_CLOSED
+ *   tt rxdrop          every open stream drops every byte it receives from
+ *                      now on (reads find nothing, writes still pass): a
+ *                      dead receive direction; streams opened later work
  *   tt shutdown        shutdown() of every open stream, from this task
  *   tt slowopen MS     opens wait MS before connecting (cancel_opens()
  *                      ends the wait)
@@ -27,6 +30,8 @@
  *   tt map ONION HOST  opens to ONION go to HOST (up to four names; the
  *                      direct transport below reaches no onion name)
  *   tt map clear       no mapped names
+ *   tt count [reset]   opens the core tried, by transport (direct or this
+ *                      one) and by name (onion or other); no names logged
  *   tt race N HOST PORT   N rounds: open a stream through the core, a
  *                      second task calls shutdown() at a random moment
  *                      while this one closes it; then a heap check
@@ -72,6 +77,7 @@ struct sg_stream {
     atomic_bool eof_mode;           /* tt eof: buffered data, then CLOSED */
     bool eof;
     atomic_bool io_failed;
+    atomic_bool rx_drop;            /* tt rxdrop: received bytes vanish */
     atomic_llong ioerr_left;        /* bytes until ERR_IO, -1 none */
     struct sg_stream *next;
 };
@@ -235,6 +241,15 @@ static int tt_read(sg_stream_t *st, uint8_t *buf, size_t len, uint32_t timeout_m
             s->eof = true;
             return SG_STREAM_CLOSED;
         }
+    } else if (atomic_load(&s->rx_drop)) {
+        /* what arrives is read and dropped; the caller sees a timeout */
+        const int64_t end = esp_timer_get_time() + (int64_t)to * 1000;
+        do {
+            int64_t left = (end - esp_timer_get_time()) / 1000;
+            r = D()->read(s->in, buf, n, left > 0 ? (uint32_t)left : 0);
+            if (r > 0) memset(buf, 0, (size_t)r);
+        } while (r > 0 && esp_timer_get_time() < end && !atomic_load(&s->shut));
+        if (r > 0 || r == SG_STREAM_TIMEOUT) r = SG_STREAM_TIMEOUT;
     } else {
         r = D()->read(s->in, buf, n, to);
     }
@@ -409,7 +424,8 @@ bool sg_test_transport_line(const char *line)
         atomic_store(&F.timeout_every, arg_int(c + 8));
     } else if (strncmp(c, "notready ", 9) == 0) {
         atomic_store(&F.notready_until, esp_timer_get_time() + (int64_t)arg_int(c + 9) * 1000);
-    } else if (strncmp(c, "ioerr ", 6) == 0 || strcmp(c, "eof") == 0 || strcmp(c, "shutdown") == 0) {
+    } else if (strncmp(c, "ioerr ", 6) == 0 || strcmp(c, "eof") == 0 || strcmp(c, "shutdown") == 0 ||
+               strcmp(c, "rxdrop") == 0) {
         ensure_init();
         int n = 0;
         long long bytes = strncmp(c, "ioerr ", 6) == 0 ? arg_int(c + 6) : -1;
@@ -417,6 +433,7 @@ bool sg_test_transport_line(const char *line)
         for (struct sg_stream *p = s_list; p; p = p->next, n++) {
             if (bytes >= 0) atomic_store(&p->ioerr_left, bytes);
             else if (c[0] == 'e') atomic_store(&p->eof_mode, true);
+            else if (c[0] == 'r') atomic_store(&p->rx_drop, true);
             else { atomic_store(&p->shut, true); D()->shutdown(p->in); }
         }
         xSemaphoreGive(s_mu);
@@ -454,6 +471,12 @@ bool sg_test_transport_line(const char *line)
         portEXIT_CRITICAL(&s_map_mux);
         /* names are not logged */
         ESP_LOGW(TAG, "TEST: map: %s", i < MAP_MAX ? "one onion name to a host" : "table full");
+        return true;
+    } else if (strcmp(c, "count") == 0 || strcmp(c, "count reset") == 0) {
+        unsigned n[4];
+        sg_core_open_counts(n, c[5] == ' ');
+        ESP_LOGW(TAG, "TEST count: direct %u (onion %u), tor %u (onion %u)%s",
+                 n[0] + n[1], n[1], n[2] + n[3], n[3], c[5] == ' ' ? ", reset" : "");
         return true;
     } else if (strncmp(c, "race ", 5) == 0) {
         char host[64] = {0};

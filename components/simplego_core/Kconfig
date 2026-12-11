@@ -13,6 +13,19 @@ menu "SimpleGo core"
             The core's network task (relay reads, keep-alive) is pinned to
             this CPU core. The app logic runs on the task that starts it.
 
+    config SIMPLEGO_RX_DEAD_SEC
+        int "Seconds without any byte after a command until a connection is lost"
+        range 30 600
+        default 60
+        help
+            Every SMP command gets an answer. When a relay connection took a
+            command (the keep-alive PING every 30 s, a SEND) and no byte at
+            all came back for this long, the connection counts as lost and
+            is reconnected, even while writes still succeed. Counted from
+            the first unanswered command, not from the last one, so a slow
+            circuit that answers within this time is never cut. Applies to
+            the main, peer and rotation connections.
+
     config SIMPLEGO_CORE_NET_TASK_STACK_PSRAM
         bool "Network task stack in PSRAM"
         depends on SPIRAM

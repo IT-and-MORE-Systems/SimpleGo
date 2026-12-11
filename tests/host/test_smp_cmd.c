@@ -427,6 +427,108 @@ static void test_parse_queue_info(void) {
     check(smp_cmd_parse_queue_info(c, (size_t)n, &qi, NULL) == -1, "queue info: key hash length refused");
 }
 
+/* Phone 18t: one host choice for every relay address (smp_host_choose):
+ * TOR_STRICT dials the onion host when the address lists one, DIRECT the
+ * other host and never an onion one; the same through every parser that
+ * reads an address (queue info, queue URI with "srv="). */
+static size_t qi_hosts(uint8_t *b, const char *h1, const char *h2) {
+    size_t k = 0;
+    b[k++] = 0; b[k++] = 4; b[k++] = h2 ? 2 : 1;
+    b[k++] = (uint8_t)strlen(h1); memcpy(b + k, h1, strlen(h1)); k += strlen(h1);
+    if (h2) { b[k++] = (uint8_t)strlen(h2); memcpy(b + k, h2, strlen(h2)); k += strlen(h2); }
+    b[k++] = 0;
+    b[k++] = 32; memcpy(b + k, KH, 32); k += 32;
+    b[k++] = 24; memcpy(b + k, QID, 24); k += 24;
+    b[k++] = 44; memcpy(b + k, X_HDR, 12); k += 12; memcpy(b + k, DH, 32); k += 32;
+    b[k++] = 'M';
+    return k;
+}
+
+static void test_host_choice(void) {
+    const char *dns = "smp.example.org";
+    const char *onion = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz2345.onion";
+    const char *ONION = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ2345.ONION";
+
+    check(smp_host_is_onion(onion, strlen(onion)) && smp_host_is_onion(ONION, strlen(ONION)) &&
+          !smp_host_is_onion(dns, strlen(dns)) && !smp_host_is_onion("onion", 5) &&
+          !smp_host_is_onion("x.onion.example", 15), "hosts: onion names, case ignored");
+
+    /* the helper itself */
+    check(smp_host_choose(dns, onion, true) == onion, "hosts: both, TOR_STRICT -> onion");
+    check(smp_host_choose(dns, onion, false) == dns, "hosts: both, DIRECT -> DNS");
+    check(smp_host_choose(dns, NULL, true) == dns && smp_host_choose(dns, "", false) == dns,
+          "hosts: DNS only -> DNS in both modes");
+    check(smp_host_choose(NULL, onion, true) == onion && smp_host_choose("", onion, false) == NULL,
+          "hosts: onion only -> onion, none in DIRECT");
+    check(smp_host_choose(onion, NULL, true) == onion && smp_host_choose(onion, NULL, false) == NULL,
+          "hosts: an old record holding an onion host");
+    check(smp_host_choose(NULL, NULL, true) == NULL && smp_host_choose(dns, dns, true) == dns,
+          "hosts: none; a non-onion in the onion slot ignored");
+
+    smp_hosts_t h;
+    memset(&h, 0, sizeof(h));
+    smp_hosts_add_list(&h, "a.example,b.onion,c.example,d.onion", 35);
+    check(strcmp(h.clear, "a.example") == 0 && strcmp(h.onion, "b.onion") == 0,
+          "hosts: a list keeps the first of each kind");
+    memset(&h, 0, sizeof(h));
+    char longh[80];
+    memset(longh, 'x', 70); memcpy(longh + 70, ".onion", 7);
+    smp_hosts_add(&h, longh, strlen(longh));
+    smp_hosts_add(&h, "", 0);
+    check(!h.clear[0] && !h.onion[0], "hosts: too long and empty hosts skipped");
+
+    /* queue info (a confirmation's reply queue, QADD): both orders */
+    uint8_t b[300];
+    smp_queue_info_t qi;
+    for (int mode = 0; mode < 2; mode++) {
+        smp_set_onion_allowed(mode == 1);
+        const char *want = mode ? onion : dns;
+        size_t k = qi_hosts(b, dns, onion);
+        bool ok1 = smp_cmd_parse_queue_info(b, k, &qi, NULL) == 0 && strcmp(qi.host, want) == 0 &&
+                   strcmp(qi.hosts.clear, dns) == 0 && strcmp(qi.hosts.onion, onion) == 0;
+        k = qi_hosts(b, onion, dns);
+        bool ok2 = smp_cmd_parse_queue_info(b, k, &qi, NULL) == 0 && strcmp(qi.host, want) == 0;
+        k = qi_hosts(b, dns, NULL);
+        bool ok3 = smp_cmd_parse_queue_info(b, k, &qi, NULL) == 0 && strcmp(qi.host, dns) == 0;
+        k = qi_hosts(b, onion, NULL);
+        bool ok4 = mode ? (smp_cmd_parse_queue_info(b, k, &qi, NULL) == 0 && strcmp(qi.host, onion) == 0)
+                        : smp_cmd_parse_queue_info(b, k, &qi, NULL) == -1;
+        check(ok1 && ok2, mode ? "queue info, TOR_STRICT: both hosts -> onion (either order)"
+                               : "queue info, DIRECT: both hosts -> DNS (either order)");
+        check(ok3, mode ? "queue info, TOR_STRICT: DNS only -> DNS" : "queue info, DIRECT: DNS only -> DNS");
+        check(ok4, mode ? "queue info, TOR_STRICT: onion only -> onion"
+                        : "queue info, DIRECT: onion only refused");
+    }
+
+    /* queue URI of a contact request ('I'): the onion host in "srv=" */
+    char uri[400];
+    int port = 0;
+    snprintf(uri, sizeof(uri), "smp://a2V5aGFzaA@%s/cXVldWU#/?v=1-4&dh=MCow&srv=%s&q=m", dns, onion);
+    bool u1 = smp_uri_server(uri, strlen(uri), &h, &port) == 0 && port == 5223 &&
+              strcmp(h.clear, dns) == 0 && strcmp(h.onion, onion) == 0;
+    smp_set_onion_allowed(true);
+    bool u2 = u1 && smp_hosts_use(&h) == h.onion;
+    smp_set_onion_allowed(false);
+    bool u3 = u1 && smp_hosts_use(&h) == h.clear;
+    check(u1, "queue URI: authority host and srv= onion host");
+    check(u2 && u3, "queue URI: TOR_STRICT -> onion, DIRECT -> DNS");
+    snprintf(uri, sizeof(uri), "smp://a2V5aGFzaA@%s,%s:5224/cXVldWU#/?v=1-4", dns, onion);
+    check(smp_uri_server(uri, strlen(uri), &h, &port) == 0 && port == 5224 &&
+          strcmp(h.clear, dns) == 0 && strcmp(h.onion, onion) == 0,
+          "queue URI: both hosts in the authority, port after them");
+    snprintf(uri, sizeof(uri), "smp://a2V5aGFzaA@%s/cXVldWU#/?v=1-4&dh=MCow", dns);
+    check(smp_uri_server(uri, strlen(uri), &h, &port) == 0 && !h.onion[0] &&
+          smp_hosts_use(&h) == h.clear, "queue URI: DNS only -> DNS");
+    snprintf(uri, sizeof(uri), "smp://a2V5aGFzaA@%s/cXVldWU#/?v=1-4&e2e=v%%3D2&smp=smp://k@x/y#/?srv=%s",
+             dns, onion);
+    check(smp_uri_server(uri, strlen(uri), &h, &port) == 0 && !h.onion[0],
+          "queue URI: a nested link's srv= is not this queue's");
+    check(smp_uri_server("smp://nohost/x", 14, &h, &port) == -1 &&
+          smp_uri_server("smp://k@h:/x", 12, &h, &port) == -1 &&
+          smp_uri_server("smp://k@h:99999/x", 17, &h, &port) == -1,
+          "queue URI: no authority or a bad port refused");
+}
+
 int main(void) {
     for (int i = 0; i < 32; i++) { AUTH[i] = (uint8_t)(0xA0 + i); DH[i] = (uint8_t)(0x10 + i);
                                    SID[i] = (uint8_t)(0x70 + i); KH[i] = (uint8_t)(0xC0 + i); }
@@ -444,6 +546,7 @@ int main(void) {
     test_wire();
     test_responses();
     test_agent_version();
+    test_host_choice();
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -71,6 +71,11 @@ WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
 NEUTRAL = {
     'ui_img_play', 'ui_img_play_32',
     'ui_img_shield_dark_20', 'ui_img_timer_14', 'ui_img_free_slot_40',
+    # Phone 19: the Dock's red X, its amber mute bell, the dashed free slot
+    # and the icons drawn dark on a chosen (gold) tile
+    'ui_img_dk_x', 'ui_img_dk_bellx', 'ui_img_dk_free_50',
+    'ui_img_dk_moon_dark', 'ui_img_dk_power_dark', 'ui_img_dk_bellx_dark', 'ui_img_dk_m_dark',
+    'ui_img_dk_count_dark',
     'ui_img_shield_clean', 'ui_img_shield_meta', 'ui_img_shield_loc', 'ui_img_shield_unknown',
     'ui_img_shield_clean_14', 'ui_img_shield_meta_14', 'ui_img_shield_loc_14',
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
@@ -984,6 +989,113 @@ def glow_icon(icon, px, stroke, margin=6):
     return over(img, layer(GO_TEXT, m))
 
 
+# Phone 19: the Dock (P19-Dock-prototype.html). Every glyph is drawn in a 24
+# box and moved so that its drawn shape sits exactly on the centre (the
+# prototype's centerAll), stroke 2, drop-shadow(0 0 5px gold .85).
+DOCK_ICONS = {
+    'moon': '<path d="M19.5 14.5A8 8 0 019.5 4.5a8 8 0 1010 10z"/>',
+    'power': '<path d="M12 3.5v8"/><path d="M7 6.5a7.5 7.5 0 1010 0"/>',
+    'bell': '<path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 004 0"/>',
+    'bellx': '<path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 004 0"/>'
+             '<path d="M3.5 3.5l17 17"/>',
+    'x': '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+}
+DOCK_MARGIN = 8
+DOCK_DARK = (0x1A, 0x16, 0x0C)
+DOCK_AMBER_LIGHT = (0xF2, 0xC8, 0x8A)
+DOCK_RED = (0xE8, 0x85, 0x7B)
+
+
+def _centre_mask(m):
+    """The mask (at SS) moved so its drawn box is centred."""
+    bb = m.getbbox()
+    if not bb:
+        return m
+    W, H = m.size
+    dx = round(W / 2 - (bb[0] + bb[2]) / 2)
+    dy = round(H / 2 - (bb[1] + bb[3]) / 2)
+    out = Image.new('L', m.size, 0)
+    out.paste(m, (dx, dy))
+    return out
+
+
+def dock_icon(font_dir, what, rgb, glow=True, stroke=2.0):
+    """A Dock icon in a 24 box plus DOCK_MARGIN on each side (for the glow):
+    what is a DOCK_ICONS name or ('text', string, px) in Space Grotesk 700."""
+    box = 24 + 2 * DOCK_MARGIN
+    if isinstance(what, tuple):
+        font = ImageFont.truetype(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), int(round(what[2] * SS)))
+        m = Image.new('L', (box * SS, box * SS), 0)
+        ImageDraw.Draw(m).text((box * SS / 2, box * SS / 2), what[1], font=font, fill=255, anchor='mm')
+    else:
+        strokes, fills = parse_icon(DOCK_ICONS[what])
+        m = stroke_mask(box, strokes, 1, DOCK_MARGIN, DOCK_MARGIN, stroke)
+        if fills:
+            m = ImageChops.lighter(m, fill_mask(box, fills, 1, DOCK_MARGIN, DOCK_MARGIN))
+    m = down(_centre_mask(m), box)
+    img = Image.new('RGBA', (box, box), (0, 0, 0, 0))
+    if glow:
+        img = over(img, layer(GOLD_SOFT, scale_alpha(blur(m, 2.5), 0.85)))
+    return over(img, layer(rgb, m))
+
+
+def dock_ring(d, selected):
+    """A tile's 50 px ring: 2 px gold border on #14120C, glow 0 0 12px gold
+    .28; chosen: the gold gradient (#EACB6B, gold at 55 %, #B8952A) with the
+    glow 0 0 18px .55."""
+    m = 20 if selected else 14
+    size = d + 2 * m
+    disc = disc_mask(size, size / 2, size / 2, d / 2)
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    g = down(blur(disc, (9 if selected else 6) * SS), size)
+    img = over(img, layer(GOLD, scale_alpha(g, 0.55 if selected else 0.28)))
+    if selected:
+        fill = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+        px = fill.load()
+        top, bot = size / 2 - d / 2, size / 2 + d / 2
+        for y in range(size):
+            t = min(1, max(0, (y + 0.5 - top) / (bot - top)))
+            if t < 0.55:
+                k = t / 0.55
+                c = tuple(round(GOLD_SOFT[i] + (GOLD[i] - GOLD_SOFT[i]) * k) for i in range(3))
+            else:
+                k = (t - 0.55) / 0.45
+                c = tuple(round(GOLD[i] + ((0xB8, 0x95, 0x2A)[i] - GOLD[i]) * k) for i in range(3))
+            for x in range(size):
+                px[x, y] = c + (255,)
+        fill.putalpha(down(disc, size))
+        img = over(img, fill)
+    else:
+        img = over(img, layer((0x14, 0x12, 0x0C), down(disc, size)))
+        inner = disc_mask(size, size / 2, size / 2, d / 2 - 2)
+        ring = ImageChops.subtract(disc, inner)
+        img = over(img, layer(GOLD, down(ring, size)))
+    return img
+
+
+def dock_images(font_dir):
+    L = GOLD_LIGHT
+    T = lambda t, px: ('text', t, px)
+    return [
+        ('ui_img_dk_moon', dock_icon(font_dir, 'moon', L), 'Dock: Standby'),
+        ('ui_img_dk_power', dock_icon(font_dir, 'power', L), 'Dock: Deactivated'),
+        ('ui_img_dk_bell', dock_icon(font_dir, 'bell', L), 'Dock: Mute, off'),
+        ('ui_img_dk_bellx', dock_icon(font_dir, 'bellx', DOCK_AMBER_LIGHT), 'Dock: Mute, on (and its tile)'),
+        ('ui_img_dk_m', dock_icon(font_dir, T('M', 20), L), 'Dock: the Memory hint'),
+        ('ui_img_dk_count', dock_icon(font_dir, T('( 3', 16), L), 'Dock: the Count hint'),
+        ('ui_img_dk_x', dock_icon(font_dir, 'x', DOCK_RED, glow=False, stroke=2.4), 'Dock: the closing surface'),
+        ('ui_img_dk_close', dock_icon(font_dir, 'x', L), 'Dock help: close'),
+        ('ui_img_dk_moon_dark', dock_icon(font_dir, 'moon', DOCK_DARK, glow=False), 'Dock: Standby, chosen'),
+        ('ui_img_dk_power_dark', dock_icon(font_dir, 'power', DOCK_DARK, glow=False), 'Dock: Deactivated, chosen'),
+        ('ui_img_dk_bellx_dark', dock_icon(font_dir, 'bellx', DOCK_DARK, glow=False), 'Dock: Mute, chosen'),
+        ('ui_img_dk_m_dark', dock_icon(font_dir, T('M', 20), DOCK_DARK, glow=False), 'Dock: Memory, chosen'),
+        ('ui_img_dk_count_dark', dock_icon(font_dir, T('( 3', 16), DOCK_DARK, glow=False), 'Dock: Count, chosen'),
+        ('ui_img_dk_ring', dock_ring(50, False), 'Dock: a tile'),
+        ('ui_img_dk_ring_sel', dock_ring(50, True), 'Dock: the chosen tile'),
+        ('ui_img_dk_free_50', dashed_ring(50, 2, (0x34, 0x34, 0x3A)), 'Dock: a free slot'),
+    ]
+
+
 def action_label(font_dir, text, icon, icon_first):
     """The label that wipes into the stretched GO pill (GoReference: Inter
     600 16 px, letter-spacing .2px, #F7E7A6, text-shadow 0 0 10px gold .6;
@@ -1334,11 +1446,13 @@ def main() -> int:
         if f.startswith('ui_img_') and f.endswith('.c'):
             os.remove(os.path.join(OUT, f))
     body = go_body()
-    # the glow at rest (GoReference 0 0 22px .3) to the menu open
-    # (Menu.dc.html 0 10px 32px .35), its values interpolated as a CSS
-    # transition of box-shadow does
-    glows = [go_glow(22 + 10 * k / (GO_GLOW_STEPS - 1), 0.30 + 0.05 * k / (GO_GLOW_STEPS - 1),
+    # the glow at rest (Phone 19: connected, it settles at 0 0 18px .35) to
+    # the menu open (Menu.dc.html 0 10px 32px .35), its values interpolated
+    # as a CSS transition of box-shadow does
+    glows = [go_glow(18 + 14 * k / (GO_GLOW_STEPS - 1), 0.35,
                      10 * k / (GO_GLOW_STEPS - 1)) for k in range(GO_GLOW_STEPS)]
+    # Phone 19: the rim's flash when GO connects (0 0 46px .85)
+    flash = go_glow(46, 0.85, 0)
     plate = gold_plate()
     plate_p = gold_plate(56)
     lit = go_body_lit()
@@ -1395,6 +1509,9 @@ def main() -> int:
         (f'ui_img_go_pglow_{k}_{part}', pulse[k][i], f'GO connecting: {what} of the pulsing glow, step {k}', 'A8')
         for k in range(GO_PULSE_STEPS) for i, (part, what) in enumerate((('l', 'left half'), ('mid', 'centre column'),
                                                                           ('r', 'right half')))
+    ] + [
+        (f'ui_img_go_flash_{part}', flash[i], f'GO connected: {what} of the flash of the rim glow', 'A8')
+        for i, (part, what) in enumerate((('l', 'left half'), ('mid', 'centre column'), ('r', 'right half')))
     ] + [
         ('ui_img_go_label_0', go_label(font_dir, 0), 'GO: label', 'ARGB8888'),
         # the setup plate (PushReference): gold gradient, in three parts
@@ -1574,7 +1691,7 @@ def main() -> int:
     ] + [
         (f'ui_img_swatch_{i}_{px}', swatch(px, c), f'accent swatch {i}, {px} px')
         for px in (64, 56) for i, c in enumerate(ACCENTS)
-    ] + fx_images()
+    ] + fx_images() + dock_images(font_dir)
     hdr = ['/**', ' * SimpleGo - ui_images.h', ' * Pre-rendered icons and effects of the P4 UI.', ' *',
            ' * GENERATED by tools/gen_ui_images.py: do not edit.', ' *',
            ' * SPDX-License-Identifier: AGPL-3.0', ' */',

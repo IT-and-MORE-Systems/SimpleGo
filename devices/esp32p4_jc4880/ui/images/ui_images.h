@@ -101,6 +101,9 @@ extern lv_image_dsc_t ui_img_go_pglow_7_r;   /* 80x160, GO connecting: right hal
 extern lv_image_dsc_t ui_img_go_pglow_8_l;   /* 80x160, GO connecting: left half of the pulsing glow, step 8 */
 LV_IMAGE_DECLARE(ui_img_go_pglow_8_mid);   /* 1x160, GO connecting: centre column of the pulsing glow, step 8 */
 extern lv_image_dsc_t ui_img_go_pglow_8_r;   /* 80x160, GO connecting: right half of the pulsing glow, step 8 */
+extern lv_image_dsc_t ui_img_go_flash_l;   /* 80x160, GO connected: left half of the flash of the rim glow */
+LV_IMAGE_DECLARE(ui_img_go_flash_mid);   /* 1x160, GO connected: centre column of the flash of the rim glow */
+extern lv_image_dsc_t ui_img_go_flash_r;   /* 80x160, GO connected: right half of the flash of the rim glow */
 extern lv_image_dsc_t ui_img_go_label_0;   /* 80x64, GO: label (accent) */
 extern lv_image_dsc_t ui_img_plate_l;   /* 29x58, Setup: left cap of the gold plate (accent) */
 extern lv_image_dsc_t ui_img_plate_mid;   /* 4x58, Setup: centre tile of the gold plate (repeated) (accent) */
@@ -308,6 +311,22 @@ LV_IMAGE_DECLARE(ui_img_fx_star_14);   /* 14x14, reaction effect: star, 14 px (s
 LV_IMAGE_DECLARE(ui_img_fx_star_26);   /* 26x26, reaction effect: star, 26 px (scaled) */
 LV_IMAGE_DECLARE(ui_img_fx_chip);   /* 10x14, reaction effect: confetti chip (scaled) */
 extern lv_image_dsc_t ui_img_fx_rocket;   /* 80x80, reaction effect: the rocket, turned by 35 degrees */
+extern lv_image_dsc_t ui_img_dk_moon;   /* 40x40, Dock: Standby (accent) */
+extern lv_image_dsc_t ui_img_dk_power;   /* 40x40, Dock: Deactivated (accent) */
+extern lv_image_dsc_t ui_img_dk_bell;   /* 40x40, Dock: Mute, off (accent) */
+extern lv_image_dsc_t ui_img_dk_bellx;   /* 40x40, Dock: Mute, on (and its tile) */
+extern lv_image_dsc_t ui_img_dk_m;   /* 40x40, Dock: the Memory hint (accent) */
+extern lv_image_dsc_t ui_img_dk_count;   /* 40x40, Dock: the Count hint (accent) */
+extern lv_image_dsc_t ui_img_dk_x;   /* 40x40, Dock: the closing surface */
+extern lv_image_dsc_t ui_img_dk_close;   /* 40x40, Dock help: close (accent) */
+extern lv_image_dsc_t ui_img_dk_moon_dark;   /* 40x40, Dock: Standby, chosen */
+extern lv_image_dsc_t ui_img_dk_power_dark;   /* 40x40, Dock: Deactivated, chosen */
+extern lv_image_dsc_t ui_img_dk_bellx_dark;   /* 40x40, Dock: Mute, chosen */
+extern lv_image_dsc_t ui_img_dk_m_dark;   /* 40x40, Dock: Memory, chosen */
+extern lv_image_dsc_t ui_img_dk_count_dark;   /* 40x40, Dock: Count, chosen */
+extern lv_image_dsc_t ui_img_dk_ring;   /* 78x78, Dock: a tile (accent) */
+extern lv_image_dsc_t ui_img_dk_ring_sel;   /* 90x90, Dock: the chosen tile (accent) */
+extern lv_image_dsc_t ui_img_dk_free_50;   /* 50x50, Dock: a free slot */
 extern lv_image_dsc_t ui_img_setup_glow;   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 extern lv_image_dsc_t ui_img_setup_glow_420;   /* 480x166 A8 (gold), Setup3bPassword: background glow */
 extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
@@ -318,7 +337,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 234
+#define UI_IMG_PACKED_N 252
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -327,7 +346,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 160
+#define UI_IMG_ACCENT_N 168
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

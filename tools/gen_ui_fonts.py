@@ -49,6 +49,12 @@ INITIAL_RANGES = '0x30-0x39,0x41-0x5A,0x61-0x7A,0xC0-0xD6,0xD8-0xF6,0xF8-0xFF'
 # The calculator: digits, separators, operators, parentheses, percent, and
 # the letters of its error ("Error", "Fehler")
 CALC_RANGES = '0x20,0x25,0x28,0x29,0x2B-0x2E,0x30-0x39,0x3D,0x45,0x46,0x65,0x68,0x6C,0x6F,0x72,0xA0,0xD7,0xF7,0x2212'
+# Phone 19, the scientific calculator's input line: also the letters of
+# its functions, ^, squared, cubed, superscript minus and one, pi, root
+# and the ellipsis of a line that starts cut
+CALC_SCI_RANGES = CALC_RANGES + ',0x5E,0x61-0x7A,0xB2,0xB3,0xB9,0x3C0,0x2026,0x207B,0x221A'
+# its function keys: text, modifier y and x, superscript minus, root, pi, minus
+CALC_FN_RANGES = TEXT_RANGES + ',0x2B8,0x2E3,0x207B,0x221A,0x3C0,0x2212'
 # Its keys: digits, C, separators, operators, parentheses, percent, =
 CALC_KEY_RANGES = '0x20,0x25,0x28,0x29,0x2B-0x2E,0x30-0x39,0x3D,0x43,0xD7,0xF7,0x2212'
 
@@ -65,9 +71,12 @@ FAMILIES = {
 SIZES = {
     'inter_400': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),
                   (16, TEXT_RANGES), (17, TEXT_RANGES), (18, TEXT_RANGES), (19, TEXT_RANGES),
-                  (20, TEXT_RANGES)],                   # 17: the message field (Phone 17)
+                  (20, TEXT_RANGES),                    # 17: the message field (Phone 17)
+                  (22, CALC_SCI_RANGES), (28, CALC_SCI_RANGES),     # Phone 19: the calculator's
+                  (34, CALC_SCI_RANGES), (44, CALC_SCI_RANGES), (58, CALC_SCI_RANGES)],  # input and result
     'inter_500': [(13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),   # 14: attachment tiles
                   (16, TEXT_RANGES), (21, TEXT_RANGES),     # 13, 16: Backgrounds (Phone 17b)
+                  (17, CALC_FN_RANGES),                     # Phone 19: the calculator's function keys
                   (22, TEXT_RANGES),                        # the keyboard's accent row (Phone 17c)
                   (28, CALC_KEY_RANGES)],
     'inter_600': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES),   # 12: palette sections

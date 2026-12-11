@@ -162,5 +162,13 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_go52_lit,
     &ui_img_go52_gold,
     &ui_img_go52_smiley,
+    &ui_img_dk_moon,
+    &ui_img_dk_power,
+    &ui_img_dk_bell,
+    &ui_img_dk_m,
+    &ui_img_dk_count,
+    &ui_img_dk_close,
+    &ui_img_dk_ring,
+    &ui_img_dk_ring_sel,
     &ui_img_sheen,
 };

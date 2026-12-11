@@ -34,22 +34,22 @@ extern const uint8_t ui_img_key_backspace_z[158];
 extern const uint8_t ui_img_field_smiley_z[360];
 extern const uint8_t ui_img_go_cap_l_z[1675];
 extern const uint8_t ui_img_go_cap_r_z[1701];
-extern const uint8_t ui_img_go_glow_0_l_z[1684];
-extern const uint8_t ui_img_go_glow_0_r_z[1619];
-extern const uint8_t ui_img_go_glow_1_l_z[1720];
-extern const uint8_t ui_img_go_glow_1_r_z[1741];
-extern const uint8_t ui_img_go_glow_2_l_z[1710];
-extern const uint8_t ui_img_go_glow_2_r_z[1672];
-extern const uint8_t ui_img_go_glow_3_l_z[1827];
-extern const uint8_t ui_img_go_glow_3_r_z[1840];
-extern const uint8_t ui_img_go_glow_4_l_z[1751];
-extern const uint8_t ui_img_go_glow_4_r_z[1732];
-extern const uint8_t ui_img_go_glow_5_l_z[1879];
-extern const uint8_t ui_img_go_glow_5_r_z[1877];
-extern const uint8_t ui_img_go_glow_6_l_z[1810];
-extern const uint8_t ui_img_go_glow_6_r_z[1780];
-extern const uint8_t ui_img_go_glow_7_l_z[1959];
-extern const uint8_t ui_img_go_glow_7_r_z[1954];
+extern const uint8_t ui_img_go_glow_0_l_z[1780];
+extern const uint8_t ui_img_go_glow_0_r_z[1737];
+extern const uint8_t ui_img_go_glow_1_l_z[1790];
+extern const uint8_t ui_img_go_glow_1_r_z[1822];
+extern const uint8_t ui_img_go_glow_2_l_z[1845];
+extern const uint8_t ui_img_go_glow_2_r_z[1783];
+extern const uint8_t ui_img_go_glow_3_l_z[1888];
+extern const uint8_t ui_img_go_glow_3_r_z[1899];
+extern const uint8_t ui_img_go_glow_4_l_z[1860];
+extern const uint8_t ui_img_go_glow_4_r_z[1809];
+extern const uint8_t ui_img_go_glow_5_l_z[1901];
+extern const uint8_t ui_img_go_glow_5_r_z[1931];
+extern const uint8_t ui_img_go_glow_6_l_z[1903];
+extern const uint8_t ui_img_go_glow_6_r_z[1811];
+extern const uint8_t ui_img_go_glow_7_l_z[1961];
+extern const uint8_t ui_img_go_glow_7_r_z[1952];
 extern const uint8_t ui_img_go_glow_8_l_z[1881];
 extern const uint8_t ui_img_go_glow_8_r_z[1848];
 extern const uint8_t ui_img_go_pglow_0_l_z[908];
@@ -70,6 +70,8 @@ extern const uint8_t ui_img_go_pglow_7_l_z[2057];
 extern const uint8_t ui_img_go_pglow_7_r_z[2083];
 extern const uint8_t ui_img_go_pglow_8_l_z[2215];
 extern const uint8_t ui_img_go_pglow_8_r_z[2181];
+extern const uint8_t ui_img_go_flash_l_z[3145];
+extern const uint8_t ui_img_go_flash_r_z[3138];
 extern const uint8_t ui_img_go_label_0_z[1806];
 extern const uint8_t ui_img_plate_l_z[759];
 extern const uint8_t ui_img_plate_r_z[768];
@@ -232,6 +234,22 @@ extern const uint8_t ui_img_swatch_8_56_z[695];
 extern const uint8_t ui_img_fx_heart_32_z[149];
 extern const uint8_t ui_img_fx_heart_34_z[167];
 extern const uint8_t ui_img_fx_rocket_z[628];
+extern const uint8_t ui_img_dk_moon_z[1155];
+extern const uint8_t ui_img_dk_power_z[1112];
+extern const uint8_t ui_img_dk_bell_z[1149];
+extern const uint8_t ui_img_dk_bellx_z[1204];
+extern const uint8_t ui_img_dk_m_z[1104];
+extern const uint8_t ui_img_dk_count_z[1043];
+extern const uint8_t ui_img_dk_x_z[108];
+extern const uint8_t ui_img_dk_close_z[643];
+extern const uint8_t ui_img_dk_moon_dark_z[326];
+extern const uint8_t ui_img_dk_power_dark_z[308];
+extern const uint8_t ui_img_dk_bellx_dark_z[303];
+extern const uint8_t ui_img_dk_m_dark_z[241];
+extern const uint8_t ui_img_dk_count_dark_z[289];
+extern const uint8_t ui_img_dk_ring_z[2361];
+extern const uint8_t ui_img_dk_ring_sel_z[3214];
+extern const uint8_t ui_img_dk_free_50_z[583];
 extern const uint8_t ui_img_setup_glow_z[4462];
 extern const uint8_t ui_img_setup_glow_420_z[2715];
 extern const uint8_t ui_img_sheen_z[387];
@@ -270,22 +288,22 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_field_smiley, ui_img_field_smiley_z, 360 },
     { &ui_img_go_cap_l, ui_img_go_cap_l_z, 1675 },
     { &ui_img_go_cap_r, ui_img_go_cap_r_z, 1701 },
-    { &ui_img_go_glow_0_l, ui_img_go_glow_0_l_z, 1684 },
-    { &ui_img_go_glow_0_r, ui_img_go_glow_0_r_z, 1619 },
-    { &ui_img_go_glow_1_l, ui_img_go_glow_1_l_z, 1720 },
-    { &ui_img_go_glow_1_r, ui_img_go_glow_1_r_z, 1741 },
-    { &ui_img_go_glow_2_l, ui_img_go_glow_2_l_z, 1710 },
-    { &ui_img_go_glow_2_r, ui_img_go_glow_2_r_z, 1672 },
-    { &ui_img_go_glow_3_l, ui_img_go_glow_3_l_z, 1827 },
-    { &ui_img_go_glow_3_r, ui_img_go_glow_3_r_z, 1840 },
-    { &ui_img_go_glow_4_l, ui_img_go_glow_4_l_z, 1751 },
-    { &ui_img_go_glow_4_r, ui_img_go_glow_4_r_z, 1732 },
-    { &ui_img_go_glow_5_l, ui_img_go_glow_5_l_z, 1879 },
-    { &ui_img_go_glow_5_r, ui_img_go_glow_5_r_z, 1877 },
-    { &ui_img_go_glow_6_l, ui_img_go_glow_6_l_z, 1810 },
-    { &ui_img_go_glow_6_r, ui_img_go_glow_6_r_z, 1780 },
-    { &ui_img_go_glow_7_l, ui_img_go_glow_7_l_z, 1959 },
-    { &ui_img_go_glow_7_r, ui_img_go_glow_7_r_z, 1954 },
+    { &ui_img_go_glow_0_l, ui_img_go_glow_0_l_z, 1780 },
+    { &ui_img_go_glow_0_r, ui_img_go_glow_0_r_z, 1737 },
+    { &ui_img_go_glow_1_l, ui_img_go_glow_1_l_z, 1790 },
+    { &ui_img_go_glow_1_r, ui_img_go_glow_1_r_z, 1822 },
+    { &ui_img_go_glow_2_l, ui_img_go_glow_2_l_z, 1845 },
+    { &ui_img_go_glow_2_r, ui_img_go_glow_2_r_z, 1783 },
+    { &ui_img_go_glow_3_l, ui_img_go_glow_3_l_z, 1888 },
+    { &ui_img_go_glow_3_r, ui_img_go_glow_3_r_z, 1899 },
+    { &ui_img_go_glow_4_l, ui_img_go_glow_4_l_z, 1860 },
+    { &ui_img_go_glow_4_r, ui_img_go_glow_4_r_z, 1809 },
+    { &ui_img_go_glow_5_l, ui_img_go_glow_5_l_z, 1901 },
+    { &ui_img_go_glow_5_r, ui_img_go_glow_5_r_z, 1931 },
+    { &ui_img_go_glow_6_l, ui_img_go_glow_6_l_z, 1903 },
+    { &ui_img_go_glow_6_r, ui_img_go_glow_6_r_z, 1811 },
+    { &ui_img_go_glow_7_l, ui_img_go_glow_7_l_z, 1961 },
+    { &ui_img_go_glow_7_r, ui_img_go_glow_7_r_z, 1952 },
     { &ui_img_go_glow_8_l, ui_img_go_glow_8_l_z, 1881 },
     { &ui_img_go_glow_8_r, ui_img_go_glow_8_r_z, 1848 },
     { &ui_img_go_pglow_0_l, ui_img_go_pglow_0_l_z, 908 },
@@ -306,6 +324,8 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_pglow_7_r, ui_img_go_pglow_7_r_z, 2083 },
     { &ui_img_go_pglow_8_l, ui_img_go_pglow_8_l_z, 2215 },
     { &ui_img_go_pglow_8_r, ui_img_go_pglow_8_r_z, 2181 },
+    { &ui_img_go_flash_l, ui_img_go_flash_l_z, 3145 },
+    { &ui_img_go_flash_r, ui_img_go_flash_r_z, 3138 },
     { &ui_img_go_label_0, ui_img_go_label_0_z, 1806 },
     { &ui_img_plate_l, ui_img_plate_l_z, 759 },
     { &ui_img_plate_r, ui_img_plate_r_z, 768 },
@@ -468,6 +488,22 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_fx_heart_32, ui_img_fx_heart_32_z, 149 },
     { &ui_img_fx_heart_34, ui_img_fx_heart_34_z, 167 },
     { &ui_img_fx_rocket, ui_img_fx_rocket_z, 628 },
+    { &ui_img_dk_moon, ui_img_dk_moon_z, 1155 },
+    { &ui_img_dk_power, ui_img_dk_power_z, 1112 },
+    { &ui_img_dk_bell, ui_img_dk_bell_z, 1149 },
+    { &ui_img_dk_bellx, ui_img_dk_bellx_z, 1204 },
+    { &ui_img_dk_m, ui_img_dk_m_z, 1104 },
+    { &ui_img_dk_count, ui_img_dk_count_z, 1043 },
+    { &ui_img_dk_x, ui_img_dk_x_z, 108 },
+    { &ui_img_dk_close, ui_img_dk_close_z, 643 },
+    { &ui_img_dk_moon_dark, ui_img_dk_moon_dark_z, 326 },
+    { &ui_img_dk_power_dark, ui_img_dk_power_dark_z, 308 },
+    { &ui_img_dk_bellx_dark, ui_img_dk_bellx_dark_z, 303 },
+    { &ui_img_dk_m_dark, ui_img_dk_m_dark_z, 241 },
+    { &ui_img_dk_count_dark, ui_img_dk_count_dark_z, 289 },
+    { &ui_img_dk_ring, ui_img_dk_ring_z, 2361 },
+    { &ui_img_dk_ring_sel, ui_img_dk_ring_sel_z, 3214 },
+    { &ui_img_dk_free_50, ui_img_dk_free_50_z, 583 },
     { &ui_img_setup_glow, ui_img_setup_glow_z, 4462 },
     { &ui_img_setup_glow_420, ui_img_setup_glow_420_z, 2715 },
     { &ui_img_sheen, ui_img_sheen_z, 387 },

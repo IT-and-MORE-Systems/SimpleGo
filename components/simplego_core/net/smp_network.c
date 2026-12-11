@@ -168,6 +168,17 @@ int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
     return rc;
 }
 
+int smp_write_built_block(smp_tls_t *ssl, uint8_t *block)
+{
+    if (!block) return -1;
+    int content_len = (block[0] << 8) | block[1];
+    if (content_len < 1 || content_len > SMP_BLOCK_SIZE - 2 || block[2] < 1) return -1;
+    ESP_LOGD(TAG, "BLOCK OUT content_len=%d, %d transmission(s)", content_len, block[2]);
+    int rc = write_block(ssl, block);
+    if (rc == 0) smp_tls_note_command(ssl);   /* answers are due (smp_rx_watch.h) */
+    return rc;
+}
+
 // ============== Certificate Parsing ==============
 
 /* Find the next DER SEQUENCE with a 2-byte length (30 82 LL LL) at or

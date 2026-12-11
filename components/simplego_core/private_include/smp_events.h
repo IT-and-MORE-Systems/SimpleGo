@@ -52,6 +52,7 @@ typedef enum {
     NET_CMD_SUBSCRIBE_ALL,     // Re-subscribe all contacts after handshake
     NET_CMD_ADD_CONTACT,       // Create new contact queue on server
     NET_CMD_SUBSCRIBE_CONTACT, // Re-subscribe one contact's queues (contact_idx)
+    NET_CMD_SUBSCRIBE_RETRY,   // Phone 19b: SUB the queues that got no answer
 } net_cmd_type_t;
 
 typedef struct {

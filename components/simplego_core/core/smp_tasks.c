@@ -336,55 +336,13 @@ static int drain_pending_frames(smp_tls_t *ssl, uint8_t *block, int max_rounds)
         int content_len = smp_read_block(ssl, block, 100);  // 100ms short timeout
         if (content_len <= 0) break;  // Timeout or error = socket is clean
 
-        // Forward to App Task via ring buffer (same as main loop)
-        // But skip PONG frames (handled inline by network task)
-        bool is_pong = false;
-        {
-            uint8_t *resp = block + 2;
-            int p = 0;
-            if (p + 3 <= content_len) {
-                p += 3;
-                if (p < content_len) {
-                    int authLen = resp[p++];
-                    if (p + authLen <= content_len) {
-                        p += authLen;
-                        if (p < content_len) {
-                            int corrLen = resp[p++];
-                            if (p + corrLen <= content_len) {
-                                p += corrLen;
-                                if (p < content_len) {
-                                    int entLen = resp[p++];
-                                    if (p + entLen <= content_len) {
-                                        p += entLen;
-                                        if (p + 4 <= content_len &&
-                                            resp[p] == 'P' && resp[p+1] == 'O' &&
-                                            resp[p+2] == 'N' && resp[p+3] == 'G') {
-                                            is_pong = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!is_pong) {
-            BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
-                                               content_len + 2,
-                                               pdMS_TO_TICKS(100));
-            if (sent != pdTRUE) {
-                ESP_LOGW(TAG, "DRAIN: Ring buffer full, frame dropped!");
-                sub_note_dropped(block + 2, content_len);  /* a MSG comes again after a new SUB */
-            } else {
-                sub_note_frame(block + 2, content_len);  /* only a delivered MSG is pending */
-            }
-        }
+        // Forward to App Task via ring buffer (same as main loop): every
+        // transmission of the block, PONGs skipped (Phone 19b)
+        int pongs = sub_forward_block(block, content_len);
 
         drained++;
-        ESP_LOGD(TAG, "DRAIN: forwarded frame %d (%d bytes, pong=%d)",
-                 drained, content_len, is_pong);
+        ESP_LOGD(TAG, "DRAIN: forwarded frame %d (%d bytes, pongs %d)",
+                 drained, content_len, pongs);
     }
     if (drained > 0) {
         ESP_LOGD(TAG, "DRAIN: %d frames drained before command", drained);
@@ -563,7 +521,6 @@ static void network_task(void *arg)
     // (smp_rx_watch.h, Phone 18t); before, a missing PONG was only logged.
     TickType_t last_ping_tick = 0;
     bool first_pong_logged = false;
-    bool first_ping_sent = false;
     const TickType_t ping_interval_ticks = pdMS_TO_TICKS(30000);  // 30s
 
     while (!s_stop) {
@@ -594,62 +551,12 @@ static void network_task(void *arg)
         }
 
         if (content_len > 0) {
-            // PONG detection: parse frame before forwarding
-            bool is_pong = false;
-            {
-                uint8_t *resp = block + 2;
-                int p = 0;
-                if (p + 3 <= content_len) {
-                    p += 3;  // txCount + 2 skip bytes
-                    if (p < content_len) {
-                        int authLen = resp[p++];
-                        if (p + authLen <= content_len) {
-                            p += authLen;
-                            // no sessionId in a response
-                            if (p < content_len) {
-                                int corrLen = resp[p++];
-                                if (p + corrLen <= content_len) {
-                                    p += corrLen;
-                                    if (p < content_len) {
-                                        int entLen = resp[p++];
-                                        if (p + entLen <= content_len) {
-                                            p += entLen;
-                                            if (p + 4 <= content_len &&
-                                                resp[p] == 'P' && resp[p+1] == 'O' &&
-                                                resp[p+2] == 'N' && resp[p+3] == 'G') {
-                                                is_pong = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (is_pong) {
-                if (!first_pong_logged) {
-                    first_pong_logged = true;
-                    ESP_LOGI("PING", "First PONG received");
-                }
-
-                // Do NOT forward PONG to App Task
-            } else {
-                // Forward data frame to App Task
-                if (first_ping_sent) {
-                    ESP_LOGD("PING", "Data frame (content_len=%d)", content_len);
-                }
-
-                BaseType_t sent = xRingbufferSend(net_to_app_buf, block,
-                                                   content_len + 2,
-                                                   pdMS_TO_TICKS(1000));
-                if (sent != pdTRUE) {
-                    ESP_LOGW(TAG, "Network task: Ring buffer full, frame dropped!");
-                    sub_note_dropped(block + 2, content_len);  /* a MSG comes again after a new SUB */
-                } else {
-                    sub_note_frame(block + 2, content_len);  /* only a delivered MSG is pending */
-                }
+            /* Every transmission of the block to the App Task (a relay
+             * batches its answers, Phone 19b); PONGs stay here */
+            int pongs = sub_forward_block(block, content_len);
+            if (pongs && !first_pong_logged) {
+                first_pong_logged = true;
+                ESP_LOGI("PING", "First PONG received");
             }
         } else if (content_len == -2) {
             // Timeout - log every 30th
@@ -668,7 +575,6 @@ static void network_task(void *arg)
             /* Reset PING state for fresh connection */
             last_ping_tick     = 0;
             first_pong_logged  = false;
-            first_ping_sent    = false;
             loop_count         = 0;
 
             /* Short read wait on the new connection */
@@ -701,8 +607,12 @@ static void network_task(void *arg)
 
                     case NET_CMD_SUBSCRIBE_ALL:
                         ESP_LOGI(TAG, "NET: Executing SUBSCRIBE_ALL command");
-                        subscribe_all_contacts(s_ssl, block, s_session_id);
+                        subscribe_all_contacts(s_ssl, block, s_session_id, false);
                         s_subscribe_all_pending = false;  // Bug #30: reset dedup guard
+                        break;
+
+                    case NET_CMD_SUBSCRIBE_RETRY:
+                        subscribe_retry(s_ssl, block, s_session_id);
                         break;
 
                     case NET_CMD_ADD_CONTACT:
@@ -752,7 +662,6 @@ static void network_task(void *arg)
 
                 smp_write_command_block(s_ssl, block, ping_trans, pp);
                 last_ping_tick = now;
-                first_ping_sent = true;
 
                 ESP_LOGI("PING", "PING sent (tick=%lu, unanswered %lu ms)", (unsigned long)now,
                          (unsigned long)smp_tls_unanswered_ms(s_ssl));
@@ -819,6 +728,16 @@ static void app_request_subscribe_contact(int idx)
     cmd.contact_idx = idx;
     if (xRingbufferSend(app_to_net_buf, &cmd, sizeof(cmd), pdMS_TO_TICKS(1000)) != pdTRUE) {
         ESP_LOGE(TAG_APP, "APP: Failed to send SUBSCRIBE_CONTACT command!");
+    }
+}
+
+/* Phone 19b: the queues that got no answer, SUB again on their own */
+static void app_request_subscribe_retry(void)
+{
+    net_cmd_t cmd = {0};
+    cmd.cmd = NET_CMD_SUBSCRIBE_RETRY;
+    if (xRingbufferSend(app_to_net_buf, &cmd, sizeof(cmd), pdMS_TO_TICKS(1000)) != pdTRUE) {
+        ESP_LOGE(TAG_APP, "APP: Failed to send SUBSCRIBE_RETRY command!");
     }
 }
 
@@ -1417,7 +1336,7 @@ static int app_do_reconnect(void)
     {
         uint8_t *sblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
         if (sblock) {
-            subscribe_all_contacts(s_ssl, sblock, s_session_id);
+            subscribe_all_contacts(s_ssl, sblock, s_session_id, true);
             heap_caps_free(sblock);
         } else {
             ESP_LOGE(TAG_APP, "RECONNECT: subscribe block alloc failed");
@@ -2544,6 +2463,7 @@ static void app_process_deferred_work(void)
         app_request_subscribe_contact(s_resubscribe_contact);
         s_resubscribe_contact = -1;
     }
+    if (sub_retry_due()) app_request_subscribe_retry();
 
     /* Phone 02a: history salt for contacts created by the Network Task */
     smp_history_process_pending();

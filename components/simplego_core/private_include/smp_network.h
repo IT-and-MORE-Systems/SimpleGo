@@ -32,6 +32,9 @@ int smp_write_handshake_block(smp_tls_t *ssl, uint8_t *block,
                                const uint8_t *content, size_t content_len);
 int smp_write_command_block(smp_tls_t *ssl, uint8_t *block,
                              const uint8_t *transmission, size_t trans_len);
+/* Phone 19b: a block already made (several transmissions, smp_sub_batch.h):
+ * [contentLen:2][count][...] padded to SMP_BLOCK_SIZE. 0 or an error. */
+int smp_write_built_block(smp_tls_t *ssl, uint8_t *block);
 
 /**
  * The command of the first transmission in a received block. content and

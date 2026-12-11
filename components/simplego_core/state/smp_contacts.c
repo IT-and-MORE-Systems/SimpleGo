@@ -30,6 +30,9 @@
 #include "smp_timed.h"      // Phone 18s: its disappearing messages
 extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 #include "freertos/ringbuf.h"
+#include "esp_timer.h"
+#include "smp_sub_batch.h"
+#include "smp_tasks.h"      // smp_notify_ui_status  // Phone 19b: batched SUB
 
 // Ring buffer for forwarding batched TX2 frames to App Task
 extern RingbufHandle_t net_to_app_buf;
@@ -691,408 +694,296 @@ void sub_clear_pending(void)
     if (s_sub_pending) memset(s_sub_pending, 0, SUB_PENDING_MAX * sizeof(sub_pending_t));
 }
 
-// ============== Subscribe All ==============
+// ============== Subscribe (Phone 19b: batched) ==============
+/*
+ * Every queue's SUB goes out in as few transport blocks as it fits, all in
+ * flight at once; each answer is matched by its correlation id as it comes
+ * (smp_sub_batch.c). Before, one SUB waited for its answer before the next
+ * was sent: one round trip per queue (about 1.4 s each over Tor).
+ * A queue without an answer is retried on its own later (sub_retry_due),
+ * with the pause of the relay connection (smp_retry_next_ms); an ERR
+ * answer goes to the App Task as before. Runs on the task that owns the
+ * connection (Network Task, or the App Task while it reconnects).
+ */
+enum { SUBK_CQ = 0, SUBK_RQ = 1 };
 
-/* SUB of contact i's queue (our address queue); true when subscribed. */
-static bool sub_contact_queue(smp_tls_t *ssl, uint8_t *block,
-                              const uint8_t *session_id, int i)
+typedef struct {
+    const uint8_t *session_id;
+    smp_tls_t *ssl;
+    bool show;              /* progress to the status bar */
+    int64_t shown_us;
+} sub_ctx_t;
+
+/* queues without an answer: retried on their own */
+static uint8_t s_retry_cq[(MAX_CONTACTS + 7) / 8];
+static uint8_t s_retry_rq[(MAX_CONTACTS + 7) / 8];
+static uint32_t s_retry_pause_ms;
+static volatile int64_t s_retry_at_us;      /* 0: nothing to retry */
+static size_t s_sub_peak_bytes;             /* largest item table so far */
+
+static void retry_clear(void)
 {
-    contact_t *c = &contacts_db.contacts[i];
-    if (contact_hs_flags(i) & CONTACT_HS_CQ_GONE) {
-        ESP_LOGW(TAG, "   [%d] address queue deleted on the relay, not subscribed", i);
-        return false;
-    }
-    if (sub_pending_find(c->recipient_id, c->recipient_id_len) >= 0) {
-        ESP_LOGI(TAG, "   [%d] message not yet ACKed: subscribed, no SUB", i);
-        return true;
-    }
-    ESP_LOGI(TAG, "   [%d]...", i);
-    
-    uint8_t sub_body[128];
-    int pos = 0;
-    
-    // T6-Fix4: corrId must be 24 random bytes per SMP protocol spec
-    sub_body[pos++] = 24;         // corrId length
-    uint8_t corr_id[24];
-    if (sg_entropy_fill(corr_id, 24) != SG_ENTROPY_OK) {
-        ESP_LOGE(TAG, "       [FAIL] no random bytes: SUB aborted");
-        return false;
-    }
-    memcpy(&sub_body[pos], corr_id, 24);
-    pos += 24;
-    sub_body[pos++] = c->recipient_id_len;
-    memcpy(&sub_body[pos], c->recipient_id, c->recipient_id_len);
-    pos += c->recipient_id_len;
-    sub_body[pos++] = 'S';
-    sub_body[pos++] = 'U';
-    sub_body[pos++] = 'B';
-    
-    int sub_body_len = pos;
-    
-    uint8_t sub_to_sign[1 + 32 + 128];
-    int sub_sign_pos = 0;
-    sub_to_sign[sub_sign_pos++] = 32;
-    memcpy(&sub_to_sign[sub_sign_pos], session_id, 32);
-    sub_sign_pos += 32;
-    memcpy(&sub_to_sign[sub_sign_pos], sub_body, sub_body_len);
-    sub_sign_pos += sub_body_len;
-    
-    uint8_t sub_sig[crypto_sign_BYTES];
-    crypto_sign_detached(sub_sig, NULL, sub_to_sign, sub_sign_pos, c->rcv_auth_secret);
-    
-    uint8_t sub_trans[256];
-    int sub_tpos = 0;
-    
-    sub_trans[sub_tpos++] = crypto_sign_BYTES;
-    memcpy(&sub_trans[sub_tpos], sub_sig, crypto_sign_BYTES);
-    sub_tpos += crypto_sign_BYTES;
-    
-    // the sessionId is signed but not on the wire
-    memcpy(&sub_trans[sub_tpos], sub_body, sub_body_len);
-    sub_tpos += sub_body_len;
-    
-    ESP_LOGD(TAG, "SUB transmission (%d bytes)", sub_tpos);
-    
-    int ret = smp_write_command_block(ssl, block, sub_trans, sub_tpos);
-    if (ret != 0) {
-            ESP_LOGE(TAG, "       [FAIL] Send failed");
-        return false;
-    }
-    
-    // T6-Fix3: Drain responses until we find our SUB OK
-    // After 42d handshake, ACK/END responses may arrive before SUB OK
-    bool sub_ok = false;
-    for (int attempt = 0; attempt < 5; attempt++) {
-        int content_len = smp_read_block(ssl, block, 5000);
-        if (content_len < 0) {
-            ESP_LOGW(TAG, "       read attempt %d: timeout/error (%d)", attempt, content_len);
-            break;
-        }
-        
-        uint8_t *resp = block + 2;
-        int rp = 0;
-        
-        // T6-Diag3: Hex dump first 64 bytes of response
-        int dump_len = (content_len < 64) ? content_len : 64;
-        ESP_LOGW(TAG, "       [attempt %d] resp %d bytes, first %d hex:", attempt, content_len, dump_len);
-        
-        uint8_t tx_count = resp[rp];
-        if (content_len > 10) {
-            ESP_LOGI("SUB", "Contact SUB response txCount=%d", tx_count);
-            rp++;
-            rp += 2;
-            int rauthLen = resp[rp++]; rp += rauthLen;
-            // no sessionId in a response
-            int rcorrLen = resp[rp++];
-            // T6-Diag3: Log corrId content
-            ESP_LOGW(TAG, "       [attempt %d] corrLen=%d, entLen after corr", attempt, rcorrLen);
-            if (rcorrLen > 0 && rcorrLen <= 24) {
-            }
-            rp += rcorrLen;
-            int rentLen = resp[rp++];
-            
-            // T6-Diag3: Log entity id
-            ESP_LOGW(TAG, "       [attempt %d] entLen=%d, our_rcpLen=%d", attempt, rentLen, c->recipient_id_len);
-            if (rentLen > 0 && rentLen <= 32) {
-            }
-            
-            // Check if this response is for our contact
-            bool is_our_response = (rentLen == c->recipient_id_len &&
-                memcmp(&resp[rp], c->recipient_id, rentLen) == 0);
-            rp += rentLen;
-            
-            // T6-Diag3: Log the command bytes
-            int cmd_bytes = content_len - rp;
-            ESP_LOGW(TAG, "       [attempt %d] ent_match=%d, cmd_offset=%d, cmd_bytes=%d", 
-                     attempt, is_our_response, rp, cmd_bytes);
-            if (is_our_response && sub_reply_ok(resp, content_len, rp)) {
-                ESP_LOGI(TAG, "       [OK] Subscribed! (attempt %d)", attempt);
-                sub_ok = true;
-
-                // TX2 Forwarding: If batch block contains a second transmission, forward it
-                if (tx_count > 1) {
-                    uint16_t tx1_len = (resp[1] << 8) | resp[2];
-                    int tx2_start = 1 + 2 + tx1_len;
-                    ESP_LOGW("BATCH", "Contact txCount=%d, tx1_len=%d, tx2_start=%d, content_len=%d",
-                             tx_count, tx1_len, tx2_start, content_len);
-
-                    if (tx2_start + 2 < content_len) {
-                        uint16_t tx2_data_len = (resp[tx2_start] << 8) | resp[tx2_start + 1];
-                        uint8_t *tx2_ptr = &resp[tx2_start + 2];
-                        int tx2_avail = content_len - tx2_start - 2;
-                        ESP_LOGW("BATCH", "TX2: data_len=%d, avail=%d", tx2_data_len, tx2_avail);
-
-                        if (tx2_data_len > 0 && tx2_data_len <= tx2_avail) {
-                            uint8_t *fwd = block;
-                            int tx2_total = 1 + 2 + tx2_data_len;
-                            fwd[0] = (tx2_total >> 8) & 0xFF;
-                            fwd[1] = tx2_total & 0xFF;
-                            fwd[2] = 0x01;
-                            fwd[3] = (tx2_data_len >> 8) & 0xFF;
-                            fwd[4] = tx2_data_len & 0xFF;
-                            memmove(&fwd[5], tx2_ptr, tx2_data_len);
-
-                            ESP_LOGW("BATCH", "Forwarding TX2 MSG (%d bytes) to App Task", tx2_data_len);
-                            if (net_to_app_buf) {
-                                BaseType_t sent = xRingbufferSend(net_to_app_buf, fwd,
-                                                                   tx2_total + 2,
-                                                                   pdMS_TO_TICKS(1000));
-                                if (sent != pdTRUE) {
-                                    s_msgs_lost = true;
-                                    ESP_LOGE("BATCH", "Ring buffer full, TX2 MSG lost!");
-                                } else {
-                                    sub_note_frame(fwd + 2, tx2_total);
-                                }
-                            } else {
-                                s_msgs_lost = true;
-                                ESP_LOGW("BATCH", "TX2 MSG dropped (ring buffer not ready)");
-                            }
-                        }
-                    } else {
-                        ESP_LOGW("BATCH", "TX2 offset %d beyond content_len %d!", tx2_start, content_len);
-                    }
-                }
-
-                break;
-            } else {
-                // Session 34: FORWARD to App Task instead of discarding!
-                ESP_LOGW("FWD", "Non-matching frame FORWARDED (Contact SUB, attempt %d)", attempt);
-                if (rentLen >= 4) {
-                    // log-ok: 4-byte entity ID prefixes only
-                    ESP_LOGW("FWD", "Entity prefix: %02x%02x%02x%02x (expected %02x%02x%02x%02x)",
-                             resp[rp - rentLen], resp[rp - rentLen + 1],
-                             resp[rp - rentLen + 2], resp[rp - rentLen + 3],
-                             c->recipient_id[0], c->recipient_id[1],
-                             c->recipient_id[2], c->recipient_id[3]);
-                }
-                BaseType_t fwd_ok = pdFALSE;
-                if (net_to_app_buf) {
-                    fwd_ok = xRingbufferSend(net_to_app_buf, block,
-                                                 content_len + 2,
-                                                 pdMS_TO_TICKS(500));
-                }
-                if (fwd_ok == pdTRUE) sub_note_frame(resp, content_len);
-                if (fwd_ok != pdTRUE) {
-                    s_msgs_lost = true;
-                    ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
-                             net_to_app_buf ? "full" : "not ready");
-                }
-                /* Our SUB answered with an error (ERR AUTH, BLOCKED):
-                 * the App Task handles the forwarded frame. */
-                if (is_our_response) break;
-            }
-        } else {
-            // Session 34: Forward unexpected format frames too
-            ESP_LOGW("FWD", "Unexpected format frame FORWARDED (Contact SUB, attempt %d)", attempt);
-            BaseType_t fwd_ok = pdFALSE;
-            if (net_to_app_buf) {
-                fwd_ok = xRingbufferSend(net_to_app_buf, block,
-                                             content_len + 2,
-                                             pdMS_TO_TICKS(500));
-            }
-            if (fwd_ok == pdTRUE) sub_note_frame(resp, content_len);
-            if (fwd_ok != pdTRUE) {
-                s_msgs_lost = true;
-                ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
-                         net_to_app_buf ? "full" : "not ready");
-            }
-        }
-    }
-    if (!sub_ok) {
-        ESP_LOGE(TAG, "       [FAIL] Subscribe failed after retries");
-    }
-    return sub_ok;
+    memset(s_retry_cq, 0, sizeof(s_retry_cq));
+    memset(s_retry_rq, 0, sizeof(s_retry_rq));
+    s_retry_pause_ms = 0;
+    s_retry_at_us = 0;
 }
 
-/* SUB of reply queue rqi; true when subscribed. */
-static bool sub_reply_queue(smp_tls_t *ssl, uint8_t *block,
-                            const uint8_t *session_id, int rqi)
+bool sub_retry_due(void)
 {
-    reply_queue_t *rq = reply_queue_get(rqi);
-    if (!rq || !rq->valid) return false;
-    if (contact_hs_flags(rqi) & CONTACT_HS_RQ_GONE) {
-        ESP_LOGW(TAG, "   [R%d] reply queue deleted on the relay, not subscribed", rqi);
-        return false;
-    }
+    int64_t at = s_retry_at_us;
+    if (at == 0 || esp_timer_get_time() < at) return false;
+    s_retry_at_us = 0;
+    return true;
+}
 
-    if (sub_pending_find(rq->rcv_id, (uint8_t)rq->rcv_id_len) >= 0) {
-        ESP_LOGI(TAG, "   [R%d] message not yet ACKed: subscribed, no SUB", rqi);
+static int sub_build(void *vctx, smp_sub_item_t *it, uint8_t *out, size_t cap)
+{
+    sub_ctx_t *x = vctx;
+    const uint8_t *id, *key;
+    int id_len;
+    if (it->kind == SUBK_CQ) {
+        contact_t *c = &contacts_db.contacts[it->idx];
+        id = c->recipient_id;
+        id_len = c->recipient_id_len;
+        key = c->rcv_auth_secret;
+    } else {
+        reply_queue_t *rq = reply_queue_get(it->idx);
+        if (!rq || !rq->valid) return -1;
+        id = rq->rcv_id;
+        id_len = rq->rcv_id_len;
+        key = rq->rcv_auth_private;
+    }
+    if (id_len < 1 || id_len > SMP_QUEUE_ID_MAX) return -1;
+    if (sg_entropy_fill(it->corr, SMP_CORR_ID_LEN) != SG_ENTROPY_OK) return -1;
+
+    /* corrId entityId "SUB", signed with the sessionId before it */
+    uint8_t body[1 + SMP_CORR_ID_LEN + 1 + SMP_QUEUE_ID_MAX + 3];
+    int p = 0;
+    body[p++] = SMP_CORR_ID_LEN;
+    memcpy(&body[p], it->corr, SMP_CORR_ID_LEN);
+    p += SMP_CORR_ID_LEN;
+    body[p++] = (uint8_t)id_len;
+    memcpy(&body[p], id, id_len);
+    p += id_len;
+    memcpy(&body[p], "SUB", 3);
+    p += 3;
+    uint8_t to_sign[1 + 32 + sizeof(body)];
+    int sl = smp_cmd_authorized(to_sign, sizeof(to_sign), x->session_id, body, (size_t)p);
+    if (sl < 0) return -1;
+    uint8_t sig[crypto_sign_BYTES];
+    crypto_sign_detached(sig, NULL, to_sign, (unsigned long long)sl, key);
+    return smp_cmd_transmission(out, cap, sig, crypto_sign_BYTES, body, (size_t)p);
+}
+
+static int sub_write(void *vctx, uint8_t *block)
+{
+    return smp_write_built_block(((sub_ctx_t *)vctx)->ssl, block);
+}
+
+static int sub_read(void *vctx, uint8_t *block, int timeout_ms)
+{
+    return smp_read_block(((sub_ctx_t *)vctx)->ssl, block, timeout_ms);
+}
+
+/* One transmission of a received block to the App Task as a block of its
+ * own (count 1), made in place: the 5 bytes before it are the block's head
+ * or the end of a transmission already handled. The App Task reads only
+ * the first transmission of a block. */
+static bool forward_tx(uint8_t *content, int t_off, int t_len)
+{
+    uint8_t *frame = content + t_off - 5;
+    int flen = 3 + t_len;
+    frame[0] = (uint8_t)(flen >> 8);
+    frame[1] = (uint8_t)flen;
+    frame[2] = 1;
+    frame[3] = (uint8_t)(t_len >> 8);
+    frame[4] = (uint8_t)t_len;
+    BaseType_t ok = pdFALSE;
+    if (net_to_app_buf) {
+        ok = xRingbufferSend(net_to_app_buf, frame, (size_t)flen + 2, pdMS_TO_TICKS(1000));
+    }
+    if (ok == pdTRUE) {
+        sub_note_frame(frame + 2, flen);     /* only a delivered MSG is pending */
         return true;
     }
-    ESP_LOGI(TAG, "   [R%d] Reply Queue (rcvId: %02x%02x%02x%02x...)...",
-             rqi, rq->rcv_id[0], rq->rcv_id[1], rq->rcv_id[2], rq->rcv_id[3]);
+    ESP_LOGW("FWD", "Ring buffer %s, frame dropped", net_to_app_buf ? "full" : "not ready");
+    sub_note_dropped(frame + 2, flen);       /* a MSG comes again after a new SUB */
+    if (!net_to_app_buf) s_msgs_lost = true;
+    return false;
+}
 
-    // Build SUB body: corrId + entityId(rcvId) + "SUB"
-    uint8_t rq_body[128];
-    int rqp = 0;
+static void sub_forward(void *vctx, uint8_t *content, int t_off, int t_len)
+{
+    (void)vctx;
+    forward_tx(content, t_off, t_len);
+}
 
-    rq_body[rqp++] = 24;
-    uint8_t rq_corr_id[24];
-    if (sg_entropy_fill(rq_corr_id, 24) != SG_ENTROPY_OK) {
-        ESP_LOGE(TAG, "       [FAIL] no random bytes: SUB aborted");
-        return false;
-    }
-    memcpy(&rq_body[rqp], rq_corr_id, 24);
-    rqp += 24;
-
-    rq_body[rqp++] = (uint8_t)rq->rcv_id_len;
-    memcpy(&rq_body[rqp], rq->rcv_id, rq->rcv_id_len);
-    rqp += rq->rcv_id_len;
-
-    rq_body[rqp++] = 'S';
-    rq_body[rqp++] = 'U';
-    rq_body[rqp++] = 'B';
-
-    int rq_body_len = rqp;
-
-    // Sign with per-contact reply queue auth key (1-byte sessId prefix, matches Contact SUB!)
-    uint8_t rq_to_sign[1 + 32 + 128];
-    int rqs = 0;
-    rq_to_sign[rqs++] = 32;
-    memcpy(&rq_to_sign[rqs], session_id, 32);
-    rqs += 32;
-    memcpy(&rq_to_sign[rqs], rq_body, rq_body_len);
-    rqs += rq_body_len;
-
-    uint8_t rq_sig[crypto_sign_BYTES];
-    crypto_sign_detached(rq_sig, NULL, rq_to_sign, rqs,
-                         rq->rcv_auth_private);
-
-    uint8_t rq_trans[256];
-    int rqt = 0;
-    rq_trans[rqt++] = crypto_sign_BYTES;
-    memcpy(&rq_trans[rqt], rq_sig, crypto_sign_BYTES);
-    rqt += crypto_sign_BYTES;
-    memcpy(&rq_trans[rqt], rq_body, rq_body_len);
-    rqt += rq_body_len;
-
-    int ret = smp_write_command_block(ssl, block, rq_trans, rqt);
-    if (ret != 0) {
-        ESP_LOGE(TAG, "       RQ[%d] SUB send failed!", rqi);
-        return false;
-    }
-
-    // Drain for OK (3 attempts)
-    bool rq_sub_ok = false;
-    for (int attempt = 0; attempt < 3; attempt++) {
-        int rq_content_len = smp_read_block(ssl, block, 5000);
-        if (rq_content_len < 0) break;
-
-        uint8_t *rq_resp = block + 2;
-        int rrp = 0;
-        if (rq_content_len > 10) {
-            uint8_t rq_tx_count = rq_resp[rrp];
-            rrp++; // txCount
-            rrp += 2; // skip
-            int rq_authLen = rq_resp[rrp++]; rrp += rq_authLen;
-            int rq_corrLen = rq_resp[rrp++]; rrp += rq_corrLen;
-            int rq_entLen  = rq_resp[rrp++];
-
-            bool is_our_rq = (rq_entLen == rq->rcv_id_len &&
-                memcmp(&rq_resp[rrp], rq->rcv_id, rq_entLen) == 0);
-            rrp += rq_entLen;
-
-            if (is_our_rq && sub_reply_ok(rq_resp, rq_content_len, rrp)) {
-                ESP_LOGI(TAG, "       RQ[%d] subscribed!", rqi);
-                rq_sub_ok = true;
-
-                // TX2 forwarding (same pattern as contact SUBs)
-                if (rq_tx_count > 1) {
-                    uint16_t tx1_len = (rq_resp[1] << 8) | rq_resp[2];
-                    int tx2_start = 1 + 2 + tx1_len;
-                    if (tx2_start + 2 < rq_content_len) {
-                        uint16_t tx2_data_len = (rq_resp[tx2_start] << 8) | rq_resp[tx2_start + 1];
-                        uint8_t *tx2_ptr = &rq_resp[tx2_start + 2];
-                        int tx2_avail = rq_content_len - tx2_start - 2;
-                        if (tx2_data_len > 0 && tx2_data_len <= tx2_avail) {
-                            uint8_t *fwd = block;
-                            int tx2_total = 1 + 2 + tx2_data_len;
-                            fwd[0] = (tx2_total >> 8) & 0xFF;
-                            fwd[1] = tx2_total & 0xFF;
-                            fwd[2] = 0x01;
-                            fwd[3] = (tx2_data_len >> 8) & 0xFF;
-                            fwd[4] = tx2_data_len & 0xFF;
-                            memmove(&fwd[5], tx2_ptr, tx2_data_len);
-                            ESP_LOGW("BATCH", "RQ[%d] TX2 MSG (%d bytes) forwarded", rqi, tx2_data_len);
-                            if (net_to_app_buf) {
-                                if (xRingbufferSend(net_to_app_buf, fwd, tx2_total + 2,
-                                                    pdMS_TO_TICKS(1000)) != pdTRUE) {
-                                    s_msgs_lost = true;
-                                    ESP_LOGE("BATCH", "RQ[%d] ring buffer full, TX2 MSG lost!", rqi);
-                                } else {
-                                    sub_note_frame(fwd + 2, tx2_total);
-                                }
-                            } else {
-                                s_msgs_lost = true;
-                                ESP_LOGW("BATCH", "RQ[%d] TX2 MSG dropped (ring buffer not ready)", rqi);
-                            }
-                        }
-                    }
-                }
-                break;
-            } else {
-                // Session 34: Forward instead of discard
-                ESP_LOGW("FWD", "RQ[%d] Non-matching frame FORWARDED (attempt %d)", rqi, attempt);
-                BaseType_t fwd_ok = pdFALSE;
-                if (net_to_app_buf) {
-                    fwd_ok = xRingbufferSend(net_to_app_buf, block,
-                                                 rq_content_len + 2,
-                                                 pdMS_TO_TICKS(500));
-                }
-                if (fwd_ok == pdTRUE) sub_note_frame(rq_resp, rq_content_len);
-                if (fwd_ok != pdTRUE) {
-                    s_msgs_lost = true;
-                    ESP_LOGE("FWD", "Ring buffer %s, frame lost!",
-                             net_to_app_buf ? "full" : "not ready");
-                }
-                if (is_our_rq) break;   /* our SUB refused: App Task handles it */
-            }
+int sub_forward_block(uint8_t *block, int content_len)
+{
+    uint8_t *content = block + 2;
+    smp_batch_iter_t it;
+    if (smp_batch_iter_init(&it, content, content_len) < 0) return 0;
+    int off, len, pongs = 0;
+    while (smp_batch_iter_next(&it, &off, &len) == 1) {
+        smp_trans_view_t v;
+        if (smp_trans_view(content + off, len, &v) == 0 &&
+            smp_cmd_resp_kind(v.cmd, v.cmd_len) == SMP_RESP_PONG) {
+            pongs++;                         /* the Network Task's own */
+            continue;
         }
+        forward_tx(content, off, len);
     }
-    if (!rq_sub_ok) {
-        ESP_LOGE(TAG, "       RQ[%d] SUB failed after retries!", rqi);
+    return pongs;
+}
+
+static void sub_progress(void *vctx, int done, int total)
+{
+    sub_ctx_t *x = vctx;
+    if (!x->show || total <= 0 || done >= total) return;
+    int64_t now = esp_timer_get_time();
+    if (x->shown_us && now - x->shown_us < 1000000) return;   /* once a second */
+    x->shown_us = now;
+    char msg[48];
+    snprintf(msg, sizeof(msg), "Subscribing... %d of %d", done, total);
+    smp_notify_ui_status(msg);
+}
+
+static uint32_t sub_now_ms(void *vctx)
+{
+    (void)vctx;
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+/* The queues to subscribe: a contact's queue (cq) and its reply queue (rq)
+ * for every slot in want (NULL: every active contact). A queue known to be
+ * gone is left out; one whose delivered message is not yet ACKed counts as
+ * subscribed without a SUB (a SUB would make the relay send it again). */
+static int sub_collect(smp_sub_item_t *items, const uint8_t *want_cq,
+                       const uint8_t *want_rq, int only)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_CONTACTS; i++) {
+        if (only >= 0 && i != only) continue;
+        if (!contacts_db.contacts[i].active) continue;
+        if (want_cq && !(want_cq[i / 8] & (1u << (i % 8)))) continue;
+        contact_t *c = &contacts_db.contacts[i];
+        if (contact_hs_flags(i) & CONTACT_HS_CQ_GONE) {
+            ESP_LOGW(TAG, "   [%d] address queue deleted on the relay, not subscribed", i);
+            continue;
+        }
+        smp_sub_item_t *it = &items[n++];
+        memset(it, 0, sizeof(*it));
+        it->idx = (int16_t)i;
+        it->kind = SUBK_CQ;
+        it->state = sub_pending_find(c->recipient_id, c->recipient_id_len) >= 0
+                  ? SMP_SUB_OK : SMP_SUB_WAIT;
     }
-    return rq_sub_ok;
+    if (rotation_is_active()) {
+        /* Session 49: QTEST arrives on the contact queue; no RQ SUBs while
+         * a rotation waits for it */
+        ESP_LOGW(TAG, "   [RQ] Skipping reply queue SUBs (rotation active)");
+        return n;
+    }
+    for (int i = 0; i < MAX_CONTACTS; i++) {
+        if (only >= 0 && i != only) continue;
+        if (want_rq && !(want_rq[i / 8] & (1u << (i % 8)))) continue;
+        reply_queue_t *rq = reply_queue_get(i);
+        if (!rq || !rq->valid) continue;
+        if (contact_hs_flags(i) & CONTACT_HS_RQ_GONE) {
+            ESP_LOGW(TAG, "   [R%d] reply queue deleted on the relay, not subscribed", i);
+            continue;
+        }
+        smp_sub_item_t *it = &items[n++];
+        memset(it, 0, sizeof(*it));
+        it->idx = (int16_t)i;
+        it->kind = SUBK_RQ;
+        it->state = sub_pending_find(rq->rcv_id, (uint8_t)rq->rcv_id_len) >= 0
+                  ? SMP_SUB_OK : SMP_SUB_WAIT;
+    }
+    return n;
+}
+
+/* what: 0 every queue (a new connection), 1 the queues waiting for a
+ * retry, 2 one contact's queues */
+static void sub_queues(smp_tls_t *ssl, uint8_t *block, const uint8_t *session_id,
+                       int what, int only, bool show)
+{
+    int64_t t0 = esp_timer_get_time();
+    size_t cap = 2 * MAX_CONTACTS;
+    size_t bytes = cap * sizeof(smp_sub_item_t);
+    smp_sub_item_t *items = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (!items) items = heap_caps_malloc(bytes, MALLOC_CAP_DEFAULT);
+    if (!items) {
+        ESP_LOGE(TAG, "[SUB] no memory for %u bytes: not subscribed", (unsigned)bytes);
+        return;
+    }
+    if (bytes > s_sub_peak_bytes) s_sub_peak_bytes = bytes;
+
+    uint8_t want_cq[sizeof(s_retry_cq)], want_rq[sizeof(s_retry_rq)];
+    if (what == 1) {
+        memcpy(want_cq, s_retry_cq, sizeof(want_cq));
+        memcpy(want_rq, s_retry_rq, sizeof(want_rq));
+    }
+    if (what == 0) retry_clear();          /* a new connection: all of them anyway */
+    int n = sub_collect(items, what == 1 ? want_cq : NULL, what == 1 ? want_rq : NULL, only);
+
+    sub_ctx_t x = { .session_id = session_id, .ssl = ssl, .show = show };
+    smp_sub_ops_t ops = {
+        .ctx = &x, .version = smp_tls_smp_version(ssl),
+        .build = sub_build, .write = sub_write, .read = sub_read,
+        .forward = sub_forward, .progress = sub_progress, .now_ms = sub_now_ms,
+    };
+    smp_sub_stats_t st;
+    smp_sub_run(&ops, items, n, block, &st);
+
+    /* the ones without an answer wait for their retry; an answered one no longer */
+    for (int i = 0; i < n; i++) {
+        uint8_t *set = items[i].kind == SUBK_CQ ? s_retry_cq : s_retry_rq;
+        int k = items[i].idx;
+        if (items[i].state == SMP_SUB_MISSING) set[k / 8] |= (uint8_t)(1u << (k % 8));
+        else set[k / 8] &= (uint8_t)~(1u << (k % 8));
+    }
+    unsigned long ms = (unsigned long)((esp_timer_get_time() - t0) / 1000);
+    if (what == 0) {
+        /* Phone 19b: the start-up measure, the same words on every device */
+        ESP_LOGI("SUB", "subscribed %d queues in %lu ms", st.ok, ms);
+    } else {
+        ESP_LOGI("SUB", "%s: subscribed %d of %d queues in %lu ms",
+                 what == 1 ? "retry" : "contact", st.ok, n, ms);
+    }
+    ESP_LOGI("SUB", "%d SUB(s) in %d block(s) (at most %d per block), %d frame(s) in, "
+             "%d refused, %d without answer, item table %u bytes (peak %u)",
+             st.sent, st.blocks_out, st.max_per_block, st.frames_in,
+             st.refused, st.missing, (unsigned)bytes, (unsigned)s_sub_peak_bytes);
+    if (st.missing > 0 && !st.conn_error) {
+        s_retry_pause_ms = smp_retry_next_ms(s_retry_pause_ms, false);
+        s_retry_at_us = esp_timer_get_time() + (int64_t)s_retry_pause_ms * 1000;
+        ESP_LOGW("SUB", "%d queue(s) without answer: retried alone in %lu s",
+                 st.missing, (unsigned long)(s_retry_pause_ms / 1000));
+    } else if (st.missing == 0) {
+        s_retry_pause_ms = 0;
+    }
+    heap_caps_free(items);
 }
 
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
-                            const uint8_t *session_id) {
-    ESP_LOGI(TAG, "");
+                            const uint8_t *session_id, bool show_progress)
+{
     ESP_LOGI(TAG, "[CONN] Subscribing to all contacts...");
+    sub_queues(ssl, block, session_id, 0, -1, show_progress);
+}
 
-    int success_count = 0;
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (!contacts_db.contacts[i].active) continue;
-        if (sub_contact_queue(ssl, block, session_id, i)) success_count++;
-    }
-
-    ESP_LOGI(TAG, "");
-    ESP_LOGI(TAG, "[NET] Contact subscriptions: %d/%d", success_count, contacts_db.num_contacts);
-
-    // ========== Reply Queue SUBs (Session 34 Phase 6: per-contact) ==========
-    // Session 49: Skip RQ SUBs during rotation (awaiting QTEST).
-    // QTEST arrives on the CONTACT queue, not reply queue.
-    // RQ SUBs consume ~30KB SRAM per attempt and block the App Task
-    // from processing the batched QTEST in the ring buffer.
-    int rq_success = 0;
-    if (rotation_is_active()) {
-        ESP_LOGW(TAG, "   [RQ] Skipping reply queue SUBs (rotation active, SRAM conservation)");
-    } else {
-        for (int rqi = 0; rqi < MAX_CONTACTS; rqi++) {
-            if (sub_reply_queue(ssl, block, session_id, rqi)) rq_success++;
-        }
-    }
-    ESP_LOGI(TAG, "Reply queue subscriptions: %d", rq_success);
+void subscribe_retry(smp_tls_t *ssl, uint8_t *block, const uint8_t *session_id)
+{
+    sub_queues(ssl, block, session_id, 1, -1, false);
 }
 
 void subscribe_contact(smp_tls_t *ssl, uint8_t *block,
                        const uint8_t *session_id, int idx)
 {
     if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts[idx].active) return;
-    bool cq = sub_contact_queue(ssl, block, session_id, idx);
-    bool rq = !rotation_is_active() && sub_reply_queue(ssl, block, session_id, idx);
-    ESP_LOGI(TAG, "[NET] Contact [%d] subscribed: queue %s, reply queue %s", idx,
-             cq ? "yes" : "no", rq ? "yes" : "no");
+    sub_queues(ssl, block, session_id, 2, idx, false);
 }
 
 

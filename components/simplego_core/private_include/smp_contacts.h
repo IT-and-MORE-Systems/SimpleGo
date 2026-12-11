@@ -64,10 +64,23 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
 // subscribes again so that the relay delivers it again.
 bool smp_contacts_take_lost_msgs(void);
 
-// Subscribe to all contacts. Skips a queue whose delivered message is not
-// yet ACKed (a SUB would make the relay deliver it again).
+// Subscribe to all contacts (Phone 19b: every SUB batched, all in flight).
+// Skips a queue whose delivered message is not yet ACKed (a SUB would make
+// the relay deliver it again). show_progress: "Subscribing... n of m" to
+// the status bar while it runs. Logs "subscribed m queues in X ms".
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
-                            const uint8_t *session_id);
+                            const uint8_t *session_id, bool show_progress);
+
+// Queues that got no answer are retried on their own after a pause:
+// sub_retry_due() (App Task) is true once when it is over; then
+// subscribe_retry() on the task that owns the connection.
+bool sub_retry_due(void);
+void subscribe_retry(smp_tls_t *ssl, uint8_t *block, const uint8_t *session_id);
+
+// Network Task: hand every transmission of a received block to the App
+// Task as a block of its own (it reads only the first). PONGs are not
+// handed on; returns how many there were. Rewrites block.
+int sub_forward_block(uint8_t *block, int content_len);
 
 // Subscribe the queue and the reply queue of one contact (same skip rule).
 void subscribe_contact(smp_tls_t *ssl, uint8_t *block,

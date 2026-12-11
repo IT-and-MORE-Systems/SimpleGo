@@ -1446,6 +1446,7 @@ static void z_start(ui_page_t *p, const lv_image_dsc_t *img)
     c->zq_drawn = 1;
     z_apply(c);
     if (!c->zt) c->zt = lv_timer_create(z_tick, 8, p);
+    p4_board_touch_keep(true);                  /* two fingers are the pinch */
 }
 
 /* a video (addendum 3): its preview, fitted into the screen (scaled up by
@@ -1730,6 +1731,7 @@ static void viewer_destroy(ui_page_t *p)
     c->t = NULL;
     if (c->zt) lv_timer_delete(c->zt);
     c->zt = NULL;
+    p4_board_touch_keep(false);
     z_count(c, false);
     lv_image_set_src(c->img, NULL);
     if (c->vb) lv_draw_buf_destroy(c->vb);

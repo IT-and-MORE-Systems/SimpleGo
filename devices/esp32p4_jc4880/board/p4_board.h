@@ -73,6 +73,14 @@ void p4_board_reveal(void);
 int p4_board_touch_points(int16_t *x, int16_t *y, int cap);
 void p4_board_touch_inject(int n, const int16_t *x, const int16_t *y);
 
+/** Phone 19: while on, the first finger keeps LVGL's pointer whatever other
+ *  fingers do (the picture viewer's pinch); off, a finger set down while
+ *  the pointer's finger rests takes the pointer over. */
+void p4_board_touch_keep(bool on);
+/** Test builds: panel frames in place of the chip's, n fingers with their
+ *  track ids, held until the next call (n < 0: the chip again). */
+void p4_board_touch_raw(int n, const uint8_t *id, const int16_t *x, const int16_t *y);
+
 /** The newest complete frame (RGB888, 480 x 800): the one on the panel,
  *  or the one waiting for the next frame start. LVGL task. */
 const uint8_t *p4_board_fb_shown(void);

@@ -17,6 +17,8 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include <string.h>
+#include <stdlib.h>
 #include "esp_lcd_touch_gt911.h"
 #include "esp_lvgl_port.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -65,30 +67,177 @@ void p4_board_touch_inject(int n, const int16_t *x, const int16_t *y)
     portEXIT_CRITICAL(&s_tp_mux);
 }
 
-/* in place of the LVGL port's touch read: the same for LVGL (the first
- * point), and the first two points kept for p4_board_touch_points */
+/* in place of the LVGL port's touch read. Phone 19: LVGL gets one pointer
+ * and the panel reports up to five fingers, so the read decides which
+ * finger is the pointer:
+ * - the first finger, by its GT911 track id, as long as it lies and moves
+ *   (a scroll, a drag): a finger added then never moves the pointer (the
+ *   old read gave the chip's first slot, which jumped to the other finger);
+ * - a finger that lies still (250 ms without moving 8 px) holds nothing:
+ *   a finger set down then becomes the pointer, a fresh press. Before, a
+ *   resting finger kept the pointer and every other finger did nothing;
+ * - when the pointer's finger lifts while others lie, that is its
+ *   release (its tap); the fingers still lying hold nothing, a finger set
+ *   down after it becomes the pointer;
+ * - while the picture viewer lives (p4_board_touch_keep) the first finger
+ *   keeps the pointer whatever the others do: two fingers are its pinch.
+ * A hand-over is one released read after an LVGL reset (no click on what
+ * lay under the old finger). A failed read keeps the state it had (an I2C
+ * hiccup is no release). The first two points, the pointer's first, stay
+ * for p4_board_touch_points. */
+#define TOUCH_REST_MS   250
+#define TOUCH_REST_PX   8
+
+static struct {
+    int id;                     /* the pointer's track id, -1 none */
+    bool gone;                  /* keep mode: it lifted while others lay */
+    bool handed;                /* this read is the hand-over's release */
+    lv_indev_state_t state;
+    lv_point_t pt;
+    lv_point_t anchor;          /* where it last moved, and when */
+    int64_t anchor_t;
+    uint32_t ids;               /* the track ids of the last read */
+    /* the session's measurement (test builds log it at the release) */
+    uint32_t reads, multi, errs, slot_swaps, hand_overs;
+    uint8_t maxn, last_slot0;
+    uint8_t err_run;            /* failed reads in a row */
+    int64_t t0;
+} s_ptr = { .id = -1, .state = LV_INDEV_STATE_RELEASED };
+static volatile bool s_touch_keep;
+/* a test's panel frames in place of the chip's (n < 0: the chip again) */
+static int s_raw_n = -1;
+static esp_lcd_touch_point_data_t s_raw[TOUCH_PTS];
+
+void p4_board_touch_keep(bool on)
+{
+    s_touch_keep = on;
+}
+
+void p4_board_touch_raw(int n, const uint8_t *id, const int16_t *x, const int16_t *y)
+{
+    if (n > TOUCH_PTS) n = TOUCH_PTS;
+    portENTER_CRITICAL(&s_tp_mux);
+    for (int i = 0; i < n; i++) {
+        s_raw[i] = (esp_lcd_touch_point_data_t){ .x = x[i], .y = y[i], .track_id = id[i], .strength = 1 };
+    }
+    s_raw_n = n;
+    portEXIT_CRITICAL(&s_tp_mux);
+}
+
 static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
 {
-    (void)indev;
     esp_lcd_touch_point_data_t pt[CONFIG_ESP_LCD_TOUCH_MAX_POINTS] = { 0 };
     uint8_t n = 0;
-    if (esp_lcd_touch_read_data(s_touch) != ESP_OK ||
-        esp_lcd_touch_get_data(s_touch, pt, &n, CONFIG_ESP_LCD_TOUCH_MAX_POINTS) != ESP_OK)
-        n = 0;
     portENTER_CRITICAL(&s_tp_mux);
-    s_tp_n = n < TOUCH_PTS ? n : TOUCH_PTS;
-    for (int i = 0; i < s_tp_n; i++) {
-        s_tp_x[i] = (int16_t)pt[i].x;
-        s_tp_y[i] = (int16_t)pt[i].y;
+    int raw = s_raw_n;
+    if (raw >= 0) {
+        n = (uint8_t)raw;
+        memcpy(pt, s_raw, sizeof(s_raw[0]) * n);
     }
     portEXIT_CRITICAL(&s_tp_mux);
-    if (n > 0) {
-        data->point.x = pt[0].x;
-        data->point.y = pt[0].y;
-        data->state = LV_INDEV_STATE_PRESSED;
-    } else {
-        data->state = LV_INDEV_STATE_RELEASED;
+    if (raw < 0 && (esp_lcd_touch_read_data(s_touch) != ESP_OK ||
+        esp_lcd_touch_get_data(s_touch, pt, &n, CONFIG_ESP_LCD_TOUCH_MAX_POINTS) != ESP_OK)) {
+        s_ptr.errs++;
+        /* a hiccup keeps the state; a chip that keeps failing lets go */
+        if (++s_ptr.err_run > 8) s_ptr.state = LV_INDEV_STATE_RELEASED;
+        data->point = s_ptr.pt;
+        data->state = s_ptr.state;
+        return;
     }
+    s_ptr.err_run = 0;
+    int64_t now = esp_timer_get_time();
+    if (n > 0 && s_ptr.reads == 0) {
+        s_ptr.t0 = now;
+        s_ptr.last_slot0 = pt[0].track_id;
+    }
+    uint32_t ids = 0;
+    for (int i = 0; i < n; i++) ids |= 1u << (pt[i].track_id & 31);
+    if (n > 0) {
+        s_ptr.reads++;
+        if (n > 1) s_ptr.multi++;
+        if (n > s_ptr.maxn) s_ptr.maxn = n;
+        if (pt[0].track_id != s_ptr.last_slot0) s_ptr.slot_swaps++;     /* the old read would have jumped */
+        s_ptr.last_slot0 = pt[0].track_id;
+    }
+    int k = -1;
+    bool hand = false;
+    if (n == 0) {
+        if (s_ptr.reads) {
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+            ESP_LOGI(TAG, "touch session: %lu reads in %lld ms, up to %u finger(s), %lu read(s) with more "
+                     "than one, %lu slot change(s), %lu hand-over(s), %lu failed read(s)",
+                     (unsigned long)s_ptr.reads, (long long)((now - s_ptr.t0) / 1000),
+                     (unsigned)s_ptr.maxn, (unsigned long)s_ptr.multi, (unsigned long)s_ptr.slot_swaps,
+                     (unsigned long)s_ptr.hand_overs, (unsigned long)s_ptr.errs);
+#endif
+        }
+        s_ptr.id = -1;
+        s_ptr.gone = false;
+        s_ptr.reads = s_ptr.multi = s_ptr.errs = s_ptr.slot_swaps = s_ptr.hand_overs = 0;
+        s_ptr.maxn = 0;
+    } else if (!s_ptr.gone) {
+        if (s_ptr.id < 0) {
+            s_ptr.id = pt[0].track_id;
+            s_ptr.anchor = (lv_point_t){ pt[0].x, pt[0].y };
+            s_ptr.anchor_t = now;
+        }
+        for (int i = 0; i < n; i++) {
+            if (pt[i].track_id == s_ptr.id) k = i;
+        }
+        if (k >= 0 && (abs((int)pt[k].x - s_ptr.anchor.x) > TOUCH_REST_PX ||
+                       abs((int)pt[k].y - s_ptr.anchor.y) > TOUCH_REST_PX)) {
+            s_ptr.anchor = (lv_point_t){ pt[k].x, pt[k].y };
+            s_ptr.anchor_t = now;
+        }
+        int nk = -1;                                    /* a finger to take over */
+        if (!s_touch_keep) {
+            bool resting = k >= 0 && now - s_ptr.anchor_t >= (int64_t)TOUCH_REST_MS * 1000;
+            for (int i = 0; i < n; i++) {
+                if (i == k) continue;
+                bool fresh = !(s_ptr.ids & (1u << (pt[i].track_id & 31)));
+                if (fresh && (k < 0 || resting)) nk = i;
+            }
+        }
+        if (nk >= 0) {
+            s_ptr.id = pt[nk].track_id;
+            s_ptr.anchor = (lv_point_t){ pt[nk].x, pt[nk].y };
+            s_ptr.anchor_t = now;
+            s_ptr.hand_overs++;
+            k = nk;
+            hand = true;
+        } else if (k < 0 && s_touch_keep) {
+            s_ptr.gone = true;                          /* keep mode: up until all lift */
+        }
+    }
+    s_ptr.ids = ids;
+    portENTER_CRITICAL(&s_tp_mux);
+    int m = 0;
+    if (k >= 0) {
+        s_tp_x[m] = (int16_t)pt[k].x;
+        s_tp_y[m++] = (int16_t)pt[k].y;
+    }
+    for (int i = 0; i < n && m < TOUCH_PTS; i++) {
+        if (i == k) continue;
+        s_tp_x[m] = (int16_t)pt[i].x;
+        s_tp_y[m++] = (int16_t)pt[i].y;
+    }
+    s_tp_n = m;
+    portEXIT_CRITICAL(&s_tp_mux);
+    if (hand && s_ptr.state == LV_INDEV_STATE_PRESSED) {
+        /* the old press ends without a click; the next read is the new one */
+        lv_indev_reset(indev, NULL);
+        s_ptr.pt.x = pt[k].x;
+        s_ptr.pt.y = pt[k].y;
+        s_ptr.state = LV_INDEV_STATE_RELEASED;
+    } else if (k >= 0) {
+        s_ptr.pt.x = pt[k].x;
+        s_ptr.pt.y = pt[k].y;
+        s_ptr.state = LV_INDEV_STATE_PRESSED;
+    } else {
+        s_ptr.state = LV_INDEV_STATE_RELEASED;
+    }
+    data->point = s_ptr.pt;
+    data->state = s_ptr.state;
 }
 
 i2c_master_bus_handle_t p4_board_i2c(void)

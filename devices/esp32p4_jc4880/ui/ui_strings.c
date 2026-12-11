@@ -728,6 +728,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_FS_SAVE_SUB]     = { "Pick a folder in %s", "Ordner in %s wählen" },
     [S_FS_DETAILS]      = { "Details", "Details" },
     [S_FS_DETAILS_SUB]  = { "Size, type, received", "Größe, Typ, Empfang" },
+    [S_VIEWER_INFO]     = { "Details and metadata", "Details und Metadaten" },
     [S_FS_DELETE]       = { "Delete from this chat", "Aus diesem Chat löschen" },
     [S_FS_DELETE_SUB]   = { "The copy in the vault stays", "Die Kopie im Tresor bleibt" },
     [S_FS_FROM]         = { "from %s", "von %s" },

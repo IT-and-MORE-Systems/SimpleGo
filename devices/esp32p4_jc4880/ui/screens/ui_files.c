@@ -1668,15 +1668,19 @@ static void viewer_build(ui_page_t *p)
     lv_obj_t *back = ui_back_button(p->root, viewer_back, NULL);
     lv_obj_align(back, LV_ALIGN_TOP_LEFT, 6, 14);
     if (c->a && c->a->item) {
-        /* addendum 4: a vault picture's page (its details, removing them) */
+        /* addendum 4: a vault picture's page (its details, removing them).
+         * Phone 18s: the Leuchtring "i" (ring 40 px, the glyph 2.4 px
+         * #FFF3C4) in a 48 x 48 touch area at the bar's right end, its
+         * centre at the back arrow's height (y 44: Back is 60 px at 14) */
         lv_obj_t *info = ui_box(p->root);
-        lv_obj_set_size(info, 60, 60);
-        lv_obj_align(info, LV_ALIGN_TOP_RIGHT, -8, 10);
+        lv_obj_set_size(info, 48, 48);
+        lv_obj_align(info, LV_ALIGN_TOP_RIGHT, -16, 14 + 30 - 24);
         lv_obj_set_clickable(info, true);
         ui_overflow(info, 16);
-        ui_icon(info, &ui_img_lr_info_44, 44);
+        ui_icon(info, &ui_img_lr_info_40, 40);
         lv_obj_center(lv_obj_get_child(info, 0));
-        ui_a11y_name(info, ui_str(S_FS_DETAILS));
+        lv_obj_set_style_opa(info, LV_OPA_60, LV_STATE_PRESSED);
+        ui_a11y_name(info, ui_str(S_VIEWER_INFO));
         lv_obj_add_event_cb(info, viewer_info, LV_EVENT_CLICKED, NULL);
     }
     lv_obj_t *hd = ui_box(p->root);

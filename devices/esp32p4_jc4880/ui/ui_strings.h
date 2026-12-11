@@ -498,6 +498,7 @@ typedef enum {
     S_FS_SAVE_SUB,                  /* %s: the area */
     S_FS_DETAILS,
     S_FS_DETAILS_SUB,
+    S_VIEWER_INFO,              /* Phone 18s: the viewer's "i" (its accessible name) */
     S_FS_DELETE,
     S_FS_DELETE_SUB,
     S_FS_FROM,                      /* %s */

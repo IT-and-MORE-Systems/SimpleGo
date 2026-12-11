@@ -84,6 +84,7 @@ typedef struct {
     lv_obj_t *empty;            /* "No messages yet": goes with the first message */
     /* the field (main: field, tray; alternative: dim, bar, pill, go52) */
     lv_obj_t *field, *tray, *tiles, *tile[4], *count, *pal;
+    lv_obj_t *sky;              /* the chat background (ui_bg_chat) */
     lv_obj_t *dim, *bar, *pill, *row, *go52, *go52_img;
     bool alt;
     cs_t cs, next;
@@ -1397,6 +1398,12 @@ static void lay_out(ui_page_t *p)
     if (c->kb) lv_obj_set_hidden(c->kb, c->cs != CS_KB);
     if (c->pal) lv_obj_set_hidden(c->pal, c->cs != CS_EMOJI);
     lv_obj_set_height(c->list, g.list_b - HEAD_H);
+    /* Phone 19: the tray's slide moves the sky up with the list; it stays
+     * there while the tray is open (it jumped back down) */
+    if (c->sky) {
+        int32_t up = c->cs == CS_TRAY ? geom(c, CS_REST).list_b - g.list_b : 0;
+        lv_obj_set_y(c->sky, HEAD_H - up);
+    }
     lv_obj_update_layout(p->root);
     int32_t sb = lv_obj_get_scroll_bottom(c->list);
     if (sb != old_sb) lv_obj_scroll_by_bounded(c->list, 0, old_sb - sb, LV_ANIM_OFF);
@@ -2115,7 +2122,7 @@ static void conv_build(ui_page_t *p)
     /* Phone 17b: the chat background behind the messages, as tall as the
      * list can grow; redrawn only where the list shows it (the field, the
      * keyboard and the header are opaque above it) */
-    ui_bg_chat(p->root, HEAD_H, (c->alt ? UI_H : UI_H - DOCK_H) - HEAD_H, c->list);
+    c->sky = ui_bg_chat(p->root, HEAD_H, (c->alt ? UI_H : UI_H - DOCK_H) - HEAD_H, c->list);
 
     /* header (Phone 17b, ConvSky): 76 px, gap 14, 16 right (the menu's
      * button); the addendum: Back at the left (its chevron where the old

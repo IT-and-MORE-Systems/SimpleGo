@@ -365,6 +365,15 @@ void ui_nav_snap_free(lv_draw_buf_t **b);
  *  they are and every page is hidden, for the calculator above them. */
 void ui_nav_lock_cut(void);
 
+/** Phone 19, standby: while held, the pages take their events but stay
+ *  hidden and nothing moves (no transition, rows or piece) */
+void ui_nav_hold(bool on);
+bool ui_nav_held(void);
+
+/** Every page from the first one match() names upwards is closed at once
+ *  (never the first page of the stack) */
+void ui_nav_drop_from(bool (*match)(const ui_page_def_t *def));
+
 /** Unlock: the push forwards. The top page comes in from the right over
  *  calc (taken: zeroed and freed when done); done() after its last frame.
  *  If it cannot start, calc goes at once and the page shows as it is. */

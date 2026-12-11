@@ -53,6 +53,11 @@ static lv_obj_t *s_screen;
 static lv_obj_t *s_pages;               /* parent of every page root */
 static ui_page_t *s_stack[STACK_MAX];  /* heap pages: callbacks keep their pointer */
 static int s_depth;
+/* Phone 19: standby. The calculator is above the open profile: the pages
+ * take their events but stay hidden, nothing moves and nothing is drawn
+ * over the calculator (a transition's wave, a row's piece on the top
+ * layer) */
+static bool s_hold;
 static int16_t s_ox = UI_GO_CX, s_oy = UI_GO_CY;
 
 typedef struct {
@@ -2713,6 +2718,10 @@ static void tr_free(void)
 static void show_page(ui_page_t *show)
 {
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
+    if (s_hold) {
+        ui_go_set_mode(UI_GO_OFF);
+        return;
+    }
     ui_page_t *top = ui_nav_top();
     ui_go_set_mode(go_of(top));
     ui_go_set_open(top && top->def->go_open);
@@ -2798,7 +2807,7 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
                      int32_t ox, int32_t oy)
 {
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
-    if (tr == UI_TR_NONE || !under || !over) return false;
+    if (s_hold || tr == UI_TR_NONE || !under || !over) return false;
     int64_t t_snap = esp_timer_get_time();
     memset(&s_tr, 0, sizeof(s_tr));
     s_tr.trig = t_snap;
@@ -3819,7 +3828,7 @@ void ui_nav_replace(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 void ui_nav_rows_play(ui_page_t *p, lv_obj_t *box)
 {
     if (!box && p) box = p->rows_box;
-    if (!p || !box || p != ui_nav_top() || ui_nav_busy() || s_wait.page) return;
+    if (s_hold || !p || !box || p != ui_nav_top() || ui_nav_busy() || s_wait.page) return;
     rows_stop();
     rows_snap(p, box);
     if (!s_lr.on) return;
@@ -3977,7 +3986,7 @@ bool ui_nav_piece(const char *name, const lv_area_t *a, bool keep, ui_piece_draw
 {
     ui_nav_piece_stop(NULL);
     int32_t w = lv_area_get_width(a), h = lv_area_get_height(a);
-    if (!draw || w <= 0 || h <= 0 || w * h > PIECE_MAX_PX || s_tr.on) return false;
+    if (s_hold || !draw || w <= 0 || h <= 0 || w * h > PIECE_MAX_PX || s_tr.on) return false;
     size_t bytes = (size_t)w * h * 4;
     uint8_t *px = heap_caps_aligned_calloc(64, 1, (bytes + 63) & ~(size_t)63, MALLOC_CAP_SPIRAM);
     if (!px) return false;
@@ -4122,8 +4131,37 @@ void ui_nav_lock_cut(void)
     ui_go_set_mode(UI_GO_OFF);
 }
 
+void ui_nav_hold(bool on)
+{
+    s_hold = on;
+}
+
+bool ui_nav_held(void)
+{
+    return s_hold;
+}
+
+void ui_nav_drop_from(bool (*match)(const ui_page_def_t *def))
+{
+    int keep = s_depth;
+    for (int i = 0; i < s_depth; i++) {
+        if (match(s_stack[i]->def)) {
+            keep = i;
+            break;
+        }
+    }
+    /* the first page always stays (the chats) */
+    if (keep < 1) keep = 1;
+    while (s_depth > keep) {
+        page_free(s_stack[--s_depth]);
+        s_stack[s_depth] = NULL;
+    }
+    show_page(ui_nav_top());
+}
+
 void ui_nav_wipe(void)
 {
+    s_hold = false;
     ui_nav_piece_stop(NULL);
     wait_cancel();
     s_tr.done = NULL;

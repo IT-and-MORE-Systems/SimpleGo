@@ -112,7 +112,8 @@ void smp_app_run(void);
 /** Push functions (safe to call from any task on any core) */
 void smp_notify_ui_message(const char *text, bool is_outgoing, uint32_t msg_seq, int contact_idx);
 void smp_notify_ui_contact(const char *name);
-void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t status);
+void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t status,
+                                   int contact_idx);
 
 /** Show QR code on connect screen */
 void smp_notify_ui_show_qr(const char *invite_link);

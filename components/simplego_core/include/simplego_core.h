@@ -30,7 +30,7 @@ extern "C" {
 typedef enum {
     SG_EVT_MESSAGE = 0,     /* chat message: text, is_outgoing, msg_seq, contact_idx */
     SG_EVT_SET_CONTACT,     /* contact name for the chat header: text */
-    SG_EVT_DELIVERY_STATUS, /* outgoing message msg_seq has a new status */
+    SG_EVT_DELIVERY_STATUS, /* outgoing message msg_seq has a new status; contact_idx */
     SG_EVT_SHOW_QR,         /* own invitation to show: text = link (short if made) */
     SG_EVT_UPDATE_STATUS,   /* progress or problem to show: text */
     SG_EVT_SWITCH_CONTACT,  /* the active contact changed: contact_idx, text = name */

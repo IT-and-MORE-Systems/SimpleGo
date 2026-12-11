@@ -840,13 +840,15 @@ void smp_notify_ui_contact(const char *name)
     core_emit(&evt);
 }
 
-void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t status)
+void smp_notify_ui_delivery_status(uint32_t msg_seq, msg_delivery_status_t status,
+                                   int contact_idx)
 {
     if (!core_events_on()) return;
     sg_event_t evt = {0};
     evt.type = SG_EVT_DELIVERY_STATUS;
     evt.msg_seq = msg_seq;
     evt.status = status;
+    evt.contact_idx = contact_idx;  /* Phone 19b: whose message (diagnostics) */
     core_emit(&evt);
 }
 
@@ -1065,7 +1067,7 @@ void smp_notify_receipt_received(int contact, uint64_t protocol_msg_id)
     if (seq > 0) {
         ESP_LOGI("RCPT", "vv Receipt matched! contact [%d] msg_id=%llu -> seq=%lu", contact,
                  (unsigned long long)protocol_msg_id, (unsigned long)seq);
-        smp_notify_ui_delivery_status(seq, MSG_STATUS_DELIVERED);
+        smp_notify_ui_delivery_status(seq, MSG_STATUS_DELIVERED, contact);
     } else {
         ESP_LOGW("RCPT", "Receipt for unknown msg_id=%llu of contact [%d] (no mapping)",
                  (unsigned long long)protocol_msg_id, contact);
@@ -2527,7 +2529,7 @@ static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited
 {
     ESP_LOGI(TAG_APP, "   [OK] Message sent! seq=%lu", (unsigned long)seq);
     if (seq) {
-        smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT);
+        smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT, slot);
         smp_register_msg_mapping(slot, seq, handshake_get_last_msg_id());
     }
     if (waited_id) {
@@ -2543,14 +2545,14 @@ static void ob_pending(int slot, uint32_t seq, const char *text, const char *msg
 {
     ESP_LOGI(TAG_APP, "   [WAIT] contact [%d]: message waits for its relay seq=%lu", slot,
              (unsigned long)seq);
-    if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_SENDING);
+    if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_SENDING, slot);
     app_history_outgoing(slot, text, msg_id, HISTORY_STATUS_PENDING, ts);
 }
 
 static void ob_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full)
 {
     ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
-    if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
+    if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED, slot);
     if (full) smp_notify_ui_status("32 messages wait for this contact: not sent");
     // Persist failed message to SD - survives restart with red X
     if (waited_id) app_history_set_status(slot, waited_id, HISTORY_STATUS_FAILED);
@@ -2590,7 +2592,7 @@ static void app_process_send_queue(void)
 
         if (!ob_active(msg_idx)) {
             ESP_LOGE(TAG_APP, "   [FAIL] Active contact [%d] is not active!", msg_idx);
-            smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED);
+            smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED, msg_idx);
             continue;
         }
         /* sent now, or it waits (no relay connection, nothing of it

@@ -112,7 +112,8 @@ static void handle(const sg_event_t *e)
         }
         break;
     case SG_EVT_DELIVERY_STATUS:
-        ESP_LOGI(TAG, "message seq %lu: %s", (unsigned long)e->msg_seq, status_name(e->status));
+        ESP_LOGI(TAG, "message seq %lu of contact [%d]: %s", (unsigned long)e->msg_seq,
+                 e->contact_idx, status_name(e->status));
         break;
     case SG_EVT_SET_CONTACT:
         // log-ok: the length only

@@ -329,10 +329,18 @@ void smp_history_process_pending(void)
  * Record payload: v2 layout plus the optional extension
  * ============================================================ */
 #define HISTORY_EXT_TAG 'E'
+/* Phone 18s, after the 'E' block: 'T' ttl (u32 BE) delete_at (i64 BE) */
+#define HISTORY_TIMED_TAG 'T'
+#define HISTORY_TIMED_LEN 13
+
+static bool history_has_timed(const history_message_t *m)
+{
+    return m->ttl > 0;
+}
 
 static bool history_has_ext(const history_message_t *m)
 {
-    return m->flags != 0 || m->msg_id[0] != '\0' || m->reactions[0] != '\0';
+    return m->flags != 0 || m->msg_id[0] != '\0' || m->reactions[0] != '\0' || history_has_timed(m);
 }
 
 /* Plaintext of one record into a new buffer (caller wipes and frees). */
@@ -343,6 +351,7 @@ static uint8_t *history_pack(const history_message_t *m, size_t *out_len)
     size_t id_len = strnlen(m->msg_id, HISTORY_MSG_ID_MAX - 1);
     size_t re_len = strnlen(m->reactions, HISTORY_REACT_MAX - 1);
     size_t ext_len = history_has_ext(m) ? 4 + id_len + re_len : 0;
+    if (history_has_timed(m)) ext_len += HISTORY_TIMED_LEN;
     size_t len = V2_PT_HEADER + text_len + ext_len;
 
     uint8_t *pt = malloc(len);
@@ -364,6 +373,11 @@ static uint8_t *history_pack(const history_message_t *m, size_t *out_len)
         pt[o++] = (uint8_t)re_len;
         memcpy(&pt[o], m->reactions, re_len);
         o += re_len;
+        if (history_has_timed(m)) {
+            pt[o++] = HISTORY_TIMED_TAG;
+            for (int i = 3; i >= 0; i--) pt[o++] = (uint8_t)(((uint32_t)m->ttl >> (i * 8)) & 0xFF);
+            for (int i = 7; i >= 0; i--) pt[o++] = (uint8_t)(((uint64_t)m->delete_at >> (i * 8)) & 0xFF);
+        }
     }
     *out_len = o;
     return pt;
@@ -408,6 +422,18 @@ static bool history_unpack(const uint8_t *pt, size_t pt_len, bool has_status,
             if (re_len < HISTORY_REACT_MAX && q + re_len <= pt_len) {
                 memcpy(m->reactions, &pt[q], re_len);
                 m->reactions[re_len] = '\0';
+                q += re_len;
+                /* Phone 18s: a disappearing message's ttl and time */
+                if (q + HISTORY_TIMED_LEN <= pt_len && pt[q] == HISTORY_TIMED_TAG) {
+                    uint32_t t = 0;
+                    uint64_t d = 0;
+                    for (int b = 1; b <= 4; b++) t = (t << 8) | pt[q + b];
+                    for (int b = 5; b <= 12; b++) d = (d << 8) | pt[q + b];
+                    if (t > 0 && t < 0x80000000u) {
+                        m->ttl = (int32_t)t;
+                        m->delete_at = (int64_t)d;
+                    }
+                }
             }
             m->flags = flags;
         }

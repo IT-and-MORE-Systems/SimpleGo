@@ -251,6 +251,11 @@ int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, 
 int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len);
 /** "Delete from this chat": the chat's reference goes, a vault copy stays. */
 int sg_files_chat_remove(int slot, const char *msg_id);
+/** Phone 18s: a disappearing message's time is up: its vault items (the
+ *  one it was filed as and every item of the same file with the timer
+ *  mark) and the chat's reference go; the file goes with its last
+ *  reference. */
+int sg_files_chat_expire(int slot, const char *msg_id);
 /** "Save to another folder": a new vault item for it in folder (of the
  *  file's area). */
 int sg_files_chat_save(int slot, const char *msg_id, uint32_t folder, uint32_t *item);

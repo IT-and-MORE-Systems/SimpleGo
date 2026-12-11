@@ -301,6 +301,9 @@ typedef struct {
     uint8_t   flags;           // HISTORY_FLAG_*
     char      msg_id[HISTORY_MSG_ID_MAX];     // chat message id, "" if none
     char      reactions[HISTORY_REACT_MAX];   // the peer's reactions, "" if none
+    int32_t   ttl;             // Phone 18s: a disappearing message's time to live (s), 0 none
+    int64_t   delete_at;       // Phone 18s: when it goes (Unix s); 0 while its timer has not
+                               // started (a received one starts when it is read)
     char      text[HISTORY_MAX_TEXT];  // UTF-8 message text
 } history_message_t;
 

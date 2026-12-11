@@ -24,12 +24,15 @@
 #include "ui_main.h"
 #include "theme/ui_tokens.h"
 #include "sg_files.h"
+#include "sg_send.h"
+#include "sg_meta.h"
 #include "sg_image.h"
 #include "sg_mem.h"
 #include "sg_transport.h"
 
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -983,6 +986,133 @@ static void test_fill(int area, int want)
              (long long)((esp_timer_get_time() - t0) / 1000));
 }
 
+/* Phone 18s: "files sendtest K S": the K-th newest vault item made ready
+ * for contact slot S (its rule) and streamed out as it would be sent, into
+ * RAM only: the plan, the neutral name, what goes, the bytes, the time, the
+ * PSRAM it took; for a cleaned file up to 32 MB the result is read again
+ * (no details left) and its content hash compared with the original's. */
+typedef struct {
+    crypto_hash_sha256_state h;
+    uint64_t n;
+    size_t psram0, psram_min;
+    uint8_t *keep;
+    size_t cap;
+} st_sink_t;
+
+static int st_write(void *ctx, const uint8_t *d, size_t n)
+{
+    st_sink_t *s = ctx;
+    crypto_hash_sha256_update(&s->h, d, n);
+    if (s->keep) {
+        if (s->n + n > s->cap) return -1;
+        memcpy(s->keep + s->n, d, n);
+    }
+    s->n += n;
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (f < s->psram_min) s->psram_min = f;
+    return 0;
+}
+
+static void test_send(int k, int slot)
+{
+    sg_files_node_t v[16];
+    int n = sg_files_recent(v, 16);
+    if (k < 0 || k >= n || k >= 16) {
+        ESP_LOGW(TAG, "sendtest: no item %d (%d recent)", k, n);
+        return;
+    }
+    bool strip = sg_send_strip_for(slot);
+    int64_t t0 = esp_timer_get_time();
+    size_t p0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    sg_send_info_t si;
+    int rc = sg_files_send_prepare(v[k].id, strip, (int64_t)time(NULL), &si);
+    int64_t t1 = esp_timer_get_time();
+    if (rc != SG_FILES_OK) {
+        ESP_LOGW(TAG, "sendtest: prepare %d", rc);
+        return;
+    }
+    st_sink_t ss = { .psram0 = p0, .psram_min = p0 };
+    crypto_hash_sha256_init(&ss.h);
+    bool verify = si.plan == SG_SEND_CLEAN && si.size <= (32u << 20);
+    if (verify) {
+        ss.cap = (size_t)si.size + 65536;
+        ss.keep = heap_caps_malloc(ss.cap, MALLOC_CAP_SPIRAM);
+        if (!ss.keep) verify = false;
+        p0 = ss.psram0 = ss.psram_min = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    }
+    sg_meta_out_t o = { st_write, &ss };
+    uint64_t sent = 0;
+    rc = sg_files_send_stream(&si, &o, &sent);
+    int64_t t2 = esp_timer_get_time();
+    uint8_t h[32];
+    crypto_hash_sha256_final(&ss.h, h);
+    /* the neutral name is safe to log; an original name is not */
+    ESP_LOGI(TAG, "sendtest: slot %d %s, plan %d, name %s, categories 0x%02x, %llu -> %llu bytes, rc %d, "
+             "prepare %lld ms, stream %lld ms, PSRAM peak %u KB, sha256 %02x%02x%02x%02x",
+             slot, strip ? "cleaned" : "kept", si.plan, si.plan == SG_SEND_ORIGINAL ? "(the original's)" : si.name,
+             si.categories, (unsigned long long)si.size, (unsigned long long)sent, rc,
+             (long long)(t1 - t0) / 1000, (long long)(t2 - t1) / 1000, (unsigned)((p0 - ss.psram_min) / 1024),
+             h[0], h[1], h[2], h[3]);
+    if (verify && rc == SG_FILES_OK) {
+        sg_meta_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
+        sg_meta_src_t src;
+        sg_meta_mem_t mm;
+        sg_meta_src_mem(&src, &mm, ss.keep, (size_t)ss.n);
+        int left = -1;
+        if (m && sg_meta_read((sg_ftype_t)si.ftype, &src, m) == SG_META_OK) {
+            left = 0;
+            for (int i = 0; i < m->n; i++) left += m->items[i].field != SG_MF_ORIENTATION;
+        }
+        uint8_t h1[32] = { 0 }, h2[32] = { 0 };
+        int hr = sg_meta_content_hash((sg_ftype_t)si.ftype, &src, h2);
+        /* the original's content hash: streamed as it is into the same RAM */
+        sg_send_info_t so = si;
+        so.plan = SG_SEND_ORIGINAL;
+        ss.n = 0;
+        crypto_hash_sha256_init(&ss.h);
+        if (!hr && sg_files_send_stream(&so, &o, NULL) == SG_FILES_OK) {
+            sg_meta_src_mem(&src, &mm, ss.keep, (size_t)ss.n);
+            hr = sg_meta_content_hash((sg_ftype_t)si.ftype, &src, h1);
+        } else {
+            hr = -1;
+        }
+        ESP_LOGI(TAG, "sendtest: read again: %d detail(s) left, orientation %d, content %s", left,
+                 m ? m->orientation : 0, hr ? "not compared" : memcmp(h1, h2, 32) ? "DIFFERENT" : "identical");
+        if (m) {
+            sodium_memzero(m, sizeof(*m));
+            heap_caps_free(m);
+        }
+    }
+    if (ss.keep) {
+        sodium_memzero(ss.keep, ss.cap);
+        heap_caps_free(ss.keep);
+    }
+}
+
+/* Phone 18s: "files strip global on|off", "files strip S inherit|on|off",
+ * "files strip show S" */
+static bool test_strip(const char *s)
+{
+    int slot;
+    char w[16] = "";
+    if (sscanf(s, "global %15s", w) == 1) {
+        int rc = sg_send_set_strip_global(strcmp(w, "on") == 0);
+        ESP_LOGI(TAG, "strip: global %s (rc %d)", sg_send_strip_global() ? "on" : "off", rc);
+    } else if (sscanf(s, "show %d", &slot) == 1) {
+        ESP_LOGI(TAG, "strip: global %s, contact [%d] choice %d, in effect %s",
+                 sg_send_strip_global() ? "on" : "off", slot, sg_send_contact_override(slot),
+                 sg_send_strip_for(slot) ? "cleaned" : "kept");
+    } else if (sscanf(s, "%d %15s", &slot, w) == 2) {
+        uint8_t v = strcmp(w, "on") == 0 ? SG_STRIP_ON : strcmp(w, "off") == 0 ? SG_STRIP_OFF : SG_STRIP_INHERIT;
+        int rc = sg_send_set_contact_override(slot, v);
+        ESP_LOGI(TAG, "strip: contact [%d] choice %d (rc %d), in effect %s", slot, sg_send_contact_override(slot), rc,
+                 sg_send_strip_for(slot) ? "cleaned" : "kept");
+    } else {
+        return false;
+    }
+    return true;
+}
+
 bool p4_files_test_line(const char *line)
 {
     int fa = 0, fn = 0;
@@ -997,6 +1127,8 @@ bool p4_files_test_line(const char *line)
     } else if (strcmp(line, "files servers") == 0) sg_xftp_rx_log_servers(tor_mode());
     /* the newest approval goes (a test starts again from an unknown server) */
     else if (strcmp(line, "files untrust") == 0) ESP_LOGI(TAG, "untrust: %d", sg_xftp_trusted_remove(0));
+    else if (sscanf(line, "files sendtest %d %d", &fa, &fn) == 2) test_send(fa, fn);
+    else if (strncmp(line, "files strip ", 12) == 0) return test_strip(line + 12);
     else if (strcmp(line, "files sha") == 0) test_sha();
     else if (strcmp(line, "files keep") == 0) test_keep();
     else if (strcmp(line, "files scan") == 0) test_scan();

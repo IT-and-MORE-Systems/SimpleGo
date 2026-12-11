@@ -45,6 +45,11 @@ void ui_conv_remove_row(lv_obj_t *row);
 /** Test builds: in the open conversation a message comes in as if sent
  *  (out) or received; shown only, nothing is sent or stored. LVGL task. */
 bool ui_conv_test_in(const char *text, bool out);
+/** Phone 18s, test builds: in the open conversation the row shown at the
+ *  top (where 0), in the middle (1) or at the bottom (2) of the visible
+ *  rows of a kind (pic: attachments, else messages) leaves with the delete
+ *  motion; shown only, nothing is removed from the history. LVGL task. */
+bool ui_conv_test_remove(int where, bool pic);
 #endif
 
 /* Phone 18: attachments in the conversation (ui_files.c). A picture, file

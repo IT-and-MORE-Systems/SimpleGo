@@ -985,6 +985,11 @@ static bool do_calm(const char *s)
     else if (strcmp(s, "framecheck off") == 0) ui_nav_check_frames(false);
     else if (strcmp(s, "layer on") == 0) ui_nav_layer_use(true);
     else if (strcmp(s, "layer off") == 0) ui_nav_layer_use(false);
+    else if (strncmp(s, "rmrow ", 6) == 0) {      /* Phone 18s: "rmrow top|mid|bot text|pic" */
+        const char *w = s + 6;
+        int where = strncmp(w, "top", 3) == 0 ? 0 : strncmp(w, "mid", 3) == 0 ? 1 : 2;
+        return ui_conv_test_remove(where, strstr(w, "pic") != NULL);
+    }
     else if (strcmp(s, "vaultmeasure") == 0) ui_vault_measure();          /* addendum 5 */
     else if (strcmp(s, "layout dock") == 0) ui_go_in_field_set(false);     /* GO in the dock */
     else if (strcmp(s, "layout field") == 0) ui_go_in_field_set(true);     /* GO in the field */
@@ -1299,7 +1304,8 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "accent%s", ok ? "" : ": in use, busy or no such accent");
     } else if (strncmp(line, "bgtime ", 7) == 0 || strncmp(line, "bgahead ", 8) == 0 ||
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
-               strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0) {
+               strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
+               strncmp(line, "rmrow ", 6) == 0) {
         ok = locked(do_calm, line);
         if (!ok) ESP_LOGI(TAG, "calm: not valid");
     } else if (strncmp(line, "bg ", 3) == 0) {

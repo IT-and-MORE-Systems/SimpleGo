@@ -1585,6 +1585,35 @@ static void send_build(ui_page_t *p)
 }
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+bool ui_conv_test_remove(int where, bool pic)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv) return false;
+    conv_ctx_t *c = p->ctx;
+    lv_area_t la;
+    lv_obj_update_layout(c->list);
+    lv_obj_get_coords(c->list, &la);
+    lv_obj_t *vis[64];
+    int n = 0;
+    for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(c->list) && n < 64; i++) {
+        lv_obj_t *o = lv_obj_get_child(c->list, i);
+        void *k = lv_obj_get_user_data(o);
+        bool is_pic = k == ROW_FILE, is_msg = k == ROW_MSG || k == ROW_MSG_OUT;
+        if (pic ? !is_pic : !is_msg) continue;
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        if (a.y1 >= la.y1 && a.y2 <= la.y2) vis[n++] = o;     /* wholly in view */
+    }
+    if (!n) return false;
+    lv_obj_t *row = vis[where <= 0 ? 0 : where == 1 ? n / 2 : n - 1];
+    lv_area_t a;
+    lv_obj_get_coords(row, &a);
+    ESP_LOGI(TAG, "test: the %s %s of %d visible goes (rows %ld..%ld)", where <= 0 ? "top" : where == 1 ? "middle" : "bottom",
+             pic ? "attachment" : "message", n, (long)a.y1, (long)a.y2);
+    ui_conv_remove_row(row);
+    return true;
+}
+
 static const char *s_test_text;
 static bool s_test_out;
 

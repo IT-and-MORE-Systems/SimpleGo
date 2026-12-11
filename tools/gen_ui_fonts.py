@@ -57,6 +57,10 @@ CALC_SCI_RANGES = CALC_RANGES + ',0x5E,0x61-0x7A,0xB2,0xB3,0xB9,0x3C0,0x2026,0x2
 CALC_FN_RANGES = TEXT_RANGES + ',0x2B8,0x2E3,0x207B,0x221A,0x3C0,0x2212'
 # Its keys: digits, C, separators, operators, parentheses, percent, =
 CALC_KEY_RANGES = '0x20,0x25,0x28,0x29,0x2B-0x2E,0x30-0x39,0x3D,0x43,0xD7,0xF7,0x2212'
+# Phone 19d, the Tor start screen: its countdown (digits and the colon)
+# and its phase headings (English and German letters, the ellipsis)
+TOR_CLOCK_RANGES = '0x20,0x30-0x3A'
+TOR_HEAD_RANGES = '0x20-0x7E,0xB7,0xC4,0xD6,0xDC,0xDF,0xE4,0xF6,0xFC,0x2013,0x2026'
 
 FAMILIES = {
     'inter_400': 'Inter-Regular.ttf',
@@ -78,10 +82,12 @@ SIZES = {
                   (16, TEXT_RANGES), (21, TEXT_RANGES),     # 13, 16: Backgrounds (Phone 17b)
                   (17, CALC_FN_RANGES),                     # Phone 19: the calculator's function keys
                   (22, TEXT_RANGES),                        # the keyboard's accent row (Phone 17c)
-                  (28, CALC_KEY_RANGES)],
+                  (28, CALC_KEY_RANGES),
+                  (29, TOR_HEAD_RANGES)],                   # Phone 19d: the Tor start screen's phase
     'inter_600': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES),   # 12: palette sections
                   (15, TEXT_RANGES), (16, TEXT_RANGES), (17, TEXT_RANGES)],
-    'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES)],
+    'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES),
+               (100, TOR_CLOCK_RANGES)],                    # Phone 19d: the Tor start screen's countdown
     'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, TEXT_RANGES),       # 19: initials, note titles
                (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),
                (28, TEXT_RANGES),                                  # 28: UnknownServerFull (Phone 18)

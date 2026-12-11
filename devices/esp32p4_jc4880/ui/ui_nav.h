@@ -228,6 +228,10 @@ typedef struct {
      * bands before drew (the new picture, taken without the layer: the
      * background behind it stays where it is); from_new and veil unused */
     bool layer;
+    /* Phone 18s: with layer, only the layer's rows [y0, y1) at dy over
+     * what the bands before drew (no background of its own: several such
+     * bands can move over one background band), faded by veil (255: gone) */
+    bool over;
 } ui_band_t;
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */

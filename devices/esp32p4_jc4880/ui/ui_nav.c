@@ -2946,27 +2946,44 @@ void ui_nav_check_frames(bool on)
     ESP_LOGI(TAG, "frame check: %s", on ? "on" : "off");
 }
 
+/* the layer bands' offsets at v (Phone 18s: several, each its own) */
+#define CHK_BANDS UI_BAND_MAX
+typedef struct {
+    int n;
+    int32_t clip0, clip1;
+    int32_t y0[CHK_BANDS], y1[CHK_BANDS], dy[CHK_BANDS];
+} chk_bands_t;
+
 /* pixels outside the rows and the elements that differ from the picture
  * before (s_tr.buf_under); the frame fb (stride, its (0, 0) at the
- * screen's (ox, oy)), rows [y0, y1), the layer's rows moved by dy now */
-static uint32_t chk_compare(const uint8_t *fb, uint32_t stride, uint32_t fh, int32_t ox, int32_t oy, int32_t y0,
-                            int32_t y1, int32_t dy, uint32_t *checked)
+ * screen's (ox, oy)): a pixel is a row's where the layer had one (where
+ * it was) or where a layer band's rows are now (its dy) */
+static uint32_t chk_compare(const uint8_t *fb, uint32_t stride, uint32_t fh, int32_t ox, int32_t oy,
+                            const chk_bands_t *cb, uint32_t *checked)
 {
     const lv_draw_buf_t *ref = s_tr.buf_under, *lay = s_sl.lay;
     uint32_t bad = 0, n = 0;
     int32_t lw = (int32_t)lay->header.w, lh = (int32_t)lay->header.h;
-    for (int32_t y = y0; y < y1; y++) {
+    for (int32_t y = cb->clip0; y < cb->clip1; y++) {
         if (y < oy || y >= oy + (int32_t)fh) continue;
         const uint8_t *r = ref->data + (size_t)y * ref->header.stride;
         const uint8_t *f = fb + (size_t)(y - oy) * stride;
-        int32_t ya = y - s_sl.lay_y, yb = y - dy - s_sl.lay_y;
+        int32_t ya = y - s_sl.lay_y;
         const uint8_t *la = ya >= 0 && ya < lh ? lay->data + (size_t)ya * lay->header.stride : NULL;
-        const uint8_t *lb = yb >= 0 && yb < lh ? lay->data + (size_t)yb * lay->header.stride : NULL;
+        const uint8_t *lb[CHK_BANDS];
+        for (int i = 0; i < cb->n; i++) {
+            int32_t src = y - cb->dy[i];
+            int32_t yb = src - s_sl.lay_y;
+            lb[i] = src >= cb->y0[i] && src < cb->y1[i] && yb >= 0 && yb < lh ? lay->data + (size_t)yb * lay->header.stride
+                                                                             : NULL;
+        }
         for (int32_t x = 0; x < UI_W; x++) {
             int32_t lx = x - s_sl.lay_x;
             bool in = lx >= 0 && lx < lw;
             if (in && la && la[lx * 4 + 3]) continue;      /* a row where it was */
-            if (in && lb && lb[lx * 4 + 3]) continue;      /* where it is now */
+            bool now = false;
+            for (int i = 0; in && i < cb->n && !now; i++) now = lb[i] && lb[i][lx * 4 + 3];
+            if (now) continue;                              /* where it is now */
             bool el = false;
             for (int i = 0; i < s_chk.n_el && !el; i++) {
                 const lv_area_t *a = &s_chk.el[i];
@@ -2982,30 +2999,34 @@ static uint32_t chk_compare(const uint8_t *fb, uint32_t stride, uint32_t fh, int
     return bad;
 }
 
-/* the first band with .layer: its rows and its offset at v */
-static const ui_band_t *chk_band(int32_t v, int32_t *dy)
+/* the bands with .layer: their rows and offsets at v; false if none */
+static bool chk_bands(int32_t v, chk_bands_t *cb)
 {
-    for (int i = 0; i < s_sl.n; i++) {
+    memset(cb, 0, sizeof(*cb));
+    int32_t km = ui_spring_at(UI_SPRING_MSG, v), ki = ui_spring_at(UI_SPRING_ITEM, v);
+    int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms)), ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
+    for (int i = 0; i < s_sl.n && cb->n < CHK_BANDS; i++) {
         const ui_band_t *b = &s_sl.band[i];
         if (!b->layer) continue;
-        int32_t km = ui_spring_at(UI_SPRING_MSG, v), ki = ui_spring_at(UI_SPRING_ITEM, v);
-        int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms)), ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
         int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : b->curve == UI_BAND_ITEM ? ki : ks;
-        *dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
-        return b;
+        if (!cb->n || b->clip0 < cb->clip0) cb->clip0 = b->clip0;
+        if (!cb->n || b->clip1 > cb->clip1) cb->clip1 = b->clip1;
+        cb->y0[cb->n] = b->y0;
+        cb->y1[cb->n] = b->y1;
+        cb->dy[cb->n] = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
+        cb->n++;
     }
-    return NULL;
+    return cb->n > 0;
 }
 
 static void chk_frame(int32_t v)
 {
     if (!s_chk.active) return;
-    int32_t dy = 0;
-    const ui_band_t *b = chk_band(v, &dy);
-    if (!b) return;
+    chk_bands_t cb;
+    if (!chk_bands(v, &cb)) return;
     q_wait();               /* the frame whole */
     uint32_t n = 0;
-    uint32_t bad = chk_compare(s_dst.buf, s_dst.stride, s_dst.h, s_dst.ox, s_dst.oy, b->clip0, b->clip1, dy, &n);
+    uint32_t bad = chk_compare(s_dst.buf, s_dst.stride, s_dst.h, s_dst.ox, s_dst.oy, &cb, &n);
     s_chk.frames++;
     if (bad) s_chk.bad_frames++;
     s_chk.bad_sum += bad;
@@ -3022,16 +3043,16 @@ static void chk_report(void)
 {
     if (!s_chk.active || !s_sl.page) return;
     s_chk.active = false;
-    int32_t dy = 0;
-    const ui_band_t *b = chk_band((int32_t)s_tr.total, &dy);
+    chk_bands_t cb;
+    bool b = chk_bands((int32_t)s_tr.total, &cb);
     uint32_t n_after = 0;
     if (b) {
         lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
         lv_draw_buf_t *now = snap_live(s_sl.page);
         lv_obj_set_style_opa(s_sl.page->root, LV_OPA_TRANSP, 0);
         if (now) {
-            s_chk.after_bad = (int32_t)chk_compare(now->data, now->header.stride, now->header.h, 0, 0, b->clip0,
-                                                   b->clip1, dy, &n_after);
+            s_chk.after_bad = (int32_t)chk_compare(now->data, now->header.stride, now->header.h, 0, 0, &cb,
+                                                   &n_after);
             drop_buf(&now);
         }
     }
@@ -3129,6 +3150,26 @@ static void slide_layers(int32_t v)
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
         s_row1 = LV_MIN(r1, b->clip1);
+        if (b->layer && b->over) {
+            /* Phone 18s: only the layer's rows, over what is drawn */
+            if (s_row1 <= s_row0) continue;
+            if (!s_sl.lay || s_lay_off) {
+                ppa_page_c(s_tr.buf_under, 0, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0,
+                           (uint32_t)LV_CLAMP(0, veil, 255), UI_C_DIM);
+                continue;
+            }
+            int32_t sy = b->y0 - s_sl.lay_y, h = b->y1 - b->y0, y = b->y0 + dy;
+            if (sy < 0) {
+                h += sy;
+                y -= sy;
+                sy = 0;
+            }
+            h = LV_MAX(0, LV_MIN(h, (int32_t)s_sl.lay->header.h - sy));
+            uint32_t opa = (uint32_t)LV_CLAMP(0, 255 - veil, 255);
+            if (h > 0 && opa > 0)
+                ppa_argb_blk(s_sl.lay, 0, sy, (int32_t)s_sl.lay->header.w, h, s_sl.lay_x, y, opa);
+            continue;
+        }
         if (b->layer) {
             /* the band draws all its screen rows [clip0, clip1): the new
              * picture (taken without the layer: the background), and the

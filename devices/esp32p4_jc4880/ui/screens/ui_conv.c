@@ -874,19 +874,24 @@ static void in_slide(ui_page_t *p, void (*build)(ui_page_t *p))
                  ui_spring_ms(UI_SPRING_MSG));
 }
 
-/* ---- a row goes ("Delete from this chat") ----
+/* ---- a row goes ("Delete from this chat", a disappearing message) ----
  * The page as it was is kept; the row is deleted and the list laid out
- * anew. The rows above it and below it (as they were) move to where they
- * are now on the item spring over the row, which stays where it was, so
- * the gap closes over it; what comes into view at the list's top or bottom
- * (the list scrolled to keep its end) moves in with them from the new
- * picture. */
+ * anew. Phone 18s: only the list moves, the background (the starry sky)
+ * holds still, as when a message comes in (addendum 3, section 5). The
+ * list's own pixels as they were (ui_nav_slide_layer) are drawn over the
+ * new picture taken without the list: the row fades where it was, the
+ * rows above and below it move to where they are now on the item spring
+ * and close the gap; rows that come into view at the list's top or bottom
+ * (the list scrolled to keep its end) fade in. */
 #define OUT_BANDS 7
+#define OUT_ROWS  64
 static struct {
     lv_obj_t *row;
     lv_timer_t *t;
     uint32_t t0;
     ui_band_t band[OUT_BANDS];
+    lv_obj_t *el[UI_SLIDE_EL_MAX];
+    uint8_t kind[UI_SLIDE_EL_MAX];
 } s_out;
 
 /* the screen rows of o, -1 if none */
@@ -906,6 +911,7 @@ static void out_change(ui_page_t *p)
     lv_obj_t *row = s_out.row;
     s_out.row = NULL;
     memset(s_out.band, 0, sizeof(s_out.band));
+    memset(s_out.el, 0, sizeof(s_out.el));
     /* nothing moves: the page as it is */
     s_out.band[0] = (ui_band_t){ .y0 = 0, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H, .from_new = true };
     if (!row || !lv_obj_is_valid(row) || lv_obj_get_parent(row) != c->list) return;
@@ -916,6 +922,19 @@ static void out_change(ui_page_t *p)
     int32_t idx = lv_obj_get_index(row), n = (int32_t)lv_obj_get_child_count(c->list);
     lv_obj_t *above = idx > 0 ? lv_obj_get_child(c->list, idx - 1) : NULL;
     lv_obj_t *below = idx + 1 < n ? lv_obj_get_child(c->list, idx + 1) : NULL;
+    /* which rows the list showed (to find those that come into view) */
+    lv_obj_t *kid[OUT_ROWS];
+    bool shown[OUT_ROWS];
+    int nk = 0;
+    for (int32_t i = 0; i < n && nk < OUT_ROWS; i++) {
+        lv_obj_t *o = lv_obj_get_child(c->list, i);
+        if (o == row) continue;
+        int32_t y0, y1;
+        row_span(o, &y0, &y1);
+        kid[nk] = o;
+        shown[nk] = y1 > H && y0 < lb;
+        nk++;
+    }
     int32_t ry0, ry1, a0, a1, b0, b1;
     row_span(row, &ry0, &ry1);
     row_span(above, &a0, &a1);
@@ -938,26 +957,35 @@ static void out_change(ui_page_t *p)
     ui_band_t *b = s_out.band;
     int k = 0;
     b[k++] = (ui_band_t){ .y0 = 0, .y1 = (int16_t)H, .clip0 = 0, .clip1 = (int16_t)H, .from_new = true };
-    if (ry1 <= ry0) {
-        /* not on the screen: the new picture as it is */
+    /* the list's rows as they are now (the background where none was
+     * shown before the delete; the new picture is taken without the list) */
+    b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)lb, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
+                          .from_new = true };
+    if (ry1 > ry0) {
+        /* the row where it was, fading under what closes over it */
+        b[k++] = (ui_band_t){ .y0 = (int16_t)ry0, .y1 = (int16_t)ry1, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
+                              .veil1 = 255, .curve = UI_BAND_ITEM, .layer = true, .over = true };
+        b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)ry0, .dy1 = (int16_t)da, .clip0 = (int16_t)H,
+                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM, .layer = true, .over = true };
+        b[k++] = (ui_band_t){ .y0 = (int16_t)ry1, .y1 = (int16_t)lb, .dy1 = (int16_t)db, .clip0 = (int16_t)H,
+                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM, .layer = true, .over = true };
+        /* rows that come into view fade in */
+        int ne = 0;
+        for (int i = 0; i < nk && ne < UI_SLIDE_EL_MAX; i++) {
+            if (shown[i] || !lv_obj_is_valid(kid[i])) continue;
+            int32_t y0, y1;
+            row_span(kid[i], &y0, &y1);
+            if (y1 > H && y0 < lb) {
+                s_out.el[ne] = kid[i];
+                s_out.kind[ne] = UI_RISE_FADE;
+                ne++;
+            }
+        }
+    } else {
+        /* not on the screen: no layer, the new picture with its list */
+        k = 1;
         b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)lb, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
                               .from_new = true };
-    } else {
-        /* the row where it was, under what closes over it */
-        b[k++] = (ui_band_t){ .y0 = (int16_t)ry0, .y1 = (int16_t)ry1, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
-                              .veil1 = 160, .curve = UI_BAND_ITEM };
-        b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)ry0, .dy1 = (int16_t)da, .clip0 = (int16_t)H,
-                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM };
-        if (da > 0)
-            b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)(H + da), .dy0 = (int16_t)-da,
-                                  .clip0 = (int16_t)H, .clip1 = (int16_t)lb, .from_new = true,
-                                  .curve = UI_BAND_ITEM };
-        b[k++] = (ui_band_t){ .y0 = (int16_t)ry1, .y1 = (int16_t)lb, .dy1 = (int16_t)db, .clip0 = (int16_t)H,
-                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM };
-        if (db < 0)
-            b[k++] = (ui_band_t){ .y0 = (int16_t)(lb + db), .y1 = (int16_t)lb, .dy0 = (int16_t)-db,
-                                  .clip0 = (int16_t)H, .clip1 = (int16_t)lb, .from_new = true,
-                                  .curve = UI_BAND_ITEM };
     }
     b[k++] = (ui_band_t){ .y0 = (int16_t)lb, .y1 = (int16_t)bot, .clip0 = (int16_t)lb, .clip1 = (int16_t)bot,
                           .from_new = true };
@@ -984,7 +1012,11 @@ static void out_poll(lv_timer_t *t)
     if (ui_nav_busy() && lv_tick_elaps(s_out.t0) < 1500) return;
     lv_timer_delete(s_out.t);
     s_out.t = NULL;
-    if (!ui_nav_slide(p, out_change, s_out.band, OUT_BANDS, NULL, NULL, NULL, 0, ui_spring_ms(UI_SPRING_ITEM))) {
+    /* Phone 18s: the list as a layer over a sky that holds still */
+    conv_ctx_t *c = p->ctx;
+    ui_nav_slide_layer(c->list);
+    if (!ui_nav_slide(p, out_change, s_out.band, OUT_BANDS, s_out.el, NULL, s_out.kind, UI_SLIDE_EL_MAX,
+                      ui_spring_ms(UI_SPRING_ITEM))) {
         /* it cannot move: out_change has run (the row is gone) */
     }
     s_out.row = NULL;

@@ -40,7 +40,9 @@
 #                 into a box, orientations, pixel formats, refusals, every
 #                 cut, damaged copies, cancel (vectors: gen_image_vectors.py)
 # test_sg_files   the encrypted file store and the vault's index: blocks,
-#                 tampering, references, folders, contacts, reopening
+#                 tampering, references, folders, contacts, reopening; the
+#                 send path (Phone 18s): rule, names, cleaned stream
+#                 (content identical), nothing written to the card
 # test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
 #                 X25519, TLS random) draw only from the installed source
 #
@@ -235,7 +237,16 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
 # on a host directory; the profile's keys are stubbed in the test
 mkdir -p "$OUT/store"
 # shellcheck disable=SC2086
-gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub"     -DSG_STORE_DIR="\"$OUT/store\"" -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$SC/util/sg_ftype.c" "$SC/util/sg_meta.c" "$SC/util/sg_meta_mp4.c" "$SC/util/sg_meta_zip.c" "$SC/util/sg_inflate.c" "$HERE/test_sg_files.c"     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_files" -ladvapi32
+# Phone 18s: also the send path (util/sg_send.c, the stream in sg_files.c)
+# against the samples of vectors/send (gen_send_vectors.py); every heap call
+# of these sources counted (test_mem_count.h) for the peak of a stream
+gcc -c -O1 -Wall -Wextra "$HERE/test_mem_count.c" -o "$OUT/test_mem_count.o"
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub" \
+    -include "$HERE/test_mem_count.h" -DSG_STORE_DIR="\"$OUT/store\"" -DSG_SEND_VECTORS="\"$HERE/vectors/send\"" \
+    -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$SC/util/sg_ftype.c" "$SC/util/sg_meta.c" \
+    "$SC/util/sg_meta_mp4.c" "$SC/util/sg_meta_zip.c" "$SC/util/sg_inflate.c" "$SC/util/sg_send.c" \
+    "$HERE/test_sg_files.c" "$HERE/sodium_host_stub.c" "$OUT/test_mem_count.o" "$OUT/libsodium_host.a" \
+    -o "$OUT/test_sg_files" -ladvapi32
 # test_sg_meta    a file's details read, cleaned, read again (addendum 4)
 M="$SC/util"
 gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub" "$M/sg_meta.c" "$M/sg_meta_mp4.c" "$M/sg_meta_zip.c" "$M/sg_inflate.c" "$M/sg_ftype.c" "$HERE/test_sg_meta.c" "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_meta" -ladvapi32

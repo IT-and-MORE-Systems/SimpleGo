@@ -13,6 +13,7 @@
 #include "sg_ftype.h"
 #include "sg_meta.h"
 #include "sg_vault.h"
+#include "sg_send.h"
 #include "sg_entropy.h"
 #include "sg_profile_keys.h"
 
@@ -21,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "sodium.h"
 
 static int s_fail, s_ok;
@@ -839,12 +841,498 @@ static void test_files(void)
     dir_clear();
 }
 
+
+/* ---------------------------------------------------------------------
+ * Phone 18s: sending (sg_send.h)
+ * ------------------------------------------------------------------- */
+
+size_t tmc_now(void);
+size_t tmc_peak(void);
+void tmc_peak_reset(void);
+
+typedef struct {
+    uint8_t *b;
+    size_t n, cap;
+    bool keep;                  /* false: only counted (large files) */
+} ram_t;
+
+static int ram_write(void *ctx, const uint8_t *d, size_t n)
+{
+    ram_t *r = ctx;
+    if (r->keep) {
+        if (r->n + n > r->cap) {
+            r->cap = (r->n + n) * 2;
+            r->b = realloc(r->b, r->cap);
+            if (!r->b) return -1;
+        }
+        memcpy(r->b + r->n, d, n);
+    }
+    r->n += n;
+    return 0;
+}
+
+static uint8_t *read_file(const char *path, size_t *n)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long l = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *b = malloc(l > 0 ? (size_t)l : 1);
+    if (b && fread(b, 1, (size_t)l, f) != (size_t)l) {
+        free(b);
+        b = NULL;
+    }
+    fclose(f);
+    *n = (size_t)l;
+    return b;
+}
+
+static uint32_t be32_(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+/* JPEG: from the first SOS to EOI (the entropy-coded scan data) */
+static bool jpeg_scan(const uint8_t *b, size_t n, size_t *off, size_t *len)
+{
+    size_t i = 2;
+    while (i + 4 <= n && b[i] == 0xFF) {
+        uint8_t m = b[i + 1];
+        if (m == 0xDA) {
+            for (size_t k = n; k >= i + 2; k--) {
+                if (b[k - 2] == 0xFF && b[k - 1] == 0xD9) {
+                    *off = i;
+                    *len = k - i;
+                    return true;
+                }
+            }
+            return false;
+        }
+        i += 2 + ((size_t)b[i + 2] << 8 | b[i + 3]);
+    }
+    return false;
+}
+
+/* PNG: every IDAT chunk's data, one after the other, into out */
+static size_t png_idat(const uint8_t *b, size_t n, uint8_t *out, size_t cap)
+{
+    size_t i = 8, k = 0;
+    while (i + 12 <= n) {
+        uint32_t l = be32_(b + i);
+        if (!memcmp(b + i + 4, "IDAT", 4) && k + l <= cap) {
+            memcpy(out + k, b + i + 8, l);
+            k += l;
+        }
+        i += 12 + l;
+    }
+    return k;
+}
+
+/* MP4: the top-level mdat box's data */
+static bool mp4_mdat(const uint8_t *b, size_t n, size_t *off, size_t *len)
+{
+    size_t i = 0;
+    while (i + 8 <= n) {
+        uint64_t l = be32_(b + i);
+        size_t h = 8;
+        if (l == 1 && i + 16 <= n) {
+            l = (uint64_t)be32_(b + i + 8) << 32 | be32_(b + i + 12);
+            h = 16;
+        }
+        if (l < h || i + l > n) return false;
+        if (!memcmp(b + i + 4, "mdat", 4)) {
+            *off = i + h;
+            *len = (size_t)l - h;
+            return true;
+        }
+        i += (size_t)l;
+    }
+    return false;
+}
+
+/* MP3: the frames between the ID3v2 tag and an ID3v1 trailer */
+static void mp3_frames(const uint8_t *b, size_t n, size_t *off, size_t *len)
+{
+    size_t s = 0;
+    if (n >= 10 && !memcmp(b, "ID3", 3))
+        s = 10 + ((size_t)(b[6] & 0x7F) << 21 | (size_t)(b[7] & 0x7F) << 14 | (size_t)(b[8] & 0x7F) << 7 | (b[9] & 0x7F));
+    size_t e = n;
+    if (n >= 128 && !memcmp(b + n - 128, "TAG", 3)) e = n - 128;
+    *off = s;
+    *len = e > s ? e - s : 0;
+}
+
+static bool mem_has(const uint8_t *h, size_t n, const char *s)
+{
+    size_t k = strlen(s);
+    for (size_t i = 0; i + k <= n; i++) {
+        if (!memcmp(h + i, s, k)) return true;
+    }
+    return false;
+}
+
+/* the raw files of the card: none holds s */
+static bool card_has(const char *s)
+{
+    DIR *d = opendir(SG_STORE_DIR);
+    struct dirent *e;
+    bool found = false;
+    while (!found && d && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[300];
+        snprintf(p, sizeof(p), "%s/%s", SG_STORE_DIR, e->d_name);
+        size_t n = 0;
+        uint8_t *b = read_file(p, &n);
+        if (b) found = mem_has(b, n, s);
+        free(b);
+    }
+    if (d) closedir(d);
+    return found;
+}
+
+typedef struct {
+    const char *file;
+    sg_xftp_kind_t kind;
+    int plan;                   /* sg_send_plan_t with strip on */
+    const char *prefix;
+    const char *ext;
+    uint8_t cats;               /* categories found, at least */
+} vec_t;
+
+static int s_mid;
+
+static int refuse_write(void *ctx, const uint8_t *d, size_t n)
+{
+    (void)d;
+    (void)n;
+    int *left = ctx;
+    return (*left)-- > 0 ? 0 : -1;
+}
+
+/* a vector received in a chat of slot: its item, 0 on failure */
+static uint32_t receive(int slot, const char *file, sg_xftp_kind_t kind, uint8_t **data, size_t *len, char *mid)
+{
+    char path[400];
+    snprintf(path, sizeof(path), "%s/%s", SG_SEND_VECTORS, file);
+    *data = read_file(path, len);
+    if (!*data) return 0;
+    snprintf(mid, 16, "send%d", ++s_mid);
+    if (offer(slot, mid, kind, file, *len) || download(slot, mid, "Tess", *data, *len, false)) return 0;
+    sg_files_chat_t ci;
+    if (sg_files_chat_get(slot, mid, &ci) || ci.state != SG_FILES_CHAT_STORED) return 0;
+    return ci.item;
+}
+
+static void test_send(void)
+{
+    char msg[200];
+    profile(1);
+    dir_clear();
+    s_nnotes = 0;
+    CHECK(sg_files_open() == SG_FILES_OK, "send: opened");
+
+    /* 2.1: the rule, all six rows of the table */
+    static const struct { bool g; uint8_t ov; bool want; } rows[] = {
+        { true, SG_STRIP_INHERIT, true }, { true, SG_STRIP_ON, true },   { true, SG_STRIP_OFF, false },
+        { false, SG_STRIP_INHERIT, false }, { false, SG_STRIP_ON, true }, { false, SG_STRIP_OFF, false },
+    };
+    int good = 0;
+    for (int i = 0; i < 6; i++) good += sg_send_strip_effective(rows[i].g, rows[i].ov) == rows[i].want;
+    CHECK(good == 6, "send: the rule, six rows (global x as in Settings / On / Off)");
+    CHECK(sg_send_strip_effective(true, 7) && !sg_send_strip_effective(false, 7),
+          "send: an unknown stored value counts as 'as in Settings'");
+
+    /* the global value: on by default, stored in the profile's index, and
+     * every contact on 'as in Settings' follows each change */
+    CHECK(sg_send_strip_global(), "send: Remove metadata when sending is on by default");
+    uint8_t contacts[3] = { SG_STRIP_INHERIT, SG_STRIP_ON, SG_STRIP_OFF };
+    bool follow = true;
+    for (int round = 0; round < 4; round++) {
+        bool g = round % 2 == 1 ? true : false;
+        follow &= sg_send_set_strip_global(g) == SG_FILES_OK;
+        sg_files_close();
+        follow &= sg_files_open() == SG_FILES_OK && sg_send_strip_global() == g;
+        follow &= sg_send_strip_effective(sg_send_strip_global(), contacts[0]) == g;
+        follow &= sg_send_strip_effective(sg_send_strip_global(), contacts[1]) == true;
+        follow &= sg_send_strip_effective(sg_send_strip_global(), contacts[2]) == false;
+    }
+    CHECK(follow, "send: the global switch changed 4 times (kept over a reopen): INHERIT follows, On and Off stay");
+    sg_send_set_strip_global(true);
+    profile(2);
+    sg_files_close();
+    CHECK(sg_files_open() == SG_FILES_OK && sg_send_strip_global(), "send: another profile keeps its own default");
+    sg_files_close();
+    profile(1);
+    sg_files_open();
+
+    /* 2.3: names */
+    char nm[80];
+    sg_send_clash_reset();
+    struct { sg_ftype_t t; sg_xftp_kind_t k; const char *orig; const char *want; } nv[] = {
+        { SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "Urlaub Foto.JPG", "IMG_20261211_001200.jpg" },
+        { SG_FT_PNG, SG_XFTP_KIND_FILE, "x.png", "IMG_20261211_001200.png" },
+        { SG_FT_WEBP, SG_XFTP_KIND_FILE, "a", "IMG_20261211_001200.webp" },
+        { SG_FT_GIF, SG_XFTP_KIND_FILE, "a.gif", "IMG_20261211_001200.gif" },
+        { SG_FT_HEIF, SG_XFTP_KIND_FILE, "a.HEIC", "IMG_20261211_001200.heic" },
+        { SG_FT_MP4, SG_XFTP_KIND_VIDEO, "clip.MOV", "VID_20261211_001200.mov" },
+        { SG_FT_MP4, SG_XFTP_KIND_VIDEO, "clip.avi", "VID_20261211_001200.mp4" },
+        { SG_FT_MKV, SG_XFTP_KIND_FILE, "a.webm", "VID_20261211_001200.webm" },
+        { SG_FT_MP3, SG_XFTP_KIND_FILE, "song.mp3", "AUD_20261211_001200.mp3" },
+        { SG_FT_M4A, SG_XFTP_KIND_FILE, "a.m4a", "AUD_20261211_001200.m4a" },
+        { SG_FT_OGG, SG_XFTP_KIND_FILE, "a.opus", "AUD_20261211_001200.opus" },
+        { SG_FT_OGG, SG_XFTP_KIND_FILE, "a.bin", "AUD_20261211_001200.ogg" },
+        { SG_FT_FLAC, SG_XFTP_KIND_FILE, "a", "AUD_20261211_001200.flac" },
+        { SG_FT_WAV, SG_XFTP_KIND_FILE, "a", "AUD_20261211_001200.wav" },
+        { SG_FT_AAC, SG_XFTP_KIND_FILE, "a", "AUD_20261211_001200.aac" },
+        { SG_FT_M4A, SG_XFTP_KIND_VOICE, "voice.m4a", "AUD_20261211_001200.m4a" },
+        { SG_FT_PDF, SG_XFTP_KIND_FILE, "Vertrag Müller.pdf", "DOC_20261211_001200.pdf" },
+        { SG_FT_DOCX, SG_XFTP_KIND_FILE, "a.docx", "DOC_20261211_001200.docx" },
+        { SG_FT_XLSX, SG_XFTP_KIND_FILE, "a", "DOC_20261211_001200.xlsx" },
+        { SG_FT_PPTX, SG_XFTP_KIND_FILE, "a", "DOC_20261211_001200.pptx" },
+        { SG_FT_ODF, SG_XFTP_KIND_FILE, "a.ods", "DOC_20261211_001200.ods" },
+        { SG_FT_ODF, SG_XFTP_KIND_FILE, "a.zip", "DOC_20261211_001200.odt" },
+        { SG_FT_RTF, SG_XFTP_KIND_FILE, "a", "DOC_20261211_001200.rtf" },
+        { SG_FT_TEXT, SG_XFTP_KIND_FILE, "notes.TXT", "DOC_20261211_001200.txt" },
+        { SG_FT_TEXT, SG_XFTP_KIND_FILE, "data.csv", "DOC_20261211_001200.csv" },
+        { SG_FT_EPUB, SG_XFTP_KIND_FILE, "a", "DOC_20261211_001200.epub" },
+        { SG_FT_ZIP, SG_XFTP_KIND_FILE, "a.zip", "DOC_20261211_001200.zip" },
+        { SG_FT_OTHER, SG_XFTP_KIND_FILE, "data.Bin7", "DOC_20261211_001200.bin7" },
+        { SG_FT_OTHER, SG_XFTP_KIND_FILE, "data.toolong", "DOC_20261211_001200" },
+        { SG_FT_OTHER, SG_XFTP_KIND_FILE, "data.a-b", "DOC_20261211_001200" },
+        { SG_FT_OTHER, SG_XFTP_KIND_FILE, "noext", "DOC_20261211_001200" },
+        { SG_FT_OTHER, SG_XFTP_KIND_FILE, ".hidden", "DOC_20261211_001200" },
+        { SG_FT_OTHER, SG_XFTP_KIND_FILE, NULL, "DOC_20261211_001200" },
+    };
+    int nn = (int)(sizeof(nv) / sizeof(nv[0])), ok = 0;
+    for (int i = 0; i < nn; i++) {
+        int k = sg_send_name(nm, sizeof(nm), nv[i].t, nv[i].k, nv[i].orig, 1796947920, 0);
+        if (k > 0 && strcmp(nm, nv[i].want) == 0) ok++;
+        else printf("     name %d: '%s', want '%s'\n", i, nm, nv[i].want);
+    }
+    snprintf(msg, sizeof(msg), "send: %d names, every prefix (IMG, VID, AUD, DOC) and extension", nn);
+    CHECK(ok == nn, msg);
+
+    /* UTC, never local time: the same with a far time zone set */
+    putenv((char *)"TZ=UTC-14");
+    tzset();
+    sg_send_name(nm, sizeof(nm), SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "a.jpg", 1796947920, 0);
+    bool utc1 = strcmp(nm, "IMG_20261211_001200.jpg") == 0;
+    sg_send_name(nm, sizeof(nm), SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "a.jpg", 951868799, 0);
+    bool utc2 = strcmp(nm, "IMG_20000229_235959.jpg") == 0;
+    sg_send_name(nm, sizeof(nm), SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "a.jpg", 0, 0);
+    bool utc3 = strcmp(nm, "IMG_19700101_000000.jpg") == 0;
+    sg_send_name(nm, sizeof(nm), SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "a.jpg", 4102403696LL, 0);
+    bool utc4 = strcmp(nm, "IMG_20991231_123456.jpg") == 0;
+    putenv((char *)"TZ=");
+    tzset();
+    CHECK(utc1 && utc2 && utc3 && utc4, "send: the time in UTC with TZ=UTC-14 (2026, a leap day, 1970, 2099)");
+
+    /* two files in the same second: _1, _2 */
+    sg_send_clash_reset();
+    int c0 = sg_send_clash(1796947920), c1 = sg_send_clash(1796947920), c2 = sg_send_clash(1796947920),
+        c3 = sg_send_clash(1796947921);
+    sg_send_name(nm, sizeof(nm), SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "a.jpg", 1796947920, c2);
+    CHECK(c0 == 0 && c1 == 1 && c2 == 2 && c3 == 0 && strcmp(nm, "IMG_20261211_001200_2.jpg") == 0,
+          "send: the same second: _1, _2 before the extension; the next second starts again");
+    CHECK(sg_send_name(nm, 10, SG_FT_JPEG, SG_XFTP_KIND_IMAGE, "a.jpg", 1796947920, 0) == -1 && nm[0] == '\0',
+          "send: a name that does not fit is refused");
+
+    /* 2.2: the files, cleaned on their way out: content identical */
+    static const vec_t vecs[] = {
+        { "photo_gps.jpg", SG_XFTP_KIND_IMAGE, SG_SEND_CLEAN, "IMG_", ".jpg",
+          SG_SEND_CAT_LOCATION | SG_SEND_CAT_CAMERA | SG_SEND_CAT_TIME | SG_SEND_CAT_SOFTWARE | SG_SEND_CAT_AUTHOR },
+        { "photo_text.png", SG_XFTP_KIND_IMAGE, SG_SEND_CLEAN, "IMG_", ".png", SG_SEND_CAT_AUTHOR | SG_SEND_CAT_SOFTWARE },
+        { "video_loc.mov", SG_XFTP_KIND_VIDEO, SG_SEND_CLEAN, "VID_", ".mov", SG_SEND_CAT_LOCATION | SG_SEND_CAT_CAMERA },
+        { "video_fast.mp4", SG_XFTP_KIND_VIDEO, SG_SEND_CLEAN, "VID_", ".mp4", SG_SEND_CAT_LOCATION },
+        { "audio_tags.mp3", SG_XFTP_KIND_FILE, SG_SEND_CLEAN, "AUD_", ".mp3", SG_SEND_CAT_AUTHOR },
+        { "doc_author.docx", SG_XFTP_KIND_FILE, SG_SEND_CLEAN, "DOC_", ".docx", SG_SEND_CAT_AUTHOR | SG_SEND_CAT_TIME },
+        { "doc_author.pdf", SG_XFTP_KIND_FILE, SG_SEND_WARN, "DOC_", ".pdf", 0 },
+        { "note.txt", SG_XFTP_KIND_FILE, SG_SEND_RENAME, "DOC_", ".txt", 0 },
+    };
+    static const char *const secret[] = { "TestMake", "TestModel", "Test Artist", "Test Author", "Test Editor",
+                                          "TestSoft", "Test Company", "51.61", "+51.6100", "2026:12:08",
+                                          "Test Song", "Test title", NULL };
+    for (size_t v = 0; v < sizeof(vecs) / sizeof(vecs[0]); v++) {
+        const vec_t *x = &vecs[v];
+        uint8_t *orig = NULL;
+        size_t olen = 0;
+        char mid[16];
+        uint32_t item = receive(4, x->file, x->kind, &orig, &olen, mid);
+        snprintf(msg, sizeof(msg), "send %s: received and filed", x->file);
+        CHECK(item != 0, msg);
+        if (!item) {
+            free(orig);
+            continue;
+        }
+        long before_bytes = 0, after_bytes = 0;
+        int before_files = dir_files(&before_bytes, NULL);
+        sg_send_info_t si;
+        int rc = sg_files_send_prepare(item, true, 1796947920 + (int64_t)v, &si);
+        snprintf(msg, sizeof(msg), "send %s: plan %d, name %s, categories 0x%02x", x->file, si.plan, si.name,
+                 si.categories);
+        CHECK(rc == 0 && (int)si.plan == x->plan && !strncmp(si.name, x->prefix, 4) &&
+                  strstr(si.name, x->ext) && (si.categories & x->cats) == x->cats,
+              msg);
+        ram_t out = { .keep = true };
+        sg_meta_out_t o = { ram_write, &out };
+        uint64_t sent = 0;
+        rc = sg_files_send_stream(&si, &o, &sent);
+        int after_files = dir_files(&after_bytes, NULL);
+        snprintf(msg, sizeof(msg), "send %s: streamed %lu -> %lu bytes, nothing written to the card", x->file,
+                 (unsigned long)olen, (unsigned long)out.n);
+        CHECK(rc == 0 && sent == out.n && out.n > 0 && after_files == before_files && after_bytes == before_bytes,
+              msg);
+        if (x->plan == SG_SEND_CLEAN) {
+            bool gone = true;
+            for (int k = 0; secret[k]; k++) gone &= !mem_has(out.b, out.n, secret[k]);
+            sg_meta_t *m = calloc(1, sizeof(*m));
+            sg_meta_src_t src;
+            sg_meta_mem_t mm;
+            sg_meta_src_mem(&src, &mm, out.b, out.n);
+            sg_meta_read((sg_ftype_t)si.ftype, &src, m);
+            int left = 0;
+            for (int i = 0; i < m->n; i++) left += m->items[i].field != SG_MF_ORIENTATION;
+            snprintf(msg, sizeof(msg), "send %s: no details left, none of the test values in the bytes", x->file);
+            CHECK(gone && left == 0 && m->mark == SG_MARK_CLEAN, msg);
+            if (si.ftype == SG_FT_JPEG) {
+                CHECK(m->orientation == 6, "send photo_gps.jpg: the orientation kept (6)");
+            }
+            free(m);
+            /* the content, byte for byte */
+            bool same = false;
+            const char *what = "";
+            size_t a0, al, b0, bl;
+            if (si.ftype == SG_FT_JPEG) {
+                what = "the entropy-coded scan data";
+                same = jpeg_scan(orig, olen, &a0, &al) && jpeg_scan(out.b, out.n, &b0, &bl) && al == bl &&
+                       !memcmp(orig + a0, out.b + b0, al) && al > 1000;
+            } else if (si.ftype == SG_FT_PNG) {
+                what = "IDAT";
+                uint8_t *i1 = malloc(olen), *i2 = malloc(out.n);
+                size_t l1 = png_idat(orig, olen, i1, olen), l2 = png_idat(out.b, out.n, i2, out.n);
+                same = l1 == l2 && l1 > 100 && !memcmp(i1, i2, l1);
+                free(i1);
+                free(i2);
+            } else if (si.ftype == SG_FT_MP4) {
+                what = "mdat";
+                same = mp4_mdat(orig, olen, &a0, &al) && mp4_mdat(out.b, out.n, &b0, &bl) && al == bl && a0 == b0 &&
+                       !memcmp(orig + a0, out.b + b0, al) && al > 1000;
+            } else if (si.ftype == SG_FT_MP3) {
+                what = "the audio frames";
+                mp3_frames(orig, olen, &a0, &al);
+                mp3_frames(out.b, out.n, &b0, &bl);
+                same = al == bl && al > 1000 && !memcmp(orig + a0, out.b + b0, al);
+            } else {
+                what = "the content hash";
+                uint8_t h1[32], h2[32];
+                sg_meta_src_t s1, s2;
+                sg_meta_mem_t m1, m2;
+                sg_meta_src_mem(&s1, &m1, orig, olen);
+                sg_meta_src_mem(&s2, &m2, out.b, out.n);
+                same = !sg_meta_content_hash((sg_ftype_t)si.ftype, &s1, h1) &&
+                       !sg_meta_content_hash((sg_ftype_t)si.ftype, &s2, h2) && !memcmp(h1, h2, 32);
+            }
+            snprintf(msg, sizeof(msg), "send %s: %s identical", x->file, what);
+            CHECK(same, msg);
+        } else {
+            snprintf(msg, sizeof(msg), "send %s: the original's bytes", x->file);
+            CHECK(out.n == olen && !memcmp(out.b, orig, olen), msg);
+        }
+        /* the vault's original is not changed by sending */
+        uint8_t *vb = NULL;
+        size_t vl = 0;
+        snprintf(msg, sizeof(msg), "send %s: the vault's original unchanged", x->file);
+        CHECK(sg_files_load(item, 64u << 20, &vb, &vl) == 0 && vl == olen && !memcmp(vb, orig, olen), msg);
+        sg_files_free(vb, vl);
+        /* strip off: the original under its own name */
+        rc = sg_files_send_prepare(item, false, 1796947920, &si);
+        out.n = 0;
+        rc |= sg_files_send_stream(&si, &o, &sent);
+        snprintf(msg, sizeof(msg), "send %s: off: the original under its name", x->file);
+        CHECK(rc == 0 && si.plan == SG_SEND_ORIGINAL && strcmp(si.name, x->file) == 0 && out.n == olen &&
+                  !memcmp(out.b, orig, olen),
+              msg);
+        /* forwarding the same file from the chat: the same plan */
+        sg_send_info_t sc;
+        rc = sg_files_chat_send_prepare(4, mid, true, 1796947920, &sc);
+        snprintf(msg, sizeof(msg), "send %s: forwarded from the chat: plan %d", x->file, sc.plan);
+        CHECK(rc == 0 && (int)sc.plan == x->plan, msg);
+        free(out.b);
+        free(orig);
+    }
+
+    /* no plaintext on the card: the store holds none of the test values */
+    bool clear = true;
+    for (int k = 0; secret[k]; k++) clear &= !card_has(secret[k]);
+    clear &= !card_has("The body text stays") && !card_has("A plain note") && !card_has("JFIF") &&
+             !card_has("IHDR") && !card_has("ftyp");
+    CHECK(clear, "send: no clear byte of any sent file on the card (values, JFIF, IHDR, ftyp, text)");
+
+    /* a sink that refuses after 3 writes: an error, nothing on the card */
+    {
+        uint8_t *d = NULL;
+        size_t l = 0;
+        char mid[16];
+        uint32_t item = receive(4, "video_loc.mov", SG_XFTP_KIND_VIDEO, &d, &l, mid);
+        long b0 = 0, b1 = 0;
+        int nf = dir_files(&b0, NULL);
+        sg_send_info_t si;
+        int left = 3;
+        sg_meta_out_t o = { refuse_write, &left };
+        int rc = sg_files_send_prepare(item, true, 1796947920, &si);
+        int rc2 = sg_files_send_stream(&si, &o, NULL);
+        CHECK(item && rc == 0 && rc2 != 0 && dir_files(&b1, NULL) == nf && b1 == b0,
+              "send: a sink that refuses ends the stream with an error, nothing written");
+        free(d);
+    }
+    /* large files (SG_SEND_BIG: a folder with big.mov and big.jpg): the
+     * heap the send path holds at its peak, and the time */
+    const char *big = getenv("SG_SEND_BIG");
+    for (int k = 0; big && k < 2; k++) {
+        const char *name = k ? "big.jpg" : "big.mov";
+        char path[400];
+        snprintf(path, sizeof(path), "%s/%s", big, name);
+        size_t l = 0;
+        uint8_t *d = read_file(path, &l);
+        if (!d) continue;
+        char mid[16];
+        snprintf(mid, sizeof(mid), "big%d", k);
+        sg_xftp_kind_t kind = k ? SG_XFTP_KIND_IMAGE : SG_XFTP_KIND_VIDEO;
+        uint32_t item = 0;
+        sg_files_chat_t ci;
+        if (!offer(4, mid, kind, name, l) && !download(4, mid, "Tess", d, l, false) && !sg_files_chat_get(4, mid, &ci))
+            item = ci.item;
+        free(d);
+        size_t base = tmc_now();
+        tmc_peak_reset();
+        clock_t t0 = clock();
+        sg_send_info_t si;
+        int rc = sg_files_send_prepare(item, true, 1796947920, &si);
+        size_t peak_prep = tmc_peak() - base;
+        clock_t t1 = clock();
+        tmc_peak_reset();
+        ram_t out = { .keep = false };
+        sg_meta_out_t o = { ram_write, &out };
+        uint64_t sent = 0;
+        rc |= sg_files_send_stream(&si, &o, &sent);
+        clock_t t2 = clock();
+        size_t peak = tmc_peak() - base;
+        printf("MEMORY: %s %lu bytes -> %lu sent, plan %d, categories 0x%02x; heap peak prepare %lu, stream %lu bytes; "
+               "time prepare %ld ms, stream %ld ms (host)\n",
+               name, (unsigned long)l, (unsigned long)sent, si.plan, si.categories, (unsigned long)peak_prep,
+               (unsigned long)peak, (long)((t1 - t0) * 1000 / CLOCKS_PER_SEC), (long)((t2 - t1) * 1000 / CLOCKS_PER_SEC));
+        snprintf(msg, sizeof(msg), "send %s: cleaned as a stream, heap peak under 1 MB", name);
+        CHECK(rc == 0 && si.plan == SG_SEND_CLEAN && sent > l / 2 && peak < (1u << 20) && peak_prep < (1u << 20), msg);
+    }
+    sg_files_close();
+    dir_clear();
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
     mkdir(SG_STORE_DIR);
     test_store();
     test_files();
+    test_send();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;
 }

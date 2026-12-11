@@ -517,11 +517,30 @@ typedef enum {
     S_REMOVE_SERVER_TEXT,
     S_MY_FOLDERS,
     S_FS_DELETE_SUB_GONE,
+    /* Phone 19: the Dock, its help and Settings > GO */
+    S_DK_STANDBY, S_DK_DEACT, S_DK_MUTE, S_DK_MEMORY, S_DK_COUNT, S_DK_FREE,
+    S_DOCK_MUTE_ON, S_DOCK_MUTE_OFF, S_DOCK_HINT_ON, S_DOCK_HINT_OFF, S_DOCK_NEED_CALC,
+    S_HELP_RIGHT, S_HELP_LEFT, S_HELP_HOW,
+    S_HELP_STANDBY_T, S_HELP_STANDBY, S_HELP_STANDBY_HOW,
+    S_HELP_DEACT_T, S_HELP_DEACT, S_HELP_DEACT_HOW,
+    S_HELP_STANDBY_HOW_BTN, S_HELP_DEACT_HOW_BTN,     /* Phone 19: GO's double tap set to the other */
+    S_HELP_MUTE_T, S_HELP_MUTE, S_HELP_MUTE_HOW,
+    S_HELP_MEM_T, S_HELP_MEM, S_HELP_MEM_HOW,
+    S_HELP_COUNT_T, S_HELP_COUNT, S_HELP_COUNT_HOW,
+    S_SET_GO, S_SET_GO_SUB_STANDBY, S_SET_GO_SUB_DEACT, S_AP_GO_SUB,
+    S_CAP_DOUBLE_TAP, S_CAP_GO_POS, S_GO_DT_NOTE,
+    S_CONN_STATUS, S_CONN_STATUS_SUB, S_CONN_STATUS_NOTE,
     S_COUNT
 } ui_str_t;
 
 /** The text of id in the current language */
 const char *ui_str(ui_str_t id);
+
+/** Phone 19 addendum 1: a connection step of the status bar from the core's
+ *  English status line (or the device's own), in the current language;
+ *  false for a text that is not a step (it is never shown) */
+enum { UI_STEP_WORKING = 0, UI_STEP_PROBLEM, UI_STEP_DONE, UI_STEP_INFO };
+bool ui_status_step(const char *en, char *out, size_t cap, int *kind);
 
 /** One of the core's fixed English texts (a link error) in the current
  *  language; any other text as it is. */

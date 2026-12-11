@@ -753,6 +753,62 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_USI_PRACTICE_5]  = { "Files are checked when they arrive: a changed file is refused, not shown.",
                             "Dateien werden beim Empfang geprüft: Eine veränderte Datei wird abgelehnt, nicht angezeigt." },
     [S_SCAN_QR]         = { "Scan QR", "QR-Code scannen" },
+    /* Phone 19: the Dock (P19-Dock-prototype.html) */
+    [S_DK_STANDBY]      = { "Standby", "Standby" },
+    [S_DK_DEACT]        = { "Deactivated", "Deaktiviert" },
+    [S_DK_MUTE]         = { "Mute", "Stumm" },
+    [S_DK_MEMORY]       = { "Memory", "Speicher" },
+    [S_DK_COUNT]        = { "Count", "Zähler" },
+    [S_DK_FREE]         = { "Free slot", "Frei" },
+    [S_DOCK_MUTE_ON]    = { "Mute on", "Stumm an" },
+    [S_DOCK_MUTE_OFF]   = { "Mute off", "Stumm aus" },
+    [S_DOCK_HINT_ON]    = { "Hint on: %s", "Hinweis an: %s" },
+    [S_DOCK_HINT_OFF]   = { "Hint off", "Hinweis aus" },
+    [S_DOCK_NEED_CALC]  = { "Switch on the calculator lock first", "Schalte zuerst die Rechner-Sperre ein" },
+    [S_HELP_RIGHT]      = { "Right button", "Rechter Knopf" },
+    [S_HELP_LEFT]       = { "Left button", "Linker Knopf" },
+    [S_HELP_HOW]        = { "HOW", "SO GEHT'S" },
+    [S_HELP_STANDBY_T]  = { "Standby", "Standby" },
+    [S_HELP_STANDBY]    = { "Locks to the calculator. SimpleGo stays connected and keeps receiving; the calculator can show a hint (see the left side).",
+                            "Sperrt zum Rechner. SimpleGo bleibt verbunden und empfängt weiter; der Rechner kann einen Hinweis zeigen (siehe linke Seite)." },
+    [S_HELP_STANDBY_HOW] = { "Choose it here, the panel slides back. Then tap the right button, or double tap GO.",
+                             "Hier auswählen, die Leiste gleitet zurück. Dann auf den rechten Knopf tippen oder GO doppelt tippen." },
+    [S_HELP_DEACT_T]    = { "Deactivated", "Deaktiviert" },
+    [S_HELP_DEACT]      = { "Locks to the calculator and switches the network off. The keys are wiped from memory and nothing arrives until you open SimpleGo again with your calculation.",
+                            "Sperrt zum Rechner und schaltet das Netz ab. Die Schlüssel werden aus dem Speicher gelöscht, und nichts kommt an, bis du SimpleGo mit deiner Rechnung wieder öffnest." },
+    [S_HELP_DEACT_HOW]  = { "Choose it here, then tap the right button, or double tap GO.",
+                            "Hier auswählen, dann auf den rechten Knopf tippen oder GO doppelt tippen." },
+    [S_HELP_STANDBY_HOW_BTN] = { "Choose it here, the panel slides back. Then tap the right button.",
+                                 "Hier auswählen, die Leiste gleitet zurück. Dann auf den rechten Knopf tippen." },
+    [S_HELP_DEACT_HOW_BTN] = { "Choose it here, then tap the right button.",
+                               "Hier auswählen, dann auf den rechten Knopf tippen." },
+    [S_HELP_MUTE_T]     = { "Mute", "Stumm" },
+    [S_HELP_MUTE]       = { "Takes SimpleGo offline. Nothing arrives, in the open messenger and on standby, until you switch it off again.",
+                            "Nimmt SimpleGo vom Netz. Nichts kommt an, weder im offenen Messenger noch im Standby, bis du es wieder ausschaltest." },
+    [S_HELP_MUTE_HOW]   = { "Choose it here, then tap the left button to switch mute on or off.",
+                            "Hier auswählen, dann auf den linken Knopf tippen, um Stumm ein- oder auszuschalten." },
+    [S_HELP_MEM_T]      = { "Memory hint", "Speicher-Hinweis" },
+    [S_HELP_MEM]        = { "On standby the calculator shows an M in its display when a message waits. The calculator has real memory keys, so an M looks normal.",
+                            "Im Standby zeigt der Rechner ein M in der Anzeige, wenn eine Nachricht wartet. Der Rechner hat echte Speichertasten, ein M sieht also normal aus." },
+    [S_HELP_MEM_HOW]    = { "Choose it here, then tap the left button to switch the hint on or off.",
+                            "Hier auswählen, dann auf den linken Knopf tippen, um den Hinweis ein- oder auszuschalten." },
+    [S_HELP_COUNT_T]    = { "Count hint", "Zähler-Hinweis" },
+    [S_HELP_COUNT]      = { "On standby the calculator shows the number of waiting messages as an open bracket count, like ( 3.",
+                            "Im Standby zeigt der Rechner die Zahl der wartenden Nachrichten als Zähler offener Klammern, etwa ( 3." },
+    [S_HELP_COUNT_HOW]  = { "Choose it here, then tap the left button to switch the hint on or off.",
+                            "Hier auswählen, dann auf den linken Knopf tippen, um den Hinweis ein- oder auszuschalten." },
+    /* Phone 19: Settings > GO */
+    [S_SET_GO]          = { "GO", "GO" },
+    [S_SET_GO_SUB_STANDBY] = { "Double tap: Standby", "Doppeltipp: Standby" },
+    [S_SET_GO_SUB_DEACT] = { "Double tap: Deactivated", "Doppeltipp: Deaktiviert" },
+    [S_AP_GO_SUB]       = { "Double tap, position, connection status", "Doppeltipp, Position, Verbindungsstatus" },
+    [S_CAP_DOUBLE_TAP]  = { "DOUBLE TAP", "DOPPELTIPP" },
+    [S_CAP_GO_POS]      = { "POSITION OF GO", "POSITION VON GO" },
+    [S_GO_DT_NOTE]      = { "Auto-lock and Lock now do the same.", "Automatische Sperre und „Jetzt sperren“ tun dasselbe." },
+    [S_CONN_STATUS]     = { "Connection status", "Verbindungsstatus" },
+    [S_CONN_STATUS_SUB] = { "A small bar above the dock shows what the phone is doing while it connects",
+                            "Eine kleine Leiste über dem Dock zeigt, was das Gerät gerade tut, während es sich verbindet." },
+    [S_CONN_STATUS_NOTE] = { "On by default. Off: GO alone shows the state.", "Standardmäßig an. Aus: Nur GO zeigt den Zustand." },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {
@@ -806,6 +862,94 @@ static const char *const s_core[][2] = {
     { "Device busy, try again", "Gerät beschäftigt. Versuche es erneut." },
     { "Contact not created", "Kontakt nicht erstellt" },
 };
+
+/* Phone 19 addendum 1: the connection steps of the status bar, the core's
+ * status lines (and the device's Wi-Fi and mute) as the T-Deck shows them.
+ * A text not listed here is never shown: a status line can name a contact. */
+static const struct {
+    const char *en, *de;
+    uint8_t kind;                   /* UI_STEP_* */
+} s_steps[] = {
+    { "Connecting to WiFi...", "Verbinde mit dem WLAN …", UI_STEP_WORKING },
+    { "WiFi connected", "WLAN verbunden", UI_STEP_WORKING },
+    { "Mounting secure storage...", "Sicherer Speicher wird geöffnet …", UI_STEP_WORKING },
+    { "Loading quantum encryption...", "Quantensichere Verschlüsselung wird geladen …", UI_STEP_WORKING },
+    { "Loading servers...", "Server werden geladen …", UI_STEP_WORKING },
+    { "Restoring encrypted session...", "Verschlüsselte Sitzung wird wiederhergestellt …", UI_STEP_WORKING },
+    { "Loading contacts...", "Kontakte werden geladen …", UI_STEP_WORKING },
+    { "Connecting to relay...", "Verbinde mit dem Relay …", UI_STEP_WORKING },
+    { "Relay connected", "Relay verbunden", UI_STEP_DONE },
+    { "Decrypting...", "Entschlüsseln …", UI_STEP_WORKING },
+    { "All systems go.", "Alles bereit.", UI_STEP_DONE },
+    /* its variants (simplego_core.c: a sealed vault, post-quantum on) */
+    { "eFuse sealed. 5 layers. Quantum-ready.", "eFuse versiegelt. 5 Schichten. Quantensicher.", UI_STEP_DONE },
+    { "eFuse sealed. 4 layers active.", "eFuse versiegelt. 4 Schichten aktiv.", UI_STEP_DONE },
+    { "5 layers active. Quantum-ready.", "5 Schichten aktiv. Quantensicher.", UI_STEP_DONE },
+    { "Creating contact...", "Kontakt wird erstellt …", UI_STEP_WORKING },
+    { "Contact creation failed", "Kontakt konnte nicht erstellt werden", UI_STEP_PROBLEM },
+    { "Fetching link...", "Link wird abgerufen …", UI_STEP_WORKING },
+    { "Invitation received!", "Einladung empfangen", UI_STEP_WORKING },
+    { "Connecting to peer...", "Verbinde mit dem Kontakt …", UI_STEP_WORKING },
+    { "Key exchange...", "Schlüsselaustausch …", UI_STEP_WORKING },
+    { "X3DH key agreement...", "X3DH-Schlüsselvereinbarung …", UI_STEP_WORKING },
+    { "Sending confirmation...", "Bestätigung wird gesendet …", UI_STEP_WORKING },
+    { "Waiting for peer...", "Warte auf den Kontakt …", UI_STEP_WORKING },
+    { "Decrypting peer info...", "Kontaktdaten werden entschlüsselt …", UI_STEP_WORKING },
+    { "Peer info received!", "Kontaktdaten empfangen", UI_STEP_WORKING },
+    { "Name received!", "Name empfangen", UI_STEP_WORKING },
+    { "Connected!", "Verbunden", UI_STEP_DONE },
+    { "Peer unreachable, retrying...", "Kontakt nicht erreichbar, neuer Versuch …", UI_STEP_PROBLEM },
+    { "Invitation no longer valid", "Einladung nicht mehr gültig", UI_STEP_PROBLEM },
+    { "Peer app too old", "App des Kontakts zu alt", UI_STEP_PROBLEM },
+    { "Contact changes relay...", "Kontakt wechselt das Relay …", UI_STEP_WORKING },
+    { "Contact changed relay", "Kontakt hat das Relay gewechselt", UI_STEP_DONE },
+    { "Relay change failed", "Relay-Wechsel fehlgeschlagen", UI_STEP_PROBLEM },
+    { "Contact's queue is full", "Warteschlange des Kontakts ist voll", UI_STEP_PROBLEM },
+    /* found by grep beyond the briefing's table */
+    { "32 messages wait for this contact: not sent", "32 Nachrichten warten auf diesen Kontakt: nicht gesendet",
+      UI_STEP_PROBLEM },
+    { "Connected", "Verbunden", UI_STEP_DONE },
+    { "Relay SMP version not supported", "SMP-Version des Relays nicht unterstützt", UI_STEP_PROBLEM },
+    { "Relay not authenticated", "Relay nicht authentifiziert", UI_STEP_PROBLEM },
+    { "Relay unreachable", "Relay nicht erreichbar", UI_STEP_PROBLEM },
+    { "Tor not ready", "Tor nicht bereit", UI_STEP_PROBLEM },
+    { "Connection cancelled", "Verbindung abgebrochen", UI_STEP_PROBLEM },
+    { "Relay connection failed", "Relay-Verbindung fehlgeschlagen", UI_STEP_PROBLEM },
+    /* Phone 19: mute */
+    { "Mute on: nothing arrives", "Stumm: Es kommt nichts an", UI_STEP_INFO },
+    { "Mute off", "Stumm aus", UI_STEP_INFO },
+};
+
+static int step_find(const char *en, size_t n)
+{
+    for (size_t i = 0; i < sizeof(s_steps) / sizeof(s_steps[0]); i++) {
+        if (strlen(s_steps[i].en) == n && strncmp(en, s_steps[i].en, n) == 0) return (int)i;
+    }
+    return -1;
+}
+
+bool ui_status_step(const char *en, char *out, size_t cap, int *kind)
+{
+    if (!en || !out || !cap) return false;
+    int i = step_find(en, strlen(en));
+    if (i >= 0) {
+        snprintf(out, cap, "%s", s_lang == UI_LANG_DE ? s_steps[i].de : s_steps[i].en);
+        *kind = s_steps[i].kind;
+        return true;
+    }
+    /* the relay's reconnect: "<error>. Retry in N s" */
+    const char *r = strstr(en, ". Retry in ");
+    unsigned long sec;
+    if (r && sscanf(r, ". Retry in %lu s", &sec) == 1) {
+        i = step_find(en, (size_t)(r - en));
+        if (i < 0) return false;
+        if (s_lang == UI_LANG_DE) snprintf(out, cap, "%s. Neuer Versuch in %lu s", s_steps[i].de, sec);
+        else snprintf(out, cap, "%s. Retry in %lu s", s_steps[i].en, sec);
+        *kind = UI_STEP_PROBLEM;
+        return true;
+    }
+    return false;
+}
 
 const char *ui_core_text(const char *text)
 {

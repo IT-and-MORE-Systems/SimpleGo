@@ -245,6 +245,20 @@ void ui_nav_rise(ui_page_t *p, lv_obj_t *obj, uint16_t delay, ui_rise_kind_t kin
     lv_obj_refresh_ext_draw_size(obj);
 }
 
+void ui_nav_rise_forget(ui_page_t *p, lv_obj_t *obj)
+{
+    if (!p || !obj) return;
+    for (int i = 0; i < p->n_rise;) {
+        if (p->rise[i].obj == obj) {
+            lv_obj_remove_event_cb(obj, rise_ext);
+            p->n_rise--;
+            memmove(&p->rise[i], &p->rise[i + 1], (size_t)(p->n_rise - i) * sizeof(p->rise[0]));
+        } else {
+            i++;
+        }
+    }
+}
+
 void ui_nav_rise_clear(ui_page_t *p)
 {
     if (!p) return;

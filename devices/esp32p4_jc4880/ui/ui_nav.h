@@ -168,6 +168,10 @@ void ui_nav_rise(ui_page_t *p, lv_obj_t *obj, uint16_t delay, ui_rise_kind_t kin
 
 /** Forget the page's rising elements (before it registers new ones) */
 void ui_nav_rise_clear(ui_page_t *p);
+/** obj is about to be deleted: it leaves p's rising elements (Phone 18s:
+ *  a row that left the chat stayed listed, and the next rebuild of the
+ *  list read the freed object). */
+void ui_nav_rise_forget(ui_page_t *p, lv_obj_t *obj);
 
 /** A wait_ready page has its content: the push that waits for it starts */
 void ui_nav_ready(ui_page_t *p);

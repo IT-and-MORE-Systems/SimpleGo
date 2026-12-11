@@ -655,7 +655,11 @@ static lv_obj_t *info_line(conv_ctx_t *c, const char *text)
 /* Phone 17c: the hint of an empty chat stays only while it is empty */
 static void empty_gone(conv_ctx_t *c)
 {
-    if (c->empty) lv_obj_delete(c->empty);
+    if (c->empty) {
+        ui_page_t *tp = ui_nav_top();
+        if (tp && tp->ctx == c) ui_nav_rise_forget(tp, c->empty);
+        lv_obj_delete(c->empty);
+    }
     c->empty = NULL;
 }
 
@@ -939,6 +943,7 @@ static void out_change(ui_page_t *p)
     row_span(row, &ry0, &ry1);
     row_span(above, &a0, &a1);
     row_span(below, &b0, &b1);
+    ui_nav_rise_forget(p, row);
     lv_obj_delete(row);
     lv_obj_update_layout(p->root);
     int32_t na0, na1, nb0, nb1;
@@ -1030,7 +1035,10 @@ void ui_conv_remove_row(lv_obj_t *row)
         /* one is still waiting: it goes now */
         lv_obj_t *prev = s_out.row;
         out_stop();
-        if (prev && lv_obj_is_valid(prev)) lv_obj_delete(prev);
+        if (prev && lv_obj_is_valid(prev)) {
+            ui_nav_rise_forget(p, prev);
+            lv_obj_delete(prev);
+        }
     }
     s_out.row = row;
     s_out.t0 = lv_tick_get();

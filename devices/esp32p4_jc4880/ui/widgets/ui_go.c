@@ -25,6 +25,7 @@
 #include "ui_spring.h"
 #include "ui_nav.h"
 #include "ui_bg.h"
+#include "ui_statusbar.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -49,19 +50,26 @@ static const char *TAG = "UI_GO";
 #define SCALE_LIT   271                             /* the lit look: scale(1.06) */
 #define CHEV_Y      (UI_DOCK_H - 41 - 18)
 #define CHEV_M      6                               /* glow margin of the chevron images */
+#define LINE_BOX    60                              /* Phone 19: the pulse line's 100 box, px */
 
 typedef struct {
     ui_go_cb_t cb;
     ui_go_mode_t mode;
-    lv_obj_t *dock, *pill, *lbox, *rbox, *cap_l, *cap_r, *mid, *label, *sheen;
+    lv_obj_t *dock, *midl, *pill, *lbox, *rbox, *cap_l, *cap_r, *mid, *label, *sheen;
     lv_obj_t *glow_l, *glow_r, *glow_mid;   /* the glow below the body */
     lv_obj_t *rclip, *rimg, *lclip, *limg, *search;
     lv_obj_t *chev[6];
     /* Phone 17b: the connection */
     ui_go_status_t st;
     lv_obj_t *ring_l, *ring_r, *ring_mid;   /* the rim alone (connecting) */
-    lv_obj_t *spin;             /* the turning arc (connecting) */
-    lv_timer_t *pulse;          /* the pulse and the arc, 30 fps */
+    lv_obj_t *line;             /* Phone 19: the pulse line (connecting) */
+    lv_obj_t *burst;            /* the light ring when GO connects */
+    lv_obj_t *flash_l, *flash_r;    /* the rim glow's flash when GO connects */
+    int64_t conn_t0;            /* GO connected: its animation started */
+    bool conn_on;               /* the animation runs */
+    int32_t line_opa;           /* 0..255: the line fades out when connected */
+    int32_t lab_scale, lab_opa; /* "GO" fading in (256, 255 at rest) */
+    lv_timer_t *pulse;          /* the pulse and the line, 60 fps */
     int64_t pulse_t0;
     int pulse_k;                /* the pulse glow's step drawn */
     bool pulse_on;
@@ -231,6 +239,8 @@ static void pill_geometry(int32_t ext, int32_t dir)
     lv_obj_set_pos(g->ring_r, w - GO_D / 2 - half, BODY_M);
     lv_obj_set_pos(g->glow_l, 0, 0);
     lv_obj_set_pos(g->glow_r, w - GO_D / 2 - half, 0);
+    lv_obj_set_pos(g->flash_l, 0, 0);
+    lv_obj_set_pos(g->flash_r, w - GO_D / 2 - half, 0);
     if (w > GO_D) {
         lv_obj_set_hidden(g->mid, false);
         lv_obj_set_pos(g->mid, GO_D / 2, -pad);
@@ -288,18 +298,18 @@ static void go_apply(void)
                                : st_shows(UI_GO_ST_OFFLINE) ? &ui_img_go_label_off : s_label_img[blur];
     lv_image_set_src(g->label, lsrc);
     lv_obj_set_pos(g->label, w / 2 - 40 + gx, GO_D / 2 - 32 + gy);
-    lv_image_set_scale(g->label, (uint32_t)(256 - (256 * 45 / 100) * out / 1024));
-    lv_obj_set_style_image_opa(g->label, (lv_opa_t)(255 - 255 * out / 1024), 0);
-    /* Phone 17b: connecting, the turning arc stands for "GO" and moves as
-     * it would */
-    bool spin = st_shows(UI_GO_ST_CONNECTING);
-    lv_obj_set_hidden(g->label, spin);
-    lv_obj_set_hidden(g->spin, !spin);
-    if (spin) {
-        lv_obj_set_pos(g->spin, w / 2 - 17 + gx, GO_D / 2 - 17 + gy);
-        lv_image_set_scale(g->spin, (uint32_t)(256 - (256 * 45 / 100) * out / 1024));
-        lv_obj_set_style_image_opa(g->spin, (lv_opa_t)(255 - 255 * out / 1024), 0);
+    lv_image_set_scale(g->label, (uint32_t)((256 - (256 * 45 / 100) * out / 1024) * g->lab_scale / 256));
+    lv_obj_set_style_image_opa(g->label, (lv_opa_t)((255 - 255 * out / 1024) * g->lab_opa / 255), 0);
+    /* Phone 19: connecting, the pulse line stands for "GO" and moves as it
+     * would; connected, it fades out while "GO" comes */
+    bool line = g->look == UI_GO_LOOK_REST && (g->st == UI_GO_ST_CONNECTING || (g->conn_on && g->line_opa > 0));
+    lv_obj_set_hidden(g->label, g->look == UI_GO_LOOK_REST && g->st == UI_GO_ST_CONNECTING);
+    lv_obj_set_hidden(g->line, !line);
+    if (line) {
+        lv_obj_set_pos(g->line, w / 2 - LINE_BOX / 2 + gx, GO_D / 2 - LINE_BOX / 2 + gy);
+        lv_obj_set_style_opa(g->line, (lv_opa_t)((255 - 255 * out / 1024) * g->line_opa / 255), 0);
     }
+    lv_obj_set_pos(g->burst, w / 2 - lv_obj_get_width(g->burst) / 2, GO_D / 2 - lv_obj_get_height(g->burst) / 2);
 
     /* the action labels: wipe in from the far end, slide in by 26 px */
     int32_t on_r = axis == 'x' && g->dir > 0 ? inn : 0;
@@ -655,8 +665,11 @@ void ui_go_pose(ui_go_mode_t m, ui_go_look_t look)
 /* ---- the connection (Phone 17b) ---- */
 
 #define PULSE_MS    1600
-#define SPIN_MS     1100
-#define PULSE_FPS_MS 33
+#define TRACE_MS    2800        /* the trace: dashoffset 150 to -150, linear (Sascha: 1.4 s was too fast) */
+#define CONN_MS     840         /* GO connected: the light ring's run */
+#define LABEL_MS    660         /* "GO" scales .6, 1.08, 1.0 */
+#define LINE_OUT_MS 260         /* the line fades out */
+#define PULSE_FPS_MS 16        /* Phone 19: the trace moves at 60 fps */
 
 /* MainConnecting's sgpulse: 0 at 0 % and 100 %, 1 at 50 %, ease-in-out
  * on each half (1024 = 1) */
@@ -682,14 +695,121 @@ static void pulse_paint(void)
         g->pulse_k = k;
         glow_paint();
     }
-    lv_image_set_rotation(g->spin, (int32_t)((ms % SPIN_MS) * 3600 / SPIN_MS));
+    lv_obj_invalidate(g->line);
     press_mark();
+}
+
+/* GO connected (Phone 19): the line fades out, "GO" fades in at scale .6,
+ * 1.08, 1.0, a light ring grows .9 to 1.35 and fades, the rim glow
+ * flashes to 0 0 46px .85 and settles at rest (0 0 18px .35) */
+static void conn_paint(void)
+{
+    go_t *g = &s_go;
+    int32_t ms = (int32_t)((esp_timer_get_time() - g->conn_t0) / 1000);
+    if (ms >= CONN_MS) {
+        g->conn_on = false;
+        g->line_opa = 0;
+        g->lab_scale = 256;
+        g->lab_opa = 255;
+        lv_obj_set_hidden(g->burst, true);
+        lv_obj_set_hidden(g->flash_l, true);
+        lv_obj_set_hidden(g->flash_r, true);
+        go_apply();
+        pulse_sync();
+        return;
+    }
+    g->line_opa = LV_MAX(0, 255 - 255 * ms / LINE_OUT_MS);
+    int32_t u = LV_MIN(1024, ms * 1024 / LABEL_MS);
+    int32_t s;                              /* 1024 = 1 */
+    if (u < 614) s = 614 + (1106 - 614) * ui_bezier(u * 1024 / 614, 0.0f, 0.0f, 0.58f, 1.0f) / 1024;
+    else s = 1106 - 82 * ui_bezier((u - 614) * 1024 / 410, 0.42f, 0.0f, 0.58f, 1.0f) / 1024;
+    g->lab_scale = s / 4;
+    g->lab_opa = LV_MIN(255, 255 * u / 512);
+    int32_t v = ms * 1024 / CONN_MS;
+    int32_t e = ui_bezier(v, 0.0f, 0.0f, 0.58f, 1.0f);
+    int32_t d = GO_D * (922 + 461 * e / 1024) / 1024;   /* .9 .. 1.35 */
+    lv_obj_set_hidden(g->burst, false);
+    lv_obj_set_size(g->burst, d, d);
+    lv_obj_set_style_opa(g->burst, (lv_opa_t)(255 - 255 * e / 1024), 0);
+    lv_opa_t fo = (lv_opa_t)(255 - 255 * e / 1024);
+    bool fl = !g->glow_off;
+    lv_obj_set_hidden(g->flash_l, !fl);
+    lv_obj_set_hidden(g->flash_r, !fl);
+    lv_obj_set_style_image_opa(g->flash_l, fo, 0);
+    lv_obj_set_style_image_opa(g->flash_r, fo, 0);
+    go_apply();
+}
+
+/* the pulse line, M8 52H34L40 40L46 66L52 30L58 58L62 52H92 in a 100 box:
+ * a base line #FFF3C4 .18 and a trace #EACB6B with round caps, dash 70
+ * gap 80, its offset 150 to -150 in 1.4 s */
+static const float s_pl[][2] = {
+    { 8, 52 }, { 34, 52 }, { 40, 40 }, { 46, 66 }, { 52, 30 }, { 58, 58 }, { 62, 52 }, { 92, 52 },
+};
+#define PL_N        ((int)(sizeof(s_pl) / sizeof(s_pl[0])))
+
+static void pl_seg(lv_layer_t *layer, lv_draw_line_dsc_t *d, const lv_area_t *a, float s0, float s1)
+{
+    float acc = 0;
+    float k = (float)LINE_BOX / 100.0f;
+    for (int i = 0; i + 1 < PL_N && acc < s1; i++) {
+        float dx = s_pl[i + 1][0] - s_pl[i][0], dy = s_pl[i + 1][1] - s_pl[i][1];
+        float len = sqrtf(dx * dx + dy * dy);
+        float a0 = LV_MAX(s0, acc), a1 = LV_MIN(s1, acc + len);
+        if (a1 > a0) {
+            float t0 = (a0 - acc) / len, t1 = (a1 - acc) / len;
+            d->p1.x = a->x1 + (s_pl[i][0] + dx * t0) * k;
+            d->p1.y = a->y1 + (s_pl[i][1] + dy * t0) * k;
+            d->p2.x = a->x1 + (s_pl[i][0] + dx * t1) * k;
+            d->p2.y = a->y1 + (s_pl[i][1] + dy * t1) * k;
+            lv_draw_line(layer, d);
+        }
+        acc += len;
+    }
+}
+
+static void line_draw(lv_event_t *e)
+{
+    go_t *g = &s_go;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_target_obj(e), &a);
+    static float total;
+    if (!total) {
+        for (int i = 0; i + 1 < PL_N; i++) {
+            float dx = s_pl[i + 1][0] - s_pl[i][0], dy = s_pl[i + 1][1] - s_pl[i][1];
+            total += sqrtf(dx * dx + dy * dy);
+        }
+    }
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.round_start = 1;
+    d.round_end = 1;
+    d.color = lv_color_hex(0xFFF3C4);
+    d.opa = 46;                             /* .18 */
+    d.width = 2;
+    pl_seg(layer, &d, &a, 0, total);
+    if (g->st != UI_GO_ST_CONNECTING) return;      /* connected: the base fades alone */
+    /* the dashes: visible where (s + offset) mod 150 < 70 */
+    int64_t ms = (esp_timer_get_time() - g->pulse_t0) / 1000;
+    float off = 150.0f - 300.0f * (float)(ms % TRACE_MS) / TRACE_MS;
+    /* the trace alone, crisp: wide translucent strokes as its 4 px glow
+     * read as a blur over the line (Sascha) */
+    d.color = lv_color_hex(0xEACB6B);
+    d.width = 2;                            /* stroke 3 of the 100 box at 60 px */
+    d.opa = LV_OPA_COVER;
+    for (int k = -3; k <= 3; k++) {
+        float s0 = k * 150.0f - off, s1 = s0 + 70.0f;
+        if (s1 <= 0 || s0 >= total) continue;
+        pl_seg(layer, &d, &a, LV_MAX(0.0f, s0), LV_MIN(total, s1));
+    }
 }
 
 static void pulse_cb(lv_timer_t *t)
 {
     (void)t;
-    pulse_paint();
+    if (s_go.conn_on) conn_paint();
+    else pulse_paint();
 }
 
 /* the pulse runs while it shows: connecting, at rest, GO in a shown dock */
@@ -697,12 +817,13 @@ static void pulse_sync(void)
 {
     go_t *g = &s_go;
     if (!g->pulse) return;
-    bool run = st_shows(UI_GO_ST_CONNECTING) && !lv_obj_is_hidden(g->dock) && s_go.mode != UI_GO_OFF;
+    bool run = (st_shows(UI_GO_ST_CONNECTING) || g->conn_on) && !lv_obj_is_hidden(g->dock)
+               && s_go.mode != UI_GO_OFF;
     if (run == g->pulse_on) return;
     g->pulse_on = run;
     if (run) {
         lv_timer_resume(g->pulse);
-        pulse_paint();
+        if (!g->conn_on) pulse_paint();
     } else {
         lv_timer_pause(g->pulse);
     }
@@ -714,11 +835,28 @@ void ui_go_set_status(ui_go_status_t st)
     if (!g->dock || st == g->st) return;
     static const char *const name[] = { "connected", "connecting", "offline" };
     ESP_LOGI(TAG, "GO status %s", name[st]);  // log-ok: fixed state name, no user data
+    ui_go_status_t was = g->st;
     g->st = st;
+    /* Phone 19: connected after connecting, at rest in a shown dock: the
+     * arrival; otherwise at once */
+    g->conn_on = false;
+    g->line_opa = 255;
+    g->lab_scale = 256;
+    g->lab_opa = 255;
+    lv_obj_set_hidden(g->burst, true);
+    lv_obj_set_hidden(g->flash_l, true);
+    lv_obj_set_hidden(g->flash_r, true);
+    if (st == UI_GO_ST_ONLINE && was == UI_GO_ST_CONNECTING && g->look == UI_GO_LOOK_REST
+        && g->mode != UI_GO_OFF && !lv_obj_is_hidden(g->dock)) {
+        g->conn_on = true;
+        g->conn_t0 = esp_timer_get_time();
+        g->lab_scale = 154;
+        g->lab_opa = 0;
+        ESP_LOGI(TAG, "GO connected: arrival");     // log-ok: no user data
+    }
     if (st == UI_GO_ST_CONNECTING) {
         g->pulse_t0 = esp_timer_get_time();
         g->pulse_k = 0;
-        lv_image_set_rotation(g->spin, 0);
         lv_obj_set_style_image_opa(g->ring_l, 115, 0);
         lv_obj_set_style_image_opa(g->ring_r, 115, 0);
         lv_obj_set_style_image_opa(g->ring_mid, 115, 0);
@@ -740,6 +878,8 @@ ui_go_status_t ui_go_status(void)
 
 static void fire(ui_go_gesture_t gesture, int x, int y)
 {
+    /* the Dock open: GO is faded out and does nothing */
+    if (ui_dockbar_open()) return;
     static const char *const name[] = { "tap", "down", "left", "right", "double tap", "hold" };
     ESP_LOGI(TAG, "GO %s", name[gesture]);  // log-ok: fixed gesture name, no user data
     /* the double tap follows a tap whose transition still runs */
@@ -955,18 +1095,25 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     lv_obj_set_style_border_width(dock, 1, 0);
     lv_obj_set_style_border_color(dock, UI_COL(UI_C_LINE), 0);
     g->dock = dock;
+    ui_statusbar_init(screen, dock);    /* Phone 19: behind the dock */
+    /* Phone 19: GO and its chevrons in one layer, which the Dock's slide
+     * moves with parallax and fades (ui_dockbar.c) */
+    lv_obj_t *midl = ui_box(dock);
+    lv_obj_set_size(midl, UI_W, UI_DOCK_H);
+    ui_overflow(midl, 64);
+    g->midl = midl;
 
     /* chevrons: 10 x 18, 2 px apart, 10 px from the button, bottom 41 px;
      * .2 .45 .8 with the brightest next to the button */
     for (int i = 0; i < 3; i++) {
-        g->chev[i] = img(dock, &ui_img_go_chev_l);
+        g->chev[i] = img(midl, &ui_img_go_chev_l);
         lv_obj_set_pos(g->chev[i], GO_HOME_X - 10 - 34 + i * 12 - CHEV_M, CHEV_Y - CHEV_M);
-        g->chev[3 + i] = img(dock, &ui_img_go_chev_r);
+        g->chev[3 + i] = img(midl, &ui_img_go_chev_r);
         lv_obj_set_pos(g->chev[3 + i], GO_HOME_X + GO_D + 10 + i * 12 - CHEV_M, CHEV_Y - CHEV_M);
     }
 
     /* the button: the pill with its parts; the glow spills over the dock */
-    lv_obj_t *pill = ui_box(dock);
+    lv_obj_t *pill = ui_box(midl);
     g->pill = pill;
     lv_obj_set_clickable(pill, true);
     ui_overflow(pill, BODY_M + 8);
@@ -980,6 +1127,11 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     g->glow_l = glow_img(g->lbox, s_glow[0][0]);
     g->glow_r = glow_img(g->rbox, s_glow[0][2]);
     g->glow_mid = glow_img(pill, s_glow[0][1]);
+    /* Phone 19: the flash of the rim glow when GO connects */
+    g->flash_l = glow_img(g->lbox, &ui_img_go_flash_l);
+    g->flash_r = glow_img(g->rbox, &ui_img_go_flash_r);
+    lv_obj_set_hidden(g->flash_l, true);
+    lv_obj_set_hidden(g->flash_r, true);
     lv_image_set_inner_align(g->glow_mid, LV_IMAGE_ALIGN_TILE);
     memcpy(g->glow_src, s_glow[0], sizeof(g->glow_src));
     g->cap_l = img(g->lbox, &ui_img_go_cap_l);
@@ -997,9 +1149,22 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     lv_obj_set_hidden(g->ring_mid, true);
     g->label = img(pill, &ui_img_go_label_0);
     lv_image_set_pivot(g->label, 40, 32);
-    g->spin = img(pill, &ui_img_go_spin);
-    lv_image_set_pivot(g->spin, 17, 17);
-    lv_obj_set_hidden(g->spin, true);
+    g->line = ui_box(pill);
+    lv_obj_set_size(g->line, LINE_BOX, LINE_BOX);
+    ui_overflow(g->line, 8);
+    lv_obj_add_event_cb(g->line, line_draw, LV_EVENT_DRAW_MAIN, NULL);
+    lv_obj_set_hidden(g->line, true);
+    g->line_opa = 255;
+    g->lab_scale = 256;
+    g->lab_opa = 255;
+    g->burst = ui_box(pill);
+    lv_obj_set_style_radius(g->burst, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(g->burst, 3, 0);
+    lv_obj_set_style_border_color(g->burst, lv_color_hex(0xFFF3C4), 0);
+    lv_obj_set_style_border_opa(g->burst, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(g->burst, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(g->burst, GO_D, GO_D);
+    lv_obj_set_hidden(g->burst, true);
     g->pulse = lv_timer_create(pulse_cb, PULSE_FPS_MS, NULL);
     lv_timer_pause(g->pulse);
     bool de = ui_lang() == UI_LANG_DE;
@@ -1019,6 +1184,7 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     lv_obj_add_event_cb(pill, btn_event, LV_EVENT_PRESS_LOST, NULL);
 
     g->mode = UI_GO_HOME;
+    ui_dockbar_init(dock, midl);
     ui_go_set_mode(UI_GO_OFF);
     ui_go_rest();
 }
@@ -1041,6 +1207,7 @@ void ui_go_set_mode(ui_go_mode_t m)
     ui_go_mode_t was = g->mode;
     g->mode = m;
     lv_obj_set_hidden(g->dock, m == UI_GO_OFF);
+    ui_dockbar_mode(m);
     if (m == UI_GO_OFF || was == UI_GO_OFF) {
         /* the dock appears or goes: no fade */
         lv_anim_delete(&g->chev_opa, chev_exec);
@@ -1050,6 +1217,7 @@ void ui_go_set_mode(ui_go_mode_t m)
         chev_fade(chev_wanted());
     }
     pulse_sync();
+    ui_go_status_bar_sync();
 }
 
 ui_go_mode_t ui_go_mode(void)
@@ -1064,7 +1232,7 @@ lv_obj_t *ui_go_dock(void)
 
 void ui_go_front(void)
 {
-    if (s_go.dock) lv_obj_move_foreground(s_go.dock);
+    if (s_go.dock) ui_statusbar_front();
 }
 
 void ui_go_accent(void)
@@ -1075,5 +1243,6 @@ void ui_go_accent(void)
     for (size_t i = 0; i < sizeof(glows) / sizeof(glows[0]); i++) {
         if (glows[i]) lv_obj_set_style_image_recolor(glows[i], UI_COL(UI_C_ACC), 0);
     }
+    ui_go_handles_sync();           /* Phone 19: the handles' edges */
     lv_obj_invalidate(g->dock);
 }

@@ -14,6 +14,8 @@
 #include "simplego_core.h"
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
+#include "ui_dock.h"
+#include "widgets/ui_statusbar.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -122,6 +124,7 @@ void ui_appear_load(void)
     ui_accent_apply_now(s_appear.accent);
     ui_go_accent();
     ui_bg_dock_sync();
+    ui_dock_load();                 /* Phone 19: the handles and Settings > GO */
 }
 
 const ui_bg_prefs_t *ui_bg_prefs(void)
@@ -264,6 +267,7 @@ void ui_core_event(const sg_event_t *e)
     lvgl_port_lock(0);
     if (e->type == SG_EVT_UPDATE_STATUS) link_tick(NULL);     /* the relay's state changed */
     ui_nav_event(e);
+    ui_lock_event(e);               /* Phone 19: the standby hint */
     if (e->type == SG_EVT_HISTORY_BATCH) smp_history_batch_count = 0;   /* the batch is read */
     lvgl_port_unlock();
 }
@@ -375,6 +379,8 @@ static int64_t s_link_lost;     /* when the link was lost (0: connected) */
 
 static ui_go_status_t link_status(void)
 {
+    /* Phone 19: mute disconnects on purpose: GO grey, no attempts */
+    if (ui_dock_muted()) return UI_GO_ST_OFFLINE;
     bool wifi = p4_wifi_is_up();
     sg_relay_link_t l = smp_relay_link();
     if (wifi && l == SG_RELAY_LINK_ONLINE) {
@@ -388,10 +394,29 @@ static ui_go_status_t link_status(void)
     return now - s_link_lost >= LINK_OFFLINE_US ? UI_GO_ST_OFFLINE : UI_GO_ST_CONNECTING;
 }
 
+/* Phone 19 addendum 1: the Wi-Fi's steps in the status bar, as the
+ * T-Deck's main.c shows them (the core's steps come as its status lines) */
+static void link_step(ui_go_status_t st)
+{
+    (void)st;
+    static int wifi = -1;               /* -1 unknown, 0 connecting, 1 up */
+    if (ui_dock_muted()) {
+        wifi = -1;                      /* mute: no steps; after it, anew */
+        return;
+    }
+    int now = p4_wifi_is_up() ? 1 : p4_wifi_has_network() ? 0 : -1;
+    if (now == wifi) return;
+    wifi = now;
+    if (now == 0) ui_statusbar_local("Connecting to WiFi...");
+    else if (now == 1) ui_statusbar_local("WiFi connected");
+}
+
 static void link_tick(lv_timer_t *t)
 {
     (void)t;
-    ui_go_set_status(link_status());
+    ui_go_status_t st = link_status();
+    ui_go_set_status(st);
+    link_step(st);
 }
 
 /* the UI starts (after the boot or an unlock): connecting until the core
@@ -400,7 +425,9 @@ static void link_start(void)
 {
     static lv_timer_t *t;
     s_link_lost = esp_timer_get_time();
-    ui_go_set_status(link_status());
+    ui_go_status_t st = link_status();
+    ui_go_set_status(st);
+    link_step(st);
     if (!t) t = lv_timer_create(link_tick, LINK_TICK_MS, NULL);
 }
 

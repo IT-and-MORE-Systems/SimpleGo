@@ -103,6 +103,16 @@ void ui_lock_opened(void);
  *  the rest down without a restart (ui_lock_wait_closed). */
 void ui_lock_now(void);
 
+/** Phone 19: the two locks. Deactivated: the lock above (network off,
+ *  keys wiped). Standby: the calculator over the open profile, which stays
+ *  connected and keeps receiving (ui_lock.c). ui_lock_now does what
+ *  Settings > GO says. */
+void ui_lock_deactivate(void);
+void ui_lock_standby(void);
+bool ui_lock_standby_on(void);
+/** A core event (the LVGL task): the standby hint follows the messages */
+void ui_lock_event(const sg_event_t *e);
+
 /** app_main, after simplego_core_run returned: blocks until a lock. */
 void ui_lock_wait_closed(void);
 

@@ -120,4 +120,19 @@ void ui_go_sheen(void);
  *  390 px artboard, 135 px from the centre */
 #define UI_GO_SIDE  135
 
+/* ---- Phone 19: the Dock's side handles (ui_dockbar.c) ---- */
+
+/** Made with the dock: the handles, their panels, under GO's layer mid */
+void ui_dockbar_init(lv_obj_t *dock, lv_obj_t *mid);
+/** The dock shows for a page of kind m: the handles with HOME and CHAT */
+void ui_dockbar_mode(ui_go_mode_t m);
+/** The Dock is open (or moving) */
+bool ui_dockbar_open(void);
+/** Closed at once, the help gone (a lock, a page change) */
+void ui_dockbar_shut(void);
+/** The handles and tiles as the settings are now (ui_dock.h) */
+void ui_go_handles_sync(void);
+/** The status bar as Settings > GO says (on or off) */
+void ui_go_status_bar_sync(void);
+
 #endif /* UI_GO_H */

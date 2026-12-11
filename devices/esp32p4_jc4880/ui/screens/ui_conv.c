@@ -20,6 +20,7 @@
 #include "widgets/ui_fx.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_emoji_pal.h"
+#include "widgets/ui_statusbar.h"
 #include "ui_spring.h"
 #include "p4_memwatch.h"
 #include "p4_files.h"
@@ -121,6 +122,7 @@ typedef struct {
     } rid[32];                  /* a batch holds 20 */
     int n_rid;
     char name[40];
+    bool stale;                 /* Phone 19: a message came on standby, not loaded */
 } conv_ctx_t;
 
 /* top-level rows of the list, for the fly-in (lv_obj user data) */
@@ -1346,7 +1348,7 @@ static geom_t geom(const conv_ctx_t *c, cs_t cs)
     int32_t ex = (c->lines - 1) * line_h(c);
     if (!c->alt) {
         int32_t panel = (cs == CS_KB || cs == CS_EMOJI) ? PANEL_H : 0;
-        g.field_y = UI_H - DOCK_H - panel - FIELD_H - ex;
+        g.field_y = UI_H - DOCK_H - ui_statusbar_lift() - panel - FIELD_H - ex;
         g.list_b = cs == CS_TRAY ? g.field_y - TRAY_H : g.field_y;
     } else {
         int32_t kb = cs == CS_KB ? PANEL_H : 0;
@@ -1378,8 +1380,9 @@ static void lay_out(ui_page_t *p)
         lv_obj_set_height(c->field, FIELD_H + ex);
         lv_obj_set_y(c->tray, g.field_y - TRAY_H);
         lv_obj_set_hidden(c->tray, c->cs != CS_TRAY);
-        if (c->kb) lv_obj_align(c->kb, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - PANEL_H);
-        if (c->pal) lv_obj_align(c->pal, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - PANEL_H);
+        int32_t lift = ui_statusbar_lift();     /* Phone 19: the status bar under the panel */
+        if (c->kb) lv_obj_align(c->kb, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - lift - PANEL_H);
+        if (c->pal) lv_obj_align(c->pal, LV_ALIGN_TOP_LEFT, 0, UI_H - DOCK_H - lift - PANEL_H);
     } else {
         lv_obj_set_pos(c->bar, 0, g.bar_y);
         lv_obj_set_height(c->bar, g.pill_h + 2 * BAR_M);
@@ -1401,6 +1404,16 @@ static void lay_out(ui_page_t *p)
      * top: a scroll of the shorter field would leave rows empty) */
     lv_obj_scroll_to_y(c->ta, 0, LV_ANIM_OFF);
     lv_textarea_set_cursor_pos(c->ta, lv_textarea_get_cursor_pos(c->ta));
+}
+
+/* Phone 19: the status bar came or went: the field moves with it */
+void ui_conv_status_bar_changed(void)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || !p->ctx) return;
+    conv_ctx_t *c = p->ctx;
+    if (c->alt) return;                 /* the alternative layout has no dock */
+    lay_out(p);
 }
 
 /* the field grows with its text up to four lines, then scrolls; the
@@ -2189,7 +2202,12 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
         if (e->contact_idx == c->idx) render_batch(p);
         break;
     case SG_EVT_MESSAGE:
-        if (e->contact_idx == c->idx && !e->is_outgoing) reload_soon(c);
+        /* Phone 19: on standby nothing is read (a reload marks it read):
+         * the chat loads once it shows again */
+        if (e->contact_idx == c->idx && !e->is_outgoing) {
+            if (ui_lock_standby_on()) c->stale = true;
+            else reload_soon(c);
+        }
         break;
     case SG_EVT_MSG_EXPIRED:
         if (e->contact_idx == c->idx) expired(c, e->text);
@@ -2206,7 +2224,10 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
             found = true;
         }
         /* a reload since: the history has it with its state */
-        if (!found && ui_nav_top() == p) reload_soon(c);
+        if (!found && ui_nav_top() == p) {
+            if (ui_lock_standby_on()) c->stale = true;
+            else reload_soon(c);
+        }
         break;
     }
     case SG_EVT_CONNECT_DONE:
@@ -2259,10 +2280,20 @@ static void conv_tick(ui_page_t *p)
     enc_paint(p->ctx);
 }
 
+/* Phone 19: back from standby, what arrived meanwhile loads (and is read) */
+static void conv_shown(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    if (!c->stale) return;
+    c->stale = false;
+    reload_soon(c);
+}
+
 const ui_page_def_t ui_pg_conv = {
     .name = "conversation",
     .build = conv_build,
     .destroy = conv_destroy,
+    .shown = conv_shown,
     .event = conv_event,
     .tick = conv_tick,
     .ctx_size = sizeof(conv_ctx_t),

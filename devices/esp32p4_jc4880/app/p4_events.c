@@ -18,6 +18,7 @@
 #include "p4_wifi.h"
 #include "simplego_core.h"
 #include "ui_main.h"
+#include "widgets/ui_statusbar.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -243,6 +244,9 @@ static void event_task(void *arg)
 static void on_core_event(const sg_event_t *evt, void *ctx)
 {
     (void)ctx;
+    /* Phone 19 addendum 1: every status line to the status bar, in order
+     * (it shows only the lines of its step table) */
+    if (evt->type == SG_EVT_BOOT_STATUS || evt->type == SG_EVT_UPDATE_STATUS) ui_statusbar_core(evt->text);
     if (evt->type == SG_EVT_BOOT_STATUS) {
         /* the core repeats a waiting text twice a second: log changes */
         static char last[64];

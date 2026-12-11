@@ -930,13 +930,20 @@ static void out_change(ui_page_t *p)
     lv_obj_t *kid[OUT_ROWS];
     bool shown[OUT_ROWS];
     int nk = 0;
+    /* a row cut by the list's top or bottom edge has only its visible part
+     * in the layer: it fades in where it is now instead, and the moving
+     * bands start below it (end above it) */
+    int32_t top = H, end = lb;
     for (int32_t i = 0; i < n && nk < OUT_ROWS; i++) {
         lv_obj_t *o = lv_obj_get_child(c->list, i);
         if (o == row) continue;
         int32_t y0, y1;
         row_span(o, &y0, &y1);
         kid[nk] = o;
-        shown[nk] = y1 > H && y0 < lb;
+        bool cut_top = y0 < H && y1 > H, cut_bot = y0 < lb && y1 > lb;
+        shown[nk] = y1 > H && y0 < lb && !cut_top && !cut_bot;
+        if (cut_top && y1 > top) top = y1;
+        if (cut_bot && y0 < end) end = y0;
         nk++;
     }
     int32_t ry0, ry1, a0, a1, b0, b1;
@@ -970,10 +977,12 @@ static void out_change(ui_page_t *p)
         /* the row where it was, fading under what closes over it */
         b[k++] = (ui_band_t){ .y0 = (int16_t)ry0, .y1 = (int16_t)ry1, .clip0 = (int16_t)H, .clip1 = (int16_t)lb,
                               .veil1 = 255, .curve = UI_BAND_ITEM, .layer = true, .over = true };
-        b[k++] = (ui_band_t){ .y0 = (int16_t)H, .y1 = (int16_t)ry0, .dy1 = (int16_t)da, .clip0 = (int16_t)H,
-                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM, .layer = true, .over = true };
-        b[k++] = (ui_band_t){ .y0 = (int16_t)ry1, .y1 = (int16_t)lb, .dy1 = (int16_t)db, .clip0 = (int16_t)H,
-                              .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM, .layer = true, .over = true };
+        if (ry0 > top)
+            b[k++] = (ui_band_t){ .y0 = (int16_t)top, .y1 = (int16_t)ry0, .dy1 = (int16_t)da, .clip0 = (int16_t)H,
+                                  .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM, .layer = true, .over = true };
+        if (end > ry1)
+            b[k++] = (ui_band_t){ .y0 = (int16_t)ry1, .y1 = (int16_t)end, .dy1 = (int16_t)db, .clip0 = (int16_t)H,
+                                  .clip1 = (int16_t)lb, .curve = UI_BAND_ITEM, .layer = true, .over = true };
         /* rows that come into view fade in */
         int ne = 0;
         for (int i = 0; i < nk && ne < UI_SLIDE_EL_MAX; i++) {

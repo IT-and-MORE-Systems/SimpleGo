@@ -113,6 +113,13 @@ typedef struct {
     int64_t newest_in;          /* newest received message shown */
     seen_t seen[SEEN_MAX];
     int n_seen;
+    /* Phone 18s: the rendered rows by their message's id (a hash), so a
+     * disappearing message can leave with the delete motion */
+    struct {
+        lv_obj_t *row;
+        uint32_t id;
+    } rid[32];                  /* a batch holds 20 */
+    int n_rid;
     char name[40];
 } conv_ctx_t;
 
@@ -1015,6 +1022,38 @@ static void clear_list(conv_ctx_t *c)
     lv_obj_set_flex_grow(c->spacer, 1);
     c->last_day = INT32_MIN;
     memset(c->track, 0, sizeof(c->track));
+    c->n_rid = 0;
+}
+
+static uint32_t id_hash(const char *id)
+{
+    uint32_t h = 2166136261u;
+    for (; id && *id; id++) h = (h ^ (uint8_t)*id) * 16777619u;
+    return h ? h : 1;
+}
+
+static void rid_note(conv_ctx_t *c, lv_obj_t *row, const char *id)
+{
+    if (!row || !id || !id[0] || c->n_rid >= (int)(sizeof(c->rid) / sizeof(c->rid[0]))) return;
+    c->rid[c->n_rid].row = row;
+    c->rid[c->n_rid].id = id_hash(id);
+    c->n_rid++;
+}
+
+/* Phone 18s: a disappearing message's time is up: its row leaves as a
+ * deleted one does (the list closes the gap; the sky stays) */
+static void expired(conv_ctx_t *c, const char *id)
+{
+    uint32_t h = id_hash(id);
+    for (int i = 0; i < c->n_rid; i++) {
+        if (c->rid[i].id != h) continue;
+        lv_obj_t *row = c->rid[i].row;
+        c->n_rid--;
+        memmove(&c->rid[i], &c->rid[i + 1], (size_t)(c->n_rid - i) * sizeof(c->rid[0]));
+        if (row && lv_obj_is_valid(row)) ui_conv_remove_row(row);
+        ESP_LOGI(TAG, "a disappearing message of [%d] left the chat", c->idx);
+        return;
+    }
 }
 
 static void state_note(conv_ctx_t *c)
@@ -1118,6 +1157,7 @@ static void render_rows(ui_page_t *p)
                        h->reactions, &row);
             }
             if (!row) continue;
+            rid_note(c, row, h->msg_id);
             /* what is new since the last batch: a received message enters
              * (own ones entered when they were sent), a reaction pops in */
             uint32_t rh = react_hash(h->reactions);
@@ -2072,6 +2112,9 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
         break;
     case SG_EVT_MESSAGE:
         if (e->contact_idx == c->idx && !e->is_outgoing) reload_soon(c);
+        break;
+    case SG_EVT_MSG_EXPIRED:
+        if (e->contact_idx == c->idx) expired(c, e->text);
         break;
     case SG_EVT_DELIVERY_STATUS: {
         bool found = false;

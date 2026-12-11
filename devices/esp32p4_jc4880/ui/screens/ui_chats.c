@@ -438,6 +438,12 @@ static void chats_event(ui_page_t *p, const sg_event_t *e)
          * Vault tab: it shows no chat) */
         if (c->mode != 2) refresh_soon(c);
         break;
+    case SG_EVT_MSG_EXPIRED:
+        /* Phone 18s: a disappearing message went: the chat's last line,
+         * and on the Vault tab its counts */
+        if (c->mode != 2) refresh_soon(c);
+        else if (ui_nav_top() == p && !ui_nav_busy()) ui_nav_rebuild(p);
+        break;
     default:
         break;
     }

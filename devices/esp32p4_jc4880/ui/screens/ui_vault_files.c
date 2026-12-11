@@ -877,11 +877,22 @@ static void list_shown(ui_page_t *p)
     if (c->gen != s_vgen) ui_nav_rebuild(p);
 }
 
+/* Phone 18s: a disappearing message's file left the vault: the list as it
+ * is now (at once if it is in front and still, else when it shows) */
+static void list_event(ui_page_t *p, const sg_event_t *e)
+{
+    if (e->type != SG_EVT_MSG_EXPIRED) return;
+    if (s_sel.inplace == p) return;     /* not while choosing several */
+    s_vgen++;
+    if (ui_nav_top() == p && !ui_nav_busy()) ui_nav_rebuild(p);
+}
+
 const ui_page_def_t ui_pg_vault_area = {
     .name = "vault area",
     .build = area_build,
     .destroy = list_destroy,
     .shown = list_shown,
+    .event = list_event,
     .back = list_back,
     .ctx_size = sizeof(list_ctx_t),
 };
@@ -891,6 +902,7 @@ const ui_page_def_t ui_pg_vault_folder = {
     .build = folder_build,
     .destroy = list_destroy,
     .shown = list_shown,
+    .event = list_event,
     .back = list_back,
     .ctx_size = sizeof(list_ctx_t),
 };
@@ -1980,10 +1992,22 @@ static void fd_shown(ui_page_t *p)
     if (((fd_ctx_t *)p->ctx)->gen != s_vgen) ui_nav_rebuild(p);
 }
 
+/* Phone 18s: its file was a disappearing message's and went: the page
+ * goes back (its item is gone) */
+static void fd_event(ui_page_t *p, const sg_event_t *e)
+{
+    if (e->type != SG_EVT_MSG_EXPIRED || !s_fd.item) return;
+    sg_files_node_t n;
+    if (sg_files_get(s_fd.item, &n) == SG_FILES_OK) return;
+    s_vgen++;
+    if (ui_nav_top() == p && !ui_nav_busy()) ui_nav_pop();
+}
+
 const ui_page_def_t ui_pg_file_detail = {
     .name = "file",
     .build = fd_build,
     .shown = fd_shown,
+    .event = fd_event,
     .ctx_size = sizeof(fd_ctx_t),
 };
 

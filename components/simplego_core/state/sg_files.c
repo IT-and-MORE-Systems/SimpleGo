@@ -2116,6 +2116,39 @@ int sg_files_chat_remove(int slot, const char *msg_id)
     return rc;
 }
 
+/* Phone 18s: a disappearing message's time is up. Its vault items go
+ * (the one it was filed as, and every item of the same stored file that
+ * carries the timer mark), then the chat's reference: the stored file is
+ * overwritten and removed with its last reference. */
+int sg_files_chat_expire(int slot, const char *msg_id)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    if (!c) {
+        mx_give();
+        return SG_FILES_ERR_NOT_FOUND;
+    }
+    uint64_t blob = c->blob;
+    uint32_t item = c->item;
+    uint32_t ids[32];
+    int n = 0;
+    for (uint32_t i = 0; i < s_x->nnodes && n < 32; i++) {
+        const node_t *nd = &s_x->nodes[i];
+        if (nd->folder) continue;
+        if ((item && nd->id == item) || (blob && nd->blob == blob && nd->ttl > 0)) ids[n++] = nd->id;
+    }
+    mx_give();
+    int rc = SG_FILES_OK;
+    for (int i = 0; i < n; i++) {
+        int r = sg_files_delete(ids[i]);
+        if (r != SG_FILES_OK && r != SG_FILES_ERR_NOT_FOUND) rc = r;
+    }
+    int r = sg_files_chat_remove(slot, msg_id);
+    if (r != SG_FILES_OK && r != SG_FILES_ERR_NOT_FOUND) rc = r;
+    FLOGI("a disappearing message's file: %d vault item(s) and the chat's reference gone", n);
+    return rc;
+}
+
 /* the area a chat's file goes to: its bytes' (addendum 4), else its kind's */
 static sg_area_t cref_area(const cref_t *c)
 {

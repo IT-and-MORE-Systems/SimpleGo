@@ -76,6 +76,7 @@ typedef enum {
     SG_ARENA_UI,        /* the page images of a page change (ui_nav.c) */
     SG_ARENA_DECODE,    /* image decoding (Phone 18) */
     SG_ARENA_WIPE,      /* sg_mem_arena_wipe() itself */
+    SG_ARENA_LENT,      /* lent out (sg_mem_lend(): Tor's start, Phone 19d) */
     SG_ARENA_USERS
 } sg_arena_user_t;
 
@@ -139,6 +140,54 @@ typedef struct {
 } sg_mem_arena_stats_t;
 
 void sg_mem_arena_stats(sg_mem_arena_stats_t *out);
+
+/* ---- Lending the shared block (Phone 19d: Tor's start) ----
+ *
+ * After the unlock's Argon2id the block is idle until the UI's first
+ * page change. It is lent to one borrower (Tor, for its start) and comes
+ * back when the borrower is done (Tor ready: sgtor_release_start_memory()
+ * calls sg_mem_lend_return()) or when the Phone needs it at once: a lock
+ * (sg_mem_arena_wipe), a calculation check (Argon2id), sg_mem_reclaim().
+ * The rules of Phone 15c hold for the borrower's bytes too: every byte of
+ * the block is zeroed (in PSRAM, not only in the cache) before anyone
+ * else gets it, since the Phone cannot know what the borrower wrote.
+ * Page changes and the image decoder never take it while it is lent:
+ * their takes fail at once (page change) or wait without asking the
+ * borrower (decoder; the UI is not built during Tor's start anyway). */
+
+/* Asked for the block back, on the asking task: stop using it and call
+ * sg_mem_lend_return() as soon as possible (another task may do that);
+ * the asker waits for it. ctx as given to sg_mem_lend(). */
+typedef void (*sg_mem_lend_reclaim_cb_t)(void *ctx);
+
+/* Lend the block if nobody holds it: its base, its size in *size (may be
+ * NULL), or NULL (held, not reserved, or lent already). reclaim may be
+ * NULL (then the Phone can only wait for the return). */
+void *sg_mem_lend(size_t *size, sg_mem_lend_reclaim_cb_t reclaim, void *ctx);
+
+/* The borrower hands the block back: all of it zeroed, then free. Any
+ * task; nothing when it is not lent. Returns the microseconds the
+ * zeroing took (0: not lent). */
+int64_t sg_mem_lend_return(void);
+
+/* The block is lent now */
+bool sg_mem_lent(void);
+
+/* The Phone wants the block back now: the borrower's reclaim callback,
+ * then up to wait_ms for sg_mem_lend_return(). True: not lent (any
+ * more). Never from the task that has to return it. */
+bool sg_mem_reclaim(uint32_t wait_ms);
+
+typedef struct {
+    uint32_t lends;             /* sg_mem_lend() that lent it */
+    uint32_t returns;           /* sg_mem_lend_return() of a lent block */
+    uint32_t reclaims;          /* sg_mem_reclaim() (or a lock, a check) that asked */
+    uint32_t reclaim_fails;     /* of them, not back in time */
+    uint32_t zero_us_last;      /* the last return's zeroing */
+    int64_t lent_us_last;       /* how long it was lent the last time */
+} sg_mem_lend_stats_t;
+
+void sg_mem_lend_stats(sg_mem_lend_stats_t *out);
 
 #ifdef __cplusplus
 }

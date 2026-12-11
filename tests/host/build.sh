@@ -18,6 +18,9 @@
 #                 is lost; a slow one that answers within the limit is not
 # test_sub_batch  SUBs of 1 to 256 queues batched into blocks, answers in any
 #                 order, ERR and MSG answers, a missing answer and its retry
+# test_mem_lend   the shared block lent to Tor's start and back: one lend,
+#                 zeroed on return, Argon2id, the lock and a reclaim get it
+#                 back at once (Phone 19d)
 # test_timed      disappearing messages: timers start when read, only what
 #                 is due goes, a restart, no clock, a full list (Phone 18s)
 # test_outbox     a message sent without a connection waits (PENDING) and
@@ -102,6 +105,9 @@ gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/private_include" "$HERE/te
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
     "$R/components/simplego_core/protocol/smp_cmd.c" "$R/components/simplego_core/protocol/smp_sub_batch.c" \
     "$HERE/test_sub_batch.c" -o "$OUT/test_sub_batch"
+# Phone 19d: lending the shared block (components/sg_mem/sg_mem_arena.c), pthreads for FreeRTOS
+gcc -O1 -Wall -Wextra -pthread -I "$HERE/stub_arena" -I "$R/components/sg_mem/include" \
+    "$R/components/sg_mem/sg_mem_arena.c" "$HERE/test_mem_lend.c" -o "$OUT/test_mem_lend"
 # Phone 18s: disappearing messages (state/smp_timed.c), history and records in memory
 gcc -O1 -Wall -Wextra -DSMP_TIMED_TEST_HOOKS -I "$R/components/simplego_core/include" \
     -I "$R/components/simplego_core/private_include" -idirafter "$HERE/stub" \
@@ -299,4 +305,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_mem_lend $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"

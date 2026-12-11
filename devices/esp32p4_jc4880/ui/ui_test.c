@@ -55,6 +55,12 @@
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
 #include "p4_display.h"
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include "esp_partition.h"
+#include "esp_memory_utils.h"
+#include "nvs.h"
 
 #include <stdarg.h>
 #include <string.h>
@@ -752,6 +758,135 @@ static void mem(void)
     }
 }
 
+/* Phone 19c "budget": the memory budget in one go (numbers only). The
+ * tasks need CONFIG_FREERTOS_USE_TRACE_FACILITY (the 19c test overlay). */
+static void budget_caps(const char *name, uint32_t caps)
+{
+    multi_heap_info_t i;
+    heap_caps_get_info(&i, caps);
+    ESP_LOGI(TAG, "BUDGET heap %s: total %u free %u used %u lowest-free %u largest-free %u blocks %u",
+             name, (unsigned)(i.total_free_bytes + i.total_allocated_bytes), (unsigned)i.total_free_bytes,
+             (unsigned)i.total_allocated_bytes, (unsigned)i.minimum_free_bytes,
+             (unsigned)i.largest_free_block, (unsigned)i.allocated_blocks);
+}
+
+static void budget_sd(void)
+{
+    struct statvfs v;
+    if (statvfs("/sdcard", &v) == 0) {
+        ESP_LOGI(TAG, "BUDGET sd: %llu MB total, %llu MB free, cluster %lu",
+                 (unsigned long long)v.f_blocks * v.f_frsize / (1024 * 1024),
+                 (unsigned long long)v.f_bfree * v.f_frsize / (1024 * 1024), (unsigned long)v.f_frsize);
+    } else {
+        ESP_LOGI(TAG, "BUDGET sd: not mounted");
+        return;
+    }
+    /* top level of the data tree: directory names are fixed, sizes summed (no file names logged) */
+    static const char *const dirs[] = { "/sdcard/simplego", "/sdcard/simplego/data", "/sdcard/simplego/msgs" };
+    for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); d++) {
+        DIR *dir = opendir(dirs[d]);
+        if (!dir) continue;
+        struct dirent *e;
+        unsigned nf = 0, nd = 0;
+        unsigned long long bytes = 0;
+        char path[300];
+        while ((e = readdir(dir)) != NULL) {
+            snprintf(path, sizeof(path), "%s/%s", dirs[d], e->d_name);
+            struct stat st;
+            if (stat(path, &st) != 0) continue;
+            if (S_ISDIR(st.st_mode)) nd++;
+            else { nf++; bytes += (unsigned long long)st.st_size; }
+        }
+        closedir(dir);
+        ESP_LOGI(TAG, "BUDGET sd dir %s: %u files (%llu KB), %u dirs", dirs[d], nf, bytes / 1024, nd);
+    }
+}
+
+static void budget_sd_speed(void)
+{
+    /* synthetic 4 MB file (not user data): write, read back in 32 KB chunks, delete */
+    const char *path = "/sdcard/simplego/budget4mb.bin";
+    enum { CH = 32768, N = 128 };
+    uint8_t *b = heap_caps_malloc(CH, MALLOC_CAP_SPIRAM);
+    if (!b) return;
+    memset(b, 0x5a, CH);
+    int64_t t0 = esp_timer_get_time();
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(b); ESP_LOGI(TAG, "BUDGET sd speed: cannot write"); return; }
+    for (int i = 0; i < N; i++) fwrite(b, 1, CH, f);
+    fclose(f);
+    int64_t t1 = esp_timer_get_time();
+    f = fopen(path, "rb");
+    size_t got = 0;
+    if (f) { size_t r; while ((r = fread(b, 1, CH, f)) > 0) got += r; fclose(f); }
+    int64_t t2 = esp_timer_get_time();
+    f = fopen(path, "rb");
+    size_t got2 = 0;
+    if (f) { size_t r; while ((r = fread(b, 1, 4096, f)) > 0) got2 += r; fclose(f); }
+    int64_t t3 = esp_timer_get_time();
+    remove(path);
+    free(b);
+    ESP_LOGI(TAG, "BUDGET sd speed: write 4 MB %lld ms, read 4 MB (32 KB chunks) %lld ms = %lld KB/s, "
+             "read 4 MB (4 KB chunks) %lld ms = %lld KB/s (got %u/%u)",
+             (long long)((t1 - t0) / 1000), (long long)((t2 - t1) / 1000),
+             (long long)(got / 1024 * 1000000 / (t2 - t1 ? t2 - t1 : 1)), (long long)((t3 - t2) / 1000),
+             (long long)(got2 / 1024 * 1000000 / (t3 - t2 ? t3 - t2 : 1)), (unsigned)got, (unsigned)got2);
+}
+
+static void budget(const char *arg)
+{
+    budget_caps("internal", MALLOC_CAP_INTERNAL);
+    budget_caps("dma", MALLOC_CAP_DMA);
+    budget_caps("internal+dma", MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    budget_caps("psram", MALLOC_CAP_SPIRAM);
+    budget_caps("8bit", MALLOC_CAP_8BIT);
+    lv_mem_monitor_t m;
+    lvgl_port_lock(0);
+    lv_mem_monitor(&m);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "BUDGET lvgl heap: total %u used %u free %u biggest-free %u max-used %u",
+             (unsigned)m.total_size, (unsigned)(m.total_size - m.free_size), (unsigned)m.free_size,
+             (unsigned)m.free_biggest_size, (unsigned)((m.total_size * m.max_used) / 100));
+    sg_mem_arena_stats_t a;
+    sg_mem_arena_stats(&a);
+    ESP_LOGI(TAG, "BUDGET sg_mem arena: %u KB held by %s", (unsigned)(a.size / 1024),
+             sg_mem_arena_user_name(a.holder));
+#if CONFIG_SG_MEM_TRACK
+    sg_mem_stats_t ms;
+    sg_mem_stats(&ms);
+    ESP_LOGI(TAG, "BUDGET sg_mem core heap: %u blocks, %u KB live, peak %u KB", (unsigned)ms.blocks,
+             (unsigned)(ms.bytes / 1024), (unsigned)(ms.peak_bytes / 1024));
+#endif
+#if configUSE_TRACE_FACILITY
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *ts = heap_caps_calloc(n, sizeof(*ts), MALLOC_CAP_SPIRAM);
+    if (ts) {
+        n = uxTaskGetSystemState(ts, n, NULL);
+        for (UBaseType_t i = 0; i < n; i++) {
+            // log-ok: a FreeRTOS task name
+            ESP_LOGI(TAG, "BUDGET task %s: prio %u stack-never-used %u bytes, stack in %s", ts[i].pcTaskName,
+                     (unsigned)ts[i].uxCurrentPriority, (unsigned)ts[i].usStackHighWaterMark,
+                     esp_ptr_external_ram(ts[i].pxStackBase) ? "PSRAM" : "internal");
+        }
+        heap_caps_free(ts);
+    }
+#endif
+    esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);
+    for (; it; it = esp_partition_next(it)) {
+        const esp_partition_t *p = esp_partition_get(it);
+        ESP_LOGI(TAG, "BUDGET partition %s: type 0x%02x sub 0x%02x offset 0x%x size %u KB", p->label,
+                 (unsigned)p->type, (unsigned)p->subtype, (unsigned)p->address, (unsigned)(p->size / 1024));
+    }
+    esp_partition_iterator_release(it);
+    nvs_stats_t st;
+    if (nvs_get_stats(NULL, &st) == ESP_OK) {
+        ESP_LOGI(TAG, "BUDGET nvs default: used %u free %u total %u entries", (unsigned)st.used_entries,
+                 (unsigned)st.free_entries, (unsigned)st.total_entries);
+    }
+    budget_sd();
+    if (arg && strstr(arg, "speed")) budget_sd_speed();
+}
+
 /* a UI command under the LVGL lock */
 static bool locked(bool (*fn)(const char *), const char *arg)
 {
@@ -1379,6 +1514,8 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "fx ", 3) == 0) {
         ok = locked(do_fx, line + 3);
         ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");
+    } else if (strncmp(line, "budget", 6) == 0) {
+        budget(line + 6);
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();

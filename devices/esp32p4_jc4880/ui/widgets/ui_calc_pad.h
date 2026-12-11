@@ -35,6 +35,16 @@ static inline int ui_calc_pad_h(int key_h, int gap)
     return 5 * key_h + 4 * gap;
 }
 
+/** Phone 19: the scientific function keys (2nd ... ±), w px wide; the
+ *  same callback as a pad. Their height: */
+lv_obj_t *ui_calc_sci(lv_obj_t *parent, int w, ui_calc_pad_cb_t cb, void *user);
+static inline int ui_calc_sci_h(void)
+{
+    return 4 * 42 + 3 * 8 + 4;
+}
+/** The labels for 2nd (its inverses) and the angle mode */
+void ui_calc_sci_state(lv_obj_t *sci, bool second, bool rad);
+
 /** Test builds: keys typed on the newest keypad that is on screen, as
  *  characters (digits . + - * / % ( C D(elete) =). Under the LVGL lock. */
 bool ui_calc_pad_test(const char *keys);

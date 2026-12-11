@@ -250,7 +250,14 @@ static void shot_send(lv_draw_buf_t *buf)
 static void shot(void)
 {
     lvgl_port_lock(0);
-    lv_draw_buf_t *buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
+    /* Phone 19: the lock calculator covers the screen on the top layer */
+    lv_obj_t *src = lv_screen_active();
+    lv_obj_t *top = lv_layer_top();
+    for (uint32_t i = 0; top && i < lv_obj_get_child_count(top); i++) {
+        lv_obj_t *o = lv_obj_get_child(top, i);
+        if (!lv_obj_is_hidden(o) && lv_obj_get_width(o) >= UI_W && lv_obj_get_height(o) >= UI_H) src = top;
+    }
+    lv_draw_buf_t *buf = lv_snapshot_take(src, LV_COLOR_FORMAT_RGB888);
     lvgl_port_unlock();
     if (!buf) {
         ESP_LOGW(TAG, "screenshot: no memory");
@@ -919,6 +926,7 @@ static bool do_open(const char *s)
         { "storage", &ui_pg_set_storage, 0 },   /* Phone 18 */
         { "relays", &ui_pg_set_relays, 0 },
         { "lock", &ui_pg_set_lock, 0 },
+        { "go", &ui_pg_set_go, 0 },             /* Phone 19 */
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (strcmp(s, pages[i].name) == 0) {
@@ -1020,6 +1028,22 @@ static bool do_lock(const char *s)
 {
     (void)s;
     ui_lock_now();
+    return true;
+}
+
+/* Phone 19: "standby" and "deactivate" lock that way, whatever
+ * Settings > GO says (as the right handle does) */
+static bool do_standby(const char *s)
+{
+    (void)s;
+    ui_lock_standby();
+    return true;
+}
+
+static bool do_deactivate(const char *s)
+{
+    (void)s;
+    ui_lock_deactivate();
     return true;
 }
 
@@ -1139,7 +1163,12 @@ bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
     bool ok = true;
-    if (sscanf(line, "tap %d %d", &a, &b) == 2) {
+    if (sscanf(line, "dtap %d %d", &a, &b) == 2) {
+        /* Phone 19: two taps 150 ms apart (GO's double tap) */
+        ESP_LOGI(TAG, "double tap at %d %d", a, b);
+        tap(a, b);
+        tap(a, b);
+    } else if (sscanf(line, "tap %d %d", &a, &b) == 2) {
         ESP_LOGI(TAG, "tap at %d %d", a, b);    /* its time, for the time to what it opens */
         tap(a, b);
     } else if (strncmp(line, "find ", 5) == 0) {
@@ -1148,6 +1177,36 @@ bool ui_test_line(const char *line)
         hit_test(a, b);
     } else if ((e = 0, sscanf(line, "pinch %d %d %d %d %d", &a, &b, &c, &d, &e)) == 5) {
         pinch(a, b, c, d, e);
+    } else if (strncmp(line, "raw ", 4) == 0) {
+        /* "raw N ID X Y ...": the touch panel reports these N fingers until
+         * the next raw line; "raw off": the panel again */
+        if (strcmp(line + 4, "off") == 0) {
+            p4_board_touch_raw(-1, NULL, NULL, NULL);
+            ESP_LOGI(TAG, "raw touch off");
+        } else {
+            uint8_t id[2] = { 0 };
+            int16_t x[2] = { 0 }, y[2] = { 0 };
+            int n = 0, used = 0, v[3];
+            const char *s = line + 4;
+            if (sscanf(s, "%d%n", &n, &used) == 1 && n >= 0 && n <= 2) {
+                s += used;
+                for (int i = 0; i < n; i++) {
+                    if (sscanf(s, "%d %d %d%n", &v[0], &v[1], &v[2], &used) != 3) { n = -1; break; }
+                    s += used;
+                    id[i] = (uint8_t)v[0];
+                    x[i] = (int16_t)v[1];
+                    y[i] = (int16_t)v[2];
+                }
+            } else {
+                n = -1;
+            }
+            if (n >= 0) {
+                p4_board_touch_raw(n, id, x, y);
+                ESP_LOGI(TAG, "raw touch: %d finger(s)", n);
+            } else {
+                ok = false;
+            }
+        }
     } else if (strncmp(line, "findall ", 8) == 0) {
         find_all(line + 8);
     } else if (strncmp(line, "findlast ", 9) == 0) {
@@ -1296,6 +1355,10 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "calc%s", ok ? "" : ": no keypad");
     } else if (strcmp(line, "lock") == 0) {
         locked(do_lock, "");
+    } else if (strcmp(line, "standby") == 0) {
+        locked(do_standby, "");
+    } else if (strcmp(line, "deactivate") == 0) {
+        locked(do_deactivate, "");
     } else if (strncmp(line, "open ", 5) == 0) {
         ok = locked(do_open, line + 5);
         ESP_LOGI(TAG, "open%s", ok ? "" : ": no such page");

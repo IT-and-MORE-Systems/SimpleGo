@@ -345,7 +345,7 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
         return SMP_CONN_ERR_UNREACHABLE;
     }
     if (!key_hash || sodium_is_zero(key_hash, 32)) {
-        ESP_LOGE(TAG, "Refusing %s:%d: no key hash for this relay", host, port);
+        ESP_LOGE(TAG, "Refusing relay: no key hash for it");
         return SMP_CONN_ERR_NO_KEYHASH;
     }
 
@@ -361,9 +361,9 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     if (orc != SG_STREAM_OK) {
         int err = conn_result_of(orc);
         if (err == SMP_CONN_ERR_NOT_READY || err == SMP_CONN_ERR_CANCELLED) {
-            ESP_LOGW(TAG, "Relay %s:%d: %s", host, port, smp_conn_strerror(err));
+            ESP_LOGW(TAG, "Relay: %s", smp_conn_strerror(err));
         } else {
-            ESP_LOGE(TAG, "Relay %s:%d: connect failed (transport %d)", host, port, orc);
+            ESP_LOGE(TAG, "Relay: connect failed (transport %d)", orc);
         }
         return err;
     }
@@ -372,7 +372,7 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     int rc = smp_tls_open(net, stream, host, key_hash, SMP_TLS_IO_TIMEOUT_MS,
                           &out->tls, &why);                 // closes the stream on error
     if (rc != SMP_TLS_OK) {
-        ESP_LOGE(TAG, "Relay %s:%d refused: TLS error %d (%s)", host, port, rc,
+        ESP_LOGE(TAG, "Relay refused: TLS error %d (%s)", rc,
                  why != SMP_TLS_REASON_NONE ? smp_tls_reason_str(why) : "handshake");
         out->tls = NULL;
         return SMP_CONN_ERR_TLS;
@@ -381,7 +381,7 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     int err = SMP_CONN_ERR_HELLO;
     int content_len = smp_read_block(out->tls, block, 30000);
     if (content_len < SMP_HELLO_CERTS_START) {
-        ESP_LOGE(TAG, "Relay %s: no server hello (%d)", host, content_len);
+        ESP_LOGE(TAG, "Relay: no server hello (%d)", content_len);
         err = (content_len < 0 && content_len != -2) ? SMP_CONN_ERR_IO : SMP_CONN_ERR_HELLO;
         goto fail;
     }
@@ -390,7 +390,7 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     out->server_min = (uint16_t)((hello[0] << 8) | hello[1]);
     out->server_max = (uint16_t)((hello[2] << 8) | hello[3]);
     if (hello[4] != 32 || out->server_min > out->server_max) {
-        ESP_LOGE(TAG, "Relay %s: malformed server hello", host);
+        ESP_LOGE(TAG, "Relay: malformed server hello");
         goto fail;
     }
 
@@ -401,7 +401,7 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     if (smp_tls_binding(out->tls, binding) != SMP_TLS_OK ||
         sodium_memcmp(binding, &hello[5], 32) != 0) {
         sodium_memzero(binding, sizeof(binding));
-        ESP_LOGE(TAG, "Relay %s refused: sessionId is not this TLS connection's channel binding", host);
+        ESP_LOGE(TAG, "Relay refused: sessionId is not this TLS connection's channel binding");
         err = SMP_CONN_ERR_SESSION;
         goto fail;
     }
@@ -413,7 +413,7 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     uint8_t hello_hash[32];
     if (smp_server_key_hash(hello, content_len, hello_hash) != 0 ||
         sodium_memcmp(hello_hash, key_hash, 32) != 0) {
-        ESP_LOGE(TAG, "Relay %s refused: server hello certificate is not the pinned CA", host);
+        ESP_LOGE(TAG, "Relay refused: server hello certificate is not the pinned CA");
         err = SMP_CONN_ERR_IDENTITY;
         goto fail;
     }
@@ -424,8 +424,8 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     uint16_t lo = out->server_min > SMP_CLIENT_VERSION_MIN ? out->server_min : SMP_CLIENT_VERSION_MIN;
     uint16_t hi = out->server_max < SMP_CLIENT_VERSION_MAX ? out->server_max : SMP_CLIENT_VERSION_MAX;
     if (lo > hi) {
-        ESP_LOGE(TAG, "Relay %s speaks SMP %u-%u, this device only %u-%u: not connecting",
-                 host, out->server_min, out->server_max,
+        ESP_LOGE(TAG, "Relay speaks SMP %u-%u, this device only %u-%u: not connecting",
+                 out->server_min, out->server_max,
                  SMP_CLIENT_VERSION_MIN, SMP_CLIENT_VERSION_MAX);
         err = SMP_CONN_ERR_VERSION;
         goto fail;
@@ -442,13 +442,13 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
                                          out->version, key_hash);
     if (hello_len < 0 ||
         smp_write_handshake_block(out->tls, block, client_hello, (size_t)hello_len) != 0) {
-        ESP_LOGE(TAG, "Relay %s: client hello not sent", host);
+        ESP_LOGE(TAG, "Relay: client hello not sent");
         err = SMP_CONN_ERR_IO;
         goto fail;
     }
 
-    ESP_LOGI(TAG, "Relay %s:%d: authenticated, SMP v%u (relay %u-%u), client hello sent",
-             host, port, out->version, out->server_min, out->server_max);
+    ESP_LOGI(TAG, "Relay: authenticated, SMP v%u (relay %u-%u), client hello sent",
+             out->version, out->server_min, out->server_max);
     return SMP_CONN_OK;
 
 fail:

@@ -173,7 +173,6 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32], int sl
     }
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "[CONN] CONNECTING TO PEER SERVER...");
-    ESP_LOGI(TAG, "   Host: %s:%d", host, port);
 
     if (peer_state.connected) {
         peer_disconnect();
@@ -183,7 +182,7 @@ bool peer_connect(const char *host, int port, const uint8_t key_hash[32], int sl
 
     /* No keyHash, no connection (smp_server_connect refuses it too). */
     if (sodium_is_zero(peer_state.last_key_hash, 32)) {
-        ESP_LOGE(TAG, "   [FAIL] No key hash known for %s: not connecting", host);
+        ESP_LOGE(TAG, "   [FAIL] No key hash known for the peer server: not connecting");
         smp_notify_ui_status(smp_conn_ui_text(SMP_CONN_ERR_NO_KEYHASH));
         return false;
     }
@@ -285,8 +284,7 @@ static bool peer_prepare_for_contact(contact_t *contact) {
     if (peer_state.connected &&
         (strcmp(old_host, peer_state.last_host) != 0 || old_port != pending_peer.port ||
          sodium_memcmp(peer_state.conn_key_hash, peer_state.last_key_hash, 32) != 0)) {
-        ESP_LOGW(TAG, "peer_prepare: server changed %s:%d -> %s:%d, disconnecting",
-                 old_host, old_port, peer_state.last_host, pending_peer.port);
+        ESP_LOGW(TAG, "peer_prepare: server changed, disconnecting");
         peer_disconnect();
     }
     // Where streams can share a circuit (not DIRECT), a connection opened
@@ -836,8 +834,7 @@ peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *mes
             ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: no saved peer host/port!");
             return PEER_SEND_FAILED;
         }
-        ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
-                 peer_state.last_host, peer_state.last_port);
+        ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server...");
         if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_chat_message: reconnect failed!");
             return PEER_SEND_NO_CONNECTION;     /* nothing encrypted yet */
@@ -937,8 +934,7 @@ bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8
             ESP_LOGE(TAG, "[FAIL] peer_send_receipt: no saved peer host/port!");
             return false;
         }
-        ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
-                 peer_state.last_host, peer_state.last_port);
+        ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server...");
         if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_receipt: reconnect failed!");
             return false;
@@ -1033,8 +1029,7 @@ bool peer_send_raw_agent_msg(contact_t *contact,
             ESP_LOGE(TAG, "[FAIL] peer_send_raw_agent_msg: no saved peer host/port!");
             return false;
         }
-        ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server %s:%d...",
-                 peer_state.last_host, peer_state.last_port);
+        ESP_LOGI(TAG, "   [SYNC] Reconnecting to peer server...");
         if (!peer_reconnect()) {
             ESP_LOGE(TAG, "[FAIL] peer_send_raw_agent_msg: reconnect failed!");
             return false;
@@ -1517,8 +1512,7 @@ bool peer_save_state(uint8_t contact_idx) {
     }
 
     ESP_LOGI(TAG, "[SAVE] Peer state saved: '%s' (%zu bytes)", key, sizeof(peer_queue_t));
-    ESP_LOGI(TAG, "   host: %s:%d, queueId: %02x%02x%02x%02x... (%d)",
-             pending_peer.host, pending_peer.port,
+    ESP_LOGI(TAG, "   queueId: %02x%02x%02x%02x... (%d)",
              pending_peer.queue_id[0], pending_peer.queue_id[1],
              pending_peer.queue_id[2], pending_peer.queue_id[3],
              pending_peer.queue_id_len);
@@ -1572,8 +1566,7 @@ bool peer_load_state(uint8_t contact_idx) {
     peer_set_target(use ? use : "", pending_peer.port, pending_peer.key_hash);
 
     ESP_LOGI(TAG, "[LOAD] Peer state restored: '%s' (%zu bytes)", key, loaded_len);
-    ESP_LOGI(TAG, "   host: %s:%d, queueId: %02x%02x%02x%02x... (%d)",
-             pending_peer.host, pending_peer.port,
+    ESP_LOGI(TAG, "   queueId: %02x%02x%02x%02x... (%d)",
              pending_peer.queue_id[0], pending_peer.queue_id[1],
              pending_peer.queue_id[2], pending_peer.queue_id[3],
              pending_peer.queue_id_len);

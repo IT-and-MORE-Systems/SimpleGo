@@ -217,9 +217,7 @@ static void load_active_index(void) {
     } else {
         s_active_index = DEFAULT_ACTIVE_INDEX;
     }
-    ESP_LOGI(TAG, "Active server index: %d (%s)",
-             s_active_index,
-             s_active_index < s_server_count ? s_servers[s_active_index].host : "???");
+    ESP_LOGI(TAG, "Active server index: %d", s_active_index);
 }
 
 static void save_active_index(void) {
@@ -243,8 +241,7 @@ void smp_servers_init(void) {
         load_active_index();
         s_initialized = true;
 
-        ESP_LOGI(TAG, "Server list: %d total, active: %s",
-                 s_server_count, s_servers[s_active_index].host);
+        ESP_LOGI(TAG, "Server list: %d total", s_server_count);
         return;
     }
 
@@ -255,7 +252,7 @@ void smp_servers_init(void) {
 
     for (int i = 0; i < (int)PRESET_COUNT && s_server_count < MAX_SMP_SERVERS; i++) {
         if (!decode_preset(&PRESETS[i], &s_servers[s_server_count])) {
-            ESP_LOGW(TAG, "Skipping preset %d (%s)", i, PRESETS[i].host);
+            ESP_LOGW(TAG, "Skipping preset %d", i);
             continue;
         }
         s_server_count++;
@@ -351,8 +348,7 @@ static bool test_relay_active(void) {
     s_test_relay.roles = SMP_SERVER_ROLE_ALL;
     s_test_relay.enabled = 1;
     s_test_relay_state = 1;
-    ESP_LOGW(TAG, "TEST BUILD: active relay replaced by %s:%d for this boot (not saved)",
-             s_test_relay.host, s_test_relay.port);
+    ESP_LOGW(TAG, "TEST BUILD: active relay replaced for this boot (not saved)");
     return true;
 #else
     return false;
@@ -386,8 +382,7 @@ void smp_servers_set_active(int index) {
     }
     s_active_index = index;
     save_active_index();
-    ESP_LOGI(TAG, "Active server changed to [%d] %s (effective on next reboot)",
-             index, s_servers[index].host);
+    ESP_LOGI(TAG, "Active server changed to [%d] (effective on next reboot)", index);
 }
 
 // ============== Public API: Server Modification ==============
@@ -423,7 +418,7 @@ int smp_servers_add_custom(const char *host, uint16_t port,
     s_server_count++;
     save_servers_to_nvs();
 
-    ESP_LOGI(TAG, "Added custom server [%d]: %s:%d", idx, host, port);
+    ESP_LOGI(TAG, "Added custom server [%d]", idx);
     return idx;
 }
 

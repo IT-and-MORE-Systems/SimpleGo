@@ -346,7 +346,7 @@ void simplego_core_run(void)
         ESP_LOGE(TAG, "No storage server available! Cannot continue.");
         while (1) vTaskDelay(pdMS_TO_TICKS(10000));
     }
-    ESP_LOGI(TAG, "Active server: %s:%d", s_active_server->host, s_active_server->port);
+    ESP_LOGI(TAG, "Active server chosen");
 
     // ========== Home relay: where our queues are ==========
     // Queues live on the home relay - we MUST connect there, regardless of
@@ -356,17 +356,16 @@ void simplego_core_run(void)
     // the main connection at a lab relay or a MITM proxy.
     bool have_home = home_relay_load();
     if (smp_servers_test_relay_set()) {
-        ESP_LOGW(TAG, "Test relay set: home relay %s for this run only", s_active_server->host);
+        ESP_LOGW(TAG, "Test relay set: home relay for this run only");
         home_relay_set(s_active_server->host, s_active_server->port,
                        s_active_server->key_hash, false);
     } else if (have_home) {
         smp_server_t *home_srv = smp_servers_find_by_host(home_relay.host);
         if (home_srv) {
             s_active_server = home_srv;
-            ESP_LOGI(TAG, "Queues are on %s - connecting there (not user-selected server)",
-                     home_relay.host);
+            ESP_LOGI(TAG, "Queues are on the home relay - connecting there (not user-selected server)");
         } else {
-            ESP_LOGW(TAG, "Home relay %s not in server list - using as-is", home_relay.host);
+            ESP_LOGW(TAG, "Home relay not in server list - using as-is");
         }
     } else {
         // First start, or a device from before the home relay record:

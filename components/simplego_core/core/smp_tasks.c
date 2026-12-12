@@ -1339,7 +1339,7 @@ static int app_do_reconnect(void)
         if (srv) memcpy(key_hash, srv->key_hash, 32);
     }
 
-    ESP_LOGI(TAG_APP, "RECONNECT: %s:%d...", host, port);
+    ESP_LOGI(TAG_APP, "RECONNECT...");
     uint8_t *hblock = heap_caps_malloc(SMP_BLOCK_SIZE, MALLOC_CAP_SPIRAM);
     if (!hblock) {
         ESP_LOGE(TAG_APP, "RECONNECT: block alloc failed");
@@ -1406,8 +1406,7 @@ static bool app_rotation_connect(void)
     const rotation_context_t *ctx = rotation_get_context();
     if (!ctx || ctx->state != ROT_GLOBAL_ACTIVE) return false;
 
-    ESP_LOGI(TAG_APP, "[ROT] Connecting to target server %s:%d...",
-             ctx->target_host, ctx->target_port);
+    ESP_LOGI(TAG_APP, "[ROT] Connecting to target server...");
 
     /* Close a previous rotation connection if any */
     app_rotation_disconnect();
@@ -1913,8 +1912,7 @@ static void app_rotation_step(void)
              * If so, credentials are already migrated - just wait for QTEST. */
             const char *target = rotation_get_target_host();
             if (target && strcmp(home_relay.host, target) == 0) {
-                ESP_LOGI(TAG_APP, "[ROT] Already on target server %s - waiting for QTEST",
-                         home_relay.host);
+                ESP_LOGI(TAG_APP, "[ROT] Already on target server - waiting for QTEST");
                 return;
             }
 
@@ -1931,8 +1929,7 @@ static void app_rotation_step(void)
             /* Force reconnect to new server.
              * After reconnect, subscribe on new queues.
              * QTEST from the App will arrive on the new queue there. */
-            ESP_LOGI(TAG_APP, "[ROT] Forcing reconnect to new server %s:%d...",
-                     home_relay.host, home_relay.port);
+            ESP_LOGI(TAG_APP, "[ROT] Forcing reconnect to new server...");
             smp_tls_shutdown(s_ssl);
         }
     }

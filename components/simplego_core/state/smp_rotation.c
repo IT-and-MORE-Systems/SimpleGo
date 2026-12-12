@@ -186,8 +186,7 @@ void rotation_init(void)
     }
 
     if (load_context() && s_ctx.state == ROT_GLOBAL_ACTIVE) {
-        ESP_LOGW(TAG, "Resuming active rotation to server [%d] %s",
-                 s_ctx.target_server_idx, s_ctx.target_host);
+        ESP_LOGW(TAG, "Resuming active rotation to server [%d]", s_ctx.target_server_idx);
 
         // Restore per-contact data
         int restored = 0;
@@ -271,7 +270,6 @@ bool rotation_start(uint8_t target_server_idx)
     ESP_LOGI(TAG, "+----------------------------------------+");
     ESP_LOGI(TAG, "|  [ROT] QUEUE ROTATION STARTED          |");
     ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "  Target: %s:%d", s_ctx.target_host, s_ctx.target_port);
     ESP_LOGI(TAG, "  Contacts to migrate: %d", active_count);
     ESP_LOGI(TAG, "");
 
@@ -728,8 +726,8 @@ int rotation_build_quse_payload(int contact_idx, uint8_t *buf, int buf_size)
     if (p + 1 > buf_size) return -1;
     buf[p++] = 'T';
 
-    ESP_LOGI(TAG, "[ROT][%d] QUSE payload: %d bytes, server=%s:%d sndId=%02x%02x...",
-             contact_idx, p, s_ctx.target_host, s_ctx.target_port,
+    ESP_LOGI(TAG, "[ROT][%d] QUSE payload: %d bytes, sndId=%02x%02x...",
+             contact_idx, p,
              rd->new_snd_id[0], rd->new_snd_id[1]);
     return p;
 }
@@ -985,7 +983,7 @@ void rotation_complete(void)
     /* ---- Phase 4: Switch active server ---- */
     uint8_t target_idx = s_ctx.target_server_idx;
     smp_servers_set_active(target_idx);
-    ESP_LOGI(TAG, "  Active server set to [%d] %s", target_idx, s_ctx.target_host);
+    ESP_LOGI(TAG, "  Active server set to [%d]", target_idx);
 
     /* ---- Phase 5: Clean up ---- */
     /* Agent 8 contacts are done now: they already send to the new queue */
@@ -1028,7 +1026,7 @@ void rotation_complete(void)
     ESP_LOGI(TAG, "+========================================+");
     ESP_LOGI(TAG, "|  LIVE SWITCH COMPLETE                  |");
     ESP_LOGI(TAG, "+========================================+");
-    ESP_LOGI(TAG, "  Caller must now reconnect to %s", home_relay.host);
+    ESP_LOGI(TAG, "  Caller must now reconnect");
 }
 
 // ============== Helper APIs ==============

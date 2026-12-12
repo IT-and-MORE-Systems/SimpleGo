@@ -44,7 +44,7 @@ bool home_relay_load(void) {
               rec.r.port != 0;
     if (ok) {
         home_relay = rec.r;
-        ESP_LOGI(TAG, "home relay %s:%u", home_relay.host, home_relay.port);
+        ESP_LOGI(TAG, "home relay loaded");
     }
     sodium_memzero(&rec, sizeof(rec));
     return ok;
@@ -58,7 +58,7 @@ bool home_relay_set(const char *host, uint16_t port, const uint8_t key_hash[32],
     strcpy(home_relay.host, host);
     home_relay.port = port;
     memcpy(home_relay.key_hash, key_hash, 32);
-    ESP_LOGI(TAG, "home relay set to %s:%u%s", host, port, persist ? "" : " (not stored)");
+    ESP_LOGI(TAG, "home relay set%s", persist ? "" : " (not stored)");
     return persist ? save() : true;
 }
 

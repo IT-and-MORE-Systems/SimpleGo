@@ -56,8 +56,9 @@ typedef enum {
 
 /** Phone 17b: the connection GO shows at rest (MainConnecting,
  *  MainOffline): connected as always; connecting: the rim pulses
- *  (1.6 s, ease-in-out, 45 % to full with a growing glow) and a turning
- *  arc (1.1 s a turn) stands for "GO"; offline: grey, no glow. GO works
+ *  (1.6 s, ease-in-out, 45 % to full with a growing glow) and a pulse
+ *  line stands for "GO" (Phone 19f: while Tor connects, a turning globe,
+ *  ui_go_set_tor); offline: grey, no glow. GO works
  *  in every state. The other looks (a conversation's field) stay. */
 typedef enum {
     UI_GO_ST_ONLINE = 0,
@@ -110,6 +111,8 @@ void ui_go_pose(ui_go_mode_t m, ui_go_look_t look);
 /** The connection GO shows (at once; the pulse runs while the dock shows) */
 void ui_go_set_status(ui_go_status_t st);
 ui_go_status_t ui_go_status(void);
+/** Phone 19f: what connects is Tor: the globe instead of the pulse line */
+void ui_go_set_tor(bool on);
 
 /** The sheen around the rim: once, 0.9 s from now, for 2.4 s */
 void ui_go_sheen(void);

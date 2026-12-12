@@ -26,6 +26,7 @@
 #include "ui_nav.h"
 #include "ui_bg.h"
 #include "ui_statusbar.h"
+#include "ui_globe.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +65,10 @@ typedef struct {
     ui_go_status_t st;
     lv_obj_t *ring_l, *ring_r, *ring_mid;   /* the rim alone (connecting) */
     lv_obj_t *line;             /* Phone 19: the pulse line (connecting) */
+    lv_obj_t *globe;            /* Phone 19f: the globe (Tor connecting) */
+    bool tor;                   /* Tor is what connects now */
+    bool globe_ind;             /* the indicator shown is the globe (kept
+                                 * while it fades out, connected) */
     lv_obj_t *burst;            /* the light ring when GO connects */
     lv_obj_t *flash_l, *flash_r;    /* the rim glow's flash when GO connects */
     int64_t conn_t0;            /* GO connected: its animation started */
@@ -302,11 +307,17 @@ static void go_apply(void)
     lv_image_set_scale(g->label, (uint32_t)((256 - (256 * 45 / 100) * out / 1024) * g->lab_scale / 256));
     lv_obj_set_style_image_opa(g->label, (lv_opa_t)((255 - 255 * out / 1024) * g->lab_opa / 255), 0);
     /* Phone 19: connecting, the pulse line stands for "GO" and moves as it
-     * would; connected, it fades out while "GO" comes */
+     * would; connected, it fades out while "GO" comes. Phone 19f: while
+     * Tor connects, the turning globe stands where the line would */
     bool line = g->look == UI_GO_LOOK_REST && (g->st == UI_GO_ST_CONNECTING || (g->conn_on && g->line_opa > 0));
     lv_obj_set_hidden(g->label, g->look == UI_GO_LOOK_REST && g->st == UI_GO_ST_CONNECTING);
-    lv_obj_set_hidden(g->line, !line);
-    if (line) {
+    if (g->st == UI_GO_ST_CONNECTING) g->globe_ind = g->tor;
+    bool globe = ui_globe_show(g->globe, line && g->globe_ind);
+    lv_obj_set_hidden(g->line, !line || globe);
+    if (globe) {
+        lv_obj_set_pos(g->globe, w / 2 - UI_GLOBE_SIZE / 2 + gx, GO_D / 2 - UI_GLOBE_SIZE / 2 + gy);
+        lv_obj_set_style_image_opa(g->globe, (lv_opa_t)((255 - 255 * out / 1024) * g->line_opa / 255), 0);
+    } else if (line) {
         lv_obj_set_pos(g->line, w / 2 - LINE_BOX / 2 + gx, GO_D / 2 - LINE_BOX / 2 + gy);
         lv_obj_set_style_opa(g->line, (lv_opa_t)((255 - 255 * out / 1024) * g->line_opa / 255), 0);
     }
@@ -683,6 +694,12 @@ static int32_t pulse_at(int64_t ms)
     return ui_bezier(t, 0.42f, 0.0f, 0.58f, 1.0f);
 }
 
+/* one turn of the globe in 12 s from the time GO started connecting */
+static void globe_paint(void)
+{
+    ui_globe_turn(s_go.globe, (esp_timer_get_time() - s_go.pulse_t0) / 1000);
+}
+
 static void pulse_paint(void)
 {
     go_t *g = &s_go;
@@ -699,6 +716,7 @@ static void pulse_paint(void)
         glow_paint();
     }
     lv_obj_invalidate(g->line);
+    globe_paint();
     press_mark();
 }
 
@@ -741,6 +759,7 @@ static void conn_paint(void)
     lv_obj_set_style_image_opa(g->flash_l, fo, 0);
     lv_obj_set_style_image_opa(g->flash_r, fo, 0);
     go_apply();
+    globe_paint();
 }
 
 /* the pulse line, M8 52H34L40 40L46 66L52 30L58 58L62 52H92 in a 100 box:
@@ -870,6 +889,14 @@ void ui_go_set_status(ui_go_status_t st)
     glow_paint();
     go_apply();
     pulse_sync();
+}
+
+void ui_go_set_tor(bool on)
+{
+    go_t *g = &s_go;
+    if (on == g->tor) return;
+    g->tor = on;
+    if (g->dock && g->st == UI_GO_ST_CONNECTING) go_apply();
 }
 
 ui_go_status_t ui_go_status(void)
@@ -1166,6 +1193,7 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     ui_overflow(g->line, 8);
     lv_obj_add_event_cb(g->line, line_draw, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_set_hidden(g->line, true);
+    g->globe = ui_globe_create(pill);
     g->line_opa = 255;
     g->lab_scale = 256;
     g->lab_opa = 255;

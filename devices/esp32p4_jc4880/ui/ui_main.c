@@ -422,11 +422,19 @@ static void link_step(ui_go_status_t st)
     else if (now == 1) ui_statusbar_local("WiFi connected");
 }
 
+/* the status first: connected, GO keeps the indicator it had while it
+ * fades (Phone 19f: the globe while Tor connects) */
+static void go_show(ui_go_status_t st)
+{
+    ui_go_set_status(st);
+    ui_go_set_tor(ui_torstart_on() || smp_relay_transport_not_ready());
+}
+
 static void link_tick(lv_timer_t *t)
 {
     (void)t;
     ui_go_status_t st = link_status();
-    ui_go_set_status(st);
+    go_show(st);
     link_step(st);
 }
 
@@ -437,7 +445,7 @@ static void link_start(void)
     static lv_timer_t *t;
     s_link_lost = esp_timer_get_time();
     ui_go_status_t st = link_status();
-    ui_go_set_status(st);
+    go_show(st);
     link_step(st);
     if (!t) t = lv_timer_create(link_tick, LINK_TICK_MS, NULL);
 }

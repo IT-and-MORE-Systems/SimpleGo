@@ -181,6 +181,24 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time);
 /* The GO gestures (ui_go.h): what each opens or closes */
 void ui_go_gesture(ui_go_gesture_t gesture, int x, int y);
 
+/* ---- Phone 19d: the locked Tor start screen (ui_torstart.c) ---- */
+
+extern const ui_page_def_t ui_pg_torstart;
+/** At the UI's start: Tor's start is running and not ready, so the start
+ *  screen is the first page and everything else is locked. False: none. */
+bool ui_torstart_begin(void);
+/** The start screen locks the UI (no other page opens) */
+bool ui_torstart_locked(void);
+/** The start screen is the UI now */
+bool ui_torstart_on(void);
+/** GO's status while it shows (connecting, connected at the end); false:
+ *  not shown */
+bool ui_torstart_go_status(ui_go_status_t *st);
+/** Reduced motion: no fades, every state at once */
+void ui_torstart_reduced(bool on);
+/** The lock: the screen's state and images go */
+void ui_torstart_wipe(void);
+
 /** The name of the next invitation's contact ("Contact N") */
 void ui_contact_name_new(char *buf, size_t cap);
 

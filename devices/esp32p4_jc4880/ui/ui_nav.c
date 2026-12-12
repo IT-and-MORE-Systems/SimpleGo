@@ -20,6 +20,7 @@
 #include "ui_big.h"
 #include "theme/ui_theme.h"
 #include "widgets/ui_bg.h"
+#include "screens/ui_screens.h"   /* ui_torstart_locked */
 #include "p4_board.h"
 #include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
 #include "core/lv_obj_draw_private.h"           /* lv_obj_get_ext_draw_size */
@@ -3702,9 +3703,19 @@ void ui_nav_ready(ui_page_t *p)
     wait_go(true);
 }
 
+/* Phone 19d: while the Tor start screen locks the UI, no other page opens
+ * (a chat, settings, a warning that wants to come up) */
+static bool tor_locked(const ui_page_def_t *def)
+{
+    if (!ui_torstart_locked() || def == &ui_pg_torstart) return false;
+    ESP_LOGW(TAG, "locked by the Tor start: %s not opened", def ? def->name : "?");  // log-ok: fixed page name
+    return true;
+}
+
 ui_page_t *ui_nav_push(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
     live_stop();
+    if (tor_locked(def)) return NULL;
     if (s_tr.on || s_wait.page) return NULL;
     ui_page_t *old = ui_nav_top();
     ui_page_t *p = page_new(def, arg, tr);
@@ -3781,6 +3792,7 @@ void ui_nav_pop_to(const ui_page_def_t *def)
 void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
     live_stop();
+    if (tor_locked(def)) return;
     if (s_tr.on) return;
     wait_cancel();
     ui_page_t *old = ui_nav_top();
@@ -3811,6 +3823,7 @@ void ui_nav_reset(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 void ui_nav_replace(const ui_page_def_t *def, intptr_t arg, ui_tr_t tr)
 {
     live_stop();
+    if (tor_locked(def)) return;
     if (s_tr.on) return;
     wait_cancel();
     ui_page_t *old = ui_nav_top();

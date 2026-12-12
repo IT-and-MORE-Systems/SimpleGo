@@ -49,6 +49,9 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
         if (sg_profile_calc_enabled()) ui_lock_now();
         return;
     }
+    /* Phone 19d: the Tor start screen: GO opens nothing (the Dock's
+     * handles and the double tap still work) */
+    if (top->def == &ui_pg_torstart) return;
     if (top->go == UI_GO_CHAT && (gesture == UI_GO_TAP || gesture == UI_GO_HOLD)) {
         /* a conversation: GO works its field (Phone 17) */
         ui_conv_go(top, gesture);

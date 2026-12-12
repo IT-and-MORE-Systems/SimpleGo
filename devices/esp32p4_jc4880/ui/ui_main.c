@@ -247,9 +247,14 @@ void ui_start(void)
         ui_go_init(scr, ui_go_gesture);
     }
     ui_appear_load();
-    link_start();
-    ui_emoji_profile_open();            /* Recent; the most used images ahead of time */
     const ui_page_def_t *first = ui_setup_first();
+    /* Phone 19d: Tor not ready (TOR_STRICT): the locked start screen
+     * first; the chats and the emoji images once Tor is ready
+     * (ui_torstart.c). Not during the setup (Tor needs its Wi-Fi). */
+    bool tor = !first && ui_torstart_begin();
+    if (tor) first = &ui_pg_torstart;
+    link_start();
+    if (!tor) ui_emoji_profile_open();  /* Recent; the most used images ahead of time */
     ESP_LOGI(TAG, "start: %s, language %s, brightness %d %%", first ? first->name : "chats",  // log-ok: fixed page name, no user data
              ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());
     ui_nav_reset(first ? first : &ui_pg_chats, 0, UI_TR_NONE);
@@ -381,6 +386,9 @@ static ui_go_status_t link_status(void)
 {
     /* Phone 19: mute disconnects on purpose: GO grey, no attempts */
     if (ui_dock_muted()) return UI_GO_ST_OFFLINE;
+    /* Phone 19d: the Tor start screen: connecting, then connected */
+    ui_go_status_t tst;
+    if (ui_torstart_go_status(&tst)) return tst;
     bool wifi = p4_wifi_is_up();
     sg_relay_link_t l = smp_relay_link();
     if (wifi && l == SG_RELAY_LINK_ONLINE) {

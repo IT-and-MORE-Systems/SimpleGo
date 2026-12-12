@@ -586,6 +586,7 @@ static void wipe_async(void *arg)
     ui_fileserver_wipe();           /* the file the warning was about */
     ui_vault_files_wipe();          /* the vault pages' selection and names */
     ui_dock_mute_forget();          /* Phone 19: the phone connects again after the unlock */
+    ui_torstart_wipe();             /* Phone 19d: the Tor start screen's state and images */
     ui_accent_release();
     lv_image_cache_drop(NULL);
     lv_image_header_cache_drop(NULL);

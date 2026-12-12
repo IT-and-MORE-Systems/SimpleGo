@@ -540,6 +540,8 @@ typedef enum {
     S_TOR_H_CIRCUIT, S_TOR_E_CIRCUIT, S_TOR_H_RELAY, S_TOR_E_RELAY, S_TOR_H_READY, S_TOR_E_READY,
     S_TOR_H_LOST, S_TOR_E_LOST, S_TOR_H_BLOCKED, S_TOR_E_BLK_CLOCK, S_TOR_E_BLK_DIR, S_TOR_E_BLK_GUARD,
     S_TOR_E_BLK_NONET, S_TOR_E_BLK_FAILED, S_TOR_E_BLK_MEMORY,
+    /* Phone 19d addendum 1: Cancel, the way out after 3 minutes, Tor again */
+    S_TOR_CANCEL, S_TOR_KEEP, S_TOR_NETSET, S_TOR_START, S_TOR_START_SUB,
     S_COUNT
 } ui_str_t;
 

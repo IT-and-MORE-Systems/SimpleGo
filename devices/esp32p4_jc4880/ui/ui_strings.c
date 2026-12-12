@@ -851,6 +851,11 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_TOR_E_BLK_NONET] = { "No network, although connected.", "Kein Netz, obwohl verbunden." },
     [S_TOR_E_BLK_FAILED] = { "Tor stopped with an error.", "Tor wurde mit einem Fehler beendet." },
     [S_TOR_E_BLK_MEMORY] = { "Not enough memory to start Tor.", "Zu wenig Speicher für den Start." },
+    [S_TOR_CANCEL]      = { "Cancel", "Abbrechen" },
+    [S_TOR_KEEP]        = { "Keep trying", "Weiter versuchen" },
+    [S_TOR_NETSET]      = { "Network settings", "Netzwerk-Einstellungen" },
+    [S_TOR_START]       = { "Start Tor", "Tor starten" },
+    [S_TOR_START_SUB]   = { "Offline: Tor stopped", "Offline: Tor angehalten" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {
@@ -960,6 +965,8 @@ static const struct {
     /* Phone 19: mute */
     { "Mute on: nothing arrives", "Stumm: Es kommt nichts an", UI_STEP_INFO },
     { "Mute off", "Stumm aus", UI_STEP_INFO },
+    /* Phone 19d addendum 1: Cancel on the Tor start screen */
+    { "Tor stopped: offline", "Tor angehalten: offline", UI_STEP_INFO },
 };
 
 static int step_find(const char *en, size_t n)

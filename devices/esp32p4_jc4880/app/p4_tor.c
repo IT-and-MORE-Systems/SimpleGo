@@ -27,6 +27,8 @@ static bool real_tor(void)
     return simplego_tor_status_public != NULL;
 }
 
+static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
+
 const char *p4_tor_phase_name(int phase)
 {
     static const char *const n[SG_TOR_PHASE_COUNT] = {
@@ -80,6 +82,9 @@ static struct {
     int32_t remaining_s;
     bool lent;                  /* the simulator holds the shared block */
     TaskHandle_t task;
+    bool paused;                /* holds its phase (the 3-minute buttons) */
+    int64_t paused_at;
+    bool ever;                  /* a simulated start ran since the unlock */
 } s_sim;
 
 /* the Phone wants the block back (a lock, a calculation check): the
@@ -96,6 +101,8 @@ static void sim_reclaimed(void *ctx)
 static void sim_lend(void)
 {
     size_t n = 0;
+    /* after a Cancel the page images may hold the block: they hand it back */
+    if (sg_mem_arena_holder() == SG_ARENA_UI) sg_mem_arena_reclaim(SG_ARENA_LENT, 500);
     uint8_t *b = sg_mem_lend(&n, sim_reclaimed, NULL);
     if (!b) {
         ESP_LOGW(TAG, "torsim: the shared block is held (%s): not lent",
@@ -113,8 +120,9 @@ static void sim_return(void)
     if (!s_sim.lent) return;
     s_sim.lent = false;
     int64_t us = sg_mem_lend_return();
-    ESP_LOGI(TAG, "torsim: Tor ready, sgtor_release_start_memory(): block back, %u KB zeroed in %lld ms",
-             (unsigned)(sg_mem_arena_size() / 1024), (long long)(us / 1000));
+    ESP_LOGI(TAG, "torsim: %s, sgtor_release_start_memory(): block back, %u KB zeroed in %lld ms",
+             s_sim.running ? "Tor ready" : "start stopped", (unsigned)(sg_mem_arena_size() / 1024),
+             (long long)(us / 1000));
 }
 
 static void sim_compute(int64_t now)
@@ -148,6 +156,10 @@ static void sim_task(void *arg)
     (void)arg;
     uint8_t last = 0xFF;
     while (s_sim.running) {
+        if (s_sim.paused) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
         sim_compute(esp_timer_get_time());
         uint8_t ph = s_sim.pub.phase;
         if (ph != last) {
@@ -170,6 +182,8 @@ static void sim_start(p4_torsim_kind_t kind)
     if (s_sim.running) return;
     s_sim.kind = kind;
     s_sim.t0 = esp_timer_get_time();
+    s_sim.paused = false;
+    s_sim.ever = true;
     s_sim.running = true;
     sim_compute(s_sim.t0);
     sim_lend();
@@ -192,6 +206,16 @@ static void sim_stop(void)
     while (s_sim.task) vTaskDelay(pdMS_TO_TICKS(20));
     sim_return();
     ESP_LOGI(TAG, "torsim: stopped");
+}
+
+void p4_torsim_pause(bool on)
+{
+    if (on == s_sim.paused) return;
+    int64_t now = esp_timer_get_time();
+    if (on) s_sim.paused_at = now;
+    else s_sim.t0 += now - s_sim.paused_at;     /* the start goes on where it held */
+    s_sim.paused = on;
+    ESP_LOGI(TAG, "torsim: %s", on ? "paused" : "goes on");
 }
 
 void p4_torsim_arm(bool on, p4_torsim_kind_t kind)
@@ -265,6 +289,37 @@ bool p4_tor_start_pending(void)
     }
 }
 
+void p4_tor_cancel(void)
+{
+    s_offline = true;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    sim_stop();
+#endif
+    /* The Tor component plugs in here: stop its start and return the block
+     * (sgtor_release_start_memory). A block still lent comes back now. */
+    if (sg_mem_lent()) sg_mem_reclaim(3000);
+    ESP_LOGI(TAG, "Tor's start cancelled: offline");
+}
+
+bool p4_tor_offline(void)
+{
+    return s_offline;
+}
+
+void p4_tor_restart(void)
+{
+    s_offline = false;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (s_sim.ever) {
+        s_sim.running = false;
+        sim_start(s_sim.kind);
+        return;
+    }
+#endif
+    /* The Tor component plugs in here: its start again, with the block */
+    ESP_LOGI(TAG, "Tor's start again");
+}
+
 void p4_tor_begin(void)
 {
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -281,7 +336,9 @@ void p4_tor_begin(void)
 
 void p4_tor_end(void)
 {
+    s_offline = false;
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
+    s_sim.ever = false;
 #endif
 }

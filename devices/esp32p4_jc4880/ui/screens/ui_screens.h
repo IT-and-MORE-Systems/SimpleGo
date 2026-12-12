@@ -198,6 +198,9 @@ bool ui_torstart_go_status(ui_go_status_t *st);
 void ui_torstart_reduced(bool on);
 /** The lock: the screen's state and images go */
 void ui_torstart_wipe(void);
+/** Addendum 1: offline after Cancel: Tor's start again and its screen
+ *  (the status bar's tap, Settings > Start Tor) */
+void ui_torstart_restart(void);
 
 /** The name of the next invitation's contact ("Contact N") */
 void ui_contact_name_new(char *buf, size_t cap);

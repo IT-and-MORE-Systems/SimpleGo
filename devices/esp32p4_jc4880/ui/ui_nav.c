@@ -3708,6 +3708,8 @@ void ui_nav_ready(ui_page_t *p)
 static bool tor_locked(const ui_page_def_t *def)
 {
     if (!ui_torstart_locked() || def == &ui_pg_torstart) return false;
+    /* addendum 1: "Network settings" opens the Wi-Fi list, nothing else */
+    if (def == &ui_pg_wifi || def == &ui_pg_password) return false;
     ESP_LOGW(TAG, "locked by the Tor start: %s not opened", def ? def->name : "?");  // log-ok: fixed page name
     return true;
 }

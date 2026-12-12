@@ -20,6 +20,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "p4_tor.h"
 #include "ui_main.h"
 #include "widgets/ui_go.h"
 #include "ui_dock.h"
@@ -279,6 +280,13 @@ static void open_wifi(lv_event_t *e)
     ui_nav_push(&ui_pg_wifi, 1, UI_TR_PUSH);
 }
 
+/* Phone 19d addendum 1: Tor again after a Cancel on its start screen */
+static void start_tor(lv_event_t *e)
+{
+    (void)e;
+    ui_torstart_restart();
+}
+
 static void open_page(lv_event_t *e)
 {
     ui_nav_push(lv_event_get_user_data(e), 0, UI_TR_PUSH);
@@ -338,6 +346,8 @@ static void settings_build(ui_page_t *p)
     lv_obj_t *card = ui_card(col);
     nav_row(card, &ui_img_lr_wifi_44, S_WIFI, "", open_wifi, NULL, &c->wifi_sub);
     nav_row(card, &ui_img_lr_relays_44, S_RELAYS, "", open_page, (void *)&ui_pg_set_relays, &c->relays_sub);
+    /* only while offline after a Cancel (the row needs a stopped Tor) */
+    if (p4_tor_offline()) nav_row(card, &ui_img_lr_shield_44, S_TOR_START, ui_str(S_TOR_START_SUB), start_tor, NULL, NULL);
     cap_gap(col, ui_str(S_CAP_PRIVACY), false);
     card = ui_card(col);
     nav_row(card, &ui_img_lr_lock_44, S_CALCULATOR, "", open_page, (void *)&ui_pg_set_lock, &c->calc_sub);

@@ -28,6 +28,10 @@ void ui_statusbar_local(const char *en);
 /** Mute switched: a note alone ("Mute on: nothing arrives", "Mute off") */
 void ui_statusbar_mute(bool on);
 
+/** Phone 19d addendum 1: a note of the step table that stays up (en; NULL
+ *  ends it) and makes the bar a button: tap runs on a tap */
+void ui_statusbar_sticky(const char *en, void (*tap)(void));
+
 /** The px the field of a conversation moves up for the bar (0 or 36) */
 int32_t ui_statusbar_lift(void);
 

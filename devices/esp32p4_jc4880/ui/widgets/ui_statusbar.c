@@ -74,6 +74,13 @@ typedef struct {
 
 static sb_t s_sb;
 
+/* addendum 1: the note that stays (Tor stopped: offline) and its tap */
+static struct {
+    bool on;
+    step_t st;
+    void (*tap)(void);
+} s_sticky;
+
 /* the core's lines, written on its tasks, read on the LVGL task */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_ring[RING_N][RAW_MAX];
@@ -284,13 +291,22 @@ static void tick_cb(lv_timer_t *t)
         }
         bool ends = s->now.kind == UI_STEP_DONE || s->now.kind == UI_STEP_INFO;
         bool stale = s->now.kind == UI_STEP_WORKING && ui_go_status() == UI_GO_ST_ONLINE && age >= STALE_MS;
-        if (!s->f_n && ((ends && age >= DONE_MS) || stale)) {
+        if (!s->f_n && s_sticky.on && !(s->has && strcmp(s->now.text, s_sticky.st.text) == 0)) {
+            show(&s_sticky.st, true);       /* back to the note that stays */
+            return;
+        }
+        if (!s->f_n && !s_sticky.on && ((ends && age >= DONE_MS) || stale)) {
             s->has = false;
             slide(false);
         }
         return;
     }
     /* the bar is down */
+    if (!s->f_n && s_sticky.on) {
+        show(&s_sticky.st, false);
+        slide(true);
+        return;
+    }
     if (fifo_pop(&st)) {
         show(&st, false);
         slide(true);
@@ -336,6 +352,32 @@ void ui_statusbar_mute(bool on)
         s->last_raw[0] = 0;
     }
     take(on ? "Mute on: nothing arrives" : "Mute off", true);
+}
+
+static void sticky_tap(lv_event_t *e)
+{
+    (void)e;
+    if (s_sticky.on && s_sticky.tap) s_sticky.tap();
+}
+
+void ui_statusbar_sticky(const char *en, void (*tap)(void))
+{
+    sb_t *s = &s_sb;
+    if (!s->bar) return;
+    if (!en) {
+        s_sticky.on = false;
+        s_sticky.tap = NULL;
+        lv_obj_remove_flag(s->bar, LV_OBJ_FLAG_CLICKABLE);
+        return;
+    }
+    step_t st;
+    if (!ui_status_step(en, st.text, sizeof(st.text), &st.kind)) return;
+    st.at = esp_timer_get_time();
+    s_sticky.st = st;
+    s_sticky.tap = tap;
+    s_sticky.on = true;
+    lv_obj_add_flag(s->bar, LV_OBJ_FLAG_CLICKABLE);
+    fifo_push(&st);
 }
 
 void ui_go_status_bar_sync(void)
@@ -407,6 +449,8 @@ void ui_statusbar_init(lv_obj_t *screen, lv_obj_t *dock)
     lv_obj_set_style_border_width(bar, 1, 0);
     lv_obj_set_style_border_color(bar, lv_color_hex(C_LINE), 0);
     lv_obj_set_hidden(bar, true);
+    lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(bar, sticky_tap, LV_EVENT_CLICKED, NULL);
     s->bar = bar;
     s->y = SB_H;
     lv_obj_set_style_translate_y(bar, SB_H, 0);

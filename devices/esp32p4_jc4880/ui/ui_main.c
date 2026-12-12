@@ -16,6 +16,7 @@
 #include "widgets/ui_emoji.h"
 #include "ui_dock.h"
 #include "widgets/ui_statusbar.h"
+#include "p4_tor.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -389,6 +390,8 @@ static ui_go_status_t link_status(void)
     /* Phone 19d: the Tor start screen: connecting, then connected */
     ui_go_status_t tst;
     if (ui_torstart_go_status(&tst)) return tst;
+    /* addendum 1: Tor cancelled: offline on purpose, GO grey */
+    if (p4_tor_offline()) return UI_GO_ST_OFFLINE;
     bool wifi = p4_wifi_is_up();
     sg_relay_link_t l = smp_relay_link();
     if (wifi && l == SG_RELAY_LINK_ONLINE) {
@@ -408,8 +411,8 @@ static void link_step(ui_go_status_t st)
 {
     (void)st;
     static int wifi = -1;               /* -1 unknown, 0 connecting, 1 up */
-    if (ui_dock_muted()) {
-        wifi = -1;                      /* mute: no steps; after it, anew */
+    if (ui_dock_muted() || p4_tor_offline()) {
+        wifi = -1;                      /* mute, Tor cancelled: no steps; after it, anew */
         return;
     }
     int now = p4_wifi_is_up() ? 1 : p4_wifi_has_network() ? 0 : -1;

@@ -49,6 +49,17 @@ void p4_tor_begin(void);
  *  a lent block comes back. Main task. */
 void p4_tor_end(void);
 
+/** Addendum 1: Cancel on the start screen. Tor's start stops, a lent
+ *  block comes back zeroed, and the phone stays offline (never a direct
+ *  connection): the caller switches the Wi-Fi off. LVGL task. */
+void p4_tor_cancel(void);
+/** Offline after a Cancel, until p4_tor_restart() */
+bool p4_tor_offline(void);
+/** Tor's start again after a Cancel (the caller switches the Wi-Fi on and
+ *  shows the start screen): the shared block is taken back from the page
+ *  images and lent again. LVGL task. */
+void p4_tor_restart(void);
+
 /** A phase's short English name for the log */
 const char *p4_tor_phase_name(int phase);
 
@@ -66,6 +77,9 @@ void p4_torsim_arm(bool on, p4_torsim_kind_t kind);
 void p4_torsim_now(p4_torsim_kind_t kind);
 /** Test console: one line with the view and the lend counters */
 void p4_torsim_print(void);
+/** Test console: the simulated start holds where it is (no new phase)
+ *  or goes on */
+void p4_torsim_pause(bool on);
 #endif
 
 #endif /* P4_TOR_H */

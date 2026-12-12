@@ -42,6 +42,8 @@
 #include "widgets/ui_emoji.h"
 #include "p4_tor.h"
 #include "p4_files.h"
+#include "widgets/ui_statusbar.h"
+#include "ui_dock.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <math.h>
@@ -84,6 +86,18 @@ static const char *TAG = "UI_TOR";
 #define Y_EXPLAIN   504
 #define Y_ELAPSED   642
 
+/* addendum 1: Cancel below the line, above "elapsed" (a text button, 48
+ * px high); after STUCK_US without a new step two plates above it (58 px,
+ * 10 apart), Cancel below them and "elapsed" hidden meanwhile */
+#define CANCEL_W    220
+#define CANCEL_H    48
+#define CANCEL_Y    548
+#define PLATE_Y     524
+#define PLATE_H     58
+#define PLATE_GAP   10
+#define CANCEL_Y_STUCK (PLATE_Y + 2 * PLATE_H + 2 * PLATE_GAP - 6)
+#define STUCK_US    (180LL * 1000 * 1000)
+
 #define STEP_MIN_MS 600         /* a step stays at least this long once in */
 #define STEP_IN_MS  620         /* the Overture: 1.7 to 2.3 s, 3.65 to 4.28 s */
 #define STEP_OUT_MS 400         /* 3.15 to 3.65 s, 5.65 to 6 s */
@@ -97,6 +111,7 @@ static const char *TAG = "UI_TOR";
 typedef struct {
     lv_obj_t *glow[2], *ref, *vedge, *gedge;
     lv_obj_t *policy, *remain, *digits, *dig[5], *head, *expl, *elapsed;
+    lv_obj_t *cancel, *keep, *netset;   /* addendum 1 */
     lv_timer_t *timer;
 } tor_ctx_t;
 
@@ -130,6 +145,9 @@ static struct {
     int64_t trust_t0;           /* READY came in (0: not yet) */
     bool done;
     bool finishing;             /* the chats are asked for */
+    bool cancelled;             /* addendum 1: Cancel: the chats, offline */
+    int64_t last_step;          /* the last new phase came (the 3 minutes) */
+    bool stuck;                 /* the two buttons show */
     bool reduced;
     /* frame counts for the log (test builds) */
     uint32_t f0;
@@ -430,6 +448,7 @@ static void phase_seen(uint8_t ph, uint8_t blocked)
     if (ph == s_t.last_phase) return;
     uint8_t was = s_t.last_phase;
     s_t.last_phase = ph;
+    s_t.last_step = esp_timer_get_time();
     ESP_LOGI(TAG, "step: %s", p4_tor_phase_name(ph));  // log-ok: a phase name, PUBLIC class
     if (was == SG_TOR_PHASE_CLOCK && ph != SG_TOR_PHASE_BLOCKED && ph != SG_TOR_PHASE_LINK_LOST)
         enqueue(step_of(PH_CLOCK_OK, 0));
@@ -545,6 +564,7 @@ static void fps_window(int which, int64_t now)
 
 static void finish_async(void *arg);
 static void tor_shown(ui_page_t *p);
+static void stuck_check(tor_ctx_t *c, int64_t now);
 
 static void frame(tor_ctx_t *c, int64_t now)
 {
@@ -645,7 +665,13 @@ static void frame(tor_ctx_t *c, int64_t now)
     opa(c->remain, ro);
     opa(c->digits, ro);
     bool est = have && v.remaining_s >= 0;
-    opa(c->elapsed, est ? ro : 0);
+    opa(c->elapsed, est && !s_t.stuck ? ro : 0);
+    opa(c->cancel, ramp_s(t, .2f, 1.0f));
+    stuck_check(c, now);
+    if (s_t.cancelled && !s_t.done && !s_t.finishing) {
+        s_t.finishing = true;
+        lv_async_call(finish_async, NULL);
+    }
     int el = (int)((now - s_t.t0) / 1000000);
     int32_t rem = est ? v.remaining_s : -1;
     if (el != s_t.last_sec || rem != s_t.last_rem || (est != (s_t.last_rem >= 0))) {
@@ -717,11 +743,84 @@ static void finish_async(void *arg)
     s_t.done = true;
     s_t.locked = false;
     s_t.on = false;
-    ESP_LOGI(TAG, "Tor ready: the UI is built, %lld ms after the screen came",
-             (long long)((esp_timer_get_time() - s_t.t0) / 1000));
+    ESP_LOGI(TAG, "%s: the UI is built, %lld ms after the screen came",
+             s_t.cancelled ? "Cancelled, offline" : "Tor ready", (long long)((esp_timer_get_time() - s_t.t0) / 1000));
     ui_emoji_profile_open();            /* deferred from ui_start */
     p4_files_slots_reserve();           /* the bubble pictures' places (p4_files_start) */
     ui_nav_reset(&ui_pg_chats, 0, UI_TR_PUSH);
+    /* offline: the bar says it and stays; a tap on it starts Tor again */
+    if (s_t.cancelled) ui_statusbar_sticky("Tor stopped: offline", ui_torstart_restart);
+}
+
+/* ======================================================================
+ * addendum 1: Cancel, the way out after 3 minutes, Tor again
+ * ====================================================================*/
+
+static void wifi_off_work(void *arg)
+{
+    (void)arg;
+    p4_wifi_stop();
+}
+
+static void wifi_on_work(void *arg)
+{
+    (void)arg;
+    p4_wifi_start();
+}
+
+static void cancel_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_t.on || s_t.done || s_t.cancelled) return;
+    ESP_LOGI(TAG, "Cancel: Tor's start stops, offline");
+    s_t.cancelled = true;
+    pace(NULL, false);
+    p4_tor_cancel();                    /* the block comes back zeroed */
+    /* offline, never a direct connection: no Wi-Fi until Tor again */
+    if (!ui_work(wifi_off_work, NULL, NULL)) ESP_LOGE(TAG, "Cancel: no worker for the Wi-Fi");
+    /* the chats come with the next frame (frame() asks for them) */
+}
+
+static void keep_cb(lv_event_t *e)
+{
+    (void)e;
+    ESP_LOGI(TAG, "keep trying");
+    s_t.stuck = false;
+    s_t.last_step = esp_timer_get_time();
+    ui_page_t *p = ui_nav_find(&ui_pg_torstart);
+    if (p) stuck_check(p->ctx, s_t.last_step);
+}
+
+static void netset_cb(lv_event_t *e)
+{
+    (void)e;
+    ESP_LOGI(TAG, "network settings");
+    /* the Wi-Fi list as from Settings: back returns here (no Tor bridges
+     * page yet: nothing behind it) */
+    ui_nav_push(&ui_pg_wifi, 1, UI_TR_PUSH);
+}
+
+/* the two plates after 3 minutes without a new step, Cancel below them */
+static void stuck_check(tor_ctx_t *c, int64_t now)
+{
+    if (!c->keep) return;
+    bool want = s_t.stuck || (!s_t.trust_t0 && !s_t.cancelled && s_t.last_step && now - s_t.last_step >= STUCK_US);
+    if (want && !s_t.stuck) ESP_LOGI(TAG, "3 minutes without a new step: Keep trying, Network settings");
+    s_t.stuck = want;
+    if (lv_obj_is_hidden(c->keep) == !want) return;
+    lv_obj_set_hidden(c->keep, !want);
+    lv_obj_set_hidden(c->netset, !want);
+    lv_obj_set_y(c->cancel, want ? CANCEL_Y_STUCK : CANCEL_Y);
+}
+
+void ui_torstart_restart(void)
+{
+    if (!p4_tor_offline()) return;
+    ESP_LOGI(TAG, "Tor again");
+    ui_statusbar_sticky(NULL, NULL);
+    p4_tor_restart();
+    if (!ui_dock_muted() && !ui_work(wifi_on_work, NULL, NULL)) ESP_LOGE(TAG, "no worker for the Wi-Fi");
+    if (ui_torstart_begin()) ui_nav_reset(&ui_pg_torstart, 0, UI_TR_PUSH);
 }
 
 /* ======================================================================
@@ -783,6 +882,25 @@ static void tor_build(ui_page_t *p)
     lv_obj_set_style_text_letter_space(c->head, -1, 0);
     c->expl = line_at(root, &ui_font_inter_400_17, C_DIM, Y_EXPLAIN, "");
     c->elapsed = line_at(root, &ui_font_inter_400_14, C_DIM, Y_ELAPSED, "");
+
+    /* addendum 1: Cancel, a text button without a surface */
+    c->cancel = ui_box(root);
+    lv_obj_set_size(c->cancel, CANCEL_W, CANCEL_H);
+    lv_obj_set_pos(c->cancel, (UI_W - CANCEL_W) / 2, s_t.stuck ? CANCEL_Y_STUCK : CANCEL_Y);
+    lv_obj_add_flag(c->cancel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(c->cancel, 0, 0);
+    lv_obj_t *cl = ui_label(c->cancel, &ui_font_inter_500_16, C_DIM, 0, ui_str(S_TOR_CANCEL));
+    lv_obj_center(cl);
+    lv_obj_add_event_cb(c->cancel, cancel_cb, LV_EVENT_CLICKED, NULL);
+    /* the two plates of the 3 minutes (the send warning's: gold, outlined) */
+    c->keep = ui_plate(root, ui_str(S_TOR_KEEP), keep_cb, NULL);
+    lv_obj_set_width(c->keep, UI_W - 48);
+    lv_obj_align(c->keep, LV_ALIGN_TOP_MID, 0, PLATE_Y);
+    c->netset = ui_plate_outline(root, ui_str(S_TOR_NETSET), netset_cb, NULL);
+    lv_obj_set_width(c->netset, UI_W - 48);
+    lv_obj_align(c->netset, LV_ALIGN_TOP_MID, 0, PLATE_Y + PLATE_H + PLATE_GAP);
+    lv_obj_set_hidden(c->keep, !s_t.stuck);
+    lv_obj_set_hidden(c->netset, !s_t.stuck);
 
     /* the countdown: one cell per figure (tabular), 3.5 px closer */
     const lv_font_t *f = &ui_font_sg_400_100;
@@ -870,6 +988,7 @@ bool ui_torstart_begin(void)
     s_t.last_phase = 0xFF;
     s_t.last_sec = -1;
     s_t.last_rem = -2;
+    s_t.last_step = s_t.t0;
     ESP_LOGI(TAG, "Tor is not ready: the start screen, everything else locked");
     return true;
 }

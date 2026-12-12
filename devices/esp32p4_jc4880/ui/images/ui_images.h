@@ -342,7 +342,7 @@ extern lv_image_dsc_t ui_img_setup_glow;   /* 480x315 A8 (gold), Setup1Welcome, 
 extern lv_image_dsc_t ui_img_setup_glow_420;   /* 480x166 A8 (gold), Setup3bPassword: background glow */
 extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
 
-/* the packed images (raw deflate), inflated into PSRAM at start */
+/* the packed images (raw deflate), inflated into PSRAM on demand */
 typedef struct {
     lv_image_dsc_t *dsc;
     const uint8_t *z;
@@ -351,9 +351,9 @@ typedef struct {
 #define UI_IMG_PACKED_N 263
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
-/** Inflate every packed image into one PSRAM block and point its
- *  descriptor there. Once, at start, before anything is drawn
- *  (ui_img_unpack.c); without memory they are drawn as nothing. */
+/** Make every packed image and every accent image one that is unpacked
+ *  into PSRAM when drawn (ui_img_cache.h). Once, at start, before LVGL
+ *  draws anything (ui_img_unpack.c). */
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */

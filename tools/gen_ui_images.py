@@ -32,9 +32,9 @@
 # images. No dithering: at 24 bit the gradients have no visible steps.
 #
 # Packing (Phone 17): every image of PACK_MIN bytes or more is stored as
-# raw deflate; ui/theme/ui_img_unpack.c inflates them all into PSRAM once
-# at start, before anything is drawn (the images are half of the 5.25 MB
-# app slot). Those descriptors are written without const and with data
+# raw deflate; ui/theme/ui_img_unpack.c inflates an image into PSRAM when
+# it is drawn and frees it when nothing shows it (Phone 19f) (the images
+# are half of the 5.25 MB app slot). Those descriptors are written without const and with data
 # NULL until then; ui_img_packed.c lists them.
 #
 # Accent colours (Phone 17): every ARGB8888 image is drawn in gold and
@@ -1422,7 +1422,7 @@ def write_c(name, img, fmt, accent=False):
     for i in range(0, len(stored), 24):
         lines.append('    ' + ', '.join(f'0x{v:02x}' for v in stored[i:i + 24]) + ',')
     if pack:
-        arr = (f'/* raw deflate of {len(data)} bytes, inflated at start (ui_img_unpack.c) */\n'
+        arr = (f'/* raw deflate of {len(data)} bytes, inflated on demand (ui_img_unpack.c) */\n'
                f'const uint8_t {name}_z[{len(stored)}] = {{\n')
         dsc = f'    .data_size = {len(data)},\n    .data = NULL,\n'
     else:
@@ -1746,7 +1746,7 @@ def main() -> int:
     packed = {n for n, _, _ in PACKED}
     hdr = [f'extern lv_image_dsc_t {l[17:].split(")")[0]};{l.split(";", 1)[1]}'
            if l.startswith('LV_IMAGE_DECLARE(') and l[17:].split(')')[0] in packed else l for l in hdr]
-    hdr += ['', '/* the packed images (raw deflate), inflated into PSRAM at start */',
+    hdr += ['', '/* the packed images (raw deflate), inflated into PSRAM on demand */',
             'typedef struct {',
             '    lv_image_dsc_t *dsc;',
             '    const uint8_t *z;',
@@ -1755,9 +1755,9 @@ def main() -> int:
             f'#define UI_IMG_PACKED_N {len(PACKED)}',
             'extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];',
             '',
-            '/** Inflate every packed image into one PSRAM block and point its',
-            ' *  descriptor there. Once, at start, before anything is drawn',
-            ' *  (ui_img_unpack.c); without memory they are drawn as nothing. */',
+            '/** Make every packed image and every accent image one that is unpacked',
+            ' *  into PSRAM when drawn (ui_img_cache.h). Once, at start, before LVGL',
+            ' *  draws anything (ui_img_unpack.c). */',
             'void ui_images_unpack(void);']
     hdr += ['', '/* the images drawn in gold, recoloured for the accent (ui_accent.c) */',
             f'#define UI_IMG_ACCENT_N {len(accent)}',

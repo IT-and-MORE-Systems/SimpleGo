@@ -41,6 +41,8 @@
 #include "p4_tor.h"
 #include "ui_main.h"
 #include "ui_images.h"
+#include "ui_img_cache.h"
+#include "esp_lvgl_port.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
 #include "sntrup761.h"
@@ -387,13 +389,17 @@ void app_main(void)
     bool arena = sg_mem_arena_reserve(SG_PROFILE_ARGON2_BYTES, true);
     ESP_LOGI(TAG, "shared block: %s %u KB in %lld ms", arena ? "reserved" : "NOT reserved",
              (unsigned)(SG_PROFILE_ARGON2_BYTES / 1024), (long long)((esp_timer_get_time() - tr) / 1000));
-    /* the UI images are packed in the app image: in PSRAM before anything is drawn */
+    /* the UI images stay packed in the app image; each is unpacked into
+     * PSRAM when drawn (ui_img_cache.h) */
     ui_images_unpack();
 
     /* with the calculator on, nothing shows SimpleGo: black until the
      * calculator is drawn */
     bool locked = sg_profile_calc_enabled();
-    p4_board_init(!locked);
+    if (p4_board_init(!locked) == ESP_OK && lvgl_port_lock(0)) {
+        ui_images_start();          /* before anything draws an image */
+        lvgl_port_unlock();
+    }
     mem_report("board up");
 
     p4_platform_register();

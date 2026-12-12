@@ -15,6 +15,7 @@
 #include "simplego_core.h"
 #include "sg_transport.h"
 #include "sg_mem.h"
+#include "ui_img_cache.h"
 
 static const char *TAG = "P4_TOR";
 
@@ -105,6 +106,7 @@ static void sim_reclaimed(void *ctx)
 static void sim_lend(void)
 {
     size_t n = 0;
+    ui_images_trim_from_task(200);
     /* after a Cancel the page images may hold the block: they hand it back */
     if (sg_mem_arena_holder() == SG_ARENA_UI) sg_mem_arena_reclaim(SG_ARENA_LENT, 500);
     uint8_t *b = sg_mem_lend(&n, sim_reclaimed, NULL);
@@ -400,6 +402,8 @@ void p4_tor_restart(void)
 
 void p4_tor_begin(void)
 {
+    /* what nothing shows is free for Tor's start (Phone 19f) */
+    ui_images_trim_from_task(200);
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     if (s_sim.armed) {
         sim_start(s_sim.armed_kind);

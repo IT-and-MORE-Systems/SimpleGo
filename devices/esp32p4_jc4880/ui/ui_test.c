@@ -85,6 +85,7 @@
 #include "widgets/ui_fx.h"
 #include "p4_memwatch.h"
 #include "p4_files.h"
+#include "ui_img_cache.h"
 #include "p4_board.h"
 #include "sodium.h"
 #include "sg_mem.h"
@@ -1571,6 +1572,12 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "fx%s", ok ? "" : ": no page or no such effect");
     } else if (strncmp(line, "budget", 6) == 0) {
         budget(line + 6);
+    } else if (strcmp(line, "img") == 0 || strcmp(line, "img trim") == 0) {
+        /* Phone 19f: the unpacked UI images (trim: first free what is not shown) */
+        if (line[3]) ui_images_trim_from_task(1000);
+        unsigned n, kb, made;
+        ui_images_stats(&n, &kb, &made);
+        ESP_LOGI(TAG, "img: %u unpacked, %u KB; %u unpacked since the start", n, kb, made);
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();

@@ -20,6 +20,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "p4_files.h"
+#include "ui_img_cache.h"
 #include "p4_tor.h"
 #include "p4_wifi.h"
 #include "ui_main.h"
@@ -1222,6 +1223,7 @@ static void dl_task(void *arg)
             p4_load_t how;
             if (!next_queued(&slot, id, &how)) break;
             if (!p4_wifi_is_up()) break;    /* waits for the network, queued */
+            ui_images_trim_from_task(50);   /* room for the chunks (Phone 19f) */
             load_one(slot, id, how);
             sodium_memzero(id, sizeof(id));
             marks();        /* the new file's mark (and, if chosen, its details removed) */

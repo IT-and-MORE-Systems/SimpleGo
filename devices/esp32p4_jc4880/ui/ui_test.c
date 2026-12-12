@@ -33,6 +33,8 @@
  *   lang en|de               the language
  *   page                     the name of the top page
  *   fps                      the frame rate of the last transition
+ *   go hold [ms]             Phone 19e: GO held (the security centre)
+ *   secmeasure               Phone 19e: every text of a security page against its box
  *   torsim arm|now [noest|block]   Phone 19d: a simulated Tor start at the next
  *                            unlock (arm) or now; off; reduced 0|1; pause 0|1;
  *                            restart (Tor again after a Cancel); state
@@ -1139,6 +1141,7 @@ static bool do_calm(const char *s)
         return ui_conv_test_remove(where, strstr(w, "pic") != NULL);
     }
     else if (strcmp(s, "vaultmeasure") == 0) ui_vault_measure();          /* addendum 5 */
+    else if (strcmp(s, "secmeasure") == 0) ui_security_measure();         /* Phone 19e */
     else if (strcmp(s, "layout dock") == 0) ui_go_in_field_set(false);     /* GO in the dock */
     else if (strcmp(s, "layout field") == 0) ui_go_in_field_set(true);     /* GO in the field */
     else return false;
@@ -1394,6 +1397,10 @@ bool ui_test_line(const char *line)
         swipe(a, b, c, d, e ? e : 250);
     } else if (strcmp(line, "go tap") == 0) {
         tap(GO_CX, GO_CY);
+    } else if (strncmp(line, "go hold", 7) == 0) {
+        /* Phone 19e: "go hold [ms]": GO held where it is (the chat list) */
+        if (sscanf(line, "go hold %d", &a) != 1) a = 2300;
+        swipe(GO_CX, GO_CY, GO_CX, GO_CY, a);
     } else if (strcmp(line, "go double") == 0) {
         tap(GO_CX, GO_CY);
         tap(GO_CX, GO_CY);
@@ -1550,6 +1557,7 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "bgtime ", 7) == 0 || strncmp(line, "bgahead ", 8) == 0 ||
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
                strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
+               strcmp(line, "secmeasure") == 0 ||
                strncmp(line, "rmrow ", 6) == 0) {
         ok = locked(do_calm, line);
         if (!ok) ESP_LOGI(TAG, "calm: not valid");

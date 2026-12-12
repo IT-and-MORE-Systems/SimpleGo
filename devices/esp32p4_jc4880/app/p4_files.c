@@ -23,8 +23,10 @@
 #include "p4_tor.h"
 #include "p4_wifi.h"
 #include "ui_main.h"
+#include "screens/ui_screens.h"    /* ui_work */
 #include "theme/ui_tokens.h"
 #include "sg_files.h"
+#include "sg_relays.h"
 #include "sg_send.h"
 #include "sg_meta.h"
 #include "sg_image.h"
@@ -540,6 +542,11 @@ static void set_state(int slot, const char *id, p4_file_state_t st, int err)
     unlock();
 }
 
+static void servers_note(void *arg)
+{
+    sg_file_servers_note((int)(intptr_t)arg);
+}
+
 static void load_one(int slot, const char *id, p4_load_t how)
 {
     int h = restore(slot, id);
@@ -638,6 +645,9 @@ static void load_one(int slot, const char *id, p4_load_t how)
 #endif
     unlock();
     if (dl) sg_files_download_end(dl);
+    /* Phone 19e: counted per file server, on a task with an internal stack
+     * (it writes flash; this one's stack is in PSRAM) */
+    if (rc == SG_XFTP_OK) ui_work(servers_note, NULL, (void *)(intptr_t)h);
 
     lock();
     e = ent_find(slot, id);

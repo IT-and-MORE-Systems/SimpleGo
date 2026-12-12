@@ -115,6 +115,26 @@ extern const ui_page_def_t ui_pg_set_bg;       /* Phone 17b: Backgrounds */
 extern const ui_page_def_t ui_pg_set_typing;   /* Phone 17c: Typing */
 extern const ui_page_def_t ui_pg_colour;       /* Phone 17: setup step 2b */
 
+/** Phone 19e: the relays listed, and the home relay online */
+bool ui_relay_home_online(void);
+
+/* Phone 19e (ui_security.c): the security centre (GO held 2 s on the chat
+ * list), its Tor page and the short pages of the tiles (arg: ui_sec_info_t) */
+extern const ui_page_def_t ui_pg_security;
+extern const ui_page_def_t ui_pg_security_tor, ui_pg_security_relays;
+extern const ui_page_def_t ui_pg_security_info;
+typedef enum {
+    UI_SEC_INFO_CONTACTS = 0,
+    UI_SEC_INFO_LEVEL,
+    UI_SEC_INFO_DEVICE,
+} ui_sec_info_t;
+/** The lock: a new identity's status watcher goes */
+void ui_security_wipe(void);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/** Test builds, "secmeasure": every tile line and value against its box */
+void ui_security_measure(void);
+#endif
+
 /* The calculator lock (ui_calc_pages.c): Setup4Lock (setup step 4), the
  * code entry (arg: ui_code_mode_t), the change flow (intro, then the
  * calculator), SettingsLock, EmergencyIntro, EmergencyMode (arg 1: change

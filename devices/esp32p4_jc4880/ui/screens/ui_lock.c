@@ -582,6 +582,7 @@ static void wipe_async(void *arg)
     ui_toast_clear();
     ui_calc_pages_wipe();
     ui_settings_wipe();
+    ui_security_wipe();             /* Phone 19e: a new identity's watcher */
     ui_files_wipe();                /* Phone 18: the picture the viewer showed */
     ui_fileserver_wipe();           /* the file the warning was about */
     ui_vault_files_wipe();          /* the vault pages' selection and names */

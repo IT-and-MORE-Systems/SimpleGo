@@ -168,6 +168,12 @@ static void relays_check(bool force)
     }
 }
 
+/* Phone 19e: the security centre's Tor page */
+bool ui_relay_home_online(void)
+{
+    return home_online();
+}
+
 static void relays_summary(char *out, size_t cap)
 {
     int n = smp_servers_count(), listed = 0, ok = 0, checking = 0, not_ready = 0;

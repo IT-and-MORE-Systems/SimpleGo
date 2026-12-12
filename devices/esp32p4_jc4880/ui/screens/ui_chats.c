@@ -57,7 +57,11 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
         ui_conv_go(top, gesture);
         return;
     }
-    if (gesture == UI_GO_HOLD) return;
+    if (gesture == UI_GO_HOLD) {
+        /* Phone 19e: held on the chat list: the security centre */
+        if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_security, 0, UI_TR_PUSH);
+        return;
+    }
     if (gesture == UI_GO_TAP) {
         if (top->def == &ui_pg_menu || top->go == UI_GO_CLOSE) ui_nav_pop();
         else if (ui_nav_find(&ui_pg_menu)) ui_nav_pop_to(&ui_pg_menu);
@@ -460,6 +464,7 @@ const ui_page_def_t ui_pg_chats = {
     .event = chats_event,
     .ctx_size = sizeof(chats_ctx_t),
     .go = UI_GO_HOME,
+    .go_hold = true,
 };
 
 /* ======================================================================

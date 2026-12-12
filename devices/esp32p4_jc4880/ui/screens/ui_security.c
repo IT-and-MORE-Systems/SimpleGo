@@ -32,7 +32,7 @@
 static const char *TAG = "UI_SEC";
 
 #define TILE_W          210             /* two in 432 px, gap 12 */
-#define TILE_H          84
+#define TILE_H          74              /* the overview fits without scrolling */
 #define SEG_H           36              /* one of the level's three */
 #define TILE_ICON       40
 #define TILE_TEXT_X     (TILE_ICON + 10)
@@ -298,7 +298,7 @@ static void relays_line(char *out, size_t cap, uint32_t *colour)
     } else if (!s_relays || open) {
         snprintf(out, cap, "%s", ui_str(S_SEC_CHECKING));
     } else {
-        snprintf(out, cap, ui_str(tor_active() ? S_SEC_RELAYS_TOR : S_SEC_RELAYS_DIRECT), ok);
+        snprintf(out, cap, ui_str(S_SEC_RELAYS_OK), ok);       /* the link: Tor page, status */
     }
 }
 
@@ -313,27 +313,11 @@ typedef struct {
     lv_timer_t *timer;
 } centre_ctx_t;
 
-/* the line under a tile's name: on one line, or two where it is too long;
- * an odd column height cannot sit centred in the tile */
+/* the line under a tile's name: one short line, the same in every tile */
 static void tile_line_set(lv_obj_t *l, const char *text, uint32_t colour)
 {
     set_colour(l, colour);
-    /* too long for one line: two, broken at the dot between its parts */
-    char two[96];
-    lv_point_t sz = { 0 };
-    lv_text_get_size(&sz, text, UI_F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    const char *dot = sz.x > TILE_TEXT_W ? strstr(text, " · ") : NULL;
-    if (dot) {
-        snprintf(two, sizeof(two), "%.*s\n%s", (int)(dot - text), text, dot + strlen(" · "));
-        text = two;
-    }
-    if (!set_text(l, text)) return;
-    lv_text_get_size(&sz, text, UI_F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    lv_obj_set_width(l, sz.x > TILE_TEXT_W ? TILE_TEXT_W : LV_SIZE_CONTENT);
-    lv_obj_t *col = lv_obj_get_parent(l);
-    lv_obj_set_style_pad_bottom(col, 0, 0);
-    lv_obj_update_layout(col);
-    if (lv_obj_get_height(col) & 1) lv_obj_set_style_pad_bottom(col, 1, 0);
+    set_text(l, text);
 }
 
 /* the levels of the security assistant; LEVEL_CUSTOM: settings of one's own */
@@ -351,7 +335,7 @@ static void centre_paint(ui_page_t *p)
     p4_tor_view_t v;
     sg_tor_status_unlocked_t u;
     bool tor = p4_tor_view(&v) && p4_tor_unlocked(&u);
-    char t[96], a[32];
+    char t[96];
 
     /* the status card. The level: Standard until the security assistant
      * exists (the only one there is); LEVEL_CUSTOM: none of the three */
@@ -375,18 +359,8 @@ static void centre_paint(ui_page_t *p)
     set_text(c->line, t);
 
     bool good = false;
-    if (tor) {
-        const char *st = tor_state(&v, &good);
-        if (good) {
-            uptime_text(u.uptime_min, a, sizeof(a));
-            snprintf(t, sizeof(t), "%s · %s", st, a);
-        } else {
-            snprintf(t, sizeof(t), "%s", st);
-        }
-    } else {
-        snprintf(t, sizeof(t), "%s", ui_str(S_SEC_OFF));
-    }
-    tile_line_set(c->tile_line[T_TOR], t, good ? C_GOOD : UI_C_META);
+    const char *st = tor ? tor_state(&v, &good) : ui_str(S_SEC_OFF);    /* uptime: on the Tor page */
+    tile_line_set(c->tile_line[T_TOR], st, good ? C_GOOD : UI_C_META);
 
     relays_refresh();
     uint32_t relays_colour;
@@ -406,7 +380,7 @@ static void centre_paint(ui_page_t *p)
 
     tile_line_set(c->tile_line[T_EMG], ui_str(sg_profile_emergency_is_set() ? S_SEC_PROFILE_B : S_SEC_OFF),
                   UI_C_META);
-    tile_line_set(c->tile_line[T_CONTACTS], ui_str(S_SEC_NOT_SET), UI_C_META);
+    tile_line_set(c->tile_line[T_CONTACTS], ui_str(S_SEC_TILE_NOT_SET), UI_C_META);
     tile_line_set(c->tile_line[T_FILES],
                   ui_str(sg_files_ready() && sg_files_auto_clean() ? S_SEC_META_REMOVED : S_SEC_META_KEPT),
                   UI_C_META);
@@ -474,11 +448,13 @@ static lv_obj_t *tile(lv_obj_t *col, int which, const lv_image_dsc_t *icon, ui_s
     lv_obj_t *tx = ui_box(t);
     lv_obj_set_size(tx, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(tx, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(tx, 4, 0);
+    lv_obj_set_style_pad_row(tx, 5, 0);       /* 20 + 5 + 17: centres evenly */
     lv_obj_align(tx, LV_ALIGN_LEFT_MID, TILE_TEXT_X, 0);
     lv_obj_set_clickable(tx, false);
     ui_label(tx, UI_F_LABEL, UI_C_TEXT_SECONDARY, 20, ui_str(name));
     lv_obj_t *line = ui_label(tx, UI_F_SMALL, UI_C_META, 17, "");
+    lv_obj_set_width(line, TILE_TEXT_W);
+    ui_label_one_line(line);
     return line;
 }
 
@@ -500,12 +476,12 @@ static void new_identity(lv_event_t *e)
              ui_str(S_SEC_REBUILD), false, rebuild_confirmed, NULL);
 }
 
-static lv_obj_t *column(ui_page_t *p, const char *title, int32_t h)
+static lv_obj_t *column(ui_page_t *p, const char *title)
 {
     ui_topbar(p->root, title, back, NULL);
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, h);
+    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
     lv_obj_set_style_pad_hor(col, 24, 0);
     ui_scroll_ver(col);
     lv_obj_move_background(col);
@@ -557,21 +533,23 @@ static void level_control(centre_ctx_t *c, lv_obj_t *card)
 static void centre_build(ui_page_t *p)
 {
     centre_ctx_t *c = p->ctx;
-    /* above the dock, which stays: a board that moves as one (no rows). The
-     * page scrolls: the status has room, the tiles follow below */
-    lv_obj_t *col = c->col = column(p, ui_str(S_SEC_TITLE), UI_H - UI_TOPBAR_H - UI_DOCK_H);
-    lv_obj_set_style_pad_bottom(col, 24, 0);
+    /* The overview is the whole screen above the dock and never scrolls. No
+     * top bar, as in the GO menu: GO closes it. A board that moves as one
+     * (no rows coming in) */
+    lv_obj_t *col = c->col = ui_box(p->root);
+    lv_obj_set_size(col, UI_W, UI_H - UI_DOCK_H);
+    lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_column(col, 12, 0);
     lv_obj_set_style_pad_row(col, 12, 0);
 
     lv_obj_t *card = ui_box(col);
     lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_top(card, 28, 0);
-    lv_obj_set_style_pad_bottom(card, 22, 0);
+    lv_obj_set_style_pad_top(card, 22, 0);
+    lv_obj_set_style_pad_bottom(card, 10, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(card, 16, 0);
+    lv_obj_set_style_pad_row(card, 12, 0);
     ui_overflow(card, 16);
     ui_icon(card, &ui_img_lr_sec_shield_72, 72);
     c->title = ui_label(card, UI_F_TITLE, UI_C_TEXT, 28, "");
@@ -592,7 +570,7 @@ static void centre_build(ui_page_t *p)
     c->plate = ui_plate(col, ui_str(S_SEC_NEW_ID), new_identity, p);
     lv_obj_set_ignore_layout(c->plate, false);
     lv_obj_set_size(c->plate, lv_pct(100), 56);
-    lv_obj_set_style_margin_top(c->plate, 16, 0);
+    lv_obj_set_style_margin_top(c->plate, 6, 0);
     lv_obj_t *row = lv_obj_get_child(c->plate, 0);
     c->plate_text = lv_obj_get_child(row, 0);
     c->plate_icon = lv_image_create(row);
@@ -654,7 +632,7 @@ static void caption(lv_obj_t *col, const char *text, bool first)
 
 static lv_obj_t *info_column(ui_page_t *p, const char *title)
 {
-    lv_obj_t *col = column(p, title, UI_H - UI_TOPBAR_H);
+    lv_obj_t *col = column(p, title);
     ui_nav_rows(p, col);
     lv_obj_set_style_pad_top(col, 16, 0);
     lv_obj_set_style_pad_bottom(col, 20, 0);

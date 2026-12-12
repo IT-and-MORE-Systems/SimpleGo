@@ -125,6 +125,7 @@ static struct {
      * above that; the wave there and from dock_y down comes at the flush,
      * from row wave_y1 */
     int32_t dock_y, wave_y1;
+    int32_t travel;             /* STAGE: the screen; BOARD: what is above the dock */
     int32_t spill[4];
     /* STAGE: blends still queued when LVGL has drawn the dock: the flush
      * waits for them */
@@ -1383,8 +1384,9 @@ static void dock_rows(void)
 static void stage_layers(int32_t v)
 {
     int32_t s = ui_spring_at(UI_SPRING_STAGE, v);
-    int32_t y_under = !s_tr.reverse ? -UI_H * s / 1024 : -UI_H * (1024 - s) / 1024;
-    int32_t y_box = !s_tr.reverse ? UI_H - UI_H * s / 1024 : UI_H * s / 1024;
+    int32_t h = s_tr.travel;
+    int32_t y_under = !s_tr.reverse ? -h * s / 1024 : -h * (1024 - s) / 1024;
+    int32_t y_box = !s_tr.reverse ? h - h * s / 1024 : h * s / 1024;
     /* the spring overshoots: the two pages may part, the gap is ground */
     int32_t gap0 = y_under + UI_H, gap1 = y_box;
     ppa_page(s_tr.buf_under, 0, y_under, 0, 0, UI_W, UI_H, 0);
@@ -1433,6 +1435,7 @@ static bool stage_setup(void)
     if (!canvas_setup()) return false;
     dock_rows();
     if (s_tr.dock_live && s_tr.dock_y < UI_H && !q_ready()) return false;
+    s_tr.travel = s_tr.tr == UI_TR_BOARD && s_tr.dock_live ? s_tr.dock_y : UI_H;
     uint32_t total = ui_spring_ms(UI_SPRING_STAGE);
     for (int i = 0; i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
@@ -2672,6 +2675,7 @@ static void tr_compose(int32_t v)
         push_apply(v);
         break;
     case UI_TR_STAGE:
+    case UI_TR_BOARD:
         stage_apply(v);
         break;
     case UI_TR_REVEAL:
@@ -2740,7 +2744,7 @@ static void tr_done(lv_anim_t *a)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
-    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide", "cover" };
+    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide", "cover", "board" };
     ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",  // log-ok: fixed transition name, no user data
              (unsigned long)s_last_frames, (unsigned long)ms,
              (unsigned long)(ms ? s_last_frames * 1000 / ms : 0));
@@ -3617,7 +3621,7 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
         ESP_LOGW(TAG, "no PPA: no transition");
     } else if (tr == UI_TR_PUSH || tr == UI_TR_COVER) {
         ok = push_setup(under, over);
-    } else if (tr == UI_TR_STAGE) {
+    } else if (tr == UI_TR_STAGE || tr == UI_TR_BOARD) {
         ok = stage_setup();
     } else if (tr == UI_TR_FADE) {
         ok = fade_setup();

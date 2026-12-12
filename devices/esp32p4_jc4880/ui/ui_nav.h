@@ -51,6 +51,10 @@ typedef enum {
                                  * cubic-bezier(.32,.72,0,1)), which dims to 55 % and moves
                                  * back (up) a little; its rows rise in (UI_RISE_ITEM).
                                  * Back slides it down again. */
+    UI_TR_BOARD,                /* Phone 19e, the security centre: one board with the page under
+                                 * it: the content above the dock moves up and the new page comes
+                                 * up directly below it, with the stage spring; the dock stays.
+                                 * Back is the same way down. */
 } ui_tr_t;
 
 typedef struct ui_page ui_page_t;

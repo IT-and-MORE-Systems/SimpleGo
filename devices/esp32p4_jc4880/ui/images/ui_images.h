@@ -237,6 +237,17 @@ extern lv_image_dsc_t ui_img_lr_docs_40;   /* 68x68, Vault8: Documents (accent) 
 extern lv_image_dsc_t ui_img_lr_doc_40;   /* 68x68, Vault8: Files (accent) */
 extern lv_image_dsc_t ui_img_lr_pencil_40;   /* 68x68, Vault8: Notes (accent) */
 extern lv_image_dsc_t ui_img_free_slot_40;   /* 40x40, Vault8: the free slot */
+extern lv_image_dsc_t ui_img_lr_sec_shield_72;   /* 100x100, SecurityCentre: the status card (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_tor_40;   /* 68x68, SecurityCentre: Tor (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_wifi_40;   /* 68x68, SecurityCentre: Network (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_lock_40;   /* 68x68, SecurityCentre: Lock (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_power_40;   /* 68x68, SecurityCentre: Emergency (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_verified_40;   /* 68x68, SecurityCentre: Contacts (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_files_40;   /* 68x68, SecurityCentre: Files (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_chip_40;   /* 68x68, SecurityCentre: This device (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_bars_40;   /* 68x68, SecurityCentre: Security level (accent) */
+extern lv_image_dsc_t ui_img_sec_refresh_dark;   /* 22x22, SecurityCentre: New Tor identity */
+extern lv_image_dsc_t ui_img_lr_sec_refresh_56;   /* 84x84, New Tor identity: the sheet (accent) */
 extern lv_image_dsc_t ui_img_music_22;   /* 22x22, vault rows: an audio file (accent) */
 extern lv_image_dsc_t ui_img_shield_clean;   /* 30x30, Vault: nothing identifying found */
 extern lv_image_dsc_t ui_img_shield_meta;   /* 30x30, Vault: metadata present */
@@ -337,7 +348,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 252
+#define UI_IMG_PACKED_N 263
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Inflate every packed image into one PSRAM block and point its
@@ -346,7 +357,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 168
+#define UI_IMG_ACCENT_N 178
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

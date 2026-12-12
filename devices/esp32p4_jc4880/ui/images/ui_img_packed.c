@@ -189,6 +189,17 @@ extern const uint8_t ui_img_lr_docs_40_z[3521];
 extern const uint8_t ui_img_lr_doc_40_z[3480];
 extern const uint8_t ui_img_lr_pencil_40_z[3437];
 extern const uint8_t ui_img_free_slot_40_z[501];
+extern const uint8_t ui_img_lr_sec_shield_72_z[6276];
+extern const uint8_t ui_img_lr_sec_tor_40_z[3598];
+extern const uint8_t ui_img_lr_sec_wifi_40_z[3423];
+extern const uint8_t ui_img_lr_sec_lock_40_z[3337];
+extern const uint8_t ui_img_lr_sec_power_40_z[3499];
+extern const uint8_t ui_img_lr_sec_verified_40_z[3564];
+extern const uint8_t ui_img_lr_sec_files_40_z[3633];
+extern const uint8_t ui_img_lr_sec_chip_40_z[3395];
+extern const uint8_t ui_img_lr_sec_bars_40_z[3328];
+extern const uint8_t ui_img_sec_refresh_dark_z[254];
+extern const uint8_t ui_img_lr_sec_refresh_56_z[4699];
 extern const uint8_t ui_img_music_22_z[222];
 extern const uint8_t ui_img_shield_clean_z[735];
 extern const uint8_t ui_img_shield_meta_z[675];
@@ -443,6 +454,17 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_doc_40, ui_img_lr_doc_40_z, 3480 },
     { &ui_img_lr_pencil_40, ui_img_lr_pencil_40_z, 3437 },
     { &ui_img_free_slot_40, ui_img_free_slot_40_z, 501 },
+    { &ui_img_lr_sec_shield_72, ui_img_lr_sec_shield_72_z, 6276 },
+    { &ui_img_lr_sec_tor_40, ui_img_lr_sec_tor_40_z, 3598 },
+    { &ui_img_lr_sec_wifi_40, ui_img_lr_sec_wifi_40_z, 3423 },
+    { &ui_img_lr_sec_lock_40, ui_img_lr_sec_lock_40_z, 3337 },
+    { &ui_img_lr_sec_power_40, ui_img_lr_sec_power_40_z, 3499 },
+    { &ui_img_lr_sec_verified_40, ui_img_lr_sec_verified_40_z, 3564 },
+    { &ui_img_lr_sec_files_40, ui_img_lr_sec_files_40_z, 3633 },
+    { &ui_img_lr_sec_chip_40, ui_img_lr_sec_chip_40_z, 3395 },
+    { &ui_img_lr_sec_bars_40, ui_img_lr_sec_bars_40_z, 3328 },
+    { &ui_img_sec_refresh_dark, ui_img_sec_refresh_dark_z, 254 },
+    { &ui_img_lr_sec_refresh_56, ui_img_lr_sec_refresh_56_z, 4699 },
     { &ui_img_music_22, ui_img_music_22_z, 222 },
     { &ui_img_shield_clean, ui_img_shield_clean_z, 735 },
     { &ui_img_shield_meta, ui_img_shield_meta_z, 675 },

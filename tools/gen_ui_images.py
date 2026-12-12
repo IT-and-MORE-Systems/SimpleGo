@@ -85,6 +85,7 @@ NEUTRAL = {
     'ui_img_go_label_off',
     # Phone 18: the amber of the unknown file server is fixed, never the accent
     'ui_img_lr_amber_96', 'ui_img_eye_amber_16', 'ui_img_chevron_14', 'ui_img_check_dark_16',
+    'ui_img_sec_refresh_dark',
 } | {f'ui_img_swatch_{i}_{px}' for px in (64, 56) for i in range(9)}
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
@@ -166,6 +167,15 @@ ICONS = {
     'people': '<circle cx="9" cy="9" r="3"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/><circle cx="17" cy="8" r="2.5"/><path d="M16 13.2c2.2.2 3.9 1.6 4.5 4.3"/>',
     'erase': '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
     'vault': '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="12" cy="12" r="3"/><path d="M12 9v1M12 14v1M9 12h1M14 12h1M17 9.5v5"/>',
+    # Phone 19e (P19e-1-SecHome): the security centre's tiles and card
+    'sec_tor': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.8"/>',
+    'sec_power': '<path d="M12 3.5v8"/><path d="M7.2 6.8a8 8 0 109.6 0"/>',
+    'sec_verified': '<circle cx="9.5" cy="8" r="3.4"/><path d="M3.5 19.5c.8-3.4 3.2-5.3 6-5.3 1.5 0 2.8.4 3.9 1.2"/>'
+                    '<path d="M14.2 17.3l2.2 2.2 4.3-4.6"/>',
+    'sec_chip': '<rect x="6.5" y="6.5" width="11" height="11" rx="1.8"/><rect x="10" y="10" width="4" height="4" rx=".6"/>'
+                '<path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>',
+    'sec_bars': '<path d="M5 19.5v-6M12 19.5v-11M19 19.5v-15"/>',
+    'sec_refresh': '<path d="M19.5 12a7.5 7.5 0 11-2.4-5.5"/><path d="M18 3.5v4h-4"/>',
     'vault_tile': '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="12" cy="12" r="3"/><path d="M12 9v1M12 14v1M9 12h1M14 12h1"/>',
     'note': '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/>',
     'edit': '<path d="M5 19l1-4L16 5l3 3L9 18z"/><path d="M14 7l3 3"/>',
@@ -1660,6 +1670,17 @@ def main() -> int:
         ('ui_img_lr_doc_40', leuchtring(40, 2, 'document', 18, centre=True), 'Vault8: Files'),
         ('ui_img_lr_pencil_40', leuchtring(40, 2, 'pencil_line', 18, centre=True), 'Vault8: Notes'),
         ('ui_img_free_slot_40', dashed_ring(40, 2, (0x3A, 0x3A, 0x40)), 'Vault8: the free slot'),
+        ('ui_img_lr_sec_shield_72', leuchtring(72, 2.5, 'shield_check', 34), 'SecurityCentre: the status card'),
+        ('ui_img_lr_sec_tor_40', leuchtring(40, 2, 'sec_tor', 20, centre=True), 'SecurityCentre: Tor'),
+        ('ui_img_lr_sec_wifi_40', leuchtring(40, 2, 'wifi', 20, centre=True), 'SecurityCentre: Network'),
+        ('ui_img_lr_sec_lock_40', leuchtring(40, 2, 'lock', 18, centre=True), 'SecurityCentre: Lock'),
+        ('ui_img_lr_sec_power_40', leuchtring(40, 2, 'sec_power', 20, centre=True), 'SecurityCentre: Emergency'),
+        ('ui_img_lr_sec_verified_40', leuchtring(40, 2, 'sec_verified', 20, centre=True), 'SecurityCentre: Contacts'),
+        ('ui_img_lr_sec_files_40', leuchtring(40, 2, 'shield_check', 20, centre=True), 'SecurityCentre: Files'),
+        ('ui_img_lr_sec_chip_40', leuchtring(40, 2, 'sec_chip', 20, centre=True), 'SecurityCentre: This device'),
+        ('ui_img_lr_sec_bars_40', leuchtring(40, 2, 'sec_bars', 18, centre=True), 'SecurityCentre: Security level'),
+        ('ui_img_sec_refresh_dark', plain_icon('sec_refresh', 22, (0x0A, 0x0A, 0x0B), 2.4), 'SecurityCentre: New Tor identity'),
+        ('ui_img_lr_sec_refresh_56', leuchtring(56, 2.5, 'sec_refresh', 24), 'New Tor identity: the sheet'),
         ('ui_img_music_22', plain_icon('music', 22, GOLD, 1.8), 'vault rows: an audio file'),
         ('ui_img_shield_clean', shield_mark(22, (0x4C, 0xC3, 0x77), 'tick'), 'Vault: nothing identifying found'),
         ('ui_img_shield_meta', shield_mark(22, (0xF2, 0xA2, 0x3A), 'bang'), 'Vault: metadata present'),

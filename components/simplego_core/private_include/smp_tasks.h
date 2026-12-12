@@ -17,7 +17,11 @@
 #include "simplego_core.h" // events, msg_delivery_status_t
 
 // Task stack sizes (all allocated in PSRAM)
+#ifdef CONFIG_SIMPLEGO_CORE_NET_TASK_STACK
+#define NETWORK_TASK_STACK  CONFIG_SIMPLEGO_CORE_NET_TASK_STACK  // Phone 19d: Kconfig (the P4 16 KB)
+#else
 #define NETWORK_TASK_STACK  (32 * 1024)  // Session 34: reply_queue_create + add_contact + subscribe
+#endif
 // App logic runs on main task (64KB Internal SRAM stack, needed for NVS writes)
 
 // Task priorities (higher = more important)

@@ -46,8 +46,8 @@ static const char *TAG = "P4_FILES";
 
 #define ENT_MAX         64          /* files the table follows at once */
 #define PIC_MAX         40          /* pictures held at once (rows on screen, the viewer) */
-#define DL_STACK        (32 * 1024)
-#define IMG_STACK       (24 * 1024)
+#define DL_STACK        (16 * 1024)     /* Phone 19d: 5 KB used of 32 KB (Phone 19c) */
+#define IMG_STACK       (12 * 1024)     /* Phone 19d: 2 KB used of 24 KB (Phone 19c) */
 #define STOP_WAIT_MS    10000
 #define ARENA_WAIT_MS   3000
 #define RETRY_MS        5000

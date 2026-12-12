@@ -38,6 +38,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,7 +48,13 @@ extern "C" {
 
 /* ---- Task configuration ---- */
 
-#define PQ_CRYPTO_TASK_STACK_SIZE  (80 * 1024)   /* 80 KB PSRAM (heap_caps_malloc) */
+/* PSRAM (heap_caps_malloc); 80 KB unless the core's Kconfig sets it (Phone
+ * 19d: the P4 32 KB) */
+#ifdef CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK
+#define PQ_CRYPTO_TASK_STACK_SIZE  CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK
+#else
+#define PQ_CRYPTO_TASK_STACK_SIZE  (80 * 1024)
+#endif
 /* Priority 6 on core 0: above the main task (1), which makes the blocking
  * calls, below the network task (7) on the same core. Wi-Fi and lwIP
  * tasks also preempt it. The UI and LVGL tasks (5) run on core 1. */

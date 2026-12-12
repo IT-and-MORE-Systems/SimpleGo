@@ -31,8 +31,25 @@ menu "SimpleGo core"
         depends on SPIRAM
         default y
         help
-            The network task's 32 KB stack goes to PSRAM, which keeps
+            The network task's stack goes to PSRAM, which keeps
             internal RAM for TLS and Wi-Fi. Off: internal RAM.
+
+    config SIMPLEGO_CORE_NET_TASK_STACK
+        int "Network task stack (bytes)"
+        range 8192 65536
+        default 32768
+        help
+            Phone 19d: the P4 measured 2.7 KB used of 32 KB (Phone 19c, after
+            every state and a download) and sets 16 KB; the T-Deck keeps
+            32 KB.
+
+    config SIMPLEGO_CORE_PQ_TASK_STACK
+        int "Post-quantum crypto task stack (bytes, PSRAM)"
+        range 16384 131072
+        default 81920
+        help
+            The sntrup761 task's stack. Phone 19d: the P4 measured 15 KB used
+            of 80 KB and sets 32 KB; the T-Deck keeps 80 KB.
 
     config SIMPLEGO_XFTP_OWN_SERVERS
         string "Own XFTP servers (files load from them without asking)"

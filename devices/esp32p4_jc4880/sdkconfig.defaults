@@ -47,9 +47,15 @@ CONFIG_PARTITION_TABLE_OFFSET=0x10000
 # -O2 as in the Phone 09 benchmark (the ESP-IDF default is -Og)
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# The core's app logic runs on the main task and expects 64 KB of
-# internal RAM stack, as on the T-Deck (simplego_core_run)
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=65536
+# The core's app logic runs on the main task (simplego_core_run). Phone
+# 19d: 24 KB of internal RAM stack (64 KB before, as on the T-Deck; Phone
+# 19c measured about 11.5 KB used after every state and a download).
+# The core's other stacks (PSRAM) as measured there, with at least twice
+# the use: the network task 16 KB (2.7 KB used), the sntrup761 task 32 KB
+# (15 KB used).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=24576
+CONFIG_SIMPLEGO_CORE_NET_TASK_STACK=16384
+CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK=32768
 CONFIG_FREERTOS_HZ=1000
 
 # libsodium's SHA-2 as on the T-Deck
@@ -69,6 +75,8 @@ CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# Phone 19d: the two draw threads used 1.6 KB of 8 KB each (Phone 19c)
+CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
 # The P4's pixel processing accelerator draws opaque fills and unscaled
 # RGB565 images (the page snapshots of every transition)
 CONFIG_LV_USE_PPA=y

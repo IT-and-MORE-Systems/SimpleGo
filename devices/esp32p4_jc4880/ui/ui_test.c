@@ -33,6 +33,8 @@
  *   lang en|de               the language
  *   page                     the name of the top page
  *   fps                      the frame rate of the last transition
+ *   torsim arm|now [noest|block]   Phone 19d: a simulated Tor start at the next
+ *                            unlock (arm) or now; off; reduced 0|1; state
  *   mem                      memory (internal, PSRAM, LVGL)
  *   wifi-drop                drop the Wi-Fi association once
  *   wifi-off MS              Wi-Fi off for MS ms (1 to 120 s), then on
@@ -84,6 +86,7 @@
 #include "sodium.h"
 #include "sg_mem.h"
 #include "ui_big.h"
+#include "p4_tor.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 #include "driver/usb_serial_jtag.h"
@@ -1169,6 +1172,39 @@ static bool do_lock(const char *s)
 
 /* Phone 19: "standby" and "deactivate" lock that way, whatever
  * Settings > GO says (as the right handle does) */
+/* Phone 19d: the Tor start screen now (a simulated start runs) */
+static bool do_torstart(const char *s)
+{
+    (void)s;
+    if (!ui_torstart_begin()) return false;
+    ui_nav_reset(&ui_pg_torstart, 0, UI_TR_NONE);
+    return true;
+}
+
+static p4_torsim_kind_t torsim_kind(const char *s)
+{
+    if (s && strstr(s, "noest")) return P4_TORSIM_NOEST;
+    if (s && strstr(s, "block")) return P4_TORSIM_BLOCK;
+    return P4_TORSIM_WARM;
+}
+
+static void do_torsim(const char *s)
+{
+    while (*s == ' ') s++;
+    if (strncmp(s, "arm", 3) == 0) {
+        p4_torsim_arm(true, torsim_kind(s + 3));
+    } else if (strcmp(s, "off") == 0) {
+        p4_torsim_arm(false, P4_TORSIM_WARM);
+    } else if (strncmp(s, "now", 3) == 0) {
+        p4_torsim_now(torsim_kind(s + 3));
+        if (!locked(do_torstart, NULL)) ESP_LOGI(TAG, "torsim: no start screen");
+    } else if (strncmp(s, "reduced", 7) == 0) {
+        ui_torstart_reduced(atoi(s + 7) != 0);
+    } else {
+        p4_torsim_print();
+    }
+}
+
 static bool do_standby(const char *s)
 {
     (void)s;
@@ -1491,6 +1527,9 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "calc%s", ok ? "" : ": no keypad");
     } else if (strcmp(line, "lock") == 0) {
         locked(do_lock, "");
+    } else if (strncmp(line, "torsim", 6) == 0) {
+        /* Phone 19d: torsim arm [noest|block] | off | now [noest|block] | reduced 0|1 | state */
+        do_torsim(line + 6);
     } else if (strcmp(line, "standby") == 0) {
         locked(do_standby, "");
     } else if (strcmp(line, "deactivate") == 0) {

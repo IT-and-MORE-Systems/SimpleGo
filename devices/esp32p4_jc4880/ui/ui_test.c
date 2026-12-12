@@ -34,7 +34,8 @@
  *   page                     the name of the top page
  *   fps                      the frame rate of the last transition
  *   torsim arm|now [noest|block]   Phone 19d: a simulated Tor start at the next
- *                            unlock (arm) or now; off; reduced 0|1; state
+ *                            unlock (arm) or now; off; reduced 0|1; pause 0|1;
+ *                            restart (Tor again after a Cancel); state
  *   mem                      memory (internal, PSRAM, LVGL)
  *   wifi-drop                drop the Wi-Fi association once
  *   wifi-off MS              Wi-Fi off for MS ms (1 to 120 s), then on
@@ -1198,6 +1199,12 @@ static void do_torsim(const char *s)
     } else if (strncmp(s, "now", 3) == 0) {
         p4_torsim_now(torsim_kind(s + 3));
         if (!locked(do_torstart, NULL)) ESP_LOGI(TAG, "torsim: no start screen");
+    } else if (strncmp(s, "pause", 5) == 0) {
+        p4_torsim_pause(atoi(s + 5) != 0);
+    } else if (strcmp(s, "restart") == 0) {
+        lvgl_port_lock(0);
+        ui_torstart_restart();
+        lvgl_port_unlock();
     } else if (strncmp(s, "reduced", 7) == 0) {
         ui_torstart_reduced(atoi(s + 7) != 0);
     } else {

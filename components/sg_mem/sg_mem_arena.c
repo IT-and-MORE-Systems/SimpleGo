@@ -20,6 +20,14 @@
 
 #define POLL_MS 20      /* a waiting take looks again this often */
 
+/* Phone 19d: lending (Tor's start) only where the block exists: the
+ * T-Deck (ESP32-S3) never reserves one, and its image must not grow */
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#define SG_MEM_LEND 0
+#else
+#define SG_MEM_LEND 1
+#endif
+
 static uint8_t *s_base;
 static size_t s_size;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -140,10 +148,13 @@ sg_arena_user_t sg_mem_arena_holder(void)
 
 const char *sg_mem_arena_user_name(sg_arena_user_t u)
 {
-    static const char *const names[SG_ARENA_USERS] = {
-        "none", "Argon2id", "page change", "image decoding", "the lock's wipe", "lent (Tor's start)",
+    static const char *const names[] = {
+        "none", "Argon2id", "page change", "image decoding", "the lock's wipe",
+#if SG_MEM_LEND
+        "lent (Tor's start)",
+#endif
     };
-    return u < SG_ARENA_USERS ? names[u] : "?";
+    return u < sizeof(names) / sizeof(names[0]) ? names[u] : "?";
 }
 
 void sg_mem_arena_on_reclaim(sg_arena_user_t holder, sg_arena_reclaim_cb_t cb)
@@ -180,7 +191,9 @@ int64_t sg_mem_arena_wipe(uint32_t wait_ms)
 {
     if (!s_base) return 0;
     /* Phone 19d: a lent block comes back at once (the borrower is asked) */
+#if SG_MEM_LEND
     if (s_holder == SG_ARENA_LENT && !lend_reclaim(SG_ARENA_WIPE, wait_ms, true)) return -1;
+#endif
     if (!sg_mem_arena_take(SG_ARENA_WIPE, wait_ms)) return -1;
     int64_t t = esp_timer_get_time();
     zero(s_base, s_size);
@@ -305,7 +318,9 @@ void *sg_argon2_mmap(void *addr, size_t len, int prot, int flags, int fd, long o
     (void)off;
     /* Phone 19d: a calculation check needs the block now, a lent one too
      * (Tor's start gives it back; a 9 MB heap block is rare by then) */
+#if SG_MEM_LEND
     if (len <= s_size && s_holder == SG_ARENA_LENT) lend_reclaim(SG_ARENA_ARGON2, ARGON2_WAIT_MS, true);
+#endif
     if (len <= s_size && sg_mem_arena_take(SG_ARENA_ARGON2, ARGON2_WAIT_MS)) return s_base;
     void *p = heap_caps_aligned_alloc(64, len, MALLOC_CAP_SPIRAM);
     return p ? p : (void *)-1;

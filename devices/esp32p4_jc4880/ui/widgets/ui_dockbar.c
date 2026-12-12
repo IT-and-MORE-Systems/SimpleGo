@@ -42,6 +42,7 @@ static const char *TAG = "UI_DOCK";
 #define RING        50
 #define ICON_BOX    40          /* the icon images: 24 + 2 x 8 for the glow */
 #define TAP_SLOP    4
+#define IN_MS       520         /* the handles slide in */
 #define HOLD_HELP_MS 2000
 
 #define C_TILE_TEXT     0xE8E2CC
@@ -748,10 +749,59 @@ void ui_dockbar_init(lv_obj_t *dock, lv_obj_t *mid)
     apply();
 }
 
+/* ---- the handles come in from the screen's edges ---- */
+
+/* how far out each handle is, t ms into the slide: from H_W (wholly out,
+ * the glow too) to 0, cubic-bezier(.32,.72,0,1) */
+int32_t ui_dockbar_in_off(int32_t t)
+{
+    int32_t d = (int32_t)ui_ms(IN_MS);
+    if (t <= 0) return H_W;
+    if (t >= d) return 0;
+    return H_W - H_W * ui_bezier((int32_t)((int64_t)t * 1024 / d), 0.32f, 0.72f, 0.0f, 1.0f) / 1024;
+}
+
+lv_obj_t *ui_dockbar_handle(int side)
+{
+    return s_b.dock ? s_b.s[side].h : NULL;
+}
+
+static void in_exec(void *var, int32_t t)
+{
+    bar_t *b = var;
+    int32_t off = ui_dockbar_in_off(t);
+    lv_obj_set_style_translate_x(b->s[L].h, -off, 0);
+    lv_obj_set_style_translate_x(b->s[R].h, off, 0);
+}
+
+void ui_dockbar_slide_in(int32_t t)
+{
+    bar_t *b = &s_b;
+    if (!b->dock || !b->shown) return;
+    int32_t d = (int32_t)ui_ms(IN_MS);
+    t = LV_CLAMP(0, t, d);
+    in_exec(b, t);
+    if (t == d) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, b);
+    lv_anim_set_exec_cb(&a, in_exec);
+    lv_anim_set_values(&a, t, d);           /* the value is the time into the slide */
+    lv_anim_set_duration(&a, (uint32_t)(d - t));
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_start(&a);
+}
+
+void ui_dockbar_settle(void)
+{
+    if (s_b.dock && lv_anim_delete(&s_b, in_exec)) in_exec(&s_b, INT32_MAX);    /* at rest */
+}
+
 void ui_dockbar_shut(void)
 {
     bar_t *b = &s_b;
     if (!b->dock) return;
+    ui_dockbar_settle();
     spring_stop();
     every_frame(false);
     lv_timer_pause(b->hold);

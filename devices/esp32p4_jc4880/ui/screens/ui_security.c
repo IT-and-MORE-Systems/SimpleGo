@@ -31,17 +31,15 @@
 
 static const char *TAG = "UI_SEC";
 
-#define TILE_W          210             /* two in 432 px, gap 12 */
-#define TILE_H          74              /* the overview fits without scrolling */
-#define SEG_H           36              /* one of the level's three */
+#define TILE_GAP        14
+#define TILE_W          209             /* two in 432 px with the gap */
+#define TILE_H          80              /* the overview fits without scrolling */
+#define TITLE_H         36
 #define TILE_ICON       40
 #define TILE_TEXT_X     (TILE_ICON + 10)
 #define TILE_TEXT_W     132             /* the tile less border, padding, icon and gap */
 #define ROW_H           46
 #define ROW_SEP         2
-#define C_LEVEL_BG      0x0F0F11        /* the level control */
-#define C_LEVEL_LINE    0x26262A
-#define C_LEVEL_TEXT    0x8A8A92
 #define C_GOOD          0x8FD9A8
 #define C_DOT_GOOD      0x4CC377
 #define C_WARN          0xF2A23A
@@ -307,7 +305,7 @@ static void relays_line(char *out, size_t cap, uint32_t *colour)
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *col, *title, *line, *seg[3], *seg_text[3];
+    lv_obj_t *col, *title, *line, *seg;
     lv_obj_t *tile_line[T_N];
     lv_obj_t *plate, *plate_text, *plate_icon, *none_line;
     lv_timer_t *timer;
@@ -343,11 +341,8 @@ static void centre_paint(ui_page_t *p)
     unsigned long leaks = tor ? (unsigned long)v.pub.leak_direct_tcp + v.pub.leak_dns + v.pub.leak_udp : 0;
     set_text(c->title, ui_str(leaks ? S_SEC_LEAK : S_SEC_PROTECTED));
     set_colour(c->title, leaks ? C_WARN : UI_C_TEXT);
-    for (int i = 0; i < 3; i++) {
-        bool on = i == level;
-        lv_obj_set_style_bg_opa(c->seg[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        set_colour(c->seg_text[i], on ? UI_C_BACKGROUND : C_LEVEL_TEXT);
-    }
+    const int sel = level == LEVEL_CUSTOM ? -1 : level;    /* settings of one's own: none */
+    if (ui_segment_get(c->seg) != sel) ui_segment_set(c->seg, sel);
     if (level == LEVEL_CUSTOM) {
         snprintf(t, sizeof(t), "%s", ui_str(S_SEC_CUSTOM));
     } else if (tor && v.pub.tor_only) {
@@ -403,31 +398,34 @@ static void centre_paint(ui_page_t *p)
 
 static void open_tile(lv_event_t *e)
 {
-    switch ((int)(intptr_t)lv_event_get_user_data(e)) {
+    int which = (int)(intptr_t)lv_event_get_user_data(e);
+    /* the page comes from the tile's side: two columns, the left one first */
+    ui_tr_t tr = which % 2 ? UI_TR_PUSH : UI_TR_PUSH_LEFT;
+    switch (which) {
     case T_TOR:
-        ui_nav_push(&ui_pg_security_tor, 0, UI_TR_PUSH);
+        ui_nav_push(&ui_pg_security_tor, 0, tr);
         break;
     case T_RELAYS:
-        ui_nav_push(&ui_pg_security_relays, 0, UI_TR_PUSH);
+        ui_nav_push(&ui_pg_security_relays, 0, tr);
         break;
     case T_LOCK:
         /* the calculator off: switch it on there; on: Standby or Deactivated */
-        ui_nav_push(sg_profile_calc_enabled() ? &ui_pg_set_go : &ui_pg_set_lock, 0, UI_TR_PUSH);
+        ui_nav_push(sg_profile_calc_enabled() ? &ui_pg_set_go : &ui_pg_set_lock, 0, tr);
         break;
     case T_EMG:
-        ui_nav_push(&ui_pg_set_lock, 0, UI_TR_PUSH);
+        ui_nav_push(&ui_pg_set_lock, 0, tr);
         break;
     case T_CONTACTS:
-        ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_CONTACTS, UI_TR_PUSH);
+        ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_CONTACTS, tr);
         break;
     case T_FILES:
-        ui_nav_push(&ui_pg_set_storage, 0, UI_TR_PUSH);     /* the received files' switch */
+        ui_nav_push(&ui_pg_set_storage, 0, tr);     /* the received files' switch */
         break;
     case T_DEVICE:
-        ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_DEVICE, UI_TR_PUSH);
+        ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_DEVICE, tr);
         break;
     default:
-        ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_LEVEL, UI_TR_PUSH);
+        ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_LEVEL, tr);
         break;
     }
 }
@@ -500,34 +498,16 @@ static void open_level(lv_event_t *e)
     ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_LEVEL, UI_TR_PUSH);
 }
 
-/* the level, named: three in one pill, the current one in gold */
+/* the level, named: the chat list's segment control. It shows the level; a
+ * tap anywhere on it opens the level's page and chooses nothing */
 static void level_control(centre_ctx_t *c, lv_obj_t *card)
 {
-    lv_obj_t *pill = ui_box(card);
-    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(pill, UI_COL(C_LEVEL_BG), 0);
-    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(pill, 2, 0);
-    lv_obj_set_style_border_color(pill, UI_COL(C_LEVEL_LINE), 0);
-    lv_obj_set_style_pad_all(pill, 4, 0);
-    lv_obj_set_style_pad_column(pill, 4, 0);
-    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
-    lv_obj_set_clickable(pill, true);
-    lv_obj_add_event_cb(pill, open_level, LV_EVENT_CLICKED, NULL);
-    for (int i = 0; i < 3; i++) {
-        lv_obj_t *s = c->seg[i] = ui_box(pill);
-        lv_obj_set_size(s, LV_SIZE_CONTENT, SEG_H);
-        lv_obj_set_style_pad_hor(s, 14, 0);
-        lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(s, UI_COL(UI_C_ACC_TOP), 0);
-        lv_obj_set_style_bg_grad_color(s, UI_COL(UI_C_ACC), 0);
-        lv_obj_set_style_bg_grad_dir(s, LV_GRAD_DIR_VER, 0);
-        lv_obj_set_flex_flow(s, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_clickable(s, false);
-        c->seg_text[i] = ui_label(s, UI_F_LABEL_S, C_LEVEL_TEXT, 18, ui_str(level_name(i)));
-    }
+    const char *names[3] = { ui_str(level_name(0)), ui_str(level_name(1)), ui_str(level_name(2)) };
+    c->seg = ui_segment(card, names, 3, LEVEL_STANDARD, NULL, NULL);
+    lv_obj_set_width(c->seg, lv_pct(100));
+    for (int i = 0; i < 3; i++) lv_obj_set_clickable(lv_obj_get_child(c->seg, i), false);
+    lv_obj_set_clickable(c->seg, true);
+    lv_obj_add_event_cb(c->seg, open_level, LV_EVENT_CLICKED, NULL);
 }
 
 static void centre_build(ui_page_t *p)
@@ -540,19 +520,19 @@ static void centre_build(ui_page_t *p)
     lv_obj_set_size(col, UI_W, UI_H - UI_DOCK_H);
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_column(col, 12, 0);
-    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_column(col, TILE_GAP, 0);
+    lv_obj_set_style_pad_row(col, TILE_GAP, 0);
 
     lv_obj_t *card = ui_box(col);
     lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_top(card, 22, 0);
-    lv_obj_set_style_pad_bottom(card, 10, 0);
+    lv_obj_set_style_pad_top(card, 36, 0);
+    lv_obj_set_style_pad_bottom(card, TILE_GAP, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(card, 12, 0);
+    lv_obj_set_style_pad_row(card, TILE_GAP, 0);
     ui_overflow(card, 16);
-    ui_icon(card, &ui_img_lr_sec_shield_72, 72);
-    c->title = ui_label(card, UI_F_TITLE, UI_C_TEXT, 28, "");
+    c->title = ui_label(card, &ui_font_sg_600_28, UI_C_TEXT, TITLE_H, "");
+    lv_obj_set_style_margin_bottom(c->title, 6, 0);
     level_control(c, card);
     c->line = ui_label(card, UI_F_SUB, UI_C_META, 20, "");
     lv_obj_set_width(c->line, lv_pct(100));
@@ -570,7 +550,7 @@ static void centre_build(ui_page_t *p)
     c->plate = ui_plate(col, ui_str(S_SEC_NEW_ID), new_identity, p);
     lv_obj_set_ignore_layout(c->plate, false);
     lv_obj_set_size(c->plate, lv_pct(100), 56);
-    lv_obj_set_style_margin_top(c->plate, 6, 0);
+    lv_obj_set_style_margin_top(c->plate, 10, 0);
     lv_obj_t *row = lv_obj_get_child(c->plate, 0);
     c->plate_text = lv_obj_get_child(row, 0);
     c->plate_icon = lv_image_create(row);

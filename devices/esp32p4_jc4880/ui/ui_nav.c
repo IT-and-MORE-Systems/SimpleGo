@@ -89,6 +89,7 @@ static struct {
     bool on;
     ui_tr_t tr;
     bool reverse;               /* closing */
+    bool mirror;                /* PUSH from the left (UI_TR_PUSH_LEFT) */
     bool dock_live;             /* the GO dock stays above the moving pages */
     lv_draw_buf_t *buf_under, *buf_over;
     bool wipe;                  /* the lock and unlock: buffers zeroed when freed */
@@ -666,11 +667,14 @@ static bool ppa_ready(void)
     c.oper_type = PPA_OPERATION_SRM;
     if (ppa_register_client(&c, &s_ppa_srm) != ESP_OK) return false;
     /* -24px 0 48px: a linear ramp across the 96 px left of the page */
-    size_t n = (size_t)SHADOW_W * UI_H;
+    size_t n = (size_t)2 * SHADOW_W * UI_H;         /* the ramp and its mirror image */
     s_shadow_a8 = heap_caps_aligned_alloc(128, (n + 127) & ~(size_t)127, MALLOC_CAP_SPIRAM);
     if (!s_shadow_a8) return false;
-    for (int32_t x = 0; x < SHADOW_W; x++) s_shadow_a8[x] = (uint8_t)((x * 255 + SHADOW_W / 2) / (SHADOW_W - 1));
-    for (int32_t y = 1; y < UI_H; y++) memcpy(s_shadow_a8 + (size_t)y * SHADOW_W, s_shadow_a8, SHADOW_W);
+    for (int32_t x = 0; x < SHADOW_W; x++) {
+        s_shadow_a8[x] = (uint8_t)((x * 255 + SHADOW_W / 2) / (SHADOW_W - 1));
+        s_shadow_a8[2 * SHADOW_W - 1 - x] = s_shadow_a8[x];
+    }
+    for (int32_t y = 1; y < UI_H; y++) memcpy(s_shadow_a8 + (size_t)y * 2 * SHADOW_W, s_shadow_a8, 2 * SHADOW_W);
     esp_cache_msync(s_shadow_a8, (n + 127) & ~(size_t)127, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     return true;
 }
@@ -933,10 +937,11 @@ static void ppa_argb(const lv_draw_buf_t *b, int32_t x, int32_t y, uint32_t opa)
     if (b) ppa_argb_blk(b, 0, 0, b->header.w, b->header.h, x, y, opa);
 }
 
-/* the push shadow left of x: black, alpha ramp scaled by opa (0..255) */
-static void ppa_shadow(int32_t x, uint32_t opa)
+/* the push shadow left of x (mirrored: right of it): black, alpha ramp
+ * scaled by opa (0..255) */
+static void ppa_shadow(int32_t x, uint32_t opa, bool mirror)
 {
-    int32_t x0 = x - SHADOW_W, y0 = 0, sx = 0, sy = 0, w = SHADOW_W, h = UI_H;
+    int32_t x0 = mirror ? x : x - SHADOW_W, y0 = 0, sx = 0, sy = 0, w = SHADOW_W, h = UI_H;
     if (opa == 0 || !ppa_clip(&x0, &y0, &sx, &sy, &w, &h)) return;
     ppa_blend_oper_config_t c = {
         .in_bg = ppa_dst_in(x0, y0, w, h),
@@ -944,11 +949,11 @@ static void ppa_shadow(int32_t x, uint32_t opa)
         .bg_alpha_fix_val = 255,
         .in_fg = {
             .buffer = s_shadow_a8,
-            .pic_w = SHADOW_W,
+            .pic_w = 2 * SHADOW_W,
             .pic_h = UI_H,
             .block_w = (uint32_t)w,
             .block_h = (uint32_t)h,
-            .block_offset_x = (uint32_t)sx,
+            .block_offset_x = (uint32_t)(mirror ? SHADOW_W + sx : sx),
             .block_offset_y = (uint32_t)sy,
             .blend_cm = PPA_BLEND_COLOR_MODE_A8,
         },
@@ -1177,6 +1182,55 @@ static void el_scale_draw(el_t *el, float sc)
     s_tr.msg_px += (uint32_t)(n * (Y1 - Y0));
 }
 
+/* The dock's handles on a push back from a page without a dock: they were
+ * not on the screen, so they slide in from its edges while the page still
+ * settles, drawn over the two pictures; LVGL takes them over where they are
+ * when the push ends */
+#define HANDLES_AT_MS   220     /* into the push */
+
+static struct {
+    bool on;
+    lv_draw_buf_t *b[2];        /* left, right (ARGB8888), at rest at x, y */
+    int32_t x[2], y[2];
+} s_hd;
+
+static void handles_free(void)
+{
+    drop_buf(&s_hd.b[0]);
+    drop_buf(&s_hd.b[1]);
+    s_hd.on = false;
+}
+
+static void handles_snap(void)
+{
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *h = ui_dockbar_handle(i);
+        if (!h) return;
+        s_hd.b[i] = ui_big_snap(h, LV_COLOR_FORMAT_ARGB8888);
+        if (!s_hd.b[i]) {
+            handles_free();         /* they come when the push is over */
+            return;
+        }
+        cache_out(s_hd.b[i], 0, s_hd.b[i]->header.h - 1);
+        lv_area_t a;
+        lv_obj_get_coords(h, &a);
+        int32_t ext = lv_obj_get_ext_draw_size(h);
+        s_hd.x[i] = a.x1 - ext;
+        s_hd.y[i] = a.y1 - ext;
+    }
+    s_hd.on = true;
+}
+
+/* at v ms of the push */
+static void handles_draw(int32_t v)
+{
+    int32_t t = v - (int32_t)ui_ms(HANDLES_AT_MS);
+    if (!s_hd.on || t < 0) return;
+    int32_t off = ui_dockbar_in_off(t);
+    ppa_argb(s_hd.b[0], s_hd.x[0] - off, s_hd.y[0], 255);
+    ppa_argb(s_hd.b[1], s_hd.x[1] + off, s_hd.y[1], 255);
+}
+
 static void push_apply(int32_t v)
 {
     int32_t e = PUSH_E(prog(v, 0, 560));
@@ -1196,11 +1250,17 @@ static void push_apply(int32_t v)
         sh = 1024 - e;
     }
     s_q_on = s_tr.push_q;
-    /* the old page shows only left of the new one */
-    ppa_page(s_tr.buf_under, 0, 0, -x_under, 0, x_over, UI_H, (uint32_t)veil_u);
-    if (s_tr.reverse) rows_draw(x_under, 0, (uint32_t)(255 - veil_u));
-    if (x_over > 0 && x_over < UI_W && sh > 0) ppa_shadow(x_over, (uint32_t)(SHADOW_OPA * sh / 1024));
-    ppa_page(s_tr.buf_over, x_over, 0, 0, 0, UI_W - x_over, UI_H, (uint32_t)veil_o);
+    /* where the two pages stand; mirrored, the new one is on the left and
+     * the old one moves right */
+    bool m = s_tr.mirror;
+    int32_t px_over = m ? -x_over : x_over, px_under = m ? -x_under : x_under;
+    int32_t seen = m ? UI_W - x_over : 0;   /* the old page shows only beside the new one */
+    ppa_page(s_tr.buf_under, seen, 0, seen - px_under, 0, x_over, UI_H, (uint32_t)veil_u);
+    if (s_tr.reverse) rows_draw(px_under, 0, (uint32_t)(255 - veil_u));
+    if (x_over > 0 && x_over < UI_W && sh > 0) {
+        ppa_shadow(m ? UI_W - x_over : x_over, (uint32_t)(SHADOW_OPA * sh / 1024), m);
+    }
+    ppa_page(s_tr.buf_over, m ? 0 : x_over, 0, m ? x_over : 0, 0, UI_W - x_over, UI_H, (uint32_t)veil_o);
     /* the messages fly in while the page comes (under its veil); the CPU
      * scales them meanwhile */
     int64_t t = esp_timer_get_time();
@@ -1225,9 +1285,9 @@ static void push_apply(int32_t v)
         el_t *el = &s_tr.el[i];
         uint32_t o = (uint32_t)(255 * opa[i] / 1024);
         if (scaled[i]) {
-            ppa_argb_blk(el->sbuf, 0, 0, el->qw, el->qh, x_over + el->qx, el->qy + dy[i], o);
+            ppa_argb_blk(el->sbuf, 0, 0, el->qw, el->qh, px_over + el->qx, el->qy + dy[i], o);
         } else {
-            ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, x_over + el->x, el->y + dy[i], o);
+            ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, px_over + el->x, el->y + dy[i], o);
         }
     }
     if (s_tr.buf_plate) {
@@ -1235,10 +1295,11 @@ static void push_apply(int32_t v)
         /* the new label: translateX(18px) -> 0, opacity 0 -> 1, 460 ms,
          * the push curve, 120 ms delay */
         int32_t p = PUSH_E(prog(v, 120, 460));
-        ppa_argb(s_tr.buf_plabel, s_tr.plabel_x + 18 * (1024 - p) / 1024, s_tr.plabel_y,
+        ppa_argb(s_tr.buf_plabel, s_tr.plabel_x + (m ? -18 : 18) * (1024 - p) / 1024, s_tr.plabel_y,
                  (uint32_t)(255 * p / 1024));
     }
-    if (!s_tr.reverse) rows_draw(x_over, 0, (uint32_t)(255 - veil_o));
+    if (!s_tr.reverse) rows_draw(px_over, 0, (uint32_t)(255 - veil_o));
+    handles_draw(v);
     t = esp_timer_get_time();
     q_wait();
     s_tr.msg_wait_us += esp_timer_get_time() - t;
@@ -2710,6 +2771,7 @@ static void tr_free(void)
     drop_buf(&s_tr.buf_under);
     drop_buf(&s_tr.buf_over);
     drop_buf(&s_tr.buf_plate);
+    handles_free();
     drop_buf(&s_tr.buf_plabel);
     for (int i = 0; i < s_tr.n_el; i++) {
         drop_buf(&s_tr.el[i].buf);
@@ -2795,12 +2857,17 @@ static void tr_done(lv_anim_t *a)
         *b = NULL;
     }
     ui_page_t *show = s_tr.show;
+    /* back from a page without a dock: the dock's handles slide in, from
+     * where the push had them (or from the start) */
+    bool handles = s_tr.reverse && !s_tr.dock_live && has_dock(show);
+    int32_t handles_t = s_hd.on ? (int32_t)ms - (int32_t)ui_ms(HANDLES_AT_MS) : 0;
     tr_free();
     s_tr.on = false;
     render_full(false);
     show_page(show);
     if (bare) rows_go(bare);
     else rows_free();
+    if (handles) ui_dockbar_slide_in(handles_t);    /* the dock is above the rows */
     if (done) done();
 }
 
@@ -2814,9 +2881,13 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     for (int i = 0; i < s_depth; i++) lv_obj_set_hidden(s_stack[i]->root, true);
     if (s_hold || tr == UI_TR_NONE || !under || !over) return false;
     int64_t t_snap = esp_timer_get_time();
+    bool mirror = tr == UI_TR_PUSH_LEFT;
+    if (mirror) tr = UI_TR_PUSH;
+    ui_dockbar_settle();                /* the handles at rest in the pictures */
     memset(&s_tr, 0, sizeof(s_tr));
     s_tr.trig = t_snap;
     s_tr.tr = tr;
+    s_tr.mirror = mirror;
     s_tr.reverse = reverse;
     s_tr.show = show;
     s_tr.dock_live = has_dock(under) && has_dock(over);
@@ -2832,6 +2903,10 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     s_tr.buf_over = snap(over, has_dock(over) && !s_tr.dock_live, bare, plates);
     rows_bare_snap(show, has_dock(show) && !s_tr.dock_live);
     rows_unbare();
+    if (tr == UI_TR_PUSH && reverse && !s_tr.dock_live &&
+        (go_of(show) == UI_GO_HOME || go_of(show) == UI_GO_CHAT)) {
+        handles_snap();
+    }
     if (!s_tr.buf_under || !s_tr.buf_over) {
         ESP_LOGW(TAG, "snapshot failed: no transition");
         tr_free();

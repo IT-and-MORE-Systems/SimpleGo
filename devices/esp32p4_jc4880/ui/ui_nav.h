@@ -55,6 +55,8 @@ typedef enum {
                                  * it: the content above the dock moves up and the new page comes
                                  * up directly below it, with the stage spring; the dock stays.
                                  * Back is the same way down. */
+    UI_TR_PUSH_LEFT,            /* UI_TR_PUSH mirrored: the new page comes in from the left
+                                 * (a tile of the left column), back leaves to the left */
 } ui_tr_t;
 
 typedef struct ui_page ui_page_t;

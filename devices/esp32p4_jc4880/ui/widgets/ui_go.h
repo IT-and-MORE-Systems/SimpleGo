@@ -130,6 +130,13 @@ void ui_go_sheen(void);
 void ui_dockbar_init(lv_obj_t *dock, lv_obj_t *mid);
 /** The dock shows for a page of kind m: the handles with HOME and CHAT */
 void ui_dockbar_mode(ui_go_mode_t m);
+/* the handles slide in from the screen's edges, t ms of the slide already
+ * gone; in_off: how far out they are then; handle: side 0 left, 1 right;
+ * settle: at rest at once */
+void ui_dockbar_slide_in(int32_t t);
+int32_t ui_dockbar_in_off(int32_t t);
+lv_obj_t *ui_dockbar_handle(int side);
+void ui_dockbar_settle(void);
 /** The Dock is open (or moving) */
 bool ui_dockbar_open(void);
 /** Closed at once, the help gone (a lock, a page change) */

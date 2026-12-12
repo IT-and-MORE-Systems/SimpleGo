@@ -20,6 +20,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "p4_files.h"
+#include "p4_tor.h"
 #include "p4_wifi.h"
 #include "ui_main.h"
 #include "theme/ui_tokens.h"
@@ -1528,6 +1529,15 @@ static uint8_t *s_slots;
 static uint32_t s_slot_used;            /* a bit a place */
 static int s_slot_peak;
 
+void p4_files_slots_reserve(void)
+{
+    lock();
+    if (!s_slots) s_slots = heap_caps_calloc(SLOT_N, SLOT_BYTES, MALLOC_CAP_SPIRAM);
+    bool ok = s_slots != NULL;
+    unlock();
+    if (!ok) ESP_LOGW(TAG, "no block for the bubble pictures: they come from the heap");
+}
+
 static void *slot_alloc(void *ctx, size_t n)
 {
     (void)ctx;
@@ -1747,11 +1757,12 @@ void p4_files_start(void)
     lock();
     s_ent = heap_caps_calloc(ENT_MAX, sizeof(ent_t), MALLOC_CAP_SPIRAM);
     s_pic = heap_caps_calloc(PIC_MAX, sizeof(pic_t), MALLOC_CAP_SPIRAM);
-    if (!s_slots) s_slots = heap_caps_calloc(SLOT_N, SLOT_BYTES, MALLOC_CAP_SPIRAM);
     s_slot_used = 0;
     unlock();
     sg_image_set_pause(img_pause);
-    if (!s_slots) ESP_LOGW(TAG, "no block for the bubble pictures: they come from the heap");
+    /* Phone 19d: during Tor's start no picture shows, and the 2.8 MB are
+     * Tor's: the places come when the start screen is done */
+    if (!p4_tor_start_pending()) p4_files_slots_reserve();
     if (!s_ent || !s_pic) {
         ESP_LOGE(TAG, "no memory for the file table");
         return;

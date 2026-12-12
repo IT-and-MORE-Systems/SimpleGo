@@ -73,6 +73,10 @@ typedef enum {
 /* After the core loaded (unlock): the tasks, the files kept as pending
  * put back and loaded as the rules say. */
 void p4_files_start(void);
+
+/** Phone 19d: the bubble pictures' places (2.8 MB, one block) now; at
+ *  the start unless Tor's start is pending, then once its screen is done */
+void p4_files_slots_reserve(void);
 /* The lock, first: no download, no decode runs any more, the tasks are
  * gone (a download's written part wiped by its sink). False: something
  * did not stop (the lock then restarts the device). */

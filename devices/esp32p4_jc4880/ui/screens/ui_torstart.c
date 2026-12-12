@@ -41,6 +41,7 @@
 #include "ui_nav.h"
 #include "widgets/ui_emoji.h"
 #include "p4_tor.h"
+#include "p4_files.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <math.h>
@@ -719,6 +720,7 @@ static void finish_async(void *arg)
     ESP_LOGI(TAG, "Tor ready: the UI is built, %lld ms after the screen came",
              (long long)((esp_timer_get_time() - s_t.t0) / 1000));
     ui_emoji_profile_open();            /* deferred from ui_start */
+    p4_files_slots_reserve();           /* the bubble pictures' places (p4_files_start) */
     ui_nav_reset(&ui_pg_chats, 0, UI_TR_PUSH);
 }
 

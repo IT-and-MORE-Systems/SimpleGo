@@ -94,4 +94,7 @@ void sub_note_dropped(const uint8_t *resp, int content_len);
 void sub_note_ack(const uint8_t *id, uint8_t len);
 void sub_clear_pending(void);
 
+// ESP32-P4: queues subscribed now, -1 before the first batch (Phone 19e)
+int smp_sub_live_count(void);
+
 #endif // SMP_CONTACTS_H

@@ -95,6 +95,9 @@ typedef enum {
  *  is the pause before the next attempt (WAITING only). */
 void smp_relay_set_state(smp_relay_state_t st, uint32_t retry_in_ms);
 
+/** ESP32-P4: the last PING's round trip in ms, -1 none yet (Phone 19e). */
+int32_t smp_relay_answer_ms(void);
+
 /** Read from any task; *retry_in_s (may be NULL) gets the seconds left. */
 smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s);
 

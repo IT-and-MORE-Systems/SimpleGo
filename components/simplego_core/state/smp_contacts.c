@@ -720,6 +720,9 @@ static uint8_t s_retry_rq[(MAX_CONTACTS + 7) / 8];
 static uint32_t s_retry_pause_ms;
 static volatile int64_t s_retry_at_us;      /* 0: nothing to retry */
 static size_t s_sub_peak_bytes;             /* largest item table so far */
+#if CONFIG_IDF_TARGET_ESP32P4
+static volatile bool s_sub_ran;             /* a whole batch has been answered */
+#endif
 
 static void retry_clear(void)
 {
@@ -948,6 +951,9 @@ static void sub_queues(smp_tls_t *ssl, uint8_t *block, const uint8_t *session_id
     if (what == 0) {
         /* Phone 19b: the start-up measure, the same words on every device */
         ESP_LOGI("SUB", "subscribed %d queues in %lu ms", st.ok, ms);
+#if CONFIG_IDF_TARGET_ESP32P4
+        s_sub_ran = true;
+#endif
     } else {
         ESP_LOGI("SUB", "%s: subscribed %d of %d queues in %lu ms",
                  what == 1 ? "retry" : "contact", st.ok, n, ms);
@@ -966,6 +972,27 @@ static void sub_queues(smp_tls_t *ssl, uint8_t *block, const uint8_t *session_id
     }
     heap_caps_free(items);
 }
+
+#if CONFIG_IDF_TARGET_ESP32P4
+/* Phone 19e (the Relays page): the queues subscribed on the home relay, a
+ * queue made since the batch included (NEW subscribes it) */
+int smp_sub_live_count(void)
+{
+    if (!s_sub_ran || !contacts_db.contacts) return -1;
+    int n = 0;
+    bool rq_too = !rotation_is_active();
+    for (int i = 0; i < MAX_CONTACTS; i++) {
+        uint8_t bit = (uint8_t)(1u << (i % 8));
+        if (contacts_db.contacts[i].active && !(contact_hs_flags(i) & CONTACT_HS_CQ_GONE) &&
+            !(s_retry_cq[i / 8] & bit))
+            n++;
+        reply_queue_t *rq = rq_too ? reply_queue_get(i) : NULL;
+        if (rq && rq->valid && !(contact_hs_flags(i) & CONTACT_HS_RQ_GONE) && !(s_retry_rq[i / 8] & bit))
+            n++;
+    }
+    return n;
+}
+#endif
 
 void subscribe_all_contacts(smp_tls_t *ssl, uint8_t *block,
                             const uint8_t *session_id, bool show_progress)

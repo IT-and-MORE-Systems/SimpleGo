@@ -120,6 +120,16 @@ static bool net_wait_owned(void)
 /* Phone 15: the core starts offline (chats before the first connection) */
 static volatile smp_relay_state_t s_relay_state = SMP_RELAY_CONNECTING;
 static volatile int64_t s_relay_retry_at_us = 0;
+#if CONFIG_IDF_TARGET_ESP32P4
+/* Phone 19e (the Relays page): the round trip of the last PING */
+static int64_t s_ping_sent_us;              /* 0: none waits */
+static volatile int32_t s_ping_ms = -1;
+
+int32_t smp_relay_answer_ms(void)
+{
+    return s_ping_ms;
+}
+#endif
 
 /* SUBSCRIBE_ALL after a completed handshake, queued after the ACK */
 static bool s_resubscribe_pending = false;
@@ -554,6 +564,12 @@ static void network_task(void *arg)
             /* Every transmission of the block to the App Task (a relay
              * batches its answers, Phone 19b); PONGs stay here */
             int pongs = sub_forward_block(block, content_len);
+#if CONFIG_IDF_TARGET_ESP32P4
+            if (pongs && s_ping_sent_us) {
+                s_ping_ms = (int32_t)((esp_timer_get_time() - s_ping_sent_us) / 1000);
+                s_ping_sent_us = 0;
+            }
+#endif
             if (pongs && !first_pong_logged) {
                 first_pong_logged = true;
                 ESP_LOGI("PING", "First PONG received");
@@ -575,6 +591,10 @@ static void network_task(void *arg)
             /* Reset PING state for fresh connection */
             last_ping_tick     = 0;
             first_pong_logged  = false;
+#if CONFIG_IDF_TARGET_ESP32P4
+            s_ping_sent_us     = 0;
+            s_ping_ms          = -1;
+#endif
             loop_count         = 0;
 
             /* Short read wait on the new connection */
@@ -662,6 +682,9 @@ static void network_task(void *arg)
 
                 smp_write_command_block(s_ssl, block, ping_trans, pp);
                 last_ping_tick = now;
+#if CONFIG_IDF_TARGET_ESP32P4
+                s_ping_sent_us = esp_timer_get_time();
+#endif
 
                 ESP_LOGI("PING", "PING sent (tick=%lu, unanswered %lu ms)", (unsigned long)now,
                          (unsigned long)smp_tls_unanswered_ms(s_ssl));

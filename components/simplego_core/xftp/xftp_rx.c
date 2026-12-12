@@ -392,6 +392,16 @@ int sg_xftp_rx_restore(int contact, const char *msg_id, sg_xftp_kind_t kind, uin
     return h;
 }
 
+int xftp_rx_servers(int h, xftp_server_t *out, int cap)
+{
+    int n = 0;
+    rx_lock();
+    const xftp_descr_t *d = xftp_rx_descr(h);
+    for (unsigned i = 0; d && i < d->nservers && n < cap; i++) out[n++] = d->servers[i];
+    rx_unlock();
+    return n;
+}
+
 const xftp_descr_t *xftp_rx_descr(int h)
 {
     if (h < 0 || h >= SG_XFTP_RX_MAX || !s_rx[h] || !s_rx[h]->parsed) return NULL;

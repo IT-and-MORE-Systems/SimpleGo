@@ -35,6 +35,8 @@ int xftp_rx_on_chat_event(int contact, const chat_event_t *ev);
 
 /* The parsed description of a READY file (valid while the file stays). */
 const xftp_descr_t *xftp_rx_descr(int handle);
+/* A copy of the file's servers (public data): their number, at most cap */
+int xftp_rx_servers(int handle, xftp_server_t *out, int cap);
 
 /* Drop every file and wipe it (tests; the lock frees the memory anyway). */
 void xftp_rx_clear(void);

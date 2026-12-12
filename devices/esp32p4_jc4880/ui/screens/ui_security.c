@@ -32,14 +32,16 @@
 static const char *TAG = "UI_SEC";
 
 #define TILE_W          210             /* two in 432 px, gap 12 */
-#define TILE_H          76
+#define TILE_H          84
+#define SEG_H           36              /* one of the level's three */
 #define TILE_ICON       40
 #define TILE_TEXT_X     (TILE_ICON + 10)
 #define TILE_TEXT_W     132             /* the tile less border, padding, icon and gap */
 #define ROW_H           46
 #define ROW_SEP         2
-#define C_CARD_LINE     0x3A321C        /* the status card's border */
-#define C_SEG_OFF       0x2A2A2D
+#define C_LEVEL_BG      0x0F0F11        /* the level control */
+#define C_LEVEL_LINE    0x26262A
+#define C_LEVEL_TEXT    0x8A8A92
 #define C_GOOD          0x8FD9A8
 #define C_DOT_GOOD      0x4CC377
 #define C_WARN          0xF2A23A
@@ -305,14 +307,14 @@ static void relays_line(char *out, size_t cap, uint32_t *colour)
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *col, *title, *line, *seg[3];
+    lv_obj_t *col, *title, *line, *seg[3], *seg_text[3];
     lv_obj_t *tile_line[T_N];
     lv_obj_t *plate, *plate_text, *plate_icon, *none_line;
     lv_timer_t *timer;
 } centre_ctx_t;
 
 /* the line under a tile's name: on one line, or two where it is too long;
- * an odd column height cannot sit centred in the tile's 72 px */
+ * an odd column height cannot sit centred in the tile */
 static void tile_line_set(lv_obj_t *l, const char *text, uint32_t colour)
 {
     set_colour(l, colour);
@@ -334,6 +336,15 @@ static void tile_line_set(lv_obj_t *l, const char *text, uint32_t colour)
     if (lv_obj_get_height(col) & 1) lv_obj_set_style_pad_bottom(col, 1, 0);
 }
 
+/* the levels of the security assistant; LEVEL_CUSTOM: settings of one's own */
+enum { LEVEL_STANDARD, LEVEL_ELEVATED, LEVEL_MAXIMUM, LEVEL_CUSTOM };
+
+static ui_str_t level_name(int level)
+{
+    static const ui_str_t name[] = { S_SEC_STANDARD, S_SEC_ELEVATED, S_SEC_MAXIMUM, S_SEC_CUSTOM };
+    return name[level];
+}
+
 static void centre_paint(ui_page_t *p)
 {
     centre_ctx_t *c = p->ctx;
@@ -343,21 +354,23 @@ static void centre_paint(ui_page_t *p)
     char t[96], a[32];
 
     /* the status card. The level: Standard until the security assistant
-     * exists (the only one there is) */
-    const int level = 1;
+     * exists (the only one there is); LEVEL_CUSTOM: none of the three */
+    const int level = LEVEL_STANDARD;
     unsigned long leaks = tor ? (unsigned long)v.pub.leak_direct_tcp + v.pub.leak_dns + v.pub.leak_udp : 0;
     set_text(c->title, ui_str(leaks ? S_SEC_LEAK : S_SEC_PROTECTED));
     set_colour(c->title, leaks ? C_WARN : UI_C_TEXT);
     for (int i = 0; i < 3; i++) {
-        bool on = i < level;
-        lv_obj_set_style_bg_color(c->seg[i], UI_COL(on ? UI_C_ACC_TOP : C_SEG_OFF), 0);
-        lv_obj_set_style_bg_grad_color(c->seg[i], UI_COL(on ? UI_C_ACC : C_SEG_OFF), 0);
+        bool on = i == level;
+        lv_obj_set_style_bg_opa(c->seg[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        set_colour(c->seg_text[i], on ? UI_C_BACKGROUND : C_LEVEL_TEXT);
     }
-    if (tor && v.pub.tor_only) {
-        if (leaks == 1) snprintf(t, sizeof(t), ui_str(S_SEC_LINE_TOR_1), ui_str(S_SEC_STANDARD));
-        else snprintf(t, sizeof(t), ui_str(S_SEC_LINE_TOR), ui_str(S_SEC_STANDARD), leaks);
+    if (level == LEVEL_CUSTOM) {
+        snprintf(t, sizeof(t), "%s", ui_str(S_SEC_CUSTOM));
+    } else if (tor && v.pub.tor_only) {
+        if (leaks == 1) snprintf(t, sizeof(t), "%s", ui_str(S_SEC_LINE_TOR_1));
+        else snprintf(t, sizeof(t), ui_str(S_SEC_LINE_TOR), leaks);
     } else {
-        snprintf(t, sizeof(t), ui_str(S_SEC_LINE_DIRECT), ui_str(S_SEC_STANDARD));
+        snprintf(t, sizeof(t), "%s", ui_str(S_SEC_LINE_DIRECT));
     }
     set_text(c->line, t);
 
@@ -398,7 +411,7 @@ static void centre_paint(ui_page_t *p)
                   ui_str(sg_files_ready() && sg_files_auto_clean() ? S_SEC_META_REMOVED : S_SEC_META_KEPT),
                   UI_C_META);
     tile_line_set(c->tile_line[T_DEVICE], ui_str(S_SEC_SEALED), C_GOOD);
-    tile_line_set(c->tile_line[T_LEVEL], ui_str(S_SEC_NOT_SET), UI_C_META);
+    tile_line_set(c->tile_line[T_LEVEL], ui_str(level_name(level)), UI_C_META);
 
     /* New identity: only where the call exists and Tor is ready */
     bool supported = tor && p4_tor_rebuild_supported();
@@ -452,9 +465,8 @@ static lv_obj_t *tile(lv_obj_t *col, int which, const lv_image_dsc_t *icon, ui_s
     lv_obj_set_style_radius(t, 22, 0);
     lv_obj_set_style_bg_color(t, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(t, 2, 0);
-    lv_obj_set_style_border_color(t, UI_COL(UI_C_LINE), 0);
-    lv_obj_set_style_pad_hor(t, 12, 0);
+    lv_obj_set_style_pad_left(t, 16, 0);
+    lv_obj_set_style_pad_right(t, 10, 0);
     ui_style_pressable(t, UI_C_LINE);
     ui_overflow(t, 16);
     lv_obj_add_event_cb(t, open_tile, LV_EVENT_CLICKED, (void *)(intptr_t)which);
@@ -462,12 +474,11 @@ static lv_obj_t *tile(lv_obj_t *col, int which, const lv_image_dsc_t *icon, ui_s
     lv_obj_t *tx = ui_box(t);
     lv_obj_set_size(tx, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(tx, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(tx, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(tx, 4, 0);
     lv_obj_align(tx, LV_ALIGN_LEFT_MID, TILE_TEXT_X, 0);
     lv_obj_set_clickable(tx, false);
     ui_label(tx, UI_F_LABEL, UI_C_TEXT_SECONDARY, 20, ui_str(name));
     lv_obj_t *line = ui_label(tx, UI_F_SMALL, UI_C_META, 17, "");
-    lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
     return line;
 }
 
@@ -489,16 +500,15 @@ static void new_identity(lv_event_t *e)
              ui_str(S_SEC_REBUILD), false, rebuild_confirmed, NULL);
 }
 
-static lv_obj_t *column(ui_page_t *p, const char *title)
+static lv_obj_t *column(ui_page_t *p, const char *title, int32_t h)
 {
     ui_topbar(p->root, title, back, NULL);
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
+    lv_obj_set_size(col, UI_W, h);
     lv_obj_set_style_pad_hor(col, 24, 0);
     ui_scroll_ver(col);
     lv_obj_move_background(col);
-    ui_nav_rows(p, col);
     return col;
 }
 
@@ -508,48 +518,70 @@ static void centre_timer(lv_timer_t *t)
     if (ui_nav_top() == p && !ui_nav_busy()) centre_paint(p);
 }
 
+static void open_level(lv_event_t *e)
+{
+    (void)e;
+    ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_LEVEL, UI_TR_PUSH);
+}
+
+/* the level, named: three in one pill, the current one in gold */
+static void level_control(centre_ctx_t *c, lv_obj_t *card)
+{
+    lv_obj_t *pill = ui_box(card);
+    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(pill, UI_COL(C_LEVEL_BG), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pill, 2, 0);
+    lv_obj_set_style_border_color(pill, UI_COL(C_LEVEL_LINE), 0);
+    lv_obj_set_style_pad_all(pill, 4, 0);
+    lv_obj_set_style_pad_column(pill, 4, 0);
+    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_clickable(pill, true);
+    lv_obj_add_event_cb(pill, open_level, LV_EVENT_CLICKED, NULL);
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *s = c->seg[i] = ui_box(pill);
+        lv_obj_set_size(s, LV_SIZE_CONTENT, SEG_H);
+        lv_obj_set_style_pad_hor(s, 14, 0);
+        lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(s, UI_COL(UI_C_ACC_TOP), 0);
+        lv_obj_set_style_bg_grad_color(s, UI_COL(UI_C_ACC), 0);
+        lv_obj_set_style_bg_grad_dir(s, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_flex_flow(s, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_clickable(s, false);
+        c->seg_text[i] = ui_label(s, UI_F_LABEL_S, C_LEVEL_TEXT, 18, ui_str(level_name(i)));
+    }
+}
+
 static void centre_build(ui_page_t *p)
 {
     centre_ctx_t *c = p->ctx;
-    lv_obj_t *col = c->col = column(p, ui_str(S_SEC_TITLE));
-    lv_obj_set_style_pad_top(col, 14, 0);
-    lv_obj_set_style_pad_bottom(col, 16, 0);
+    /* above the dock, which stays: a board that moves as one (no rows). The
+     * page scrolls: the status has room, the tiles follow below */
+    lv_obj_t *col = c->col = column(p, ui_str(S_SEC_TITLE), UI_H - UI_TOPBAR_H - UI_DOCK_H);
+    lv_obj_set_style_pad_bottom(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_column(col, 12, 0);
     lv_obj_set_style_pad_row(col, 12, 0);
 
     lv_obj_t *card = ui_box(col);
     lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(card, 22, 0);
-    lv_obj_set_style_bg_color(card, UI_COL(UI_C_SURFACE), 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(card, 2, 0);
-    lv_obj_set_style_border_color(card, UI_COL(C_CARD_LINE), 0);
-    lv_obj_set_style_pad_ver(card, 18, 0);
-    lv_obj_set_style_pad_hor(card, 16, 0);
+    lv_obj_set_style_pad_top(card, 28, 0);
+    lv_obj_set_style_pad_bottom(card, 22, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(card, 10, 0);
+    lv_obj_set_style_pad_row(card, 16, 0);
     ui_overflow(card, 16);
     ui_icon(card, &ui_img_lr_sec_shield_72, 72);
     c->title = ui_label(card, UI_F_TITLE, UI_C_TEXT, 28, "");
-    lv_obj_t *bar = ui_box(card);
-    lv_obj_set_size(bar, LV_SIZE_CONTENT, 6);
-    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(bar, 6, 0);
-    for (int i = 0; i < 3; i++) {
-        c->seg[i] = ui_box(bar);
-        lv_obj_set_size(c->seg[i], 44, 6);
-        lv_obj_set_style_radius(c->seg[i], 3, 0);
-        lv_obj_set_style_bg_opa(c->seg[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_grad_dir(c->seg[i], LV_GRAD_DIR_HOR, 0);
-    }
+    level_control(c, card);
     c->line = ui_label(card, UI_F_SUB, UI_C_META, 20, "");
     lv_obj_set_width(c->line, lv_pct(100));
     lv_obj_set_style_text_align(c->line, LV_TEXT_ALIGN_CENTER, 0);
 
     c->tile_line[T_TOR] = tile(col, T_TOR, &ui_img_lr_sec_tor_40, S_SEC_T_TOR);
-    c->tile_line[T_RELAYS] = tile(col, T_RELAYS, &ui_img_lr_sec_wifi_40, S_SEC_T_RELAYS);
+    c->tile_line[T_RELAYS] = tile(col, T_RELAYS, &ui_img_lr_sec_server_40, S_SEC_T_RELAYS);
     c->tile_line[T_LOCK] = tile(col, T_LOCK, &ui_img_lr_sec_lock_40, S_SEC_T_LOCK);
     c->tile_line[T_EMG] = tile(col, T_EMG, &ui_img_lr_sec_power_40, S_SEC_T_EMG);
     c->tile_line[T_CONTACTS] = tile(col, T_CONTACTS, &ui_img_lr_sec_verified_40, S_SEC_T_CONTACTS);
@@ -559,7 +591,8 @@ static void centre_build(ui_page_t *p)
 
     c->plate = ui_plate(col, ui_str(S_SEC_NEW_ID), new_identity, p);
     lv_obj_set_ignore_layout(c->plate, false);
-    lv_obj_set_size(c->plate, lv_pct(100), 52);
+    lv_obj_set_size(c->plate, lv_pct(100), 56);
+    lv_obj_set_style_margin_top(c->plate, 16, 0);
     lv_obj_t *row = lv_obj_get_child(c->plate, 0);
     c->plate_text = lv_obj_get_child(row, 0);
     c->plate_icon = lv_image_create(row);
@@ -583,6 +616,8 @@ static void centre_destroy(ui_page_t *p)
 
 const ui_page_def_t ui_pg_security = {
     .name = "security",
+    .go = UI_GO_HOME,
+    .go_open = true,
     .build = centre_build,
     .destroy = centre_destroy,
     .shown = centre_paint,
@@ -619,7 +654,8 @@ static void caption(lv_obj_t *col, const char *text, bool first)
 
 static lv_obj_t *info_column(ui_page_t *p, const char *title)
 {
-    lv_obj_t *col = column(p, title);
+    lv_obj_t *col = column(p, title, UI_H - UI_TOPBAR_H);
+    ui_nav_rows(p, col);
     lv_obj_set_style_pad_top(col, 16, 0);
     lv_obj_set_style_pad_bottom(col, 20, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);

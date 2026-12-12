@@ -1672,7 +1672,7 @@ def main() -> int:
         ('ui_img_free_slot_40', dashed_ring(40, 2, (0x3A, 0x3A, 0x40)), 'Vault8: the free slot'),
         ('ui_img_lr_sec_shield_72', leuchtring(72, 2.5, 'shield_check', 34), 'SecurityCentre: the status card'),
         ('ui_img_lr_sec_tor_40', leuchtring(40, 2, 'sec_tor', 20, centre=True), 'SecurityCentre: Tor'),
-        ('ui_img_lr_sec_wifi_40', leuchtring(40, 2, 'wifi', 20, centre=True), 'SecurityCentre: Network'),
+        ('ui_img_lr_sec_server_40', leuchtring(40, 2, 'server', 20, centre=True), 'SecurityCentre: Relays'),
         ('ui_img_lr_sec_lock_40', leuchtring(40, 2, 'lock', 18, centre=True), 'SecurityCentre: Lock'),
         ('ui_img_lr_sec_power_40', leuchtring(40, 2, 'sec_power', 20, centre=True), 'SecurityCentre: Emergency'),
         ('ui_img_lr_sec_verified_40', leuchtring(40, 2, 'sec_verified', 20, centre=True), 'SecurityCentre: Contacts'),

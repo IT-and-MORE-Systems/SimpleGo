@@ -145,7 +145,7 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_lr_pencil_40,
     &ui_img_lr_sec_shield_72,
     &ui_img_lr_sec_tor_40,
-    &ui_img_lr_sec_wifi_40,
+    &ui_img_lr_sec_server_40,
     &ui_img_lr_sec_lock_40,
     &ui_img_lr_sec_power_40,
     &ui_img_lr_sec_verified_40,

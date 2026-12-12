@@ -239,7 +239,7 @@ extern lv_image_dsc_t ui_img_lr_pencil_40;   /* 68x68, Vault8: Notes (accent) */
 extern lv_image_dsc_t ui_img_free_slot_40;   /* 40x40, Vault8: the free slot */
 extern lv_image_dsc_t ui_img_lr_sec_shield_72;   /* 100x100, SecurityCentre: the status card (accent) */
 extern lv_image_dsc_t ui_img_lr_sec_tor_40;   /* 68x68, SecurityCentre: Tor (accent) */
-extern lv_image_dsc_t ui_img_lr_sec_wifi_40;   /* 68x68, SecurityCentre: Network (accent) */
+extern lv_image_dsc_t ui_img_lr_sec_server_40;   /* 68x68, SecurityCentre: Relays (accent) */
 extern lv_image_dsc_t ui_img_lr_sec_lock_40;   /* 68x68, SecurityCentre: Lock (accent) */
 extern lv_image_dsc_t ui_img_lr_sec_power_40;   /* 68x68, SecurityCentre: Emergency (accent) */
 extern lv_image_dsc_t ui_img_lr_sec_verified_40;   /* 68x68, SecurityCentre: Contacts (accent) */

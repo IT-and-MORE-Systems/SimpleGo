@@ -59,11 +59,11 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
     }
     if (gesture == UI_GO_HOLD) {
         /* Phone 19e: held on the chat list: the security centre */
-        if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_security, 0, UI_TR_PUSH);
+        if (top->def == &ui_pg_chats) ui_nav_push(&ui_pg_security, 0, UI_TR_BOARD);
         return;
     }
     if (gesture == UI_GO_TAP) {
-        if (top->def == &ui_pg_menu || top->go == UI_GO_CLOSE) ui_nav_pop();
+        if (top->def == &ui_pg_menu || top->def == &ui_pg_security || top->go == UI_GO_CLOSE) ui_nav_pop();
         else if (ui_nav_find(&ui_pg_menu)) ui_nav_pop_to(&ui_pg_menu);
         else ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
         return;

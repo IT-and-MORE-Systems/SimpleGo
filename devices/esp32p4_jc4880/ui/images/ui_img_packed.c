@@ -191,7 +191,7 @@ extern const uint8_t ui_img_lr_pencil_40_z[3437];
 extern const uint8_t ui_img_free_slot_40_z[501];
 extern const uint8_t ui_img_lr_sec_shield_72_z[6276];
 extern const uint8_t ui_img_lr_sec_tor_40_z[3598];
-extern const uint8_t ui_img_lr_sec_wifi_40_z[3423];
+extern const uint8_t ui_img_lr_sec_server_40_z[3602];
 extern const uint8_t ui_img_lr_sec_lock_40_z[3337];
 extern const uint8_t ui_img_lr_sec_power_40_z[3499];
 extern const uint8_t ui_img_lr_sec_verified_40_z[3564];
@@ -456,7 +456,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_free_slot_40, ui_img_free_slot_40_z, 501 },
     { &ui_img_lr_sec_shield_72, ui_img_lr_sec_shield_72_z, 6276 },
     { &ui_img_lr_sec_tor_40, ui_img_lr_sec_tor_40_z, 3598 },
-    { &ui_img_lr_sec_wifi_40, ui_img_lr_sec_wifi_40_z, 3423 },
+    { &ui_img_lr_sec_server_40, ui_img_lr_sec_server_40_z, 3602 },
     { &ui_img_lr_sec_lock_40, ui_img_lr_sec_lock_40_z, 3337 },
     { &ui_img_lr_sec_power_40, ui_img_lr_sec_power_40_z, 3499 },
     { &ui_img_lr_sec_verified_40, ui_img_lr_sec_verified_40_z, 3564 },

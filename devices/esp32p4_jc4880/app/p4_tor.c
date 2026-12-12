@@ -21,6 +21,7 @@ static const char *TAG = "P4_TOR";
 /* The Tor component's getter, if the image has it (weak: without Tor the
  * address is NULL and nothing here reports a start) */
 extern void simplego_tor_status_public(sg_tor_status_public_t *out) __attribute__((weak));
+extern void simplego_tor_status_unlocked(sg_tor_status_unlocked_t *out) __attribute__((weak));
 
 static bool real_tor(void)
 {
@@ -70,6 +71,7 @@ static const sim_step_t SIM_WARM[] = {
 #define SIM_END_MS  50000
 #define SIM_BLOCK_MS 20000
 #define SIM_DIRTY   (2u * 1024 * 1024)      /* bytes the simulated Tor writes */
+#define SIM_REBUILD_US (4500LL * 1000)      /* Phone 19e: a new identity */
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -85,6 +87,8 @@ static struct {
     bool paused;                /* holds its phase (the 3-minute buttons) */
     int64_t paused_at;
     bool ever;                  /* a simulated start ran since the unlock */
+    int64_t rebuild_until;      /* a new identity until then (0: none) */
+    uint16_t rebuilds;
 } s_sim;
 
 /* the Phone wants the block back (a lock, a calculation check): the
@@ -184,6 +188,8 @@ static void sim_start(p4_torsim_kind_t kind)
     s_sim.t0 = esp_timer_get_time();
     s_sim.paused = false;
     s_sim.ever = true;
+    s_sim.rebuild_until = 0;
+    s_sim.rebuilds = 0;
     s_sim.running = true;
     sim_compute(s_sim.t0);
     sim_lend();
@@ -265,6 +271,10 @@ bool p4_tor_view(p4_tor_view_t *out)
         out->remaining_s = s_sim.remaining_s;
         portEXIT_CRITICAL(&s_mux);
         out->sim = true;
+        /* a new identity: ready before, ready again after */
+        if (out->pub.phase == SG_TOR_PHASE_READY && esp_timer_get_time() < s_sim.rebuild_until) {
+            out->pub.phase = SG_TOR_PHASE_RECONNECTING;
+        }
         return true;
     }
 #endif
@@ -273,6 +283,74 @@ bool p4_tor_view(p4_tor_view_t *out)
     /* the interface (version 1) gives no estimate: the screen shows the
      * elapsed time only */
     return true;
+}
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* what the simulated Tor reports to an unlocked device, from its phase;
+ * the circuits move so that a page shows that it polls */
+static void sim_unlocked(const sg_tor_status_public_t *p, sg_tor_status_unlocked_t *u)
+{
+    int64_t now = esp_timer_get_time();
+    bool clock = p->phase > SG_TOR_PHASE_CLOCK;
+    bool dir = p->phase >= SG_TOR_PHASE_DIR_STORED;
+    bool ready = p->phase == SG_TOR_PHASE_READY || p->phase == SG_TOR_PHASE_DIR_UPDATE;
+    bool circuits = ready || p->phase >= SG_TOR_PHASE_RELAY_CONNECT;
+    if (p->phase == SG_TOR_PHASE_RECONNECTING) circuits = false;
+    u->clock_relays_heard = clock ? 3 : 0xFF;
+    u->clock_relays_agree = clock ? 3 : 0xFF;
+    u->clock_spread_ds = clock ? 2 : 0xFFFF;
+    u->dir_age_min = dir ? (int16_t)(15 + 5 * ((now - s_sim.t0) / (5 * 60 * 1000000LL))) : -1;
+    u->dir_relays = dir ? 7800 : 0xFFFF;
+    u->guards_usable = p->phase >= SG_TOR_PHASE_FIRST_CIRCUIT ? 2 : 0xFF;
+    u->circuits_open = circuits ? (uint16_t)(3 + (now / 4000000) % 3) : 0;
+    u->onion_streams = ready ? 2 : 0;
+    u->link_type = SG_TOR_LINK_WIFI;
+    u->reconnects = s_sim.rebuilds;
+    u->tor_heap_half_mb = 17;
+    u->uptime_min = (uint32_t)(now / 60000000);
+}
+#endif
+
+bool p4_tor_unlocked(sg_tor_status_unlocked_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    p4_tor_view_t v;
+    if (!p4_tor_view(&v)) return false;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (v.sim) {
+        sim_unlocked(&v.pub, out);
+        return true;
+    }
+#endif
+    if (!simplego_tor_status_unlocked) return false;
+    simplego_tor_status_unlocked(out);
+    return true;
+}
+
+bool p4_tor_rebuild_supported(void)
+{
+    p4_tor_view_t v;
+    /* the Tor component's new identity call plugs in here */
+    return p4_tor_view(&v) && v.sim;
+}
+
+bool p4_tor_rebuild_possible(void)
+{
+    p4_tor_view_t v;
+    return p4_tor_view(&v) && v.sim && v.pub.phase == SG_TOR_PHASE_READY;
+}
+
+bool p4_tor_rebuild(void)
+{
+    if (!p4_tor_rebuild_possible()) return false;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    s_sim.rebuild_until = esp_timer_get_time() + SIM_REBUILD_US;
+    s_sim.rebuilds++;
+    ESP_LOGI(TAG, "torsim: new identity, circuits rebuilt");
+    return true;
+#else
+    return false;
+#endif
 }
 
 bool p4_tor_start_pending(void)

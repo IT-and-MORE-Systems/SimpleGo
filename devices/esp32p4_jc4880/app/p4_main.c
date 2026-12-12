@@ -38,6 +38,7 @@
 #include "p4_events.h"
 #include "p4_files.h"
 #include "p4_memwatch.h"
+#include "p4_tor.h"
 #include "ui_main.h"
 #include "ui_images.h"
 
@@ -324,6 +325,9 @@ static bool lock_in_place(void)
     int64_t t0 = esp_timer_get_time();
     /* Phone 18: no download, no decode, before anything else goes */
     if (!p4_files_stop()) return false;
+    /* Phone 19d: Tor's start (simulated in test builds) ends; a lent
+     * shared block comes back (the wipe below asks for it too) */
+    p4_tor_end();
     p4_events_stop();
     int64_t te = esp_timer_get_time();
     ui_lock_teardown();
@@ -454,6 +458,9 @@ void app_main(void)
             ui_lock_wait();
             mem_report("unlocked");
         }
+        /* Phone 19d: Argon2id has handed the shared block back: Tor's
+         * start may borrow it until Tor is ready (p4_tor.h) */
+        p4_tor_begin();
 
         /* contacts, ratchets and settings from NVS; arrays in PSRAM */
         if (simplego_core_load() != 0) {

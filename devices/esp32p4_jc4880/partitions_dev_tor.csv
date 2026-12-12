@@ -1,0 +1,32 @@
+# SimpleGo - ESP32-P4 JC4880, development partition table for Phone plus Tor
+#
+# Phone 19d: the development board only (16 MB flash). Phone (about
+# 4.2 MB) and Tor (about 4.3 MB) do not fit one of the two 5.25 MB app
+# slots of partitions.csv, so this table has one large app slot instead
+# (updates over USB, no OTA fallback) and room for Tor's guard state.
+# The coming 32 MB board keeps two full slots: it gets a table of its own.
+#
+# Selected by the overlay sdkconfig.defaults.devtor (beside this file).
+# Every data partition keeps the offset and size it has in partitions.csv:
+# nvs (contacts, ratchets, settings), nvs_keys, sg_keys (the profile key
+# store), c6_fw and emoji stay where they are, so flashing this table over
+# the normal one keeps the profile; only the app area changes:
+#   ota_0      10.25 MB at 0x120000 (was ota_0 and ota_1, 5.25 MB each):
+#              Phone plus Tor with about 1.7 MB margin. otadata stays, so
+#              the bootloader and esp_ota keep working with one slot.
+#   tor_state  256 KB at 0xb60000: Tor's guard state, never on the SD card
+#              (application subtype; Tor's store decides its format: raw
+#              sectors or nvs_flash_init_partition()).
+# Tor's directory goes to the SD card (Tor's pluggable store, about 2 MB
+# per copy, under /sdcard).
+#
+# Name,    Type, SubType,  Offset,   Size,     Flags
+nvs,       data, nvs,      0x11000,  0x100000,
+otadata,   data, ota,      0x111000, 0x2000,
+phy_init,  data, phy,      0x113000, 0x1000,
+nvs_keys,  data, nvs_keys, 0x114000, 0x1000,
+ota_0,     app,  ota_0,    0x120000, 0xa40000,
+tor_state, data, 0x43,     0xb60000, 0x40000,
+c6_fw,     data, 0x40,     0xba0000, 0x180000,
+sg_keys,   data, 0x41,     0xd20000, 0x2000,
+emoji,     data, 0x42,     0xd22000, 0x2de000,

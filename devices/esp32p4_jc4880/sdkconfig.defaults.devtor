@@ -1,0 +1,8 @@
+# Phone 19d: overlay for the development board with Phone plus Tor (16 MB
+# flash): one large app slot and Tor's guard state partition
+# (partitions_dev_tor.csv). Never for the 32 MB board.
+#   idf.py -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;devices/esp32p4_jc4880/sdkconfig.defaults.devtor" build
+# Flashing it over the normal table keeps nvs, nvs_keys, sg_keys, c6_fw
+# and emoji (same offsets and sizes); take a full flash backup first.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
+CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"

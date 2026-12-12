@@ -46,6 +46,7 @@ static const char *TAG = "UI_GO";
 #define SIDE_FIRE   70
 #define DOUBLE_MS   280
 #define HOLD_MS     420                             /* Phone 17: the hold in a conversation */
+#define HOLD_PAGE_MS 2000                           /* Phone 19e: a page with go_hold */
 #define FILL_PAD    3                               /* the gold body's ring outside the disc */
 #define SCALE_LIT   271                             /* the lit look: scale(1.06) */
 #define CHEV_Y      (UI_DOCK_H - 41 - 18)
@@ -612,7 +613,9 @@ void ui_go_rest(void)
     g->last_tap = 0;
     lv_timer_pause(g->tap_wait);
     lv_timer_pause(g->hold_wait);
-    g->held = false;
+    /* held stays: a hold that opened a page (Phone 19e) still has its
+     * finger down, and its release must not count as a tap. The next press
+     * clears it. */
     g->pressed = g->dragging = false;
     g->axis = g->axis_r = 0;
     g->ext = 0;
@@ -886,6 +889,14 @@ static void fire(ui_go_gesture_t gesture, int x, int y)
     if (s_go.cb && (gesture == UI_GO_DOUBLE || !ui_nav_busy())) s_go.cb(gesture, x, y);
 }
 
+/* how long a press is held until it is UI_GO_HOLD; 0: no hold here */
+static uint32_t hold_ms(void)
+{
+    if (s_go.mode == UI_GO_CHAT) return HOLD_MS;
+    ui_page_t *top = ui_nav_top();
+    return s_go.mode == UI_GO_HOME && top && top->def->go_hold ? HOLD_PAGE_MS : 0;
+}
+
 static void btn_event(lv_event_t *e)
 {
     go_t *g = &s_go;
@@ -906,8 +917,9 @@ static void btn_event(lv_event_t *e)
         g->held = false;
         go_apply();
         scale_to(rest_scale() * 94 / 100);      /* 0.94 */
-        if (s_go.mode == UI_GO_CHAT) {
-            lv_timer_set_period(g->hold_wait, ui_ms(HOLD_MS));
+        uint32_t hold = hold_ms();
+        if (hold) {
+            lv_timer_set_period(g->hold_wait, ui_ms(hold));
             lv_timer_reset(g->hold_wait);
             lv_timer_resume(g->hold_wait);
         }
@@ -977,7 +989,7 @@ static void hold_wait_cb(lv_timer_t *t)
 {
     go_t *g = &s_go;
     lv_timer_pause(t);
-    if (!g->pressed || g->dragging || s_go.mode != UI_GO_CHAT) return;
+    if (!g->pressed || g->dragging || !hold_ms()) return;
     g->held = true;
     /* a tap before this press is not the first of a double tap */
     g->last_tap = 0;

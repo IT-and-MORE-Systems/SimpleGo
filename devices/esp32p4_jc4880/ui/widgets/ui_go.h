@@ -20,8 +20,9 @@
  *    if no second tap came. A second tap within 280 ms is the double tap
  *    (the calculator lock: lock now), at once and with nothing moved
  *    before it.
- *  - hold (Phone 17, a conversation only): 420 ms pressed without a drag
- *    is UI_GO_HOLD at once; the release after it is no tap.
+ *  - hold: pressed without a drag is UI_GO_HOLD at once; the release
+ *    after it is no tap. 420 ms in a conversation (Phone 17), 2 s on a
+ *    page with go_hold (Phone 19e: the chat list).
  *
  * In a conversation (Phone 17) GO has four looks: at rest, gold with
  * "GO" dark while the field has text (ConvMainTyping), gold with the
@@ -43,7 +44,7 @@ typedef enum {
     UI_GO_LEFT,
     UI_GO_RIGHT,
     UI_GO_DOUBLE,       /* a second tap within 280 ms */
-    UI_GO_HOLD,         /* held 420 ms without a drag (UI_GO_CHAT) */
+    UI_GO_HOLD,         /* held without a drag (conversation 420 ms, chat list 2 s) */
 } ui_go_gesture_t;
 
 typedef enum {

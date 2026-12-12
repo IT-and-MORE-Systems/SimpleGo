@@ -78,6 +78,9 @@ typedef struct {
     /** A push to this page waits until the page calls ui_nav_ready (its
      *  content comes from the core), at most UI_NAV_WAIT_MS */
     bool wait_ready;
+    /** Phone 19e: GO held 2 s on this page is UI_GO_HOLD (the chat list:
+     *  the security centre) */
+    bool go_hold;
 } ui_page_def_t;
 
 #define UI_NAV_WAIT_MS  250

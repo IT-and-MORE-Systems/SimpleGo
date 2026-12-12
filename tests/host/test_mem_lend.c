@@ -158,11 +158,21 @@ int main(void)
     sg_mem_arena_give(SG_ARENA_UI, 0);
     s_obey = true;
 
+    printf("case 8: the page images hold it, cleared for a lend\n");
+    b = sg_mem_arena_take(SG_ARENA_UI, 0);
+    CHECK(b == base, "page change holds it");
+    CHECK(sg_mem_lend(NULL, NULL, NULL) == NULL, "no lend while held");
+    sg_mem_arena_give(SG_ARENA_UI, 0);      /* as its reclaim callback would */
+    CHECK(sg_mem_arena_reclaim(SG_ARENA_LENT, 100), "cleared");
+    CHECK(sg_mem_lend(NULL, borrower_asked, (void *)0x5a) == base, "lent after the clear");
+    CHECK(!sg_mem_arena_wanted(), "no waiter left");
+    sg_mem_lend_return();
+
     sg_mem_lend_stats_t st;
     sg_mem_lend_stats(&st);
     printf("stats: lends %u, returns %u, reclaims %u (failed %u)\n", (unsigned)st.lends,
            (unsigned)st.returns, (unsigned)st.reclaims, (unsigned)st.reclaim_fails);
-    CHECK(st.lends == 5 && st.returns == 5 && st.reclaims == 5, "counts");
+    CHECK(st.lends == 6 && st.returns == 6 && st.reclaims == 5, "counts");
     CHECK(st.reclaim_fails == 2, "failed reclaims (%u)", (unsigned)st.reclaim_fails);
 
     pthread_mutex_lock(&s_m);

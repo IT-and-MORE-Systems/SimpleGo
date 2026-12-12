@@ -162,7 +162,8 @@ typedef void (*sg_mem_lend_reclaim_cb_t)(void *ctx);
 
 /* Lend the block if nobody holds it: its base, its size in *size (may be
  * NULL), or NULL (held, not reserved, or lent already). reclaim may be
- * NULL (then the Phone can only wait for the return). */
+ * NULL (then the Phone can only wait for the return). To clear it from a
+ * holder first: sg_mem_arena_reclaim(SG_ARENA_LENT, wait), then lend. */
 void *sg_mem_lend(size_t *size, sg_mem_lend_reclaim_cb_t reclaim, void *ctx);
 
 /* The borrower hands the block back: all of it zeroed, then free. Any

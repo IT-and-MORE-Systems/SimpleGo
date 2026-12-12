@@ -230,8 +230,11 @@ void *sg_mem_lend(size_t *size, sg_mem_lend_reclaim_cb_t reclaim, void *ctx)
     if (!s_base) return NULL;
     s_reclaim[SG_ARENA_LENT] = lend_asked;
     portENTER_CRITICAL(&s_mux);
-    bool got = s_holder == SG_ARENA_NONE && s_waiter == SG_ARENA_NONE;
+    /* a lend that cleared the block first (sg_mem_arena_reclaim(SG_ARENA_LENT))
+     * waits as SG_ARENA_LENT */
+    bool got = s_holder == SG_ARENA_NONE && (s_waiter == SG_ARENA_NONE || s_waiter == SG_ARENA_LENT);
     if (got) {
+        if (s_waiter == SG_ARENA_LENT) s_waiter = SG_ARENA_NONE;
         s_holder = SG_ARENA_LENT;
         s_st.takes[SG_ARENA_LENT]++;
         s_lend_cb = reclaim;

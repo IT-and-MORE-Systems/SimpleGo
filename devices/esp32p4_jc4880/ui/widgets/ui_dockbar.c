@@ -51,8 +51,7 @@ static const char *TAG = "UI_DOCK";
 #define C_CLOSE_TOP     0x19191C
 #define C_CLOSE_BOT     0x111113
 #define C_CLOSE_LINE    0x2E2E33
-#define C_PILL_TOP      0x2A2416
-#define C_PILL_BOT      0x14120C
+#define C_PILL_BOT      0x14120C    /* gold's; the top is the accent's surface (gold #2A2416) */
 #define C_AMBER         0xF2A23A
 
 enum { L = 0, R = 1 };
@@ -141,6 +140,14 @@ static void ring_set(lv_obj_t *ring, const lv_image_dsc_t *img)
     lv_obj_align(ring, LV_ALIGN_TOP_MID, 0, RING_CY - (int32_t)img->header.h / 2);
 }
 
+/* the dark fill's lower end: gold's approved colour, else the accent's
+ * surface half way to black */
+static lv_color_t pill_bottom(void)
+{
+    if (ui_accent() == UI_ACCENT_GOLD) return UI_COL(C_PILL_BOT);
+    return lv_color_mix(UI_COL(UI_C_ACC_SURFACE), UI_COL(0x0A0A0B), 122);
+}
+
 void ui_go_handles_sync(void)
 {
     bar_t *b = &s_b;
@@ -151,11 +158,14 @@ void ui_go_handles_sync(void)
     lv_image_set_src(b->s[L].ic, left_icon(lf, false, muted));
     /* a hint that is switched off shows dimmed */
     lv_obj_set_style_image_opa(b->s[L].ic, lf != UI_DOCK_L_MUTE && !ui_dock_left_on() ? 97 : 255, 0);
-    lv_color_t edge = muted ? UI_COL(C_AMBER) : UI_COL(UI_C_ACC);
-    lv_obj_set_style_border_color(b->s[L].pill, edge, 0);
-    lv_obj_set_style_shadow_color(b->s[L].pill, edge, 0);
     for (int sd = 0; sd < 2; sd++) {
         side_t *s = &b->s[sd];
+        /* both handles follow the accent; a muted phone's left one is amber */
+        lv_color_t edge = sd == L && muted ? UI_COL(C_AMBER) : UI_COL(UI_C_ACC);
+        lv_obj_set_style_border_color(s->pill, edge, 0);
+        lv_obj_set_style_shadow_color(s->pill, edge, 0);
+        lv_obj_set_style_bg_color(s->pill, UI_COL(UI_C_ACC_SURFACE), 0);
+        lv_obj_set_style_bg_grad_color(s->pill, pill_bottom(), 0);
         int chosen = sd == R ? (int)ui_dock_right() : lf;
         for (int i = 0; i < 4; i++) {
             if (s->fn[i] < 0) continue;
@@ -432,7 +442,7 @@ static void help_open(int side, int fn)
         lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(ring, 2, 0);
         lv_obj_set_style_border_color(ring, UI_COL(UI_C_ACC), 0);
-        lv_obj_set_style_bg_color(ring, UI_COL(C_PILL_BOT), 0);
+        lv_obj_set_style_bg_color(ring, pill_bottom(), 0);
         lv_obj_set_style_bg_opa(ring, LV_OPA_COVER, 0);
         lv_obj_set_style_shadow_width(ring, 22, 0);
         lv_obj_set_style_shadow_color(ring, UI_COL(UI_C_ACC), 0);
@@ -705,8 +715,8 @@ static void side_build(bar_t *b, int sd)
     lv_obj_set_size(pill, lv_pct(100), lv_pct(100));
     lv_obj_set_style_border_width(pill, 2, 0);
     lv_obj_set_style_border_color(pill, UI_COL(UI_C_ACC), 0);
-    lv_obj_set_style_bg_color(pill, UI_COL(C_PILL_TOP), 0);
-    lv_obj_set_style_bg_grad_color(pill, UI_COL(C_PILL_BOT), 0);
+    lv_obj_set_style_bg_color(pill, UI_COL(UI_C_ACC_SURFACE), 0);
+    lv_obj_set_style_bg_grad_color(pill, pill_bottom(), 0);
     lv_obj_set_style_bg_grad_dir(pill, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
     lv_obj_set_style_shadow_width(pill, 14, 0);

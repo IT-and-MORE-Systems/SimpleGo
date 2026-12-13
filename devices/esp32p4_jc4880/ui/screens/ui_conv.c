@@ -22,6 +22,8 @@
 #include "widgets/ui_emoji_pal.h"
 #include "widgets/ui_statusbar.h"
 #include "widgets/ui_bcache.h"
+#include "widgets/ui_rich.h"
+#include "widgets/ui_clip.h"
 #include "ui_spring.h"
 #include "p4_memwatch.h"
 #include "p4_files.h"
@@ -29,6 +31,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
@@ -72,6 +75,7 @@ typedef struct {
 } track_t;
 
 #define SEEN_MAX        48      /* messages whose reactions are known */
+#define REVEAL_MAX      16      /* messages with a secret shown */
 
 typedef struct {
     int64_t ts;
@@ -125,6 +129,12 @@ typedef struct {
     int n_rid;
     char name[40];
     bool stale;                 /* Phone 19: a message came on standby, not loaded */
+    /* Phone 19j: the secrets tapped, shown until the chat is left */
+    struct {
+        uint32_t key, shown;    /* the message, one bit per secret */
+    } reveal[REVEAL_MAX];
+    int n_reveal;
+    char *link_url;             /* the address of the link sheet */
 } conv_ctx_t;
 
 /* top-level rows of the list, for the fly-in (lv_obj user data) */
@@ -667,6 +677,128 @@ static void empty_gone(conv_ctx_t *c)
     c->empty = NULL;
 }
 
+/* ---- Phone 19j: secrets and links of formatted messages ---- */
+
+/* a message's mark across reloads */
+static uint32_t msg_key(const char *text, int64_t ts, bool out)
+{
+    uint32_t h = 2166136261u;
+    for (; *text; text++) h = (h ^ (uint8_t)*text) * 16777619u;
+    for (int i = 0; i < 8; i++) h = (h ^ (uint8_t)((uint64_t)ts >> (8 * i))) * 16777619u;
+    return (h ^ (uint8_t)out) * 16777619u;
+}
+
+static uint32_t reveal_of(const conv_ctx_t *c, uint32_t key)
+{
+    for (int i = 0; i < REVEAL_MAX; i++)
+        if (i < c->n_reveal && c->reveal[i].key == key) return c->reveal[i].shown;
+    return 0;
+}
+
+static void secret_shown(uint32_t key, uint32_t shown, void *user)
+{
+    conv_ctx_t *c = user;
+    int n = c->n_reveal < REVEAL_MAX ? c->n_reveal : REVEAL_MAX, i = 0;
+    while (i < n && c->reveal[i].key != key) i++;
+    if (i == n) {
+        i = c->n_reveal % REVEAL_MAX;       /* full: the oldest goes */
+        c->n_reveal++;
+    }
+    c->reveal[i].key = key;
+    c->reveal[i].shown = shown;
+}
+
+static void cs_set(ui_page_t *p, cs_t to);
+
+static void link_url_drop(conv_ctx_t *c)
+{
+    if (!c->link_url) return;
+    memset(c->link_url, 0, strlen(c->link_url));
+    lv_free(c->link_url);
+    c->link_url = NULL;
+}
+
+static void link_copy(void *user)
+{
+    conv_ctx_t *c = user;
+    if (c->link_url && ui_clip_set(c->link_url)) ui_toast(ui_str(S_LINK_COPIED));
+    else ui_toast(ui_str(S_ST_FAILED));
+}
+
+static void link_sheet_gone(lv_event_t *e)
+{
+    conv_ctx_t *c = lv_event_get_user_data(e);
+    if (c->sheet == lv_event_get_current_target(e)) c->sheet = NULL;
+}
+
+/* a link of a message: its full address and Copy (the Phone has no
+ * browser) */
+static void link_tapped(const char *url, void *user)
+{
+    conv_ctx_t *c = user;
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->ctx != c) return;
+    link_url_drop(c);
+    size_t n = strlen(url);
+    c->link_url = lv_malloc(n + 1);
+    if (!c->link_url) return;
+    memcpy(c->link_url, url, n + 1);
+    cs_set(p, CS_REST);
+    /* what the sheet can show of a very long one; Copy takes it whole */
+    char shown[420];
+    size_t k = n < sizeof(shown) - 4 ? n : sizeof(shown) - 4;
+    while (k && k < n && ((uint8_t)url[k] & 0xC0) == 0x80) k--;
+    snprintf(shown, sizeof(shown), "%.*s%s", (int)k, url, k < n ? "\xE2\x80\xA6" : "");
+    c->sheet = ui_sheet(p->root, &ui_img_lr_link_56, ui_str(S_MSG_LINK), shown, ui_str(S_COPY), false,
+                        link_copy, c);
+    lv_obj_add_event_cb(c->sheet, link_sheet_gone, LV_EVENT_DELETE, c);
+}
+
+/* holding the field pastes the copied address */
+static void field_held(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    const char *clip = ui_clip_get();
+    if (!clip || !c->can_send) return;
+    if (ui_emoji_expand(lv_textarea_get_text(c->ta), NULL, 0) + strlen(clip) > SEND_MAX_BYTES) {
+        ui_toast(ui_str(S_PASTE_TOO_LONG));
+        return;
+    }
+    char *disp = ui_emoji_display_dup(clip);
+    if (!disp) return;
+    lv_textarea_add_text(c->ta, disp);
+    memset(disp, 0, strlen(disp));
+    lv_free(disp);
+}
+
+/* text without the SimpleX link at off (len bytes) into out, trimmed; a
+ * "<link>" or "[words](link)" around it goes too, the words stay */
+static const char *without_link(const char *text, size_t off, size_t len, char *out, size_t cap)
+{
+    size_t pre = off, end = off + len;
+    size_t words = 0, words_n = 0;
+    if (off && text[off - 1] == '<' && text[end] == '>') {
+        pre--;
+        end++;
+    } else if (off >= 3 && text[off - 1] == '(' && text[off - 2] == ']' && text[end] == ')') {
+        size_t open = off - 2;
+        while (open && text[open - 1] != '[' && text[open - 1] != '\n') open--;
+        if (open && text[open - 1] == '[') {
+            pre = open - 1;
+            words = open;
+            words_n = off - 2 - open;
+            end++;
+        }
+    }
+    snprintf(out, cap, "%.*s%.*s%s", (int)pre, text, (int)words_n, text + words, text + end);
+    size_t n = strlen(out);
+    while (n && (out[n - 1] == ' ' || out[n - 1] == '\n')) out[--n] = '\0';
+    const char *p = out;
+    while (*p == ' ' || *p == '\n') p++;
+    return p;
+}
+
 /* One message. Returns the meta label (for delivery updates). */
 static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, const char *status,
                         uint8_t flags, const char *reactions, lv_obj_t **row_out)
@@ -710,6 +842,8 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
 
     char shown[HISTORY_DISPLAY_TEXT + 8];
     const char *body_txt = text;
+    char *cut = NULL;           /* the text without its SimpleX link */
+    size_t cut_n = strlen(text) + 1;
     join_ud_t *ud = NULL;
     bool deleted = flags & HISTORY_FLAG_DELETED;
     size_t off = 0, len = 0;
@@ -723,19 +857,9 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
                 ud->link[len] = '\0';
             }
         }
-        size_t n = 0;
-        size_t pre = off < sizeof(shown) - 1 ? off : sizeof(shown) - 1;
-        memcpy(shown, text, pre);
-        n = pre;
-        const char *rest = text + off + len;
-        n += (size_t)snprintf(shown + n, sizeof(shown) - n, "%s", rest);
-        while (n && (shown[n - 1] == ' ' || shown[n - 1] == '\n')) shown[--n] = '\0';
-        char *s = shown;
-        while (*s == ' ' || *s == '\n') s++;
-        body_txt = s;
-    } else if (strlen(text) > HISTORY_DISPLAY_TEXT) {
-        snprintf(shown, sizeof(shown), "%.*s…", HISTORY_DISPLAY_TEXT, text);
-        body_txt = shown;
+        cut = heap_caps_malloc(cut_n, MALLOC_CAP_SPIRAM);
+        body_txt = "";
+        if (cut) body_txt = without_link(text, off, len, cut, cut_n);
     }
     if (deleted) body_txt = ui_str(S_MSG_DELETED);
     bool card = out && ud && ud->link;
@@ -745,7 +869,30 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         lv_obj_align(lv_obj_get_child(b, 0), LV_ALIGN_BOTTOM_RIGHT, 5, 5);     /* the corner */
         link_card(b, r++);
     }
-    if (body_txt[0]) {
+    lv_obj_t *rich = NULL;
+    if (body_txt[0] && !deleted) {
+        /* Phone 19j: SimpleX's formatting, if the message has any */
+        ui_rich_cfg_t rc = {
+            .max_w = BUBBLE_MAX_W - (card ? 46 : 28), .own = out, .fg = fg, .cached = b,
+            .key = msg_key(text, ts, out), .on_reveal = secret_shown, .on_link = link_tapped, .user = c,
+        };
+        rc.revealed = reveal_of(c, rc.key);
+        bool failed = false;
+        rich = ui_rich_create(b, body_txt, &rc, &failed);
+        /* never a secret as it was written */
+        if (!rich && failed && strchr(body_txt, '#')) body_txt = "\xE2\x80\xA6";
+        if (rich) {
+            if (card) lv_obj_set_style_margin_hor(rich, 9, 0);
+            lv_obj_set_grid_cell(rich, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+        }
+    }
+    if (body_txt[0] && !rich) {
+        if (strlen(body_txt) > HISTORY_DISPLAY_TEXT) {
+            size_t n = HISTORY_DISPLAY_TEXT;
+            while (n && ((uint8_t)body_txt[n] & 0xC0) == 0x80) n--;
+            snprintf(shown, sizeof(shown), "%.*s\xE2\x80\xA6", (int)n, body_txt);
+            body_txt = shown;
+        }
         /* emoji as Fluent images (their text images made now, before
          * the bubble moves in) */
         char *disp = deleted ? NULL : ui_emoji_display_dup(body_txt);
@@ -756,6 +903,10 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
         if (deleted) lv_obj_set_style_text_opa(t, LV_OPA_60, 0);
         lv_obj_set_grid_cell(t, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+    }
+    if (cut) {
+        memset(cut, 0, cut_n);
+        heap_caps_free(cut);
     }
     if (card) {
         lv_free(ud->link);
@@ -1205,7 +1356,12 @@ static void render_rows(ui_page_t *p)
                 if (ui_files_removed(c->idx, h->msg_id)) continue;
                 /* Phone 18: a picture, file or voice message */
                 if (h->timestamp > 0) day_separator(c, h->timestamp);
-                row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp);
+                ui_rich_cfg_t rc = {
+                    .fg = UI_C_TEXT, .key = msg_key(h->msg_id, h->timestamp, false),
+                    .on_reveal = secret_shown, .on_link = link_tapped, .user = c,
+                };
+                rc.revealed = reveal_of(c, rc.key);
+                row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp, &rc);
                 if (row) lv_obj_set_user_data(row, ROW_FILE);
             } else {
                 bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
@@ -1992,6 +2148,7 @@ static void ta_new(ui_page_t *p, lv_obj_t *parent)
     lv_obj_set_scrollbar_mode(c->ta, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_state(c->ta, LV_STATE_FOCUSED);
     lv_obj_add_event_cb(c->ta, field_tapped, LV_EVENT_CLICKED, p);
+    lv_obj_add_event_cb(c->ta, field_held, LV_EVENT_LONG_PRESSED, p);
     lv_obj_add_event_cb(c->ta, ta_changed, LV_EVENT_VALUE_CHANGED, p);
 }
 
@@ -2258,6 +2415,9 @@ static void conv_destroy(ui_page_t *p)
     if (c->link_wait) smp_abort_pending_contact();
     c->link_wait = false;
     if (c->join_sheet) smp_request_link_cancel();
+    link_url_drop(c);
+    memset(c->reveal, 0, sizeof(c->reveal));
+    c->n_reveal = 0;
 }
 
 static void conv_event(ui_page_t *p, const sg_event_t *e)

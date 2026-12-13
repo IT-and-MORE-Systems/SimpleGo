@@ -40,6 +40,7 @@
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
+#include "widgets/ui_clip.h"
 #include "sg_profile.h"
 #include "simplego_core.h"
 #include "p4_board.h"
@@ -588,6 +589,7 @@ static void wipe_async(void *arg)
     ui_bcache_view(NULL);           /* Phone 19i: the bubble pictures (plaintext) zeroed */
     ui_nav_wipe();
     ui_emoji_profile_close();       /* Recent stored; the images derived for texts freed */
+    ui_clip_wipe();                 /* Phone 19j: the copied address */
     ui_toast_clear();
     ui_calc_pages_wipe();
     ui_settings_wipe();

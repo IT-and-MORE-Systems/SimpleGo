@@ -14,6 +14,7 @@
 #include "ui_strings.h"
 #include "theme/ui_theme.h"
 #include "ui_spring.h"
+#include "widgets/ui_rich.h"
 #include "p4_wifi.h"
 
 /* Setup1Welcome, Setup2Name (arg 1: change the name from the menu),
@@ -59,9 +60,10 @@ bool ui_conv_test_parts(int mask);
 /* Phone 18: attachments in the conversation (ui_files.c). A picture, file
  * or voice message (its 'F' record) as a bubble in list; ui_files_tick
  * redraws the bubbles of list whose files changed (true: one grew). The
- * viewer shows the picture tapped. */
+ * viewer shows the picture tapped. caption (Phone 19j): how a formatted
+ * caption's secrets and links work (colours, key, callbacks). */
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
-                         size_t len, int64_t ts);
+                         size_t len, int64_t ts, const ui_rich_cfg_t *caption);
 bool ui_files_tick(lv_obj_t *list);
 /* the attachment of message msg_id was deleted from this chat (its row
  * is not shown) */

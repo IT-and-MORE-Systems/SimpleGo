@@ -23,6 +23,7 @@
 #include "ui_screens.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
+#include "ui_preview.h"
 #include "p4_files.h"
 #include "sg_files.h"
 #include "p4_board.h"
@@ -55,6 +56,7 @@ struct fb {
     char id[ID_MAX];
     char contact[40];
     char caption[SG_INFO_CAPTION_MAX];
+    ui_rich_cfg_t rich;         /* Phone 19j: the caption's secrets and links */
     int64_t ts;
     sg_info_kind_t rec_kind;    /* from the record (before the core knows it) */
     uint64_t rec_size;
@@ -723,6 +725,50 @@ static void file_body(fb_t *f, lv_obj_t *b)
     }
 }
 
+static void caption_revealed(uint32_t key, uint32_t shown, void *user)
+{
+    fb_t *f = user;
+    f->rich.revealed = shown;           /* kept when the bubble is drawn anew */
+    if (f->rich.on_reveal) f->rich.on_reveal(key, shown, f->rich.user);
+}
+
+static void caption_link(const char *url, void *user)
+{
+    fb_t *f = user;
+    if (f->rich.on_link) f->rich.on_link(url, f->rich.user);
+}
+
+/* Phone 19j: the caption with its formatting, as wide as the file above it */
+static void caption_body(fb_t *f, lv_obj_t *b)
+{
+    lv_obj_update_layout(b);
+    ui_rich_cfg_t rc = f->rich;
+    rc.max_w = LV_CLAMP(120, lv_obj_get_content_width(b) - 8, FILE_W - 28);
+    rc.cached = b;
+    rc.on_reveal = caption_revealed;
+    rc.on_link = caption_link;
+    rc.user = f;
+    bool failed = false;
+    lv_obj_t *c = ui_rich_create(b, f->caption, &rc, &failed);
+    if (c) {
+        lv_obj_set_style_margin_top(c, 8, 0);
+        lv_obj_set_style_margin_left(c, 4, 0);
+        return;
+    }
+    /* never a secret as it was written */
+    const char *text = failed && strchr(f->caption, '#') ? "\xE2\x80\xA6" : f->caption;
+    char *disp = ui_emoji_display_dup(text);
+    c = ui_label(b, ui_emoji_font(UI_F_BODY), UI_C_TEXT, 22, disp ? disp : text);
+    if (disp) {
+        memset(disp, 0, strlen(disp));
+        lv_free(disp);
+    }
+    lv_obj_set_width(c, lv_pct(100));
+    lv_label_set_long_mode(c, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_pad_top(c, 8, 0);
+    lv_obj_set_style_pad_hor(c, 4, 0);
+}
+
 /* the bubble's content, as the file is now */
 static void fb_draw(fb_t *f)
 {
@@ -741,13 +787,7 @@ static void fb_draw(fb_t *f)
     lv_obj_set_clickable(k, false);
     if (is_picture(f)) picture_body(f, b);
     else file_body(f, b);
-    if (f->caption[0]) {
-        lv_obj_t *c = ui_label(b, ui_emoji_font(UI_F_BODY), UI_C_TEXT, 22, f->caption);
-        lv_obj_set_width(c, lv_pct(100));
-        lv_label_set_long_mode(c, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_pad_top(c, 8, 0);
-        lv_obj_set_style_pad_hor(c, 4, 0);
-    }
+    if (f->caption[0]) caption_body(f, b);
     switch (f->f.state) {
     case P4_FILE_NO_CARD: status_line(b, S_FILE_NO_CARD); break;
     case P4_FILE_GONE: status_line(b, S_FILE_GONE); break;
@@ -780,7 +820,7 @@ static bool fb_read(fb_t *f, p4_file_t *out)
 }
 
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
-                         size_t len, int64_t ts)
+                         size_t len, int64_t ts, const ui_rich_cfg_t *caption)
 {
     if (!list || !msg_id || strlen(msg_id) > SG_XFTP_MSGID_MAX) return NULL;
     fb_t *f = lv_malloc_zeroed(sizeof(*f));
@@ -791,7 +831,9 @@ lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const ch
         f->rec_size = info->size;
         snprintf(f->rec_name, sizeof(f->rec_name), "%s", info->name);
         snprintf(f->caption, sizeof(f->caption), "%s", info->caption);
+        ui_md_caption_cut(f->caption, sizeof(f->caption));
     }
+    if (caption) f->rich = *caption;
     if (info) {
         sodium_memzero(info, sizeof(*info));
         lv_free(info);
@@ -1714,8 +1756,13 @@ static void viewer_build(ui_page_t *p)
         snprintf(line, sizeof(line), "%s, %s", d, tm);
         ui_label(hd, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, line);
         if (c->a->caption[0]) {
+            /* Phone 19j: without its markup, a secret as a word */
+            char plain[SG_INFO_CAPTION_MAX + 16];
+            if (!ui_md_plain(c->a->caption, strlen(c->a->caption), ui_str(S_SECRET), plain, sizeof(plain)))
+                snprintf(plain, sizeof(plain), "%s", c->a->caption);
             lv_obj_t *cap = ui_label_center(p->root, ui_emoji_font(UI_F_BODY), UI_C_TEXT, 22, UI_W - 48,
-                                            c->a->caption);
+                                            plain);
+            memset(plain, 0, sizeof(plain));
             lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -28);
         }
     }

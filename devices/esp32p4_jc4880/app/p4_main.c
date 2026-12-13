@@ -52,6 +52,12 @@
 
 static const char *TAG = "P4_MAIN";
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 19i, tests: the chat state loaded before Tor's start, as up to
+ * 19h (test console "chatsdefer off"), for the before/after measurement */
+bool g_p4_chats_defer_off;
+#endif
+
 /* Phone 09, section 12, and esp-idf#19369: the L1 data cache needs its
  * "undefined operation" field back at 0 (round robin, hold the bus until
  * the fetch is done), as early as possible. ESP-IDF 6.1.1 sets the
@@ -358,8 +364,16 @@ void app_main(void)
         /* Phone 19d: Argon2id has handed the shared block back: Tor's
          * start may borrow it until Tor is ready (p4_tor.h) */
         p4_tor_begin();
+        /* Phone 19i: with Tor's start first, the ratchets, the vault's file
+         * index and the chat list's summaries come when it is done (Tor
+         * ready, or Cancel: ui_torstart.c); nothing reads them before */
+        bool tor_first = p4_tor_start_pending();
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        if (g_p4_chats_defer_off) tor_first = false;
+#endif
+        simplego_core_defer_chats(tor_first);
 
-        /* contacts, ratchets and settings from NVS; arrays in PSRAM */
+        /* contacts and settings from NVS (and ratchets); arrays in PSRAM */
         if (simplego_core_load() != 0) {
             ESP_LOGE(TAG, "simplego_core_load failed");
             return;
@@ -370,7 +384,7 @@ void app_main(void)
 
         /* the chat list's last messages (SD), then the UI: setup or chats,
          * coming in over the calculator */
-        sg_chat_summaries_load();
+        if (!tor_first) sg_chat_summaries_load();
         ui_start();
         ui_lock_opened();
         mem_report("UI");

@@ -42,6 +42,7 @@
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
 #include "p4_tor.h"
+#include "simplego_core.h"
 #include "p4_files.h"
 #include "widgets/ui_statusbar.h"
 #include "ui_dock.h"
@@ -147,6 +148,8 @@ static struct {
     bool done;
     bool finishing;             /* the chats are asked for */
     bool cancelled;             /* addendum 1: Cancel: the chats, offline */
+    bool chats_asked;           /* Phone 19i: the core loads the chat state */
+    int64_t chats_t0;
     int64_t last_step;          /* the last new phase came (the 3 minutes) */
     bool stuck;                 /* the two buttons show */
     bool reduced;
@@ -741,6 +744,19 @@ static void finish_async(void *arg)
     /* on standby the pages are held, a transition may run: the next frame
      * asks again */
     if (ui_lock_standby_on() || ui_nav_busy()) return;
+    /* Phone 19i: the chat state was not loaded during the start; the core
+     * loads it now, the chats wait for it (the next frame asks again) */
+    if (!simplego_core_chats_loaded()) {
+        if (!s_t.chats_asked) {
+            s_t.chats_asked = true;
+            s_t.chats_t0 = esp_timer_get_time();
+            simplego_core_chats_request();
+        }
+        return;
+    }
+    if (s_t.chats_asked)
+        ESP_LOGI(TAG, "the chat state came %lld ms after it was asked for",
+                 (long long)((esp_timer_get_time() - s_t.chats_t0) / 1000));
     s_t.done = true;
     s_t.locked = false;
     s_t.on = false;

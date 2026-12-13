@@ -30,6 +30,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "esp_lvgl_port.h"
+#include "display/lv_display_private.h"  /* inv_areas: the area a frame redraws */
 
 static const char *TAG = "UI";
 
@@ -688,16 +689,29 @@ static bool s_fps_on;
  * until it is handed on (drawing plus waiting for a free buffer), and the
  * vsyncs that passed without a new frame (a gap of more than one refresh) */
 #define FPS_VSYNC_US 16529             /* 60.5 Hz: 34 MHz DPI, 576 x 976 */
-static int64_t s_fps_draw_t0, s_fps_last;
-static uint64_t s_fps_draw_us;
-static uint32_t s_fps_draw_n, s_fps_draw_max, s_fps_missed;
+static int64_t s_fps_draw_t0, s_fps_last, s_fps_flush_t;
+static uint64_t s_fps_draw_us, s_fps_render_us, s_fps_px;
+static uint32_t s_fps_draw_n, s_fps_draw_max, s_fps_missed, s_fps_render_max;
 
+/* Phone 19h: also the drawing alone (render start until the last area is
+ * handed to the flush, which then may wait for a free buffer) and the
+ * pixels a frame redraws */
 static void fps_render_cb(lv_event_t *e)
 {
     if (!s_fps_on) return;
     int64_t now = esp_timer_get_time();
-    if (lv_event_get_code(e) == LV_EVENT_RENDER_START) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_RENDER_START) {
         s_fps_draw_t0 = now;
+        s_fps_flush_t = 0;
+        lv_display_t *d = lv_event_get_target(e);
+        for (uint32_t i = 0; i < d->inv_p; i++) {
+            if (!d->inv_area_joined[i]) s_fps_px += lv_area_get_size(&d->inv_areas[i]);
+        }
+        return;
+    }
+    if (code == LV_EVENT_FLUSH_START) {
+        s_fps_flush_t = now;
         return;
     }
     if (!s_fps_draw_t0) return;
@@ -705,6 +719,11 @@ static void fps_render_cb(lv_event_t *e)
     s_fps_draw_us += us;
     s_fps_draw_n++;
     if (us > s_fps_draw_max) s_fps_draw_max = us;
+    if (s_fps_flush_t) {
+        uint32_t r = (uint32_t)(s_fps_flush_t - s_fps_draw_t0);
+        s_fps_render_us += r;
+        if (r > s_fps_render_max) s_fps_render_max = r;
+    }
     if (s_fps_last) {
         uint32_t gap = (uint32_t)(now - s_fps_last);
         uint32_t refreshes = (gap + FPS_VSYNC_US / 2) / FPS_VSYNC_US;
@@ -758,15 +777,16 @@ void ui_fps_start(void)
     if (!hooked) {
         lv_display_t *d = lv_display_get_default();
         lv_display_add_event_cb(d, fps_render_cb, LV_EVENT_RENDER_START, NULL);
+        lv_display_add_event_cb(d, fps_render_cb, LV_EVENT_FLUSH_START, NULL);
         lv_display_add_event_cb(d, fps_render_cb, LV_EVENT_REFR_READY, NULL);
         hooked = true;
     }
     s_fps_on = true;
     s_fps_f0 = s_frames;
     s_fps_t0 = esp_timer_get_time();
-    s_fps_draw_t0 = s_fps_last = 0;
-    s_fps_draw_us = 0;
-    s_fps_draw_n = s_fps_draw_max = s_fps_missed = 0;
+    s_fps_draw_t0 = s_fps_last = s_fps_flush_t = 0;
+    s_fps_draw_us = s_fps_render_us = s_fps_px = 0;
+    s_fps_draw_n = s_fps_draw_max = s_fps_missed = s_fps_render_max = 0;
 }
 
 void ui_fps_stop(void)
@@ -776,11 +796,13 @@ void ui_fps_stop(void)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_fps_t0) / 1000);
     uint32_t n = s_frames - s_fps_f0;
     if (ms >= 200) {
-        ESP_LOGI(TAG, "scroll: %lu frames in %lu ms (%lu fps), a frame %lu us (longest %lu us), "
-                 "%lu vsync(s) without a new frame", (unsigned long)n, (unsigned long)ms,
-                 (unsigned long)(n * 1000 / ms),
-                 (unsigned long)(s_fps_draw_n ? s_fps_draw_us / s_fps_draw_n : 0),
-                 (unsigned long)s_fps_draw_max, (unsigned long)s_fps_missed);
+        uint32_t k = s_fps_draw_n ? s_fps_draw_n : 1;
+        ESP_LOGI(TAG, "scroll: %lu frames in %lu ms (%lu fps), a frame %lu us (longest %lu us), drawing "
+                 "%lu us (longest %lu us), %lu KPx redrawn per frame, %lu vsync(s) without a new frame",
+                 (unsigned long)n, (unsigned long)ms, (unsigned long)(n * 1000 / ms),
+                 (unsigned long)(s_fps_draw_us / k), (unsigned long)s_fps_draw_max,
+                 (unsigned long)(s_fps_render_us / k), (unsigned long)s_fps_render_max,
+                 (unsigned long)(s_fps_px / k / 1000), (unsigned long)s_fps_missed);
     }
 }
 

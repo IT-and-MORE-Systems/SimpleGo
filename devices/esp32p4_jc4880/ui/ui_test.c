@@ -46,6 +46,10 @@
  *                            unused tor_state partition); stop: at once
  *   xipinfo                  code from PSRAM or flash, the cache arbitration
  *   emoji                    what the emoji images hold in PSRAM
+ *   scrollfps X1 Y1 X2 Y2 MS  a swipe whose finger moves every 4 ms: frames,
+ *                            frame times, refreshes without a new frame
+ *   convparts MASK           the open conversation without the sky (1), the
+ *                            pictures (2), the text (4), the bubbles (8)
  *   wipe plant               blocks filled with a test pattern and freed
  *   wipe scan                the test pattern counted in all RAM (after a
  *                            lock: 0)
@@ -178,6 +182,26 @@ static void swipe(int x1, int y1, int x2, int y2, int ms)
     for (int i = 1; i <= steps; i++) {
         finger(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, true);
         vTaskDelay(pdMS_TO_TICKS(16));
+    }
+    vTaskDelay(pdMS_TO_TICKS(40));
+    finger(x2, y2, false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+}
+
+/* Phone 19h: a swipe whose finger moves every 4 ms, so every read of the
+ * touch (each LVGL refresh) finds it moved: the frames are what drawing
+ * allows, not what the 16 ms steps of swipe() let through */
+static void swipe_fine(int x1, int y1, int x2, int y2, int ms)
+{
+    vp_init();
+    if (ms < 60) ms = 60;
+    int steps = ms / 4;
+    finger(x1, y1, true);
+    vTaskDelay(pdMS_TO_TICKS(40));
+    TickType_t last = xTaskGetTickCount();
+    for (int i = 1; i <= steps; i++) {
+        finger(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, true);
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(4));
     }
     vTaskDelay(pdMS_TO_TICKS(40));
     finger(x2, y2, false);
@@ -1009,6 +1033,11 @@ static bool do_action(const char *s)
     return ui_kb_action_test();
 }
 
+static bool do_convparts(const char *s)
+{
+    return ui_conv_test_parts(atoi(s));
+}
+
 static bool do_back(const char *s)
 {
     (void)s;
@@ -1133,7 +1162,8 @@ static bool do_bgm(const char *s)
 
 /* Phone 18 addendum 3, the calm background: "bgtime hold|run" (the
  * backgrounds' time), "bgahead on|off|report" (a chat's picture ahead of
- * the screen shown whole, or not; its counts), "framecheck on|off" (each
+ * the screen shown whole, or not; its counts), "strips on|off" (Phone 19h:
+ * a layer drawn in strips by its own unit, or as one picture by LVGL), "framecheck on|off" (each
  * slide frame against the picture before), "layer on|off" (the rows over
  * the background, or the old picture moving), "layout dock|field" (the
  * conversation's two layouts: GO in the dock or in the field) */
@@ -1141,6 +1171,8 @@ static bool do_calm(const char *s)
 {
     if (strcmp(s, "bgtime hold") == 0) ui_bg_freeze(true);
     else if (strcmp(s, "bgtime run") == 0) ui_bg_freeze(false);
+    else if (strcmp(s, "strips on") == 0) ui_bg_strips(true);
+    else if (strcmp(s, "strips off") == 0) ui_bg_strips(false);
     else if (strcmp(s, "bgahead on") == 0) ui_bg_ahead_fix(true);
     else if (strcmp(s, "bgahead off") == 0) ui_bg_ahead_fix(false);
     else if (strcmp(s, "bgahead report") == 0) ui_bg_ahead_report(true);
@@ -1450,6 +1482,118 @@ static bool do_flashload(const char *s)
     return s_fl_run;
 }
 
+/* Phone 19h: "blitbench": ways to put a 480 x 546 RGB888 picture (the
+ * chat's sky under the messages) into a frame-sized buffer, timed */
+#define BB_W 480
+#define BB_H 546
+#define BB_SRC_H 620
+typedef struct {
+    const uint8_t *src;
+    uint8_t *dst;
+    int y0, y1;
+    SemaphoreHandle_t done;
+} bb_job_t;
+
+static void bb_rows(const uint8_t *src, uint8_t *dst, int y0, int y1)
+{
+    for (int y = y0; y < y1; y++) memcpy(dst + (size_t)y * BB_W * 3, src + (size_t)y * BB_W * 3, BB_W * 3);
+}
+
+static void bb_task(void *arg)
+{
+    bb_job_t *j = arg;
+    bb_rows(j->src, j->dst, j->y0, j->y1);
+    xSemaphoreGive(j->done);
+    vTaskDelete(NULL);
+}
+
+static void blitbench(void)
+{
+    size_t sn = (size_t)BB_W * BB_SRC_H * 3, dn = (size_t)BB_W * 800 * 3;
+    uint8_t *src = heap_caps_aligned_alloc(128, sn, MALLOC_CAP_SPIRAM);
+    uint8_t *dst = heap_caps_aligned_alloc(128, dn, MALLOC_CAP_SPIRAM);
+    ppa_client_handle_t blend = NULL, srm = NULL;
+    if (!src || !dst) goto out;
+    for (size_t i = 0; i < sn; i++) src[i] = (uint8_t)(i * 7);
+    esp_cache_msync(src, sn, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    size_t area = (size_t)BB_W * BB_H * 3;
+    int64_t t;
+    /* 1: memcpy by rows, one core */
+    int64_t best1 = INT64_MAX, best2 = INT64_MAX, best3 = INT64_MAX, best4 = INT64_MAX, best5 = INT64_MAX;
+    for (int r = 0; r < 4; r++) {
+        t = esp_timer_get_time();
+        bb_rows(src, dst + (size_t)76 * BB_W * 3, 0, BB_H);
+        t = esp_timer_get_time() - t;
+        if (t < best1) best1 = t;
+    }
+    /* 2: the same, half on each core */
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    for (int r = 0; r < 4 && done; r++) {
+        bb_job_t j = { src, dst + (size_t)76 * BB_W * 3, BB_H / 2, BB_H, done };
+        t = esp_timer_get_time();
+        int me = xPortGetCoreID();
+        if (xTaskCreatePinnedToCore(bb_task, "bb", 3072, &j, 5, NULL, !me) != pdPASS) break;
+        bb_rows(src, dst + (size_t)76 * BB_W * 3, 0, BB_H / 2);
+        xSemaphoreTake(done, portMAX_DELAY);
+        t = esp_timer_get_time() - t;
+        if (t < best2) best2 = t;
+    }
+    if (done) vSemaphoreDelete(done);
+    /* 3: PPA blend as LVGL draws an opaque image (with the cache steps) */
+    ppa_client_config_t cfg = { .oper_type = PPA_OPERATION_BLEND, .max_pending_trans_num = 1,
+                                .data_burst_length = PPA_DATA_BURST_LENGTH_128 };
+    ppa_register_client(&cfg, &blend);
+    cfg.oper_type = PPA_OPERATION_SRM;
+    ppa_register_client(&cfg, &srm);
+    for (int r = 0; r < 4 && blend; r++) {
+        ppa_blend_oper_config_t b = {
+            .in_bg = { .buffer = src, .pic_w = BB_W, .pic_h = BB_SRC_H, .block_w = BB_W, .block_h = BB_H,
+                       .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+            .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .bg_alpha_fix_val = 0xFF,
+            .in_fg = { .buffer = dst, .pic_w = BB_W, .pic_h = 800, .block_w = BB_W, .block_h = BB_H,
+                       .block_offset_y = 76, .blend_cm = PPA_BLEND_COLOR_MODE_A8 },
+            .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .fg_alpha_fix_val = 0,
+            .out = { .buffer = dst, .buffer_size = dn, .pic_w = BB_W, .pic_h = 800, .block_offset_y = 76,
+                     .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+            .mode = PPA_TRANS_MODE_BLOCKING,
+        };
+        t = esp_timer_get_time();
+        esp_cache_msync(dst + (size_t)76 * BB_W * 3, area, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        ppa_do_blend(blend, &b);
+        esp_cache_msync(dst + (size_t)76 * BB_W * 3, area, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        t = esp_timer_get_time() - t;
+        if (t < best3) best3 = t;
+        /* the blend alone */
+        t = esp_timer_get_time();
+        ppa_do_blend(blend, &b);
+        t = esp_timer_get_time() - t;
+        if (t < best4) best4 = t;
+    }
+    /* 5: PPA SRM at scale 1 (a plain copy) */
+    for (int r = 0; r < 4 && srm; r++) {
+        ppa_srm_oper_config_t c = {
+            .in = { .buffer = src, .pic_w = BB_W, .pic_h = BB_SRC_H, .block_w = BB_W, .block_h = BB_H,
+                    .srm_cm = PPA_SRM_COLOR_MODE_RGB888 },
+            .out = { .buffer = dst, .buffer_size = dn, .pic_w = BB_W, .pic_h = 800, .block_offset_y = 76,
+                     .srm_cm = PPA_SRM_COLOR_MODE_RGB888 },
+            .rotation_angle = PPA_SRM_ROTATION_ANGLE_0, .scale_x = 1, .scale_y = 1,
+            .mode = PPA_TRANS_MODE_BLOCKING,
+        };
+        t = esp_timer_get_time();
+        ppa_do_scale_rotate_mirror(srm, &c);
+        t = esp_timer_get_time() - t;
+        if (t < best5) best5 = t;
+    }
+    ESP_LOGI(TAG, "blitbench %dx%d RGB888: memcpy %lld us, memcpy on both cores %lld us, PPA blend with the "
+             "cache steps %lld us, PPA blend alone %lld us, PPA SRM %lld us", BB_W, BB_H, best1, best2, best3,
+             best4, best5);
+out:
+    if (blend) ppa_unregister_client(blend);
+    if (srm) ppa_unregister_client(srm);
+    heap_caps_free(src);
+    heap_caps_free(dst);
+}
+
 static void xipinfo(void)
 {
 #if CONFIG_SPIRAM_XIP_FROM_PSRAM
@@ -1638,6 +1782,21 @@ bool ui_test_line(const char *line)
         int64_t mv = ms - 80;           /* the press and the lift (40 ms each) draw nothing */
         ESP_LOGI(TAG, "while the finger moved: %lu frames in %lld ms of motion (%lld fps)", (unsigned long)f,
                  (long long)mv, mv > 0 ? (long long)f * 1000 / mv : 0);
+    } else if ((e = 0, sscanf(line, "scrollfps %d %d %d %d %d", &a, &b, &c, &d, &e)) == 5) {
+        /* Phone 19h: the same with the finger moving every 4 ms; the frame
+         * times and the refreshes without a new frame from ui_fps */
+        ui_fps_start();
+        uint32_t f0 = ui_fps_frames();
+        int64_t t0 = esp_timer_get_time();
+        swipe_fine(a, b, c, d, e);
+        uint32_t f = ui_fps_frames() - f0;
+        int64_t ms = (esp_timer_get_time() - t0) / 1000;
+        int64_t mv = ms - 140;          /* the press, the hold and the lift draw nothing */
+        ui_fps_stop();
+        ESP_LOGI(TAG, "scrollfps: %lu frames in %lld ms of motion (%lld fps)", (unsigned long)f, (long long)mv,
+                 mv > 0 ? (long long)f * 1000 / mv : 0);
+    } else if (sscanf(line, "convparts %d", &a) == 1) {
+        if (!locked(do_convparts, line + 10)) ESP_LOGW(TAG, "convparts: no conversation open");
     } else if (strcmp(line, "fpsmark") == 0) {
         /* Phone 18: frames over a stretch (a scroll): mark, act, read */
         s_fps_f0 = ui_fps_frames();
@@ -1680,7 +1839,7 @@ bool ui_test_line(const char *line)
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
                strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
                strcmp(line, "secmeasure") == 0 ||
-               strncmp(line, "rmrow ", 6) == 0) {
+               strncmp(line, "rmrow ", 6) == 0 || strncmp(line, "strips ", 7) == 0) {
         ok = locked(do_calm, line);
         if (!ok) ESP_LOGI(TAG, "calm: not valid");
     } else if (strncmp(line, "bg ", 3) == 0) {
@@ -1709,6 +1868,8 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "flashload ", 10) == 0) {
         ok = do_flashload(line + 10);
         if (!ok) ESP_LOGW(TAG, "flashload: nvs|erase MS (100 to 120000), stop; one at a time");
+    } else if (strcmp(line, "blitbench") == 0) {
+        blitbench();
     } else if (strcmp(line, "xipinfo") == 0) {
         xipinfo();
     } else if (strcmp(line, "emoji") == 0) {

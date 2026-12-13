@@ -1674,6 +1674,61 @@ bool ui_conv_test_in(const char *text, bool out)
     in_slide(p, test_build);
     return true;
 }
+
+/* Phone 19h: parts of the open conversation left out, to measure what a
+ * scroll frame costs per part (restored with mask 0) */
+static lv_style_t s_parts_style;
+static bool s_parts_style_ok;
+
+static void parts_walk(lv_obj_t *o, int mask, int *n)
+{
+    uint32_t cnt = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t *ch = lv_obj_get_child(o, (int32_t)i);
+        bool img = lv_obj_check_type(ch, &lv_image_class);
+        bool lbl = lv_obj_check_type(ch, &lv_label_class) || lv_obj_check_type(ch, &lv_spangroup_class);
+        if (img) {
+            if (mask & UI_CONV_PART_PICS) lv_obj_add_flag(ch, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_remove_flag(ch, LV_OBJ_FLAG_HIDDEN);
+            (*n)++;
+        } else if (lbl) {
+            if (mask & UI_CONV_PART_TEXT) lv_obj_add_flag(ch, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_remove_flag(ch, LV_OBJ_FLAG_HIDDEN);
+            (*n)++;
+        } else {
+            lv_obj_remove_style(ch, &s_parts_style, 0);
+            if (mask & UI_CONV_PART_BUBBLES) lv_obj_add_style(ch, &s_parts_style, 0);
+            parts_walk(ch, mask, n);
+        }
+    }
+}
+
+bool ui_conv_test_parts(int mask)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv) return false;
+    conv_ctx_t *c = p->ctx;
+    if (!s_parts_style_ok) {
+        lv_style_init(&s_parts_style);
+        lv_style_set_bg_opa(&s_parts_style, LV_OPA_TRANSP);
+        lv_style_set_bg_image_opa(&s_parts_style, LV_OPA_TRANSP);
+        lv_style_set_border_width(&s_parts_style, 0);
+        lv_style_set_shadow_width(&s_parts_style, 0);
+        lv_style_set_outline_width(&s_parts_style, 0);
+        s_parts_style_ok = true;
+    }
+    if (c->sky) {
+        if (mask & UI_CONV_PART_SKY) lv_obj_add_flag(c->sky, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(c->sky, LV_OBJ_FLAG_HIDDEN);
+    }
+    int n = 0;
+    parts_walk(c->list, mask, &n);
+    lv_obj_invalidate(p->root);
+    ESP_LOGI(TAG, "parts: mask %d (sky %s, pictures %s, text %s, bubbles %s), %d objects", mask,
+             (mask & UI_CONV_PART_SKY) ? "off" : "on", (mask & UI_CONV_PART_PICS) ? "off" : "on",
+             (mask & UI_CONV_PART_TEXT) ? "off" : "on", (mask & UI_CONV_PART_BUBBLES) ? "off" : "on", n);
+    return true;
+}
 #endif
 
 /* t is sent and rises out of the field (clear: the field's text, it

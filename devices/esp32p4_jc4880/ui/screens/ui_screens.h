@@ -50,6 +50,10 @@ bool ui_conv_test_in(const char *text, bool out);
  *  rows of a kind (pic: attachments, else messages) leaves with the delete
  *  motion; shown only, nothing is removed from the history. LVGL task. */
 bool ui_conv_test_remove(int where, bool pic);
+/** Phone 19h, test builds: parts of the open conversation left out for a
+ *  measurement (0: all shown again). LVGL task. */
+enum { UI_CONV_PART_SKY = 1, UI_CONV_PART_PICS = 2, UI_CONV_PART_TEXT = 4, UI_CONV_PART_BUBBLES = 8 };
+bool ui_conv_test_parts(int mask);
 #endif
 
 /* Phone 18: attachments in the conversation (ui_files.c). A picture, file

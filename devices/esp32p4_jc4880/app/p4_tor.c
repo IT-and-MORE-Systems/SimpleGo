@@ -234,6 +234,10 @@ void p4_torsim_print(void)
              (unsigned long)v.pub.leak_dns, (unsigned long)v.pub.leak_udp);
 }
 
+bool p4_torsim_holds_relay(void)
+{
+    return s_sim.running && s_sim.pub.phase != SG_TOR_PHASE_READY;
+}
 #endif /* CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE */
 
 /* ======================================================================

@@ -52,6 +52,8 @@
  *                            pictures (2), the text (4), the bubbles (8)
  *   bcache on|off|report     Phone 19i: the bubbles drawn from their finished
  *                            pictures or by LVGL; what the pictures hold
+ *   chatsdefer on|off        Phone 19i: the chat state after (on, default) or
+ *                            before Tor's start, from the next unlock
  *   fbkeep / fbdiff          Phone 19i: the shown frame kept, then compared
  *                            with the one shown later (counts, places)
  *   wipe plant               blocks filled with a test pattern and freed
@@ -1695,6 +1697,12 @@ bool ui_test_line(const char *line)
         dsi_color((uint32_t)a);
     } else if (strcmp(line, "dsi") == 0) {
         p4_board_stream_log("since the last report", esp_timer_get_time());
+    } else if (strcmp(line, "chatsdefer on") == 0 || strcmp(line, "chatsdefer off") == 0) {
+        /* Phone 19i: from the next unlock on */
+        extern bool g_p4_chats_defer_off;
+        g_p4_chats_defer_off = line[12] == 'f';
+        ESP_LOGI(TAG, "chatsdefer: the chat state %s Tor's start from the next unlock",
+                 g_p4_chats_defer_off ? "before" : "after");
     } else if (strcmp(line, "fbkeep") == 0 || strcmp(line, "fbdiff") == 0) {
         /* Phone 19i: the shown frame kept in PSRAM, then compared with the
          * one shown later: counts and places only, no pixel leaves */

@@ -91,6 +91,9 @@ void p4_torsim_print(void);
 /** Test console: the simulated start holds where it is (no new phase)
  *  or goes on */
 void p4_torsim_pause(bool on);
+/** Phone 19i: a simulated start runs and is not READY: the core is kept
+ *  from the relay as a real Tor start keeps it (TOR_STRICT) */
+bool p4_torsim_holds_relay(void);
 #endif
 
 #endif /* P4_TOR_H */

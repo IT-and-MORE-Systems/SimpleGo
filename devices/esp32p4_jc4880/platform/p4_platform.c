@@ -18,6 +18,7 @@
 #include "p4_platform.h"
 #include "p4_board.h"
 #include "p4_wifi.h"
+#include "p4_tor.h"
 #include "simplego_core.h"
 #include "sg_platform.h"
 
@@ -101,10 +102,23 @@ static void p4_transport_mode_changed(sg_transport_mode_t mode)
     p4_wifi_sntp_allow(!strict);
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 19i, test builds: during the simulated Tor start the core sees no
+ * network, as it opens no relay connection before a real Tor is ready
+ * (TOR_STRICT); so the simulator shows what the start really holds */
+static bool p4_net_up(void)
+{
+    return p4_wifi_is_up() && !p4_torsim_holds_relay();
+}
+#define P4_NET_UP p4_net_up
+#else
+#define P4_NET_UP p4_wifi_is_up
+#endif
+
 static const sg_platform_t s_p4_platform = {
     .sd_mount   = p4_sd_mount,
     .sd_unmount = p4_sd_unmount,
-    .network_up = p4_wifi_is_up,
+    .network_up = P4_NET_UP,
     .transport_mode_changed = p4_transport_mode_changed,
 };
 

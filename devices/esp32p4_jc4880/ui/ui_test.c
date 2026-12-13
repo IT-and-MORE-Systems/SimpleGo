@@ -984,14 +984,29 @@ static void big_blocks(void)
     ESP_LOGI(TAG, "bigblocks: %d, %u KB in all", g.n, (unsigned)sum);
 }
 
+/* a message on one line: "\n" is a line break (Phone 19j: the message
+ * format's blocks) */
+static const char *msg_lines(const char *s)
+{
+    static char m[256];
+    size_t o = 0;
+    for (; *s && o + 1 < sizeof(m); s++) {
+        bool br = s[0] == '\\' && s[1] == 'n';
+        m[o++] = br ? '\n' : *s;
+        if (br) s++;
+    }
+    m[o] = '\0';
+    return m;
+}
+
 static bool do_msg_in(const char *s)
 {
-    return ui_conv_test_in(s, false);
+    return ui_conv_test_in(msg_lines(s), false);
 }
 
 static bool do_msg_out(const char *s)
 {
-    return ui_conv_test_in(s, true);
+    return ui_conv_test_in(msg_lines(s), true);
 }
 
 /* text as a received message shows it (emoji as images) into the field:

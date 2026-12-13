@@ -19,14 +19,40 @@
 
 static const char *TAG = "P4_TOR";
 
-/* The Tor component's getter, if the image has it (weak: without Tor the
- * address is NULL and nothing here reports a start) */
-extern void simplego_tor_status_public(sg_tor_status_public_t *out) __attribute__((weak));
-extern void simplego_tor_status_unlocked(sg_tor_status_unlocked_t *out) __attribute__((weak));
+/* The Tor component's getters and calls, if the image has them (weak:
+ * without Tor the address is NULL and nothing here reports a start) */
+extern void simplego_tor_status_public_v2(sg_tor_status_public_v2_t *out) __attribute__((weak));
+extern void simplego_tor_status_unlocked_v2(sg_tor_status_unlocked_v2_t *out) __attribute__((weak));
+extern int sgtor_new_circuits(void) __attribute__((weak));     /* simplego_tor_start.h */
 
 static bool real_tor(void)
 {
-    return simplego_tor_status_public != NULL;
+    return simplego_tor_status_public_v2 != NULL;
+}
+
+/* a new identity the user asked for: asked (Tor is still READY for a
+ * moment), then left READY, then none again once it is READY */
+enum { REBUILD_NONE, REBUILD_ASKED, REBUILD_RUNNING };
+static uint8_t s_rebuild;
+static int64_t s_rebuild_at;
+#define REBUILD_ASKED_MAX_US (3000LL * 1000)    /* never left READY: done */
+
+static void rebuild_follow(uint8_t phase)
+{
+    if (s_rebuild == REBUILD_ASKED) {
+        if (phase != SG_TOR_PHASE_READY) s_rebuild = REBUILD_RUNNING;
+        else if (esp_timer_get_time() - s_rebuild_at > REBUILD_ASKED_MAX_US) s_rebuild = REBUILD_NONE;
+    } else if (s_rebuild == REBUILD_RUNNING && phase == SG_TOR_PHASE_READY) {
+        s_rebuild = REBUILD_NONE;
+    }
+}
+
+/* the seconds to READY as the start screen counts them down: only an
+ * estimate whose basis is known (warm or cold measurements) */
+static int32_t eta_of(const sg_tor_status_public_v2_t *p)
+{
+    bool known = p->eta_basis == SG_TOR_ETA_WARM || p->eta_basis == SG_TOR_ETA_COLD;
+    return known && p->eta_s != SG_TOR_ETA_UNKNOWN ? (int32_t)p->eta_s : -1;
 }
 
 static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
@@ -72,7 +98,9 @@ static const sim_step_t SIM_WARM[] = {
 #define SIM_END_MS  50000
 #define SIM_BLOCK_MS 20000
 #define SIM_DIRTY   (2u * 1024 * 1024)      /* bytes the simulated Tor writes */
-#define SIM_REBUILD_US (4500LL * 1000)      /* Phone 19e: a new identity */
+/* a new identity, the times the Tor chat measured on its board (#106) */
+#define SIM_REBUILD_AFTER_US (360LL * 1000)     /* still READY */
+#define SIM_REBUILD_END_US (11400LL * 1000)     /* RECONNECTING until then */
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -81,15 +109,13 @@ static struct {
     bool running;               /* a simulated start (until READY or the end) */
     p4_torsim_kind_t kind;
     int64_t t0;
-    sg_tor_status_public_t pub;
-    int32_t remaining_s;
+    sg_tor_status_public_v2_t pub;
     bool lent;                  /* the simulator holds the shared block */
     TaskHandle_t task;
     bool paused;                /* holds its phase (the 3-minute buttons) */
     int64_t paused_at;
     bool ever;                  /* a simulated start ran since the unlock */
-    int64_t rebuild_until;      /* a new identity until then (0: none) */
-    uint16_t rebuilds;
+    int64_t rebuild_t0;         /* a new identity asked then (0: none) */
 } s_sim;
 
 /* the Phone wants the block back (a lock, a calculation check): the
@@ -138,8 +164,8 @@ static void sim_compute(int64_t now)
     for (size_t i = 0; i < SIM_N; i++) {
         if (SIM_WARM[i].at_ms <= ms) st = &SIM_WARM[i];
     }
-    sg_tor_status_public_t p = {
-        .version = SG_TOR_STATUS_VERSION, .phase = st->phase, .progress = st->progress,
+    sg_tor_status_public_v2_t p = {
+        .version = SG_TOR_STATUS_PUBLIC_V2_VERSION, .phase = st->phase, .progress = st->progress,
         .exit_path = SG_TOR_EXIT_OFF_BUILD, .tor_only = true,
     };
     p.tor_ready = st->phase >= SG_TOR_PHASE_RELAY_CONNECT;
@@ -148,12 +174,15 @@ static void sim_compute(int64_t now)
         p.phase = SG_TOR_PHASE_BLOCKED;
         p.blocked = SG_TOR_BLOCKED_GUARD_UNREACHABLE;
         p.tor_ready = false;
-        rem = -1;
     }
-    if (s_sim.kind != P4_TORSIM_WARM) rem = -1;
+    /* as the real interface: no estimate while waiting for the network,
+     * blocked or off */
+    bool est = s_sim.kind == P4_TORSIM_WARM && p.phase != SG_TOR_PHASE_BLOCKED && p.phase != SG_TOR_PHASE_OFF &&
+               p.phase != SG_TOR_PHASE_NET_LINK && p.phase != SG_TOR_PHASE_NET_DHCP;
+    p.eta_s = est ? (uint16_t)rem : SG_TOR_ETA_UNKNOWN;
+    p.eta_basis = est ? SG_TOR_ETA_WARM : SG_TOR_ETA_NONE;
     portENTER_CRITICAL(&s_mux);
     s_sim.pub = p;
-    s_sim.remaining_s = rem;
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -190,8 +219,8 @@ static void sim_start(p4_torsim_kind_t kind)
     s_sim.t0 = esp_timer_get_time();
     s_sim.paused = false;
     s_sim.ever = true;
-    s_sim.rebuild_until = 0;
-    s_sim.rebuilds = 0;
+    s_sim.rebuild_t0 = 0;
+    s_rebuild = REBUILD_NONE;
     s_sim.running = true;
     sim_compute(s_sim.t0);
     sim_lend();
@@ -270,33 +299,38 @@ bool p4_tor_view(p4_tor_view_t *out)
     if (s_sim.running) {
         portENTER_CRITICAL(&s_mux);
         out->pub = s_sim.pub;
-        out->remaining_s = s_sim.remaining_s;
         portEXIT_CRITICAL(&s_mux);
         out->sim = true;
-        /* a new identity: ready before, ready again after */
-        if (out->pub.phase == SG_TOR_PHASE_READY && esp_timer_get_time() < s_sim.rebuild_until) {
+        /* a new identity: READY, then RECONNECTING, then READY again */
+        int64_t since = s_sim.rebuild_t0 ? esp_timer_get_time() - s_sim.rebuild_t0 : -1;
+        if (out->pub.phase == SG_TOR_PHASE_READY && since >= SIM_REBUILD_AFTER_US && since < SIM_REBUILD_END_US) {
             out->pub.phase = SG_TOR_PHASE_RECONNECTING;
+            out->pub.eta_s = SG_TOR_ETA_UNKNOWN;
+            out->pub.eta_basis = SG_TOR_ETA_NONE;
         }
+        out->remaining_s = eta_of(&out->pub);
+        rebuild_follow(out->pub.phase);
         return true;
     }
 #endif
     if (!real_tor() || simplego_core_transport_mode() != SG_TRANSPORT_TOR_STRICT) return false;
-    simplego_tor_status_public(&out->pub);
-    /* the interface (version 1) gives no estimate: the screen shows the
-     * elapsed time only */
+    simplego_tor_status_public_v2(&out->pub);
+    out->remaining_s = eta_of(&out->pub);
+    rebuild_follow(out->pub.phase);
     return true;
 }
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /* what the simulated Tor reports to an unlocked device, from its phase;
  * the circuits move so that a page shows that it polls */
-static void sim_unlocked(const sg_tor_status_public_t *p, sg_tor_status_unlocked_t *u)
+static void sim_unlocked(const sg_tor_status_public_v2_t *p, sg_tor_status_unlocked_v2_t *u)
 {
     int64_t now = esp_timer_get_time();
     bool clock = p->phase > SG_TOR_PHASE_CLOCK;
     bool dir = p->phase >= SG_TOR_PHASE_DIR_STORED;
     bool ready = p->phase == SG_TOR_PHASE_READY || p->phase == SG_TOR_PHASE_DIR_UPDATE;
     bool circuits = ready || p->phase >= SG_TOR_PHASE_RELAY_CONNECT;
+    bool client = p->phase >= SG_TOR_PHASE_GUARDS_CONNECT;    /* Arti runs */
     if (p->phase == SG_TOR_PHASE_RECONNECTING) circuits = false;
     u->clock_relays_heard = clock ? 3 : 0xFF;
     u->clock_relays_agree = clock ? 3 : 0xFF;
@@ -304,16 +338,19 @@ static void sim_unlocked(const sg_tor_status_public_t *p, sg_tor_status_unlocked
     u->dir_age_min = dir ? (int16_t)(15 + 5 * ((now - s_sim.t0) / (5 * 60 * 1000000LL))) : -1;
     u->dir_relays = dir ? 7800 : 0xFFFF;
     u->guards_usable = p->phase >= SG_TOR_PHASE_FIRST_CIRCUIT ? 2 : 0xFF;
+    u->guards_primary = client ? 3 : 0xFF;
+    u->vanguards_mode = client ? 1 : 0xFF;                    /* lite, Arti's default */
+    u->version = SG_TOR_STATUS_UNLOCKED_V2_VERSION;
     u->circuits_open = circuits ? (uint16_t)(3 + (now / 4000000) % 3) : 0;
     u->onion_streams = ready ? 2 : 0;
     u->link_type = SG_TOR_LINK_WIFI;
-    u->reconnects = s_sim.rebuilds;
+    u->reconnects = 0;          /* the user's own new circuits are not counted */
     u->tor_heap_half_mb = 17;
     u->uptime_min = (uint32_t)(now / 60000000);
 }
 #endif
 
-bool p4_tor_unlocked(sg_tor_status_unlocked_t *out)
+bool p4_tor_unlocked(sg_tor_status_unlocked_v2_t *out)
 {
     memset(out, 0, sizeof(*out));
     p4_tor_view_t v;
@@ -324,35 +361,49 @@ bool p4_tor_unlocked(sg_tor_status_unlocked_t *out)
         return true;
     }
 #endif
-    if (!simplego_tor_status_unlocked) return false;
-    simplego_tor_status_unlocked(out);
+    if (!simplego_tor_status_unlocked_v2) return false;
+    simplego_tor_status_unlocked_v2(out);
     return true;
 }
 
 bool p4_tor_rebuild_supported(void)
 {
     p4_tor_view_t v;
-    /* the Tor component's new identity call plugs in here */
-    return p4_tor_view(&v) && v.sim;
+    return p4_tor_view(&v) && (v.sim || sgtor_new_circuits != NULL);
 }
 
 bool p4_tor_rebuild_possible(void)
 {
     p4_tor_view_t v;
-    return p4_tor_view(&v) && v.sim && v.pub.phase == SG_TOR_PHASE_READY;
+    return p4_tor_view(&v) && (v.sim || sgtor_new_circuits != NULL) && v.pub.phase == SG_TOR_PHASE_READY &&
+           s_rebuild == REBUILD_NONE;
+}
+
+bool p4_tor_rebuilding(void)
+{
+    p4_tor_view_t v;
+    return p4_tor_view(&v) && s_rebuild != REBUILD_NONE;
 }
 
 bool p4_tor_rebuild(void)
 {
-    if (!p4_tor_rebuild_possible()) return false;
+    p4_tor_view_t v;
+    if (!p4_tor_rebuild_possible() || !p4_tor_view(&v)) return false;
+    s_rebuild_at = esp_timer_get_time();
+    s_rebuild = REBUILD_ASKED;
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
-    s_sim.rebuild_until = esp_timer_get_time() + SIM_REBUILD_US;
-    s_sim.rebuilds++;
-    ESP_LOGI(TAG, "torsim: new identity, circuits rebuilt");
-    return true;
-#else
-    return false;
+    if (v.sim) {
+        s_sim.rebuild_t0 = s_rebuild_at;
+        ESP_LOGI(TAG, "torsim: new identity, circuits rebuilt");
+        return true;
+    }
 #endif
+    if (sgtor_new_circuits() != 0) {
+        s_rebuild = REBUILD_NONE;       /* Tor is not running */
+        return false;
+    }
+    ESP_LOGI(TAG, "new circuits asked for");
+    return true;
 }
 
 bool p4_tor_start_pending(void)
@@ -372,6 +423,7 @@ bool p4_tor_start_pending(void)
 void p4_tor_cancel(void)
 {
     s_offline = true;
+    s_rebuild = REBUILD_NONE;
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
 #endif
@@ -419,6 +471,7 @@ void p4_tor_begin(void)
 void p4_tor_end(void)
 {
     s_offline = false;
+    s_rebuild = REBUILD_NONE;
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
     s_sim.ever = false;

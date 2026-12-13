@@ -29,7 +29,7 @@
 #include "simplego_tor_status.h"
 
 typedef struct {
-    sg_tor_status_public_t pub;     /* PUBLIC class only */
+    sg_tor_status_public_v2_t pub;  /* PUBLIC class only */
     int32_t remaining_s;            /* estimated seconds to ready, -1: no estimate */
     bool sim;                       /* from the test simulator */
 } p4_tor_view_t;
@@ -62,15 +62,18 @@ void p4_tor_restart(void);
 
 /* ---- Phone 19e: the security centre ---- */
 
-/** The counts and ages of simplego_tor_status.h (UNLOCKED class: an
+/** The counts and ages of simplego_tor_status.h, v2 (UNLOCKED class: an
  *  unlocked device only; rounded there). False: no Tor on the device. */
-bool p4_tor_unlocked(sg_tor_status_unlocked_t *out);
+bool p4_tor_unlocked(sg_tor_status_unlocked_v2_t *out);
 
-/** A new Tor identity (all circuits closed and built again). Version 1 of
- *  the status interface has no such call: only the test simulator can.
- *  supported: a call exists; possible: Tor is ready now. LVGL task. */
+/** A new Tor identity (all circuits retired and built again, the guards
+ *  stay): sgtor_new_circuits() when Tor is linked, else the test simulator.
+ *  supported: a call exists; possible: Tor is ready now and no rebuild runs;
+ *  rebuilding: a rebuild the user asked for is not yet READY again. LVGL
+ *  task. */
 bool p4_tor_rebuild_supported(void);
 bool p4_tor_rebuild_possible(void);
+bool p4_tor_rebuilding(void);
 bool p4_tor_rebuild(void);
 
 /** A phase's short English name for the log */

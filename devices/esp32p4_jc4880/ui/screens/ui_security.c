@@ -90,7 +90,7 @@ static const char *tor_state(const p4_tor_view_t *v, bool *good)
         *good = true;
         return ui_str(S_SEC_READY);
     case SG_TOR_PHASE_RECONNECTING:
-        return ui_str(p4_tor_rebuild_supported() ? S_SEC_REBUILDING : S_SEC_RECONNECTING);
+        return ui_str(p4_tor_rebuilding() ? S_SEC_REBUILDING : S_SEC_RECONNECTING);
     case SG_TOR_PHASE_LINK_LOST:
         return ui_str(S_SEC_LINK_LOST);
     case SG_TOR_PHASE_BLOCKED:
@@ -115,7 +115,8 @@ static void watch_tick(lv_timer_t *t)
 {
     p4_tor_view_t v;
     bool on = p4_tor_view(&v);
-    if (on && v.pub.phase != SG_TOR_PHASE_READY) return;
+    /* Tor is READY for a moment after the call: wait for the rebuild to end */
+    if (on && (p4_tor_rebuilding() || v.pub.phase != SG_TOR_PHASE_READY)) return;
     if (on) ui_statusbar_local("Tor ready");
     lv_timer_delete(t);
     s_watch = NULL;
@@ -252,7 +253,7 @@ static void relays_wipe(void)
 static bool tor_active(void)
 {
     p4_tor_view_t v;
-    sg_tor_status_unlocked_t u;
+    sg_tor_status_unlocked_v2_t u;
     return p4_tor_view(&v) && p4_tor_unlocked(&u);
 }
 
@@ -331,7 +332,7 @@ static void centre_paint(ui_page_t *p)
 {
     centre_ctx_t *c = p->ctx;
     p4_tor_view_t v;
-    sg_tor_status_unlocked_t u;
+    sg_tor_status_unlocked_v2_t u;
     bool tor = p4_tor_view(&v) && p4_tor_unlocked(&u);
     char t[96];
 
@@ -385,8 +386,7 @@ static void centre_paint(ui_page_t *p)
     /* New identity: only where the call exists and Tor is ready */
     bool supported = tor && p4_tor_rebuild_supported();
     bool possible = supported && p4_tor_rebuild_possible();
-    set_text(c->plate_text, ui_str(supported && !possible && v.pub.phase == SG_TOR_PHASE_RECONNECTING
-                                   ? S_SEC_REBUILDING : S_SEC_NEW_ID));
+    set_text(c->plate_text, ui_str(supported && p4_tor_rebuilding() ? S_SEC_REBUILDING : S_SEC_NEW_ID));
     if (possible == lv_obj_has_state(c->plate, LV_STATE_DISABLED)) {
         if (possible) lv_obj_remove_state(c->plate, LV_STATE_DISABLED);
         else lv_obj_add_state(c->plate, LV_STATE_DISABLED);
@@ -656,7 +656,7 @@ static void tor_paint(ui_page_t *p)
 {
     tor_ctx_t *c = p->ctx;
     p4_tor_view_t v;
-    sg_tor_status_unlocked_t u;
+    sg_tor_status_unlocked_v2_t u;
     bool tor = p4_tor_view(&v) && p4_tor_unlocked(&u);
     if (tor != c->active) {
         ui_nav_rebuild(p);
@@ -693,12 +693,12 @@ static void tor_paint(ui_page_t *p)
     }
     set_text(c->v[R_CLOCK], t);
 
-    if (u.guards_usable == 0xFF) snprintf(t, sizeof(t), "%s", ui_str(S_SEC_UNKNOWN));
-    else snprintf(t, sizeof(t), ui_str(S_SEC_GUARDS_V), (unsigned)u.guards_usable);
+    if (u.guards_usable == 0xFF || u.guards_primary == 0xFF) snprintf(t, sizeof(t), "%s", ui_str(S_SEC_UNKNOWN));
+    else snprintf(t, sizeof(t), ui_str(S_SEC_GUARDS_V), (unsigned)u.guards_usable, (unsigned)u.guards_primary);
     set_text(c->v[R_GUARDS], t);
 
-    /* version 1 of the interface has no vanguards field */
-    set_text(c->v[R_VANGUARDS], ui_str(S_SEC_NOT_REPORTED));
+    static const ui_str_t vanguards[] = { S_SEC_OFF, S_SEC_VG_LITE, S_SEC_VG_FULL };
+    set_text(c->v[R_VANGUARDS], ui_str(u.vanguards_mode < 3 ? vanguards[u.vanguards_mode] : S_SEC_NOT_REPORTED));
 
     snprintf(t, sizeof(t), ui_str(S_SEC_LEAKS_V), (unsigned long)v.pub.leak_direct_tcp,
              (unsigned long)v.pub.leak_dns, (unsigned long)v.pub.leak_udp);
@@ -739,7 +739,7 @@ static void tor_build(ui_page_t *p)
 {
     tor_ctx_t *c = p->ctx;
     p4_tor_view_t view;
-    sg_tor_status_unlocked_t un;
+    sg_tor_status_unlocked_v2_t un;
     c->active = p4_tor_view(&view) && p4_tor_unlocked(&un);
     lv_obj_t *col = info_column(p, ui_str(S_SEC_T_TOR));
     lv_obj_set_style_pad_top(col, 15, 0);

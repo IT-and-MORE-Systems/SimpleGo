@@ -17,6 +17,7 @@
 #include "ui_screens.h"
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
+#include "ui_preview.h"
 #include "sg_profile.h"
 
 #include <string.h>
@@ -139,6 +140,9 @@ static void row_preview(int idx, const sg_chat_summary_t *s, bool have, char *ou
         /* one line: the caption of a file stays out */
         char *nl = strchr(out, '\n');
         if (nl) *nl = '\0';
+        char words[2 * SG_CHAT_PREVIEW_MAX];
+        strlcpy(words, out, sizeof(words));
+        ui_preview_words(words, ui_str(S_SECRET), out, cap);
         return;
     }
     size_t off = 0, len = 0;
@@ -149,7 +153,9 @@ static void row_preview(int idx, const sg_chat_summary_t *s, bool have, char *ou
         snprintf(out, cap, "%s%s", s->outgoing ? ui_str(S_YOU_PREFIX) : "", ui_str(S_TAP_TO_JOIN));
         return;
     }
-    snprintf(out, cap, "%s%s", s->outgoing ? ui_str(S_YOU_PREFIX) : "", s->preview);
+    /* Phone 19j: a secret is never shown in the list */
+    int n = snprintf(out, cap, "%s", s->outgoing ? ui_str(S_YOU_PREFIX) : "");
+    if (n >= 0 && (size_t)n < cap) ui_preview_words(s->preview, ui_str(S_SECRET), out + n, cap - (size_t)n);
 }
 
 static void row_clicked(lv_event_t *e)

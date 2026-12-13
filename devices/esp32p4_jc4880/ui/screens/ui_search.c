@@ -10,6 +10,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_keyboard.h"
+#include "ui_preview.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -67,9 +68,12 @@ static void results(ui_page_t *p)
         bool hit = contains(name, q);
         if (!hit && sg_chat_summary(i, &s) && !(s.flags & HISTORY_FLAG_DELETED)) {
             /* an info record by its words, as the row shows it */
-            char words[160];
-            if (ui_info_text(s.flags, s.preview, sizeof(s.preview), words, sizeof(words))) hit = contains(words, q);
-            else hit = contains(s.preview, q);
+            char words[2 * SG_CHAT_PREVIEW_MAX], shown[2 * SG_CHAT_PREVIEW_MAX];
+            const char *t = s.preview;
+            if (ui_info_text(s.flags, s.preview, sizeof(s.preview), words, sizeof(words))) t = words;
+            /* Phone 19j: a secret is its word, as the row shows it */
+            ui_preview_words(t, ui_str(S_SECRET), shown, sizeof(shown));
+            hit = contains(shown, q);
         }
         if (!hit) continue;
         ui_chat_row(c->list, i, true, false);

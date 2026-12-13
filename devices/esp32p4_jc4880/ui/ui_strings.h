@@ -581,6 +581,8 @@ typedef enum {
     S_SEC_NO_XFTP,
     S_SEC_SHOW_ADDR,
     S_SEC_HIDE_ADDR,
+    /* Phone 19j: formatted messages */
+    S_SECRET, S_MSG_LINK, S_LINK_COPIED, S_PASTE_TOO_LONG,
     S_COUNT
 } ui_str_t;
 

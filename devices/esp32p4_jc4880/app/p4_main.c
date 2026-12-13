@@ -42,6 +42,7 @@
 #include "p4_scrub.h"
 #include "ui_main.h"
 #include "ui_images.h"
+#include "ui_preview.h"
 #include "ui_img_cache.h"
 #include "esp_lvgl_port.h"
 
@@ -384,6 +385,8 @@ void app_main(void)
 
         /* the chat list's last messages (SD), then the UI: setup or chats,
          * coming in over the calculator */
+        /* Phone 19j: the previews without SimpleX's markup, secrets as a word */
+        sg_history_set_preview_filter(ui_preview_filter);
         if (!tor_first) sg_chat_summaries_load();
         ui_start();
         ui_lock_opened();

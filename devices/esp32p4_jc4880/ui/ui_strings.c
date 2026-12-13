@@ -960,6 +960,12 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_SEC_NO_XFTP]     = { "No file server used yet", "Noch kein Dateiserver benutzt" },
     [S_SEC_SHOW_ADDR]   = { "Show address", "Adresse zeigen" },
     [S_SEC_HIDE_ADDR]   = { "Hide address", "Adresse ausblenden" },
+    /* Phone 19j: formatted messages */
+    [S_SECRET]          = { "Secret", "Geheim" },
+    [S_MSG_LINK]        = { "Link", "Link" },
+    [S_LINK_COPIED]     = { "Copied. Hold the message field to paste.",
+                            "Kopiert. Zum Einfügen das Nachrichtenfeld gedrückt halten." },
+    [S_PASTE_TOO_LONG]  = { "Too long for one message.", "Zu lang für eine Nachricht." },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

@@ -52,4 +52,5 @@ set(DEVICE_REQUIRES
     esp_driver_usb_serial_jtag
     sg_mem
     sg_image
+    sg_markdown
 )

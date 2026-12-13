@@ -51,6 +51,13 @@
 #include "esp_cache.h"
 #include "misc/lv_area_private.h"         /* lv_area_intersect */
 #include "display/lv_display_private.h"   /* rendering_in_progress */
+#include "core/lv_obj_event_private.h"     /* lv_cover_check_info_t */
+#include "draw/lv_draw_private.h"          /* a draw unit of our own */
+#include "draw/lv_draw_image_private.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "driver/ppa.h"
 
 static const char *TAG = "UI_BG";
 
@@ -60,6 +67,8 @@ static const char *TAG = "UI_BG";
 #define TWO_PI          6.2831853f
 #define CHAT_EVERY      3               /* a chat shown every 3rd frame (10 a second) */
 #define CHAT_QUIET_MS   400             /* a chat's light holds still so long after a touch */
+#define STRIP_ROWS      40              /* view_draw: rows per strip */
+#define STRIP_MAX       24
 
 #define GROUND_SKY      0x06070A        /* MainSky's dock */
 #define GROUND_AURORA   0x0A0E1C        /* the aurora: a night blue, never black */
@@ -200,10 +209,12 @@ typedef struct bg_view {
     float chat_ms, part_ms[2];  /* a chat: its time, and when each half of its light moved */
     bool dirty;                 /* a chat: changed since it was last shown */
     uint32_t seed;
+    lv_image_dsc_t strips[STRIP_MAX];   /* the picture in strips (view_draw) */
     struct bg_view *next;
 } bg_view_t;
 
 static bg_view_t *s_views;
+static bool s_strips_off;               /* Phone 19h, tests: as one picture, as before */
 static lv_timer_t *s_timer;
 static int64_t s_last_us;
 /* the motions every layer shares (so the dock and a preview agree) */
@@ -923,6 +934,15 @@ void ui_bg_freeze(bool on)
     if (!on) ui_bg_kick();
 }
 
+void ui_bg_strips(bool on)
+{
+    s_strips_off = !on;
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->obj && v->px) lv_obj_invalidate(v->obj);
+    }
+    ESP_LOGI(TAG, "layers %s", on ? "in strips" : "as one picture");
+}
+
 void ui_bg_ahead_fix(bool on)
 {
     s_ahead.off = !on;
@@ -1203,6 +1223,249 @@ void ui_bg_kick(void)
     if (s_timer && s_views) lv_timer_resume(s_timer);
 }
 
+/* Phone 19h: a layer without corners is drawn as strips of STRIP_ROWS rows,
+ * each its own draw task, instead of one picture. The PPA copies one task
+ * at a time and holds LVGL's dispatch while it does; with the whole layer
+ * as one task (a chat's: 480 x 556 at about 5 ms) everything over it (the
+ * messages, their text) waited for all of it. In strips, the software
+ * units draw over the first strips while the PPA copies the next. The
+ * pixels and their place are the same. */
+static void view_draw(lv_event_t *e)
+{
+    bg_view_t *v = lv_event_get_user_data(e);
+    lv_obj_t *o = v->obj;
+    if (s_strips_off || !v->px || v->radius || v->h <= STRIP_ROWS ||
+        lv_obj_get_style_image_opa(o, LV_PART_MAIN) < LV_OPA_MAX ||
+        lv_obj_get_style_image_recolor_opa(o, LV_PART_MAIN) > LV_OPA_MIN)
+        return;                 /* lv_image draws it as one */
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t co;
+    lv_obj_get_coords(o, &co);
+    int n = 0;
+    for (int32_t y = 0; y < v->h && n < STRIP_MAX; n++) {
+        int32_t rows = n == STRIP_MAX - 1 ? v->h - y : LV_MIN(STRIP_ROWS, v->h - y);
+        lv_image_dsc_t *st = &v->strips[n];
+        *st = v->dsc;
+        st->header.h = (uint32_t)rows;
+        st->data = v->px + (size_t)y * v->stride;
+        st->data_size = (uint32_t)(v->stride * rows);
+        lv_area_t a = { co.x1, co.y1 + y, co.x1 + v->w - 1, co.y1 + y + rows - 1 };
+        y += rows;
+        /* only the strips in what is redrawn: LVGL would make a task of
+         * the others too, and its PPA unit waits for all units to be idle
+         * before it finds there is nothing to copy */
+        lv_area_t in;
+        if (!lv_area_intersect(&in, &a, &layer->_clip_area)) continue;
+        lv_draw_image_dsc_t d;
+        lv_draw_image_dsc_init(&d);
+        d.src = st;
+        d.base.obj = o;
+        lv_draw_image(layer, &d, &a);
+    }
+    lv_event_stop_processing(e);
+}
+
+/* ---- the strips' own draw unit (Phone 19h) ----
+ * LVGL's PPA unit copies a picture only while no other unit draws: it
+ * writes back and drops the cache lines of the rows it writes, and a line
+ * shared with the next row would lose what the software units drew there.
+ * Rows of a strip that spans the frame's whole width, from a row that is
+ * a multiple of 4 to before the next such row, are a run of whole 128 byte
+ * cache lines (a row is 1,440 bytes): no line holds anything else. This
+ * unit copies those rows with the PPA on its own task while the software
+ * units go on with the rows above (whose strips are done): the lines are
+ * dropped before (an older frame's pixels must not be written back over
+ * the copy) and after (nothing read early may stay). The up to three rows
+ * at either end of a strip's part are copied by the CPU through the
+ * cache. A picture that does not span the width stays with LVGL's units. */
+#define STRIP_UNIT_ID   91
+#define STRIP_SCORE     60              /* LVGL's PPA unit takes pictures at 70 */
+
+typedef struct {
+    lv_draw_unit_t base;
+    lv_draw_task_t *volatile task_act;
+    SemaphoreHandle_t go, done;
+    ppa_client_handle_t ppa;
+} strip_unit_t;
+
+static strip_unit_t *s_su;
+
+static bool strip_src(const void *src)
+{
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        const lv_image_dsc_t *a = &v->strips[0];
+        if (src >= (const void *)a && src < (const void *)(a + STRIP_MAX)) return true;
+    }
+    return false;
+}
+
+/* the part of t on its layer's buffer, if it spans the buffer's width */
+static bool strip_lines(lv_draw_task_t *t, lv_area_t *out)
+{
+    lv_layer_t *layer = t->target_layer;
+    lv_draw_buf_t *buf = layer ? layer->draw_buf : NULL;
+    if (!buf || buf->header.cf != LV_COLOR_FORMAT_RGB888) return false;
+    lv_area_t a;
+    if (!lv_area_intersect(&a, &t->area, &t->clip_area)) return false;
+    lv_area_move(&a, -layer->buf_area.x1, -layer->buf_area.y1);
+    uint32_t w = buf->header.w;
+    if (a.x1 != 0 || a.x2 != (int32_t)w - 1 || buf->header.stride != w * 3) return false;
+    if ((uintptr_t)buf->data & (ALIGN - 1)) return false;
+    *out = a;
+    return true;
+}
+
+static int32_t strip_evaluate(lv_draw_unit_t *u, lv_draw_task_t *t)
+{
+    (void)u;
+    if (t->type != LV_DRAW_TASK_TYPE_IMAGE) return 0;
+    const lv_draw_image_dsc_t *d = t->draw_dsc;
+    lv_area_t a;
+    if (!strip_src(d->src) || d->opa < LV_OPA_MAX || !strip_lines(t, &a)) return 0;
+    if (t->preference_score > STRIP_SCORE) {
+        t->preference_score = STRIP_SCORE;
+        t->preferred_draw_unit_id = STRIP_UNIT_ID;
+    }
+    return 1;
+}
+
+static int32_t strip_dispatch(lv_draw_unit_t *du, lv_layer_t *layer)
+{
+    strip_unit_t *u = (strip_unit_t *)du;
+    if (u->task_act) return 0;
+    lv_draw_task_t *t = lv_draw_get_available_task(layer, NULL, STRIP_UNIT_ID);
+    if (!t || t->preferred_draw_unit_id != STRIP_UNIT_ID) return LV_DRAW_UNIT_IDLE;
+    if (lv_draw_layer_alloc_buf(layer) == NULL) {
+        t->state = LV_DRAW_TASK_STATE_FAILED;
+        return LV_DRAW_UNIT_IDLE;
+    }
+    t->state = LV_DRAW_TASK_STATE_IN_PROGRESS;
+    t->draw_unit = du;
+    u->task_act = t;
+    xSemaphoreGive(u->go);
+    return 1;
+}
+
+static int32_t strip_wait(lv_draw_unit_t *du)
+{
+    strip_unit_t *u = (strip_unit_t *)du;
+    while (u->task_act) xSemaphoreTake(u->done, pdMS_TO_TICKS(5));
+    return 0;
+}
+
+/* rows of the strip by the CPU, through the cache (the rows at either end
+ * that share a cache line with the next row) */
+static void strip_rows_cpu(uint8_t *dst, const uint8_t *src, uint32_t stride, uint32_t src_stride, int32_t rows)
+{
+    for (int32_t y = 0; y < rows; y++) memcpy(dst + (size_t)y * stride, src + (size_t)y * src_stride, stride);
+}
+
+static void strip_copy(strip_unit_t *u, lv_draw_task_t *t)
+{
+    const lv_draw_image_dsc_t *d = t->draw_dsc;
+    const lv_image_dsc_t *src = d->src;
+    lv_layer_t *layer = t->target_layer;
+    lv_draw_buf_t *buf = layer->draw_buf;
+    lv_area_t a;
+    if (!strip_lines(t, &a)) return;    /* evaluated so: cannot change */
+    uint32_t stride = buf->header.stride, ss = src->header.stride;
+    /* the strip's row at the part's first row */
+    int32_t sy = a.y1 + layer->buf_area.y1 - t->area.y1;
+    const uint8_t *sp = (const uint8_t *)src->data + (size_t)sy * ss;
+    /* whole cache lines: rows from a multiple of 4 to before one */
+    int32_t m1 = (a.y1 + 3) & ~3, m2 = ((a.y2 + 1) & ~3) - 1;
+    if (m2 < m1) {
+        strip_rows_cpu(buf->data + (size_t)a.y1 * stride, sp, stride, ss, a.y2 - a.y1 + 1);
+        return;
+    }
+    if (m1 > a.y1) strip_rows_cpu(buf->data + (size_t)a.y1 * stride, sp, stride, ss, m1 - a.y1);
+    if (m2 < a.y2)
+        strip_rows_cpu(buf->data + (size_t)(m2 + 1) * stride, sp + (size_t)(m2 + 1 - a.y1) * ss, stride, ss,
+                       a.y2 - m2);
+    int32_t rows = m2 - m1 + 1;
+    uint8_t *dst = buf->data + (size_t)m1 * stride;
+    size_t n = (size_t)rows * stride;
+    esp_cache_msync(dst, n, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    /* a blend with an empty foreground: the fastest plain copy the PPA
+     * has here (480 x 546: 4.9 ms, its scale unit 6.0 ms) */
+    ppa_blend_oper_config_t c = {
+        .in_bg = { .buffer = src->data, .pic_w = src->header.w, .pic_h = src->header.h,
+                   .block_w = buf->header.w, .block_h = (uint32_t)rows, .block_offset_y = (uint32_t)(sy + m1 - a.y1),
+                   .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .bg_alpha_fix_val = 0xFF,
+        .in_fg = { .buffer = buf->data, .pic_w = buf->header.w, .pic_h = buf->header.h,
+                   .block_w = buf->header.w, .block_h = (uint32_t)rows, .block_offset_y = (uint32_t)m1,
+                   .blend_cm = PPA_BLEND_COLOR_MODE_A8 },
+        .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .fg_alpha_fix_val = 0,
+        .out = { .buffer = buf->data, .buffer_size = buf->data_size, .pic_w = buf->header.w,
+                 .pic_h = buf->header.h, .block_offset_y = (uint32_t)m1, .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    if (!u->ppa || ppa_do_blend(u->ppa, &c) != ESP_OK) {
+        strip_rows_cpu(dst, sp + (size_t)(m1 - a.y1) * ss, stride, ss, rows);
+        return;
+    }
+    esp_cache_msync(dst, n, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+}
+
+static void strip_task(void *arg)
+{
+    strip_unit_t *u = arg;
+    for (;;) {
+        xSemaphoreTake(u->go, portMAX_DELAY);
+        lv_draw_task_t *t = u->task_act;
+        if (!t) continue;
+        strip_copy(u, t);
+        t->state = LV_DRAW_TASK_STATE_FINISHED;
+        u->task_act = NULL;
+        xSemaphoreGive(u->done);
+        lv_draw_dispatch_request();
+    }
+}
+
+static void strip_unit_init(void)
+{
+    if (s_su) return;
+    strip_unit_t *u = lv_draw_create_unit(sizeof(strip_unit_t));
+    u->base.name = "SG_STRIPS";
+    u->base.evaluate_cb = strip_evaluate;
+    u->base.dispatch_cb = strip_dispatch;
+    u->base.wait_for_finish_cb = strip_wait;
+    u->go = xSemaphoreCreateBinary();
+    u->done = xSemaphoreCreateBinary();
+    ppa_client_config_t cfg = { .oper_type = PPA_OPERATION_BLEND, .max_pending_trans_num = 1,
+                                .data_burst_length = PPA_DATA_BURST_LENGTH_128 };
+    if (ppa_register_client(&cfg, &u->ppa) != ESP_OK) u->ppa = NULL;
+    if (!u->go || !u->done ||
+        xTaskCreatePinnedToCore(strip_task, "sg_strips", 3072, u, 3, NULL, tskNO_AFFINITY) != pdPASS) {
+        /* never takes a task: LVGL's units draw the strips */
+        u->base.evaluate_cb = NULL;
+        ESP_LOGW(TAG, "no task for the strips' unit");
+    }
+    s_su = u;
+}
+
+/* lv_image tells LVGL it covers its area only with an opaque background
+ * of its own; this layer's picture is opaque and fills it, so LVGL starts
+ * drawing at the layer and not at the page and the screen below it (two
+ * fills of the whole area on every frame of a chat's scroll) */
+static void view_cover(lv_event_t *e)
+{
+    bg_view_t *v = lv_event_get_user_data(e);
+    lv_cover_check_info_t *info = lv_event_get_param(e);
+    if (!info || info->res == LV_COVER_RES_MASKED) return;
+    lv_obj_t *o = v->obj;
+    if (s_strips_off || !v->px || v->radius || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) ||
+        lv_obj_get_style_image_opa(o, LV_PART_MAIN) < LV_OPA_MAX ||
+        lv_obj_get_style_opa(o, LV_PART_MAIN) < LV_OPA_MAX ||
+        lv_obj_get_style_image_recolor_opa(o, LV_PART_MAIN) > LV_OPA_MIN)
+        return;
+    lv_area_t co;
+    lv_obj_get_coords(o, &co);
+    if (lv_area_get_width(&co) != v->w || lv_area_get_height(&co) != v->h) return;
+    if (lv_area_is_in(info->area, &co, 0)) info->res = LV_COVER_RES_COVER;
+}
+
 static void view_deleted(lv_event_t *e)
 {
     bg_view_t *v = lv_event_get_user_data(e);
@@ -1239,6 +1502,9 @@ static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int
     lv_obj_set_size(v->obj, w, h);
     lv_obj_set_hidden(v->obj, true);
     lv_obj_add_event_cb(v->obj, view_deleted, LV_EVENT_DELETE, v);
+    strip_unit_init();
+    lv_obj_add_event_cb(v->obj, view_draw, LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS, v);
+    lv_obj_add_event_cb(v->obj, view_cover, LV_EVENT_COVER_CHECK, v);
     v->next = s_views;
     s_views = v;
     /* the first picture at once (the page is shown with it) */

@@ -80,6 +80,9 @@ void ui_bg_settle(void);
  *  a chat's picture ahead of the screen on or off, and its counts */
 void ui_bg_freeze(bool on);
 void ui_bg_ahead_fix(bool on);
+/** Phone 19h, tests: a layer without corners drawn in strips (on, the
+ *  default) or as one picture by LVGL as before (off, for a comparison) */
+void ui_bg_strips(bool on);
 void ui_bg_ahead_report(bool reset);
 
 /** Test builds: the measurement over ms milliseconds (frame and layer

@@ -422,6 +422,11 @@ const uint8_t *p4_board_fb_shown(void)
     return s_fb[i];
 }
 
+const uint8_t *p4_board_fb(int i)
+{
+    return i >= 0 && i < 3 ? s_fb[i] : NULL;
+}
+
 int p4_board_fb_hash(uint32_t out[3])
 {
     const size_t words = (size_t)P4_LCD_H_RES * P4_LCD_V_RES * 3 / 4;

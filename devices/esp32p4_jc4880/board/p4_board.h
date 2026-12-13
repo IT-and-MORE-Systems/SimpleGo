@@ -88,6 +88,8 @@ const uint8_t *p4_board_fb_shown(void);
 /** Tests: a hash (FNV-1a) of each of the three frame buffers; returns the
  *  one on the panel. Equal hashes: the buffers show the same picture. */
 int p4_board_fb_hash(uint32_t out[3]);
+/** Phone 19i, tests: frame buffer i (0..2), RGB888, the panel's size */
+const uint8_t *p4_board_fb(int i);
 
 /** Tests: logs the frames the panel got late since the last call (the
  *  DSI bridge showed its fill colour meanwhile), their times in ms after

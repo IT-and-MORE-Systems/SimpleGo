@@ -50,6 +50,10 @@
  *                            frame times, refreshes without a new frame
  *   convparts MASK           the open conversation without the sky (1), the
  *                            pictures (2), the text (4), the bubbles (8)
+ *   bcache on|off|report     Phone 19i: the bubbles drawn from their finished
+ *                            pictures or by LVGL; what the pictures hold
+ *   fbkeep / fbdiff          Phone 19i: the shown frame kept, then compared
+ *                            with the one shown later (counts, places)
  *   wipe plant               blocks filled with a test pattern and freed
  *   wipe scan                the test pattern counted in all RAM (after a
  *                            lock: 0)
@@ -73,6 +77,7 @@
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
+#include "widgets/ui_bcache.h"
 #include "p4_display.h"
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1173,6 +1178,9 @@ static bool do_calm(const char *s)
     else if (strcmp(s, "bgtime run") == 0) ui_bg_freeze(false);
     else if (strcmp(s, "strips on") == 0) ui_bg_strips(true);
     else if (strcmp(s, "strips off") == 0) ui_bg_strips(false);
+    else if (strcmp(s, "bcache on") == 0) ui_bcache_enable(true);     /* Phone 19i */
+    else if (strcmp(s, "bcache off") == 0) ui_bcache_enable(false);
+    else if (strcmp(s, "bcache report") == 0) ui_bcache_report();
     else if (strcmp(s, "bgahead on") == 0) ui_bg_ahead_fix(true);
     else if (strcmp(s, "bgahead off") == 0) ui_bg_ahead_fix(false);
     else if (strcmp(s, "bgahead report") == 0) ui_bg_ahead_report(true);
@@ -1687,6 +1695,46 @@ bool ui_test_line(const char *line)
         dsi_color((uint32_t)a);
     } else if (strcmp(line, "dsi") == 0) {
         p4_board_stream_log("since the last report", esp_timer_get_time());
+    } else if (strcmp(line, "fbkeep") == 0 || strcmp(line, "fbdiff") == 0) {
+        /* Phone 19i: the shown frame kept in PSRAM, then compared with the
+         * one shown later: counts and places only, no pixel leaves */
+        static uint8_t *kept;
+        const size_t n = (size_t)UI_W * UI_H * 3;
+        lvgl_port_lock(0);
+        uint32_t h[3];
+        int shown = p4_board_fb_hash(h);
+        const uint8_t *fb = p4_board_fb(shown);
+        if (line[2] == 'k') {
+            if (!kept) kept = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+            if (kept && fb) memcpy(kept, fb, n);
+            ESP_LOGI(TAG, "fbkeep: %s", kept && fb ? "kept" : "no memory");
+        } else if (kept && fb) {
+            uint32_t cnt = 0, maxd = 0;
+            int x1 = UI_W, y1 = UI_H, x2 = -1, y2 = -1, shownd = 0;
+            for (size_t i = 0; i < n; i += 3) {
+                if (kept[i] == fb[i] && kept[i + 1] == fb[i + 1] && kept[i + 2] == fb[i + 2]) continue;
+                int x = (int)((i / 3) % UI_W), y = (int)((i / 3) / UI_W);
+                for (int k = 0; k < 3; k++) {
+                    uint32_t d = (uint32_t)abs((int)kept[i + k] - (int)fb[i + k]);
+                    if (d > maxd) maxd = d;
+                }
+                if (shownd < 12) {
+                    ESP_LOGI(TAG, "fbdiff: at %d %d", x, y);
+                    shownd++;
+                }
+                cnt++;
+                if (x < x1) x1 = x;
+                if (x > x2) x2 = x;
+                if (y < y1) y1 = y;
+                if (y > y2) y2 = y;
+            }
+            ESP_LOGI(TAG, "fbdiff: %lu pixels differ, within %d %d to %d %d, largest step %lu", (unsigned long)cnt,
+                     x1, y1, x2, y2, (unsigned long)maxd);
+            sodium_memzero(kept, n);
+            heap_caps_free(kept);
+            kept = NULL;
+        }
+        lvgl_port_unlock();
     } else if (strcmp(line, "fbhash") == 0) {
         uint32_t h[3];
         lvgl_port_lock(0);
@@ -1839,7 +1887,8 @@ bool ui_test_line(const char *line)
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
                strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
                strcmp(line, "secmeasure") == 0 ||
-               strncmp(line, "rmrow ", 6) == 0 || strncmp(line, "strips ", 7) == 0) {
+               strncmp(line, "rmrow ", 6) == 0 || strncmp(line, "strips ", 7) == 0 ||
+               strncmp(line, "bcache ", 7) == 0) {
         ok = locked(do_calm, line);
         if (!ok) ESP_LOGI(TAG, "calm: not valid");
     } else if (strncmp(line, "bg ", 3) == 0) {

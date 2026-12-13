@@ -135,6 +135,24 @@ bool simplego_core_entropy_safe_state(void);
  *  or -1. */
 int simplego_core_load(void);
 
+/** Phone 19i: the chat state - the ratchet array (128 slots, about 710 KB),
+ *  the vault's file index (about 816 KB) and the chat list's summaries -
+ *  loaded once chats can be opened, not in simplego_core_load() and
+ *  sg_chat_summaries_load(). For a device whose Tor start comes first
+ *  (TOR_STRICT): nothing reads that state before a relay connection, and
+ *  none opens before Tor is ready. Call before simplego_core_load() for
+ *  each unlock; false (the default, the T-Deck) loads it there as before. */
+void simplego_core_defer_chats(bool defer);
+
+/** Any task: the deferred chat state is loaded on the App Task's next turn
+ *  (Tor ready, or the user chose to stay offline). The App Task also loads
+ *  it before any relay connection, asked or not. */
+void simplego_core_chats_request(void);
+
+/** True once the chat state is loaded (right after simplego_core_load()
+ *  when it is not deferred). */
+bool simplego_core_chats_loaded(void);
+
 /** Mount the SD card (sg_platform_sd_mount) under the storage bus lock. */
 void simplego_core_mount_storage(void);
 

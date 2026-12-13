@@ -211,6 +211,12 @@ int64_t sg_wall_now(void);
 /** Phone 18s: the disappearing messages that were due go (boot and unlock,
  *  before the chat summaries are read). */
 void sg_timed_boot_run(void);
+
+/** Phone 19i: the ratchet array and the file index (simplego_core_load(),
+ *  or the deferred chat state); 0 or -1 (the ratchet array) */
+int sg_core_chats_core_load(void);
+/** Phone 19i: simplego_core_defer_chats(true) for this unlock */
+bool sg_core_chats_deferred(void);
 #include "smp_history.h"
 
 #endif // SMP_TASKS_H

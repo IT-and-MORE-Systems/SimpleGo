@@ -267,11 +267,8 @@ int simplego_core_load(void)
     storage_load_tz_offset();  /* Session 48: Before first clock display */
     // Bug #30: Boot test removed (saved ~50ms)
 
-    // Session 33: Allocate multi-contact arrays in PSRAM
-    if (!ratchet_multi_init()) {
-        ESP_LOGE(TAG, "Ratchet multi-init failed!");
-        return -1;
-    }
+    // Session 33: Allocate multi-contact arrays in PSRAM (Phone 19i: the
+    // ratchet array with the file index below, or later: deferred)
     if (!handshake_multi_init()) {
         ESP_LOGE(TAG, "Handshake multi-init failed!");
         return -1;
@@ -297,11 +294,9 @@ int simplego_core_load(void)
      * device the stored mode (sg_platform_t.transport_mode_changed) */
     sg_core_transport_load();
 
-#if CONFIG_SIMPLEGO_FILES
-    /* the profile's received files and vault folders (SD card) */
-    int frc = sg_files_open();
-    if (frc != SG_FILES_OK) ESP_LOGW(TAG, "file index not opened (%d)", frc);
-#endif
+    /* Phone 19i: the ratchets and the file index now, or once chats can be
+     * opened (simplego_core_defer_chats) */
+    if (!sg_core_chats_deferred() && sg_core_chats_core_load() != 0) return -1;
 
     return 0;
 }

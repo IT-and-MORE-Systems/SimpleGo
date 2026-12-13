@@ -7,6 +7,8 @@
  */
 
 #include "smp_tasks.h"
+#include "simplego_core.h"  // Phone 19i: the deferred chat state
+#include "sg_files.h"
 #include "smp_frame_pool.h"
 #include "smp_events.h"
 #include "smp_network.h"   // smp_read_block()
@@ -2297,12 +2299,80 @@ void sg_timed_boot_run(void)
     if (n) ESP_LOGI(TAG_APP, "%d disappearing message(s) were overdue: gone before the chat list", n);
 }
 
+/* ---- Phone 19i: the chat state, once chats can be opened ----
+ * The ratchet array and the file index are read only for a relay's
+ * messages (decrypt, a file's offer) and for an open chat or the vault;
+ * the summaries are the chat list's. With a Tor start first, none of it is
+ * needed before Tor is ready: it is loaded when the device asks (Tor
+ * ready, or offline after Cancel), and before any relay connection. */
+static bool s_chats_defer;
+static volatile bool s_chats_loaded, s_chats_asked;
+
+void simplego_core_defer_chats(bool defer)
+{
+    s_chats_defer = defer;
+    s_chats_loaded = false;
+    s_chats_asked = false;
+}
+
+bool sg_core_chats_deferred(void)
+{
+    return s_chats_defer;
+}
+
+bool simplego_core_chats_loaded(void)
+{
+    return s_chats_loaded;
+}
+
+int sg_core_chats_core_load(void)
+{
+    if (!ratchet_multi_init()) {
+        ESP_LOGE(TAG_APP, "Ratchet multi-init failed!");
+        return -1;
+    }
+#if CONFIG_SIMPLEGO_FILES
+    /* the profile's received files and vault folders (SD card) */
+    int frc = sg_files_open();
+    if (frc != SG_FILES_OK) ESP_LOGW(TAG_APP, "file index not opened (%d)", frc);
+#endif
+    /* not deferred: the device reads the summaries itself next */
+    if (!s_chats_defer) s_chats_loaded = true;
+    return 0;
+}
+
+/* App Task: the deferred chat state, with the summaries (whose overdue
+ * disappearing messages take their files with them: the index is open) */
+static void chats_load(const char *why)
+{
+    if (s_chats_loaded) return;
+    int64_t t0 = esp_timer_get_time();
+    if (sg_core_chats_core_load() != 0) return;
+    sg_chat_summaries_load();
+    s_chats_loaded = true;              /* the chat list may be built now */
+    ESP_LOGI(TAG_APP, "chat state loaded (%s) in %lld ms", why, (long long)((esp_timer_get_time() - t0) / 1000));
+    if (core_events_on()) {
+        sg_event_t evt = {0};
+        evt.type = SG_EVT_CHATS_CHANGED;
+        core_emit(&evt);
+    }
+}
+
+void simplego_core_chats_request(void)
+{
+    s_chats_asked = true;
+    app_wake();
+}
+
 /* Work of the App Task that needs no relay connection (Phone 15: it
  * also runs while the core is offline) */
 static void app_local_work(void)
 {
+    if (s_chats_asked) chats_load("asked");
     history_remove_queued();
-    timed_tick();
+    /* a disappearing message's file goes with it: not before the file
+     * index is there (Phone 19i) */
+    if (s_chats_loaded) timed_tick();
     if (s_history_load_pending >= 0) {
         int slot = s_history_load_pending;
         s_history_load_pending = -1;
@@ -2439,6 +2509,8 @@ static void app_process_deferred_work(void)
             return;
         }
 
+        /* Phone 19i: messages are decrypted with the ratchets from here on */
+        chats_load("before the relay");
         smp_relay_set_state(SMP_RELAY_CONNECTING, 0);
         smp_notify_ui_status("Connecting to relay...");
         int rc = app_do_reconnect();

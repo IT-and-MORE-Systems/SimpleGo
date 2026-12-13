@@ -14,6 +14,9 @@
 #                 progress, buffered data then closure, shutdown() from another
 #                 thread, cancel_opens(), and shutdown() against close() raced with
 #                 a poisoning allocator
+# test_sg_markdown  the SimpleX message format (components/sg_markdown): the
+#                 client's own cases, the block syntax, the preview line,
+#                 hostile input (cut, repeated marks, random)
 # test_rx_watch   a connection that answers nothing for 60 s after a command
 #                 is lost; a slow one that answers within the limit is not
 # test_sub_batch  SUBs of 1 to 256 queues batched into blocks, answers in any
@@ -95,6 +98,10 @@ gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
     -o "$OUT/tls_client" -lws2_32 -lcrypt32 -ladvapi32
 
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
+
+# Phone 19j: the message format (components/sg_markdown)
+gcc -O1 -Wall -Wextra -I "$R/components/sg_markdown/include" \
+    "$R/components/sg_markdown/sg_markdown.c" "$HERE/test_sg_markdown.c" -o "$OUT/test_sg_markdown"
 
 # a connection whose receive direction died (smp_rx_watch.h), on a virtual clock
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/private_include" "$HERE/test_rx_watch.c" -o "$OUT/test_rx_watch"

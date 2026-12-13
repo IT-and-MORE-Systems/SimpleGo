@@ -39,6 +39,7 @@
 #include "widgets/ui_calc_pad.h"
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
+#include "widgets/ui_bcache.h"
 #include "sg_profile.h"
 #include "simplego_core.h"
 #include "p4_board.h"
@@ -584,6 +585,7 @@ static void standby_close_async(void *arg)
 static void wipe_async(void *arg)
 {
     int64_t t = esp_timer_get_time();
+    ui_bcache_view(NULL);           /* Phone 19i: the bubble pictures (plaintext) zeroed */
     ui_nav_wipe();
     ui_emoji_profile_close();       /* Recent stored; the images derived for texts freed */
     ui_toast_clear();

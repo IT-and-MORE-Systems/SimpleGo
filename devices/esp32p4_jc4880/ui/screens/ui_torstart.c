@@ -40,6 +40,7 @@
 #include "ui_screens.h"
 #include "ui_nav.h"
 #include "widgets/ui_emoji.h"
+#include "widgets/ui_bcache.h"
 #include "p4_tor.h"
 #include "p4_files.h"
 #include "widgets/ui_statusbar.h"
@@ -979,6 +980,7 @@ const ui_page_def_t ui_pg_torstart = {
 bool ui_torstart_begin(void)
 {
     if (!p4_tor_start_pending()) return false;
+    ui_bcache_view(NULL);           /* Phone 19i: no bubble picture lives during the Tor start */
     bool reduced = s_t.reduced;
     memset(&s_t, 0, sizeof(s_t));
     s_t.reduced = reduced;

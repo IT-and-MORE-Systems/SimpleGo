@@ -327,8 +327,7 @@ static bool lock_in_place(void)
     int64_t t0 = esp_timer_get_time();
     /* Phone 18: no download, no decode, before anything else goes */
     if (!p4_files_stop()) return false;
-    /* Phone 19d: Tor's start (simulated in test builds) ends; a lent
-     * shared block comes back (the wipe below asks for it too) */
+    /* Phone 19d: Tor's start (simulated in test builds) ends */
     p4_tor_end();
     p4_events_stop();
     int64_t te = esp_timer_get_time();

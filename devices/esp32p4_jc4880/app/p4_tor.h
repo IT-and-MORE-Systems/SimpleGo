@@ -1,22 +1,19 @@
 /**
  * SimpleGo - p4_tor.h
  * Phone 19d: what the P4 knows of Tor's start, for the locked Tor start
- * screen (ui_torstart.c), and the shared block lent to Tor meanwhile.
+ * screen (ui_torstart.c).
  *
- * The source is the Tor component's status interface, PUBLIC class only
- * (simplego_tor_status.h). The release build shows the start screen only
+ * The source is the Tor component's status interface (the start screen
+ * reads the PUBLIC class only, simplego_tor_status.h). The release build shows the start screen only
  * when that interface is linked and the core is in TOR_STRICT (rule 8):
  * without Tor in the image nothing here ever reports a start. Test builds
  * add a simulator that plays a warm start of about 50 s (the phase times
- * of the Tor chat's #096 measurements, shortened), lends the shared block
- * as Tor would and returns it when its Tor is ready.
+ * of the Tor chat's #096 measurements, shortened).
  *
- * The sequence (phone-tor-comm-015/016): the unlock's Argon2id hands the
- * shared block back; p4_tor_begin() lends it to Tor's start; Tor returns
- * it when it is ready (sgtor_release_start_memory() calls
- * sg_mem_lend_return()); the start screen ends at READY and the UI is
- * built. A lock or a calculation check takes the block back at once
- * (sg_mem.h).
+ * The sequence: unlock, p4_tor_begin() starts Tor, the start screen ends
+ * at READY and the UI is built. Tor gets none of the shared 9 MB block
+ * (phone-tor-comm-023: it helped Tor's peak by 0.0 to 0.3 MB): it stays
+ * with the Phone for Argon2id and the page images.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -41,23 +38,21 @@ bool p4_tor_start_pending(void);
 /** The current view (any task, cheap); false: no Tor start to show */
 bool p4_tor_view(p4_tor_view_t *out);
 
-/** After the unlock (the shared block is free again): Tor's start begins
- *  and gets the shared block. Main task. */
+/** After the unlock: Tor's start begins. Main task. */
 void p4_tor_begin(void);
 
-/** The profile closes (a Deactivated lock): the simulated start stops and
- *  a lent block comes back. Main task. */
+/** The profile closes (a Deactivated lock): the simulated start stops.
+ *  Main task. */
 void p4_tor_end(void);
 
-/** Addendum 1: Cancel on the start screen. Tor's start stops, a lent
- *  block comes back zeroed, and the phone stays offline (never a direct
- *  connection): the caller switches the Wi-Fi off. LVGL task. */
+/** Addendum 1: Cancel on the start screen. Tor's start stops and the
+ *  phone stays offline (never a direct connection): the caller switches
+ *  the Wi-Fi off. LVGL task. */
 void p4_tor_cancel(void);
 /** Offline after a Cancel, until p4_tor_restart() */
 bool p4_tor_offline(void);
 /** Tor's start again after a Cancel (the caller switches the Wi-Fi on and
- *  shows the start screen): the shared block is taken back from the page
- *  images and lent again. LVGL task. */
+ *  shows the start screen). LVGL task. */
 void p4_tor_restart(void);
 
 /* ---- Phone 19e: the security centre ---- */
@@ -91,7 +86,7 @@ typedef enum {
 void p4_torsim_arm(bool on, p4_torsim_kind_t kind);
 /** Test console: a simulated start now (the UI shows the start screen) */
 void p4_torsim_now(p4_torsim_kind_t kind);
-/** Test console: one line with the view and the lend counters */
+/** Test console: one line with the view */
 void p4_torsim_print(void);
 /** Test console: the simulated start holds where it is (no new phase)
  *  or goes on */

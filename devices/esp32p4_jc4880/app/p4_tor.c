@@ -14,7 +14,6 @@
 #include "freertos/task.h"
 #include "simplego_core.h"
 #include "sg_transport.h"
-#include "sg_mem.h"
 #include "ui_img_cache.h"
 
 static const char *TAG = "P4_TOR";
@@ -91,13 +90,12 @@ static const sim_step_t SIM_WARM[] = {
     { 19000, SG_TOR_PHASE_DIR_CERTS,     45 },
     { 29000, SG_TOR_PHASE_DIR_MICRODESCS, 100 },
     { 30200, SG_TOR_PHASE_FIRST_CIRCUIT, 100 },
-    { 31400, SG_TOR_PHASE_RELAY_CONNECT, 100 },     /* Tor ready: the block goes back */
+    { 31400, SG_TOR_PHASE_RELAY_CONNECT, 100 },     /* Tor ready */
     { 50000, SG_TOR_PHASE_READY,         100 },
 };
 #define SIM_N       (sizeof(SIM_WARM) / sizeof(SIM_WARM[0]))
 #define SIM_END_MS  50000
 #define SIM_BLOCK_MS 20000
-#define SIM_DIRTY   (2u * 1024 * 1024)      /* bytes the simulated Tor writes */
 /* a new identity, the times the Tor chat measured on its board (#106) */
 #define SIM_REBUILD_AFTER_US (360LL * 1000)     /* still READY */
 #define SIM_REBUILD_END_US (11400LL * 1000)     /* RECONNECTING until then */
@@ -110,52 +108,12 @@ static struct {
     p4_torsim_kind_t kind;
     int64_t t0;
     sg_tor_status_public_v2_t pub;
-    bool lent;                  /* the simulator holds the shared block */
     TaskHandle_t task;
     bool paused;                /* holds its phase (the 3-minute buttons) */
     int64_t paused_at;
     bool ever;                  /* a simulated start ran since the unlock */
     int64_t rebuild_t0;         /* a new identity asked then (0: none) */
 } s_sim;
-
-/* the Phone wants the block back (a lock, a calculation check): the
- * simulated Tor stops using it at once and goes on without it */
-static void sim_reclaimed(void *ctx)
-{
-    (void)ctx;
-    ESP_LOGW(TAG, "torsim: the shared block is reclaimed, the start goes on without it");
-    int64_t us = sg_mem_lend_return();
-    s_sim.lent = false;
-    ESP_LOGI(TAG, "torsim: block back, zeroed in %lld ms", (long long)(us / 1000));
-}
-
-static void sim_lend(void)
-{
-    size_t n = 0;
-    ui_images_trim_from_task(200);
-    /* after a Cancel the page images may hold the block: they hand it back */
-    if (sg_mem_arena_holder() == SG_ARENA_UI) sg_mem_arena_reclaim(SG_ARENA_LENT, 500);
-    uint8_t *b = sg_mem_lend(&n, sim_reclaimed, NULL);
-    if (!b) {
-        ESP_LOGW(TAG, "torsim: the shared block is held (%s): not lent",
-                 sg_mem_arena_user_name(sg_mem_arena_holder()));
-        return;
-    }
-    /* what Tor's start would write into it */
-    memset(b, 0x5A, n < SIM_DIRTY ? n : SIM_DIRTY);
-    s_sim.lent = true;
-    ESP_LOGI(TAG, "torsim: the shared block (%u KB) lent to Tor's start", (unsigned)(n / 1024));
-}
-
-static void sim_return(void)
-{
-    if (!s_sim.lent) return;
-    s_sim.lent = false;
-    int64_t us = sg_mem_lend_return();
-    ESP_LOGI(TAG, "torsim: %s, sgtor_release_start_memory(): block back, %u KB zeroed in %lld ms",
-             s_sim.running ? "Tor ready" : "start stopped", (unsigned)(sg_mem_arena_size() / 1024),
-             (long long)(us / 1000));
-}
 
 static void sim_compute(int64_t now)
 {
@@ -202,7 +160,6 @@ static void sim_task(void *arg)
                      (long long)((esp_timer_get_time() - s_sim.t0) / 1000));
             last = ph;
         }
-        if (s_sim.pub.tor_ready) sim_return();
         if (ph == SG_TOR_PHASE_READY) break;
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -223,11 +180,10 @@ static void sim_start(p4_torsim_kind_t kind)
     s_rebuild = REBUILD_NONE;
     s_sim.running = true;
     sim_compute(s_sim.t0);
-    sim_lend();
+    ui_images_trim_from_task(200);   /* what nothing shows is free for Tor */
     TaskHandle_t t = NULL;
     if (xTaskCreatePinnedToCore(sim_task, "torsim", 3072, NULL, 3, &t, 0) != pdPASS) {
         ESP_LOGE(TAG, "torsim: no task");
-        sim_return();
         s_sim.running = false;
         return;
     }
@@ -241,7 +197,6 @@ static void sim_stop(void)
     if (!s_sim.running) return;
     s_sim.running = false;
     while (s_sim.task) vTaskDelay(pdMS_TO_TICKS(20));
-    sim_return();
     ESP_LOGI(TAG, "torsim: stopped");
 }
 
@@ -273,16 +228,10 @@ void p4_torsim_print(void)
 {
     p4_tor_view_t v;
     bool on = p4_tor_view(&v);
-    sg_mem_lend_stats_t ls;
-    sg_mem_lend_stats(&ls);
-    ESP_LOGI(TAG, "torsim: %s, phase %s, progress %u, ready %d, remaining %ld s, tor_only %d, leaks %lu/%lu/%lu; "
-             "block %s; lends %lu, returns %lu, reclaims %lu (failed %lu), last zeroing %lu ms, lent %lld ms",
+    ESP_LOGI(TAG, "torsim: %s, phase %s, progress %u, ready %d, remaining %ld s, tor_only %d, leaks %lu/%lu/%lu",
              on ? "start running" : "no start", p4_tor_phase_name(v.pub.phase), v.pub.progress, v.pub.tor_ready,
              (long)v.remaining_s, v.pub.tor_only, (unsigned long)v.pub.leak_direct_tcp,
-             (unsigned long)v.pub.leak_dns, (unsigned long)v.pub.leak_udp,
-             sg_mem_arena_user_name(sg_mem_arena_holder()), (unsigned long)ls.lends, (unsigned long)ls.returns,
-             (unsigned long)ls.reclaims, (unsigned long)ls.reclaim_fails, (unsigned long)(ls.zero_us_last / 1000),
-             (long long)(ls.lent_us_last / 1000));
+             (unsigned long)v.pub.leak_dns, (unsigned long)v.pub.leak_udp);
 }
 
 #endif /* CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE */
@@ -427,9 +376,8 @@ void p4_tor_cancel(void)
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
 #endif
-    /* The Tor component plugs in here: stop its start and return the block
-     * (sgtor_release_start_memory). A block still lent comes back now. */
-    if (sg_mem_lent()) sg_mem_reclaim(3000);
+    /* The Tor component plugs in here: stop its start (sgtor_start_cancel,
+     * from a task with at least 24 KB of stack) */
     ESP_LOGI(TAG, "Tor's start cancelled: offline");
 }
 
@@ -448,7 +396,8 @@ void p4_tor_restart(void)
         return;
     }
 #endif
-    /* The Tor component plugs in here: its start again, with the block */
+    ui_images_trim_from_task(200);
+    /* The Tor component plugs in here: its start again */
     ESP_LOGI(TAG, "Tor's start again");
 }
 
@@ -462,9 +411,8 @@ void p4_tor_begin(void)
         return;
     }
 #endif
-    /* The Tor component plugs in here: once it is linked, its start gets
-     * the shared block (sg_mem_lend, its reclaim callback ends its use of
-     * it) and returns it from sgtor_release_start_memory(). Nothing to do
+    /* The Tor component plugs in here: once it is linked, its start
+     * begins now (the shared block stays with the Phone). Nothing to do
      * without it. */
 }
 

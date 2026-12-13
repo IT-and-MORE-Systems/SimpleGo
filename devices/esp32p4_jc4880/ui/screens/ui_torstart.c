@@ -775,7 +775,7 @@ static void cancel_cb(lv_event_t *e)
     ESP_LOGI(TAG, "Cancel: Tor's start stops, offline");
     s_t.cancelled = true;
     pace(NULL, false);
-    p4_tor_cancel();                    /* the block comes back zeroed */
+    p4_tor_cancel();
     /* offline, never a direct connection: no Wi-Fi until Tor again */
     if (!ui_work(wifi_off_work, NULL, NULL)) ESP_LOGE(TAG, "Cancel: no worker for the Wi-Fi");
     /* the chats come with the next frame (frame() asks for them) */

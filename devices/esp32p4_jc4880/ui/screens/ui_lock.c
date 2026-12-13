@@ -104,6 +104,7 @@ static lv_obj_t *s_ind, *s_mode, *s_sci;   /* Phone 19 */
 static int s_unread;                    /* messages waiting (standby) */
 static volatile lk_t s_state = LK_OFF;
 static int64_t s_t0;                    /* the unlock's or the lock's start */
+static int64_t s_lock_tap;              /* the last Deactivated lock's start */
 
 static SemaphoreHandle_t s_unlocked, s_closed;
 static TaskHandle_t s_task;
@@ -426,6 +427,11 @@ void ui_lock_rearm(void)
     task_start();
 }
 
+int64_t ui_lock_started_us(void)
+{
+    return s_lock_tap;
+}
+
 void ui_lock_wait_closed(void)
 {
     sems();
@@ -460,6 +466,7 @@ static void close_now(void)
     ui_accent_gold();
     ui_go_accent();
     s_state = LK_CLOSED;
+    s_lock_tap = s_t0 ? s_t0 : esp_timer_get_time();
     simplego_core_request_stop();
     xSemaphoreGive(s_closed);
 }

@@ -46,6 +46,9 @@
  *                            unused tor_state partition); stop: at once
  *   xipinfo                  code from PSRAM or flash, the cache arbitration
  *   emoji                    what the emoji images hold in PSRAM
+ *   wipe plant               blocks filled with a test pattern and freed
+ *   wipe scan                the test pattern counted in all RAM (after a
+ *                            lock: 0)
  *   wifi-drop                drop the Wi-Fi association once
  *   wifi-off MS              Wi-Fi off for MS ms (1 to 120 s), then on
  *                            again (GO's offline look, Phone 17b)
@@ -93,6 +96,7 @@
 #include "widgets/ui_fx.h"
 #include "p4_memwatch.h"
 #include "p4_files.h"
+#include "p4_scrub.h"
 #include "ui_img_cache.h"
 #include "p4_board.h"
 #include "sodium.h"
@@ -1711,6 +1715,8 @@ bool ui_test_line(const char *line)
         lvgl_port_lock(0);
         ui_emoji_report();
         lvgl_port_unlock();
+    } else if (p4_scrub_test_line(line)) {
+        /* Phone 19h: wipe plant, wipe scan */
     } else if (p4_files_test_line(line)) {
         /* Phone 18: files sha, keep, scan, nocard, card */
     } else if (sscanf(line, "files benchp %d", &a) == 1) {

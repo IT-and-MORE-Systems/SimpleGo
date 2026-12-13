@@ -39,6 +39,7 @@
 #include "p4_files.h"
 #include "p4_memwatch.h"
 #include "p4_tor.h"
+#include "p4_scrub.h"
 #include "ui_main.h"
 #include "ui_images.h"
 #include "ui_img_cache.h"
@@ -158,7 +159,7 @@ static size_t s_scrub_bytes;
 static int64_t s_scrub_us;
 
 __attribute__((constructor(102)))
-static void p4_scrub_free_ram(void)
+static void boot_scrub_free_ram(void)
 {
     int64_t t0 = esp_timer_get_time();
     static const uint32_t caps[] = { MALLOC_CAP_INTERNAL, MALLOC_CAP_SPIRAM };
@@ -186,119 +187,6 @@ static void p4_scrub_free_ram(void)
     s_scrub_us = esp_timer_get_time() - t0;
 }
 
-/* The lock without a restart (Phone 15b): the free heap zeroed while the
- * other tasks run (the calculator, Wi-Fi, the LVGL task), so no block can
- * be taken from them. Each free block is cleared in place, the heap's own
- * fields kept: TLSF keeps two list links at the start of a free block's
- * data and the next block's back link in its last word. The walk holds
- * the heap's lock, with the interrupts of this core off, so a pass clears
- * at most SCRUB_CHUNK bytes, a large block in parts too, and the next pass
- * goes on where the last one stopped. Phone 15c: a pass that cleared a
- * whole 20 MB block took 85 ms; the panel's DMA, started again for every
- * frame from an interrupt, stopped meanwhile and the DSI bridge sent its
- * fill colour, blue, for five frames.
- * Phone 17: what counts is how long one heap's lock is held (the walk to
- * where the last pass stopped and the clearing), not the pass: between
- * the heaps the lock is free. A pass stops clearing SCRUB_HOLD_US after
- * it took the lock of the heap it clears in, checked every SCRUB_SLICE
- * bytes: the LP RAM heap clears at about 120 us per KB, so a check every
- * 1 KB from the pass's start let a hold reach 250 to 320 us. */
-#define SCRUB_CHUNK     (64 * 1024)
-#define SCRUB_SLICE     256
-#define SCRUB_HOLD_US   200
-#define TLSF_FREE_HEAD  (2 * sizeof(void *))
-#define TLSF_FREE_TAIL  sizeof(void *)
-
-typedef struct {
-    int heap;                   /* the heap (1, 2, ... in walk order) this pass works in */
-    uintptr_t after;            /* and its free bytes from here on */
-    int cur;                    /* the heap the walk is in */
-    intptr_t cur_start;
-    size_t budget, bytes;
-    uint32_t hold;              /* cycles a pass may hold a heap's lock */
-    uint32_t c0, c1;            /* cycle count at the heap's first and last block */
-    bool full;                  /* the pass's budget is used up */
-} scrub_t;
-
-static unsigned s_passes;
-static int64_t s_pass_max;      /* the longest pass, us */
-static uint32_t s_hold_max;     /* the longest hold of a heap's lock, cycles */
-static intptr_t s_hold_heap;    /* in this heap */
-
-/* the walk left a heap: how long its lock was held */
-static void scrub_heap_done(scrub_t *s)
-{
-    if (!s->cur_start) return;
-    uint32_t c = s->c1 - s->c0;
-    if (c > s_hold_max) {
-        s_hold_max = c;
-        s_hold_heap = s->cur_start;
-    }
-}
-
-/* heap_caps_walk: false ends the walk of the current heap only */
-static bool scrub_block(walker_heap_into_t h, walker_block_info_t b, void *user)
-{
-    scrub_t *s = user;
-    uint32_t now = esp_cpu_get_cycle_count();
-    if (h.start != s->cur_start) {
-        scrub_heap_done(s);
-        s->cur_start = h.start;
-        s->cur++;
-        s->c0 = now;
-    }
-    s->c1 = now;
-    if (s->full || s->cur < s->heap) return false;
-    if (s->cur > s->heap) {
-        /* the heap before is done: this pass goes on here */
-        s->heap = s->cur;
-        s->after = 0;
-    }
-    if (b.used || b.size <= TLSF_FREE_HEAD + TLSF_FREE_TAIL) return true;
-    uintptr_t lo = (uintptr_t)b.ptr + TLSF_FREE_HEAD;
-    uintptr_t hi = (uintptr_t)b.ptr + b.size - TLSF_FREE_TAIL;
-    if (hi <= s->after) return true;
-    if (lo < s->after) lo = s->after;
-    /* at least one slice per pass, then while the hold allows */
-    while (lo < hi && s->budget) {
-        size_t n = hi - lo;
-        if (n > s->budget) n = s->budget;
-        if (n > SCRUB_SLICE) n = SCRUB_SLICE;
-        memset((void *)lo, 0, n);
-        lo += n;
-        s->bytes += n;
-        s->budget -= n;
-        if (esp_cpu_get_cycle_count() - s->c0 >= s->hold) s->budget = 0;
-    }
-    s->c1 = esp_cpu_get_cycle_count();
-    s->after = lo;
-    s->full = s->budget == 0;
-    return !s->full;
-}
-
-static size_t scrub_free_heap(void)
-{
-    scrub_t s = { .heap = 1, .hold = SCRUB_HOLD_US * esp_rom_get_cpu_ticks_per_us() };
-    s_pass_max = 0;
-    s_hold_max = 0;
-    s_hold_heap = 0;
-    for (unsigned pass = 1;; pass++) {
-        s.cur = 0;
-        s.cur_start = 0;
-        s.full = false;
-        s.budget = SCRUB_CHUNK;
-        int64_t t = esp_timer_get_time();
-        heap_caps_walk(MALLOC_CAP_8BIT, scrub_block, &s);
-        scrub_heap_done(&s);
-        t = esp_timer_get_time() - t;
-        if (t > s_pass_max) s_pass_max = t;
-        s_passes = pass;
-        if (!s.full) break;     /* the walk reached the end of the last heap */
-        if ((pass & 15) == 0) vTaskDelay(1);
-    }
-    return s.bytes;
-}
-
 /* Plain NVS: the core keeps its state in namespace "simplego". Encrypted
  * NVS needs the P4's own eFuse key setup (a later step). */
 static esp_err_t nvs_init(void)
@@ -320,11 +208,14 @@ static esp_err_t nvs_init(void)
  * stopped its loops (ui_lock.c). Everything that held the profile goes,
  * in this order: the events and the pages (they use the core's memory),
  * the network, the core with every key and heap block of it, the free
- * stack of this task, all free RAM. Then the core starts again as at
- * boot, the profile locked. False: something did not stop. */
+ * stack of this task, the shared block. Then all free RAM is zeroed
+ * (Phone 19h: on a task of its own, p4_scrub.c) while the core starts
+ * again as at boot, the profile locked; app_main waits for the zeroing
+ * only before it loads a profile again. False: something did not stop. */
 static bool lock_in_place(void)
 {
     int64_t t0 = esp_timer_get_time();
+    int64_t tap = ui_lock_started_us();
     /* Phone 18: no download, no decode, before anything else goes */
     if (!p4_files_stop()) return false;
     /* Phone 19d: Tor's start (simulated in test builds) ends */
@@ -346,12 +237,12 @@ static bool lock_in_place(void)
     if (ta < 0) ESP_LOGE(TAG, "lock: the shared block is still held (%s): not zeroed",
                          sg_mem_arena_user_name(sg_mem_arena_holder()));
     int64_t tb = esp_timer_get_time();
-    size_t z = scrub_free_heap();
-    int64_t t2 = esp_timer_get_time();
+    p4_scrub_start();
     ESP_LOGI(TAG, "lock steps (ms after the start): events %lld, UI %lld, Wi-Fi %lld, core %lld, "
-             "shared block %lld, RAM %lld",
+             "shared block %lld; the keys zeroed %lld ms after the lock was tapped, the core's part took %lld ms",
              (long long)((te - t0) / 1000), (long long)((tu - t0) / 1000), (long long)((tw - t0) / 1000),
-             (long long)((t1 - t0) / 1000), (long long)((tb - t0) / 1000), (long long)((t2 - t0) / 1000));
+             (long long)((t1 - t0) / 1000), (long long)((tb - t0) / 1000),
+             (long long)(tap ? (t1 - tap) / 1000 : -1), (long long)((t1 - tw) / 1000));
     if (ta >= 0) ESP_LOGI(TAG, "lock: the shared block (%u KB) zeroed in %lld ms",
                           (unsigned)(sg_mem_arena_size() / 1024), (long long)(ta / 1000));
     p4_platform_register();
@@ -360,13 +251,9 @@ static bool lock_in_place(void)
     simplego_core_mount_storage();
     ui_lock_rearm();
     int64_t t3 = esp_timer_get_time();
-    ESP_LOGI(TAG, "locked in place in %lld ms: taken down %lld ms, %u KB free RAM zeroed in %lld ms "
-             "(%u passes, the longest %lld us, a heap's lock held at most %lu us, in the heap at %p), the core "
-             "again %lld ms", (long long)((t3 - t0) / 1000), (long long)((t1 - t0) / 1000), (unsigned)(z / 1024),
-             (long long)((t2 - t1) / 1000), s_passes, (long long)s_pass_max,
-             (unsigned long)(s_hold_max / esp_rom_get_cpu_ticks_per_us()), (void *)s_hold_heap,
-             (long long)((t3 - t2) / 1000));
-    mem_report("locked");
+    ESP_LOGI(TAG, "locked in place in %lld ms: taken down %lld ms, the core again %lld ms (the free RAM "
+             "is zeroed meanwhile)", (long long)((t3 - t0) / 1000), (long long)((t1 - t0) / 1000),
+             (long long)((t3 - tb) / 1000));
     p4_board_stream_log("while the profile was taken apart", t0);
     return true;
 }
@@ -461,6 +348,11 @@ void app_main(void)
     for (;;) {
         if (pb == SG_PROFILE_LOCKED) {
             ui_lock_wait();
+            /* Phone 19h: the free RAM of the last profile zeroed before
+             * anything of this one is loaded (it is done long before an
+             * unlock's check ends: then this does not wait) */
+            int64_t w = p4_scrub_wait();
+            if (w > 0) ESP_LOGI(TAG, "unlock: waited %lld ms for the zeroing of the free RAM", (long long)(w / 1000));
             mem_report("unlocked");
         }
         /* Phone 19d: Argon2id has handed the shared block back: Tor's

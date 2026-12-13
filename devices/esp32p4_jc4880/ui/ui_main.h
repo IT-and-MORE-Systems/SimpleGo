@@ -116,6 +116,10 @@ void ui_lock_event(const sg_event_t *e);
 /** app_main, after simplego_core_run returned: blocks until a lock. */
 void ui_lock_wait_closed(void);
 
+/** When the last Deactivated lock began (esp_timer us: the tap, or the
+ *  call of ui_lock_now), for the lock's timings */
+int64_t ui_lock_started_us(void);
+
 /** app_main, the core stopped: the UI's part of the lock. Jobs of the
  *  worker end, every page and image cache goes, the buffers that held
  *  pages and the free stack of the LVGL task and the worker are zeroed,

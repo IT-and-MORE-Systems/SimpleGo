@@ -129,6 +129,7 @@ static volatile bool s_cleanup_pending;
  * files or records; the next unlock starts it again (CLEANUP_REC) */
 static volatile bool s_cleanup_stop;
 static volatile bool s_cleanup_running;
+static bool s_cleanup_started;          /* a cleanup task was created in this run */
 
 /* ============================================================
  * Small helpers
@@ -1132,8 +1133,9 @@ bool sg_profile_stop_cleanup(uint32_t timeout_ms)
         if (t >= timeout_ms) return false;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    /* the task deletes itself right after: its last code is not ours */
-    vTaskDelay(pdMS_TO_TICKS(20));
+    /* the task deletes itself right after: its last code is not ours.
+     * Phone 19h: only if one ran; this wait was 20 ms of every lock */
+    if (s_cleanup_started) vTaskDelay(pdMS_TO_TICKS(20));
     return true;
 }
 
@@ -1144,6 +1146,7 @@ void sg_profile_start_cleanup(void)
     if (!s_cleanup_pending && !smp_storage_exists(CLEANUP_REC)) return;
     started = true;
     s_cleanup_running = true;
+    s_cleanup_started = true;
     /* internal RAM stack: it writes NVS */
     if (xTaskCreatePinnedToCore(cleanup_task, "sg_cleanup", 6144, NULL, 1, NULL, 1) != pdPASS) {
         started = false;

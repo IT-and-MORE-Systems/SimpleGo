@@ -740,7 +740,7 @@ size_t ui_emoji_expand(const char *disp, char *out, size_t cap)
  * the fonts
  * ====================================================================*/
 
-#define FONTS_MAX 8
+#define FONTS_MAX 16
 
 typedef struct {
     const lv_font_t *base;

@@ -139,7 +139,9 @@ static bool inside(lv_obj_t *o, const lv_area_t *co)
         lv_area_t a = ch->coords;
         int32_t ext = lv_obj_get_ext_draw_size(ch);
         lv_area_increase(&a, ext, ext);
-        if (!lv_area_is_in(&a, co, 0) || !inside(ch, co)) return false;
+        /* Phone 19j: an object that clips (a sideways scroller) shows
+         * nothing outside itself, whatever its content's size */
+        if (!lv_area_is_in(&a, co, 0) || (lv_obj_is_overflow_visible(ch) && !inside(ch, co))) return false;
     }
     return true;
 }

@@ -1348,6 +1348,13 @@ static bool s_sum_read;         /* read since the history engine started */
 static SemaphoreHandle_t s_sum_lock;
 static StaticSemaphore_t s_sum_lock_buf;
 
+static sg_preview_filter_t s_preview_filter;
+
+void sg_history_set_preview_filter(sg_preview_filter_t filter)
+{
+    s_preview_filter = filter;
+}
+
 /* The message on one line, cut at a UTF-8 character */
 static void sum_preview(char *dst, const history_message_t *m)
 {
@@ -1355,6 +1362,9 @@ static void sum_preview(char *dst, const history_message_t *m)
     if (!(m->flags & HISTORY_FLAG_DELETED)) {
         size_t len = strnlen(m->text, sizeof(m->text));
         if (m->text_len < len) len = m->text_len;
+        /* the whole text goes to the device's filter: cut first, a
+         * secret's markup could be lost and the secret shown */
+        if (s_preview_filter && s_preview_filter(m->flags, m->text, len, dst, SG_CHAT_PREVIEW_MAX)) return;
         for (size_t i = 0; i < len && n < SG_CHAT_PREVIEW_MAX - 1; i++) {
             char c = m->text[i];
             dst[n++] = (c == '\n' || c == '\r' || c == '\t') ? ' ' : c;

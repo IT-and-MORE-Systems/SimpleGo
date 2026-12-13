@@ -361,6 +361,14 @@ void sg_history_set_display_marks(bool on);
  *  receipt is sent). Such a batch does not mark the messages read. */
 void sg_history_set_live(bool on);
 
+/** Phone 19j: a device that draws SimpleX's message formatting gives the
+ *  chat summaries' preview itself (the text without its markup, secrets
+ *  replaced): the filter returns true with out (cap bytes with the NUL)
+ *  written, false to keep the core's. Set it before
+ *  sg_chat_summaries_load(); it runs on that task and the App Task. */
+typedef bool (*sg_preview_filter_t)(uint8_t flags, const char *text, size_t len, char *out, size_t cap);
+void sg_history_set_preview_filter(sg_preview_filter_t filter);
+
 /*============================================================================
  * INFO RECORDS
  *

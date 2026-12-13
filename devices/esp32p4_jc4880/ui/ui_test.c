@@ -45,6 +45,7 @@
  *                            blobs, or sector erases and writes in the
  *                            unused tor_state partition); stop: at once
  *   xipinfo                  code from PSRAM or flash, the cache arbitration
+ *   emoji                    what the emoji images hold in PSRAM
  *   wifi-drop                drop the Wi-Fi association once
  *   wifi-off MS              Wi-Fi off for MS ms (1 to 120 s), then on
  *                            again (GO's offline look, Phone 17b)
@@ -1706,6 +1707,10 @@ bool ui_test_line(const char *line)
         if (!ok) ESP_LOGW(TAG, "flashload: nvs|erase MS (100 to 120000), stop; one at a time");
     } else if (strcmp(line, "xipinfo") == 0) {
         xipinfo();
+    } else if (strcmp(line, "emoji") == 0) {
+        lvgl_port_lock(0);
+        ui_emoji_report();
+        lvgl_port_unlock();
     } else if (p4_files_test_line(line)) {
         /* Phone 18: files sha, keep, scan, nocard, card */
     } else if (sscanf(line, "files benchp %d", &a) == 1) {

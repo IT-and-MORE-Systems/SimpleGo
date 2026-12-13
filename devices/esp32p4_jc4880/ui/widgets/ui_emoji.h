@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "lvgl.h"
+#include "sdkconfig.h"
 
 #define UI_EMOJI_PUA        0xF0000u    /* emoji i: U+F0000 + i */
 #define UI_EMOJI_PH         0xFFFFDu    /* not in the set */
@@ -126,5 +127,9 @@ void ui_emoji_pal_view(int sec);
 /** The palette is hidden or gone: every palette and tab image zeroed and
  *  freed, now or once nothing moves */
 void ui_emoji_pal_release(bool now);
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+void ui_emoji_report(void);
+#endif
 
 #endif /* UI_EMOJI_H */

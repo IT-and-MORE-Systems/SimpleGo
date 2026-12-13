@@ -1076,6 +1076,24 @@ void ui_emoji_profile_close(void)
     }
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 19g: what the emoji images hold in PSRAM: images and pixel bytes
+ * per size, the arena blocks behind them and the pointer tables */
+void ui_emoji_report(void)
+{
+    size_t chunks = 0;
+    for (int i = 0; i < SZ_N; i++) chunks += s_arena[i].n;
+    for (int i = 0; i < PAL_SECS; i++) chunks += s_pal_arena[i].n;
+    size_t tables = 0;
+    for (int i = 0; i < SZ_N; i++) if (s_img[i]) tables += s_n * sizeof(lv_image_dsc_t *);
+    ESP_LOGI(TAG, "report: text %d (%u KB), tabs %d (%u KB), palette %d (%u KB); "
+             "blocks %u (%u KB), tables %u KB", s_img_count[SZ_TEXT], (unsigned)(s_img_bytes[SZ_TEXT] / 1024),
+             s_img_count[SZ_TAB], (unsigned)(s_img_bytes[SZ_TAB] / 1024),
+             s_img_count[SZ_PAL], (unsigned)(s_img_bytes[SZ_PAL] / 1024),
+             (unsigned)chunks, (unsigned)(chunks * (ARENA_CHUNK / 1024)), (unsigned)(tables / 1024));
+}
+#endif
+
 /* ---- the palette's images (Phone 17b) ---- */
 
 const lv_image_dsc_t *ui_emoji_pal_img(uint16_t idx, int sec)

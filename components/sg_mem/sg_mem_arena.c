@@ -20,14 +20,6 @@
 
 #define POLL_MS 20      /* a waiting take looks again this often */
 
-/* Phone 19d: lending (Tor's start) only where the block exists: the
- * T-Deck (ESP32-S3) never reserves one, and its image must not grow */
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-#define SG_MEM_LEND 0
-#else
-#define SG_MEM_LEND 1
-#endif
-
 static uint8_t *s_base;
 static size_t s_size;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -36,12 +28,6 @@ static sg_arena_user_t s_waiter;        /* SG_ARENA_NONE: nobody waits */
 static SemaphoreHandle_t s_freed;       /* given at every give */
 static sg_arena_reclaim_cb_t s_reclaim[SG_ARENA_USERS];
 static sg_mem_arena_stats_t s_st;
-/* the lent block (sg_mem_lend) */
-static sg_mem_lend_reclaim_cb_t s_lend_cb;
-static void *s_lend_ctx;
-static int64_t s_lend_t0;
-static sg_mem_lend_stats_t s_lst;
-static bool lend_reclaim(sg_arena_user_t who, uint32_t wait_ms, bool keep);
 
 /* zero n bytes from p in PSRAM: the cache's lines written back */
 static uint32_t zero(uint8_t *p, size_t n)
@@ -148,13 +134,10 @@ sg_arena_user_t sg_mem_arena_holder(void)
 
 const char *sg_mem_arena_user_name(sg_arena_user_t u)
 {
-    static const char *const names[] = {
+    static const char *const names[SG_ARENA_USERS] = {
         "none", "Argon2id", "page change", "image decoding", "the lock's wipe",
-#if SG_MEM_LEND
-        "lent (Tor's start)",
-#endif
     };
-    return u < sizeof(names) / sizeof(names[0]) ? names[u] : "?";
+    return u < SG_ARENA_USERS ? names[u] : "?";
 }
 
 void sg_mem_arena_on_reclaim(sg_arena_user_t holder, sg_arena_reclaim_cb_t cb)
@@ -190,10 +173,6 @@ bool sg_mem_arena_reclaim(sg_arena_user_t who, uint32_t wait_ms)
 int64_t sg_mem_arena_wipe(uint32_t wait_ms)
 {
     if (!s_base) return 0;
-    /* Phone 19d: a lent block comes back at once (the borrower is asked) */
-#if SG_MEM_LEND
-    if (s_holder == SG_ARENA_LENT && !lend_reclaim(SG_ARENA_WIPE, wait_ms, true)) return -1;
-#endif
     if (!sg_mem_arena_take(SG_ARENA_WIPE, wait_ms)) return -1;
     int64_t t = esp_timer_get_time();
     zero(s_base, s_size);
@@ -213,99 +192,6 @@ void sg_mem_arena_stats(sg_mem_arena_stats_t *out)
     portEXIT_CRITICAL(&s_mux);
 }
 
-/* ---- Lending (Phone 19d) ---- */
-
-/* the arena's ask: only an ask to hand it back now reaches the borrower;
- * a take that waits (the decoder) waits for the return */
-static void lend_asked(bool now)
-{
-    if (!now) return;
-    sg_mem_lend_reclaim_cb_t cb = s_lend_cb;
-    if (cb) cb(s_lend_ctx);
-}
-
-void *sg_mem_lend(size_t *size, sg_mem_lend_reclaim_cb_t reclaim, void *ctx)
-{
-    if (size) *size = 0;
-    if (!s_base) return NULL;
-    s_reclaim[SG_ARENA_LENT] = lend_asked;
-    portENTER_CRITICAL(&s_mux);
-    /* a lend that cleared the block first (sg_mem_arena_reclaim(SG_ARENA_LENT))
-     * waits as SG_ARENA_LENT */
-    bool got = s_holder == SG_ARENA_NONE && (s_waiter == SG_ARENA_NONE || s_waiter == SG_ARENA_LENT);
-    if (got) {
-        if (s_waiter == SG_ARENA_LENT) s_waiter = SG_ARENA_NONE;
-        s_holder = SG_ARENA_LENT;
-        s_st.takes[SG_ARENA_LENT]++;
-        s_lend_cb = reclaim;
-        s_lend_ctx = ctx;
-        s_lst.lends++;
-    } else {
-        s_st.busy[SG_ARENA_LENT]++;
-    }
-    portEXIT_CRITICAL(&s_mux);
-    if (!got) return NULL;
-    s_lend_t0 = esp_timer_get_time();
-    if (size) *size = s_size;
-    return s_base;
-}
-
-int64_t sg_mem_lend_return(void)
-{
-    if (!s_base || s_holder != SG_ARENA_LENT) return 0;
-    /* the borrower's bytes are unknown: all of the block */
-    uint32_t us = zero(s_base, s_size);
-    portENTER_CRITICAL(&s_mux);
-    s_st.zero_bytes_last = s_size;
-    s_st.zero_us_last = us;
-    if (us > s_st.zero_us_max) s_st.zero_us_max = us;
-    if (s_size > s_st.dirty_max) s_st.dirty_max = s_size;
-    s_lst.returns++;
-    s_lst.zero_us_last = us;
-    s_lst.lent_us_last = esp_timer_get_time() - s_lend_t0;
-    s_lend_cb = NULL;
-    s_lend_ctx = NULL;
-    s_holder = SG_ARENA_NONE;
-    portEXIT_CRITICAL(&s_mux);
-    xSemaphoreGive(s_freed);
-    return us ? us : 1;
-}
-
-bool sg_mem_lent(void)
-{
-    return s_base && s_holder == SG_ARENA_LENT;
-}
-
-/* the lent block back for who: the arena's reclaim marks who waiting (no
- * new take or lend meanwhile) and calls lend_asked(true). keep: who takes
- * the block next (its take ends the wait); else the mark goes. */
-static bool lend_reclaim(sg_arena_user_t who, uint32_t wait_ms, bool keep)
-{
-    if (!sg_mem_lent()) return true;
-    portENTER_CRITICAL(&s_mux);
-    s_lst.reclaims++;
-    portEXIT_CRITICAL(&s_mux);
-    bool ok = sg_mem_arena_reclaim(who, wait_ms) || !sg_mem_lent();
-    portENTER_CRITICAL(&s_mux);
-    if (!ok) s_lst.reclaim_fails++;
-    if ((!ok || !keep) && s_waiter == who) s_waiter = SG_ARENA_NONE;
-    portEXIT_CRITICAL(&s_mux);
-    if (!keep) xSemaphoreGive(s_freed);     /* a take that waited looks again */
-    return ok;
-}
-
-bool sg_mem_reclaim(uint32_t wait_ms)
-{
-    return lend_reclaim(SG_ARENA_WIPE, wait_ms, false);
-}
-
-void sg_mem_lend_stats(sg_mem_lend_stats_t *out)
-{
-    portENTER_CRITICAL(&s_mux);
-    *out = s_lst;
-    portEXIT_CRITICAL(&s_mux);
-}
-
 /* ---- Argon2id's memory (sg_argon2_mman.h, libsodium's argon2-core.c) ----
  * Its 9 MB come from the block; if the block stays held, from the heap.
  * Both are zeroed when Argon2id is done (libsodium itself does not). */
@@ -319,11 +205,6 @@ void *sg_argon2_mmap(void *addr, size_t len, int prot, int flags, int fd, long o
     (void)flags;
     (void)fd;
     (void)off;
-    /* Phone 19d: a calculation check needs the block now, a lent one too
-     * (Tor's start gives it back; a 9 MB heap block is rare by then) */
-#if SG_MEM_LEND
-    if (len <= s_size && s_holder == SG_ARENA_LENT) lend_reclaim(SG_ARENA_ARGON2, ARGON2_WAIT_MS, true);
-#endif
     if (len <= s_size && sg_mem_arena_take(SG_ARENA_ARGON2, ARGON2_WAIT_MS)) return s_base;
     void *p = heap_caps_aligned_alloc(64, len, MALLOC_CAP_SPIRAM);
     return p ? p : (void *)-1;

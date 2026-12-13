@@ -714,9 +714,37 @@ static void fps_render_cb(lv_event_t *e)
     s_fps_draw_t0 = 0;
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 19g: the longest time between two frames, and frames later than
+ * 25 ms, since ui_fps_gap_reset() (flash writes stall the code) */
+static int64_t s_gap_last;
+static uint32_t s_gap_max, s_gap_late;
+
+void ui_fps_gap_reset(void)
+{
+    s_gap_last = 0;
+    s_gap_max = s_gap_late = 0;
+}
+
+void ui_fps_gap_get(uint32_t *max_us, uint32_t *late)
+{
+    *max_us = s_gap_max;
+    *late = s_gap_late;
+}
+#endif
+
 void ui_fps_frame(void)
 {
     s_frames++;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    int64_t now = esp_timer_get_time();
+    if (s_gap_last) {
+        uint32_t gap = (uint32_t)(now - s_gap_last);
+        if (gap > s_gap_max) s_gap_max = gap;
+        if (gap > 25000) s_gap_late++;
+    }
+    s_gap_last = now;
+#endif
 }
 
 uint32_t ui_fps_frames(void)

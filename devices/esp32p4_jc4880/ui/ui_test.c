@@ -39,6 +39,12 @@
  *                            unlock (arm) or now; off; reduced 0|1; pause 0|1;
  *                            restart (Tor again after a Cancel); state
  *   mem                      memory (internal, PSRAM, LVGL)
+ *   mon start|read           Phone 19g: frames, the longest gap between two
+ *                            and the lowest free memory between the two
+ *   flashload nvs|erase MS   flash writes for MS ms in the background (NVS
+ *                            blobs, or sector erases and writes in the
+ *                            unused tor_state partition); stop: at once
+ *   xipinfo                  code from PSRAM or flash, the cache arbitration
  *   wifi-drop                drop the Wi-Fi association once
  *   wifi-off MS              Wi-Fi off for MS ms (1 to 120 s), then on
  *                            again (GO's offline look, Phone 17b)
@@ -66,6 +72,7 @@
 #include "esp_partition.h"
 #include "esp_memory_utils.h"
 #include "nvs.h"
+#include "soc/cache_struct.h"
 
 #include <stdarg.h>
 #include <string.h>
@@ -1342,6 +1349,115 @@ static void pinch(int cx, int cy, int d0, int d1, int ms)
     p4_board_touch_inject(-1, NULL, NULL);
 }
 
+/* ======================================================================
+ * Phone 19g: measuring code from flash against code from PSRAM
+ * ====================================================================*/
+
+static uint32_t s_mon_f0;
+static int64_t s_mon_t0;
+
+static void mon_start(void)
+{
+    heap_caps_monitor_local_minimum_free_size_stop();
+    heap_caps_monitor_local_minimum_free_size_start();
+    ui_fps_gap_reset();
+    s_mon_f0 = ui_fps_frames();
+    s_mon_t0 = esp_timer_get_time();
+}
+
+static void mon_read(void)
+{
+    uint32_t gap, late, f = ui_fps_frames() - s_mon_f0;
+    int64_t ms = (esp_timer_get_time() - s_mon_t0) / 1000;
+    ui_fps_gap_get(&gap, &late);
+    ESP_LOGI(TAG, "MON: %lu frames in %lld ms, longest gap %lu us, %lu later than 25 ms; PSRAM free %u lowest %u; "
+             "internal free %u lowest %u", (unsigned long)f, (long long)ms, (unsigned long)gap, (unsigned long)late,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    heap_caps_monitor_local_minimum_free_size_stop();
+}
+
+#define FLASHLOAD_BLOB      600         /* about a ratchet record */
+#define FLASHLOAD_SECTOR    4096
+static volatile bool s_fl_run, s_fl_stop;
+static bool s_fl_erase;
+static uint32_t s_fl_ms;
+
+static void flashload_task(void *arg)
+{
+    (void)arg;
+    uint8_t *buf = heap_caps_malloc(FLASHLOAD_SECTOR, MALLOC_CAP_INTERNAL);
+    const esp_partition_t *part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, "tor_state");
+    nvs_handle_t h = 0;
+    bool ok = buf && (s_fl_erase ? part != NULL : nvs_open("xiptest", NVS_READWRITE, &h) == ESP_OK);
+    uint32_t n = 0, fail = 0, sector = 0;
+    int64_t max = 0, sum = 0, end = esp_timer_get_time() + s_fl_ms * 1000LL;
+    while (ok && !s_fl_stop && esp_timer_get_time() < end) {
+        memset(buf, (int)(n & 0xFF), FLASHLOAD_SECTOR);
+        int64_t t = esp_timer_get_time();
+        esp_err_t err;
+        if (s_fl_erase) {
+            size_t off = (sector++ % (part->size / FLASHLOAD_SECTOR)) * FLASHLOAD_SECTOR;
+            err = esp_partition_erase_range(part, off, FLASHLOAD_SECTOR);
+            if (err == ESP_OK) err = esp_partition_write(part, off, buf, FLASHLOAD_SECTOR);
+        } else {
+            err = nvs_set_blob(h, "blob", buf, FLASHLOAD_BLOB);
+            if (err == ESP_OK) err = nvs_commit(h);
+        }
+        int64_t us = esp_timer_get_time() - t;
+        if (err != ESP_OK) fail++;
+        if (us > max) max = us;
+        sum += us;
+        n++;
+        vTaskDelay(pdMS_TO_TICKS(s_fl_erase ? 250 : 40));
+    }
+    if (h) {
+        nvs_erase_all(h);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "flashload %s: %lu writes (%lu failed), longest %lld us, average %lld us%s",
+             s_fl_erase ? "erase" : "nvs", (unsigned long)n, (unsigned long)fail, (long long)max,
+             (long long)(n ? sum / n : 0), ok ? "" : ": could not start");
+    free(buf);
+    s_fl_run = false;
+    vTaskDelete(NULL);
+}
+
+static bool do_flashload(const char *s)
+{
+    if (strcmp(s, "stop") == 0) {
+        s_fl_stop = true;
+        return true;
+    }
+    int ms = 0;
+    bool erase = sscanf(s, "erase %d", &ms) == 1;
+    if (!erase && sscanf(s, "nvs %d", &ms) != 1) return false;
+    if (s_fl_run || ms < 100 || ms > 120000) return false;
+    s_fl_erase = erase;
+    s_fl_ms = (uint32_t)ms;
+    s_fl_stop = false;
+    s_fl_run = true;
+    if (xTaskCreatePinnedToCore(flashload_task, "flashload", 4096, NULL, 2, NULL, 0) != pdPASS) s_fl_run = false;
+    return s_fl_run;
+}
+
+static void xipinfo(void)
+{
+#if CONFIG_SPIRAM_XIP_FROM_PSRAM
+    const char *from = "PSRAM (XIP on)";
+#else
+    const char *from = "flash (XIP off)";
+#endif
+    ESP_LOGI(TAG, "xipinfo: code from %s; cache arbitration L1 data %lu, L1 instruction %lu, L2 %lu", from,
+             (unsigned long)CACHE.l1_dcache_ctrl.l1_dcache_undef_op,
+             (unsigned long)CACHE.l1_icache_ctrl.l1_icache_undef_op,
+             (unsigned long)CACHE.l2_cache_ctrl.l2_cache_undef_op);
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
@@ -1581,6 +1697,15 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();
+    } else if (strcmp(line, "mon start") == 0) {
+        mon_start();
+    } else if (strcmp(line, "mon read") == 0) {
+        mon_read();
+    } else if (strncmp(line, "flashload ", 10) == 0) {
+        ok = do_flashload(line + 10);
+        if (!ok) ESP_LOGW(TAG, "flashload: nvs|erase MS (100 to 120000), stop; one at a time");
+    } else if (strcmp(line, "xipinfo") == 0) {
+        xipinfo();
     } else if (p4_files_test_line(line)) {
         /* Phone 18: files sha, keep, scan, nocard, card */
     } else if (sscanf(line, "files benchp %d", &a) == 1) {

@@ -191,6 +191,10 @@ void ui_fps_start(void);
 void ui_fps_stop(void);
 void ui_fps_frame(void);
 uint32_t ui_fps_frames(void);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+void ui_fps_gap_reset(void);
+void ui_fps_gap_get(uint32_t *max_us, uint32_t *late);
+#endif
 
 /* ---- LVGL heap (PSRAM, ui_lv_mem.c) ---- */
 

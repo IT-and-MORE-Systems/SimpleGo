@@ -1,0 +1,7 @@
+# Phone 19i: overlay for the comparison build with code and constants copied
+# into PSRAM at boot and run from there (esp-idf XIP from PSRAM on, the P4
+# default until Phone 19h). Not the default: chosen with
+#   idf.py -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;devices/esp32p4_jc4880/sdkconfig.defaults.xip" build
+# (a build folder with an older sdkconfig keeps its value: use a new one).
+# It costs about 4.3 MB of PSRAM and makes a few UI motions 3 to 8 fps faster.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y

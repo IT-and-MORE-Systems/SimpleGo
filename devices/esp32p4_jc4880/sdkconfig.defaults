@@ -19,7 +19,11 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_250M=y
-CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Phone 19i: code and constants run from flash through the cache (XIP from
+# PSRAM off, the default since 19i): 4.3 MB more PSRAM for Tor and the
+# chats (Phone 19g/19h measurements). For a comparison build with code in
+# PSRAM add sdkconfig.defaults.xip.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=n
 # Phone 15b: no PSRAM memory test at boot (350 ms to the first frame)
 CONFIG_SPIRAM_MEMTEST=n
 # lwIP buffers in PSRAM first: internal RAM is short (as on the T-Deck)

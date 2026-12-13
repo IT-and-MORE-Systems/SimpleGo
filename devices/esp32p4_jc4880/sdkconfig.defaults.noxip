@@ -1,6 +1,0 @@
-# Phone 19g: overlay for the comparison build with code and constants in
-# flash instead of PSRAM (esp-idf XIP from PSRAM off), everything else as
-# the build it is put on. Not the default: chosen with
-#   idf.py -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;devices/esp32p4_jc4880/sdkconfig.defaults.noxip" build
-# (a build folder with an older sdkconfig keeps its value: use a new one).
-CONFIG_SPIRAM_XIP_FROM_PSRAM=n

@@ -22,6 +22,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_emoji.h"
+#include "widgets/ui_bcache.h"
 #include "p4_files.h"
 #include "sg_files.h"
 #include "p4_board.h"
@@ -759,6 +760,13 @@ static void fb_draw(fb_t *f)
     if (is_picture(f) && f->pic && f->pic_st == P4_PIC_TOO_LARGE) status_line(b, S_FILE_TOO_LARGE);
     vault_line(f, b);
     if (is_picture(f)) time_meta(f, b);
+    /* Phone 19i: a finished picture or file is drawn from its finished
+     * pictures; one still loading or decoding moves on its own */
+    ui_bcache_set_corner(b, k);
+    bool moving = f->f.state == P4_FILE_LOADING || f->f.state == P4_FILE_QUEUED ||
+                  f->f.state == P4_FILE_WAITING || f->parked ||
+                  (is_picture(f) && (f->pic_st == P4_PIC_WAIT || (f->prev && f->prev_st == P4_PIC_WAIT)));
+    ui_bcache_hold(b, moving);
 }
 
 static bool fb_read(fb_t *f, p4_file_t *out)
@@ -817,6 +825,7 @@ lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const ch
     ui_overflow(b, 0);
     f->b = b;
     lv_obj_add_event_cb(b, fb_deleted, LV_EVENT_DELETE, f);
+    ui_bcache_attach(b, NULL);          /* Phone 19i: its corner piece comes with fb_draw */
     f->next = s_live;
     s_live = f;
     fb_draw(f);
@@ -839,6 +848,7 @@ static int fb_changed(fb_t *f, const p4_file_t *n, bool known)
 
 static void fb_progress(fb_t *f)
 {
+    ui_bcache_dirty(f->b);
     if (f->arc) lv_arc_set_value(f->arc, permille(&f->f));
     char a[16], s[16], t[48];
     ui_size_text(f->f.done, a, sizeof(a));
@@ -879,6 +889,7 @@ static bool fb_near(const fb_t *f)
 
 static void fb_park(fb_t *f)
 {
+    ui_bcache_hold(f->b, true);         /* Phone 19i: its picture's place goes to another */
     if (f->img) lv_image_set_src(f->img, NULL);
     fb_release_pics(f);
     f->parked = true;

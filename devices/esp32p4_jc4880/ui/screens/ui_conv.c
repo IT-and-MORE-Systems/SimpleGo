@@ -21,6 +21,7 @@
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_emoji_pal.h"
 #include "widgets/ui_statusbar.h"
+#include "widgets/ui_bcache.h"
 #include "ui_spring.h"
 #include "p4_memwatch.h"
 #include "p4_files.h"
@@ -576,7 +577,7 @@ static void corner_deleted(lv_event_t *e)
     lv_obj_set_user_data(k, NULL);
 }
 
-static int bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
+static lv_obj_t *bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
 {
     /* border-radius 18 18 18 6 (received) or 18 18 6 18 (own): LVGL has
      * one radius per object, so a 6 px corner piece covers the 18 px one */
@@ -593,7 +594,7 @@ static int bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
         lv_obj_add_event_cb(k, corner_deleted, LV_EVENT_DELETE, NULL);
         lv_obj_add_event_cb(b, corner_sized, LV_EVENT_SIZE_CHANGED, k);
     }
-    return 0;
+    return k;
 }
 
 /* the one-time link sent from this chat (Phone 17): the gold bubble holds
@@ -703,7 +704,7 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
     if (out) lv_obj_set_style_bg_grad(b, &s_own_grad, 0);
     ui_overflow(b, 0);
-    bubble_corner(b, bg, out);
+    lv_obj_t *corner = bubble_corner(b, bg, out);
     lv_obj_set_grid_dsc_array(b, cols, rows);
     int r = 0;
 
@@ -785,6 +786,8 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         lv_obj_set_style_pad_bottom(m, 5, 0);
     }
     lv_obj_set_grid_cell(m, LV_GRID_ALIGN_END, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+    /* Phone 19i: drawn from finished pictures while it is near the view */
+    ui_bcache_attach(b, corner);
 
     if (reactions && reactions[0]) {
         /* margin: -6px 10px 2px; padding: 3px 8px; gap 4; #161618 with a
@@ -2170,6 +2173,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_pad_hor(c->list, 16, 0);
     lv_obj_set_style_pad_bottom(c->list, 12, 0);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
+    ui_bcache_view(c->list);
     lv_obj_set_style_pad_row(c->list, 8, 0);
     ui_scroll_ver(c->list);
     lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
@@ -2242,6 +2246,7 @@ static void conv_build(ui_page_t *p)
 static void conv_destroy(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
+    ui_bcache_view(NULL);               /* Phone 19i: every bubble picture freed and zeroed */
     if (c->reload) lv_timer_delete(c->reload);
     c->reload = NULL;
     if (c->files) lv_timer_delete(c->files);
@@ -2283,6 +2288,7 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
             ui_time_clock(t->ts, tm, sizeof(tm));
             snprintf(meta, sizeof(meta), "%s · %s", tm, status_text(e->status, true));
             lv_label_set_text(t->meta, meta);
+            ui_bcache_dirty(lv_obj_get_parent(t->meta));
             found = true;
         }
         /* a reload since: the history has it with its state */

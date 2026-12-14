@@ -512,6 +512,7 @@ void ui_lock_standby(void)
     s_t0 = esp_timer_get_time();
     ESP_LOGI(TAG, "lock now: standby");
     s_state = LK_CLOSING;
+    ui_clip_wipe();                 /* Phone 18f: the copy does not outlive a Standby */
     /* the pages stay, held: they take the messages but show nothing */
     ui_nav_hold(true);
     calc_show_now();

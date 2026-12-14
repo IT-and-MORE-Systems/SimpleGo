@@ -35,6 +35,8 @@
  *   fps                      the frame rate of the last transition
  *   go hold [ms]             Phone 19e: GO held (the security centre)
  *   secmeasure               Phone 19e: every text of a security page against its box
+ *   pagemeasure              Phone 18f: every text of the page on top (and its sheet) against its box
+ *   clip                     Phone 18f: whether the clipboard holds a text (its length only)
  *   torsim arm|now [noest|block]   Phone 19d: a simulated Tor start at the next
  *                            unlock (arm) or now; off; reduced 0|1; pause 0|1;
  *                            restart (Tor again after a Cancel); state
@@ -75,11 +77,13 @@
  */
 #include "ui_main.h"
 #include "ui_spring.h"
+#include "ui_strings.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
 #include "widgets/ui_bcache.h"
+#include "widgets/ui_clip.h"
 #include "p4_display.h"
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1176,6 +1180,8 @@ static bool do_bg(const char *s)
     return !memcmp(n, &b, sizeof(b));
 }
 
+static void page_measure(void);
+
 static bool do_bgm(const char *s)
 {
     ui_bg_measure((uint32_t)atoi(s));
@@ -1212,6 +1218,11 @@ static bool do_calm(const char *s)
     }
     else if (strcmp(s, "vaultmeasure") == 0) ui_vault_measure();          /* addendum 5 */
     else if (strcmp(s, "secmeasure") == 0) ui_security_measure();         /* Phone 19e */
+    else if (strcmp(s, "pagemeasure") == 0) page_measure();               /* Phone 18f */
+    else if (strcmp(s, "clip") == 0) {                                     /* Phone 18f: its length only */
+        const char *t = ui_clip_get();
+        ESP_LOGI(TAG, "clip: %s%u bytes", t ? "" : "empty, ", (unsigned)(t ? strlen(t) : 0));
+    }
     else if (strcmp(s, "layout dock") == 0) ui_go_in_field_set(false);     /* GO in the dock */
     else if (strcmp(s, "layout field") == 0) ui_go_in_field_set(true);     /* GO in the field */
     else return false;
@@ -1253,6 +1264,57 @@ static bool do_torstart(const char *s)
     if (!ui_torstart_begin()) return false;
     ui_nav_reset(&ui_pg_torstart, 0, UI_TR_NONE);
     return true;
+}
+
+/* Phone 18f: "pagemeasure": every text of the page on top (and of a sheet
+ * over it) against its box, as secmeasure does. Texts are logged only on
+ * pages without names (Settings > Files); elsewhere numbers only. */
+static void pm_obj(lv_obj_t *o, bool quiet, int *labels, int *bad, int32_t *widest, int32_t *box)
+{
+    if (lv_obj_is_hidden(o)) return;
+    if (lv_obj_check_type(o, &lv_label_class) && lv_label_get_text(o)[0]) {
+        lv_area_t a, pa;
+        lv_obj_get_coords(o, &a);
+        lv_obj_get_coords(lv_obj_get_parent(o), &pa);
+        lv_point_t sz = { 0 };
+        lv_label_long_mode_t lm = lv_label_get_long_mode(o);
+        bool wrap = lm == LV_LABEL_LONG_MODE_WRAP;
+        int32_t w = lv_obj_get_content_width(o);
+        lv_text_get_size(&sz, lv_label_get_text(o), lv_obj_get_style_text_font(o, 0),
+                         lv_obj_get_style_text_letter_space(o, 0), 0, wrap ? w : LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_obj_t *par = lv_obj_get_parent(o);
+        bool scrolls = lv_obj_get_scroll_bottom(par) > 0 || lv_obj_get_scroll_top(par) > 0;
+        /* a name cut with dots is meant (a long file name); every other text must fit */
+        bool dots = lm == LV_LABEL_LONG_MODE_DOTS;
+        bool cut = (!dots && sz.x > w + 1) || a.x1 < pa.x1 - 1 || a.x2 > pa.x2 + 1 ||
+                   (!scrolls && (a.y1 < pa.y1 - 1 || a.y2 > pa.y2 + 1));
+        (*labels)++;
+        if (cut) (*bad)++;
+        /* the text that fills its box the most (its width as drawn) */
+        if (w > 0 && (int64_t)sz.x * (*box > 0 ? *box : 1) > (int64_t)*widest * w) {
+            *widest = sz.x;
+            *box = w;
+        }
+        // log-ok: fixed texts of Settings > Files only (quiet elsewhere), no names
+        ESP_LOGI(TAG, "pagemeasure: %s \"%s\" text %ld box %ld%s at %ld..%ld,%ld..%ld", cut ? "CUT" : "ok",
+                 quiet ? "" : lv_label_get_text(o), (long)sz.x, (long)w, dots ? " (dots)" : wrap ? " (wraps)" : "",
+                 (long)a.x1, (long)a.x2, (long)a.y1, (long)a.y2);
+    }
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n; i++) pm_obj(lv_obj_get_child(o, (int32_t)i), quiet, labels, bad, widest, box);
+}
+
+static void page_measure(void)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p) return;
+    bool quiet = strcmp(p->def->name, "files") != 0;
+    int labels = 0, bad = 0;
+    int32_t widest = 0, box = 0;
+    lv_obj_update_layout(p->root);
+    pm_obj(p->root, quiet, &labels, &bad, &widest, &box);
+    ESP_LOGI(TAG, "pagemeasure: %s (%s), %d labels, %d cut; the fullest text %ld px in a box of %ld",
+             p->def->name, ui_lang() == UI_LANG_DE ? "de" : "en", labels, bad, (long)widest, (long)box);
 }
 
 static p4_torsim_kind_t torsim_kind(const char *s)
@@ -1909,7 +1971,7 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "bgtime ", 7) == 0 || strncmp(line, "bgahead ", 8) == 0 ||
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
                strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
-               strcmp(line, "secmeasure") == 0 ||
+               strcmp(line, "secmeasure") == 0 || strcmp(line, "pagemeasure") == 0 || strcmp(line, "clip") == 0 ||
                strncmp(line, "rmrow ", 6) == 0 || strncmp(line, "strips ", 7) == 0 ||
                strncmp(line, "bcache ", 7) == 0) {
         ok = locked(do_calm, line);

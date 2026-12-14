@@ -463,6 +463,32 @@ static void prov_set(bool on)
     nvs_close(h);
 }
 
+/* The cold start provisions on Tor's thread, after simplego_tor_start_cold()
+ * returned (Phone 19t run A: "Guard state provisioning failed" 0.2 s after
+ * the start). Noted only if the start is not FAILED after PROV_WAIT_MS; on
+ * this task (internal stack: an NVS write), the start/stop lock released. */
+#define PROV_WAIT_MS 5000
+static volatile bool s_prov_check;
+
+static void prov_confirm(void)
+{
+    s_prov_check = false;
+    sg_tor_status_public_v2_t p;
+    for (int ms = 0; ms < PROV_WAIT_MS && s_tor_started; ms += 100) {
+        simplego_tor_status_public_v2(&p);
+        if (p.phase == SG_TOR_PHASE_BLOCKED && p.blocked == SG_TOR_BLOCKED_FAILED) break;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    simplego_tor_status_public_v2(&p);
+    if (p.phase == SG_TOR_PHASE_BLOCKED && p.blocked == SG_TOR_BLOCKED_FAILED) {
+        ESP_LOGE(TAG, "first start failed: the Guard state is not noted as provisioned");
+        return;
+    }
+    if (!s_tor_started) return;         /* stopped meanwhile: the next start is a first start */
+    prov_set(true);
+    ESP_LOGI(TAG, "first start: the Guard state noted as provisioned");
+}
+
 /* ---- the start report ----
  * From each start to READY (or its end), sampled every 200 ms: the phases,
  * Tor's heap (UNLOCKED class: the device is unlocked while Tor starts), the
@@ -563,8 +589,8 @@ static void ctl_task(void *arg)
     } else if (!s_tor_started && !s_offline && s_strict) {
         bool cold = !prov_get();
         int rc = cold ? simplego_tor_start_cold() : simplego_tor_start();
-        if (cold && rc == 0) prov_set(true);
         s_tor_started = rc == 0;
+        if (cold && rc == 0) s_prov_check = true;
         ESP_LOGI(TAG, "Tor's start begins (rc %d%s)", rc, cold ? ", first start: an empty Guard state" : "");
         if (s_tor_started) {
             s_start_gen++;
@@ -575,6 +601,7 @@ static void ctl_task(void *arg)
         }
     }
     xSemaphoreGive(s_ctl_mu);
+    if (s_prov_check) prov_confirm();
     vTaskDelete(NULL);
 }
 

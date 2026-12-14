@@ -1963,6 +1963,9 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "torsim", 6) == 0) {
         /* Phone 19d: torsim arm [noest|block] | off | now [noest|block] | reduced 0|1 | state */
         do_torsim(line + 6);
+    } else if (strcmp(line, "tor") == 0 || strncmp(line, "tor ", 4) == 0) {
+        /* Phone 19t: tor [cold|dirclear] */
+        p4_tor_console(line + 3);
     } else if (strcmp(line, "standby") == 0) {
         locked(do_standby, "");
     } else if (strcmp(line, "deactivate") == 0) {

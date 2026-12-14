@@ -8,6 +8,7 @@
 #include "p4_tor.h"
 
 #include <string.h>
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -647,6 +648,32 @@ static void ctl_stop_wait(void)
         ESP_LOGE(TAG, "Tor's stop was not confirmed");
 }
 #endif
+
+/* Phone 19u: Tor's region, reserved at boot while the PSRAM is in one
+ * piece (16-byte aligned, as simplego_tor_set_arena will want it) */
+static void *s_region;
+static size_t s_region_len;
+
+bool p4_tor_region_reserve(void)
+{
+#if CONFIG_SIMPLEGO_P4_TOR_REGION_KB > 0
+    if (s_region) return true;
+    size_t n = (size_t)CONFIG_SIMPLEGO_P4_TOR_REGION_KB * 1024;
+    s_region = heap_caps_aligned_calloc(16, 1, n, MALLOC_CAP_SPIRAM);
+    if (!s_region) return false;
+    s_region_len = n;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool p4_tor_region(void **base, size_t *len)
+{
+    if (base) *base = s_region;
+    if (len) *len = s_region_len;
+    return s_region != NULL;
+}
 
 void p4_tor_init(void)
 {

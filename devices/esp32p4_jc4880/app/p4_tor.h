@@ -22,6 +22,7 @@
 #define P4_TOR_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "simplego_tor_status.h"
 
@@ -43,6 +44,11 @@ bool p4_tor_view(p4_tor_view_t *out);
 
 /** Once at boot, before the first simplego_core_init() */
 void p4_tor_init(void);
+/** Phone 19u: Tor's PSRAM region (CONFIG_SIMPLEGO_P4_TOR_REGION_KB),
+ *  reserved at boot right after the shared block; false if none. The
+ *  block is not given to Tor yet (archive 0.113.0). */
+bool p4_tor_region_reserve(void);
+bool p4_tor_region(void **base, size_t *len);
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);
 /** The core's transport mode (sg_platform_t.transport_mode_changed):

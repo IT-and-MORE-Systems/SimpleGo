@@ -77,6 +77,19 @@ menu "ESP32-P4 JC4880 board"
             internal RAM first goes below N KB (CONFIG_HEAP_TASK_TRACKING
             adds the use per task). Costs a little CPU time.
 
+    config SIMPLEGO_P4_TOR_REGION_KB
+        int "Tor's PSRAM region reserved at boot, KB (0: none)"
+        default 0
+        range 0 16384
+        help
+            Phone 19u: one contiguous PSRAM block reserved at boot, right
+            after the shared block, for Tor's large allocations (Native
+            Tor's region, simplego_tor_set_arena in archive 0.113.0).
+            Until that archive it is only reserved, never given to Tor: a
+            measure of what the Phone has left beside it (8192 for the
+            planned 8 MiB). Zeroed when reserved. 0 in every build that
+            is given to anyone.
+
 endmenu
 
 # The core's options (task placement, test builds) are in

@@ -290,6 +290,14 @@ void app_main(void)
     bool arena = sg_mem_arena_reserve(SG_PROFILE_ARGON2_BYTES, true);
     ESP_LOGI(TAG, "shared block: %s %u KB in %lld ms", arena ? "reserved" : "NOT reserved",
              (unsigned)(SG_PROFILE_ARGON2_BYTES / 1024), (long long)((esp_timer_get_time() - tr) / 1000));
+#if CONFIG_SIMPLEGO_P4_TOR_REGION_KB > 0
+    /* Phone 19u: Tor's region right after it, while the PSRAM is still in
+     * one piece (only reserved until archive 0.113.0 takes it) */
+    tr = esp_timer_get_time();
+    bool region = p4_tor_region_reserve();
+    ESP_LOGI(TAG, "Tor region: %s %u KB in %lld ms", region ? "reserved" : "NOT reserved",
+             (unsigned)CONFIG_SIMPLEGO_P4_TOR_REGION_KB, (long long)((esp_timer_get_time() - tr) / 1000));
+#endif
     /* the UI images stay packed in the app image; each is unpacked into
      * PSRAM when drawn (ui_img_cache.h) */
     ui_images_unpack();

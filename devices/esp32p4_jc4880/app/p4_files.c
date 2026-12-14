@@ -57,6 +57,17 @@ static const char *TAG = "P4_FILES";
 #define RETRY_MS        5000
 #define TRIES_MAX       3           /* network errors: attempts before FAILED */
 #define LOAD_MAX        (32u * 1024 * 1024)    /* a picture read for decoding */
+#define LOAD_KEEP       (4u * 1024 * 1024)     /* Phone 18f: PSRAM that stays free when one is read */
+
+/* Phone 18f: the largest picture read for a decode now: never so large
+ * that the rest of the device (an upload's buffers, the network) finds
+ * no PSRAM (a 12 MB photo read for a 144 px tile took all of it) */
+static size_t load_max(void)
+{
+    size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    size_t m = big > LOAD_KEEP ? big - LOAD_KEEP : 0;
+    return m < LOAD_MAX ? m : LOAD_MAX;
+}
 
 typedef struct {
     bool used;
@@ -1470,7 +1481,7 @@ static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, ui
             *store_buf = true;
             return true;
         }
-        if (sg_files_ready() && sg_files_load(item, LOAD_MAX, buf, len) == SG_FILES_OK) {
+        if (sg_files_ready() && sg_files_load(item, load_max(), buf, len) == SG_FILES_OK) {
             *store_buf = true;
             return true;
         }
@@ -1510,7 +1521,7 @@ static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, ui
     }
     unlock();
     if (*buf) return true;
-    if (sg_files_ready() && sg_files_chat_load(slot, id, LOAD_MAX, buf, len) == SG_FILES_OK) {
+    if (sg_files_ready() && sg_files_chat_load(slot, id, load_max(), buf, len) == SG_FILES_OK) {
         *store_buf = true;
         return true;
     }

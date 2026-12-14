@@ -33,6 +33,10 @@ typedef struct {
     int add;
     char call_id[40];
     int ttl;
+    /* Phone 18f: the file's parts */
+    char ctype[16];
+    int has_descr, part_no, complete, duration, has_image;
+    char descr[200];
 } ev_t;
 static ev_t g_ev[MAXEV];
 static int g_n;
@@ -60,6 +64,13 @@ static void cb(const chat_event_t *e, void *ctx)
     v->add = e->add;
     cpy(v->call_id, sizeof(v->call_id), e->call_id ? e->call_id : "(null)");
     v->ttl = e->ttl;
+    cpy(v->ctype, sizeof(v->ctype), e->content_type);
+    v->has_descr = e->has_descr;
+    v->part_no = e->descr_part_no;
+    v->complete = e->descr_complete;
+    v->duration = e->duration;
+    v->has_image = e->image != NULL;
+    cpy(v->descr, sizeof(v->descr), e->descr_text);
 }
 
 static int dec(const void *b, size_t n)
@@ -188,6 +199,43 @@ int main(void)
     CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && strcmp(g_ev[0].name, "IMG_1.jpg") == 0 &&
           g_ev[0].size == 123456ULL && strcmp(g_ev[0].text, "look") == 0 &&
           strcmp(g_ev[0].msg_id, "f1") == 0 && g_ev[0].ttl == 0, "file: name, size, caption");
+    /* Phone 18f: the device's own file message and description, read back */
+    {
+        static char out[4096];
+        chat_file_msg_t fm = { .msg_id = "abc", .type = "image", .text = NULL,
+                               .preview = "data:image/png;base64,AAAA", .duration = -1,
+                               .name = "IMG_20261214_093507.jpg", .size = 30876 };
+        int n = smp_chat_file_msg_json(out, sizeof(out), &fm);
+        r = n > 0 ? dec(out, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && strcmp(g_ev[0].name, "IMG_20261214_093507.jpg") == 0 &&
+              g_ev[0].size == 30876ULL && strcmp(g_ev[0].ctype, "image") == 0 && g_ev[0].has_image &&
+              g_ev[0].has_descr && g_ev[0].part_no == 0 && !g_ev[0].complete && strcmp(g_ev[0].msg_id, "abc") == 0,
+              "own file: x.msg.new with an empty part 0 of its description");
+        chat_file_msg_t vm = { .msg_id = "v1", .type = "video", .preview = "data:image/png;base64,AA",
+                               .duration = 12, .name = "VID_1.mov", .size = 5 };
+        n = smp_chat_file_msg_json(out, sizeof(out), &vm);
+        r = n > 0 ? dec(out, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE && g_ev[0].duration == 12 && strcmp(g_ev[0].ctype, "video") == 0,
+              "own file: a video with its duration");
+        chat_file_msg_t qm = { .msg_id = "q\"1", .type = "file", .duration = -1, .name = "a \"b\".txt", .size = 1 };
+        n = smp_chat_file_msg_json(out, sizeof(out), &qm);
+        r = n > 0 ? dec(out, (size_t)n) : -1;
+        CHECK(r == 1 && strcmp(g_ev[0].name, "a \"b\".txt") == 0 && strcmp(g_ev[0].msg_id, "q\"1") == 0,
+              "own file: names escaped");
+        const char *yaml = "chunkSize: 64kb\ndigest: AA==\nparty: recipient\n";
+        n = smp_chat_file_descr_json(out, sizeof(out), "m2", "abc", yaml, strlen(yaml), 1, true);
+        r = n > 0 ? dec(out, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].type == CHAT_EV_FILE_DESCR && strcmp(g_ev[0].ref_id, "abc") == 0 &&
+              g_ev[0].part_no == 1 && g_ev[0].complete && strcmp(g_ev[0].descr, yaml) == 0,
+              "own file: a description part, its text with line breaks");
+        n = smp_chat_file_descr_json(out, sizeof(out), "m3", "abc", yaml, 10, 2, false);
+        r = n > 0 ? dec(out, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].part_no == 2 && !g_ev[0].complete && strlen(g_ev[0].descr) == 10,
+              "own file: a cut part, not the last");
+        CHECK(smp_chat_file_msg_json(out, 60, &fm) == -1 && out[0] == '\0', "own file: too small a buffer refused");
+        CHECK(smp_chat_file_descr_json(out, sizeof(out), "m", "abc", "a\0b", 3, 1, true) == -1,
+              "own file: a part with a NUL refused");
+    }
     /* a disappearing message's file (Phone 18 addendum 4) */
     r = dec_s("{\"v\":\"1-22\",\"msgId\":\"f2\",\"event\":\"x.msg.new\",\"params\":{\"content\":"
               "{\"type\":\"file\",\"text\":\"\"},\"ttl\":300,"

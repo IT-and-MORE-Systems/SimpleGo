@@ -6,3 +6,34 @@
 # and emoji (same offsets and sizes); take a full flash backup first.
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
 CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
+
+# Phone 19t: the Tor component (components/simplego_tor, archive 0.110.0;
+# the root CMakeLists.txt adds it when this file is in the defaults). Its
+# profile (profiles/phone.defaults) merged with the Phone's own settings as
+# Sascha decided on 2026-12-14; the Phone's values stay where they differ:
+#   TCP send buffer 32 KB (Phone 18f; the profile has 11520)
+#   SPIRAM_USE_MALLOC (the profile has CAPS_ALLOC; Tor's platform layer and
+#   the archive's C libraries allocate in PSRAM by caps either way)
+# The Guard state as NVS on "tor_state", never on the card; the directory
+# in /sdcard/tor; the start's heap bounded at 15.5 MB (comm-028).
+CONFIG_SIMPLEGO_TOR_PLATFORM=y
+CONFIG_SIMPLEGO_TOR_STATE_PARTITION="tor_state"
+CONFIG_SIMPLEGO_TOR_DIR_STORE_SDCARD=y
+CONFIG_SIMPLEGO_TOR_START_CEILING_KB=15872
+
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
+CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=4096
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+
+# TCP as Tor was measured with (#088, #099): no IPv6 (the Phone uses none),
+# the largest window without window scaling (sdkconfig.defaults: 65535,
+# mailboxes of 64), 1440-byte segments, out-of-order queueing, lingering
+# sockets, no DHCP client or vendor class id
+CONFIG_LWIP_IPV6=n
+CONFIG_LWIP_SO_LINGER=y
+CONFIG_LWIP_DHCP_DISABLE_CLIENT_ID=y
+CONFIG_LWIP_DHCP_DISABLE_VENDOR_CLASS_ID=y
+CONFIG_LWIP_TCP_MSS=1440
+CONFIG_LWIP_TCP_QUEUE_OOSEQ=y

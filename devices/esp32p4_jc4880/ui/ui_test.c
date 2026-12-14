@@ -1317,6 +1317,7 @@ static void page_measure(void)
     int32_t widest = 0, box = 0;
     lv_obj_update_layout(p->root);
     pm_obj(p->root, quiet, &labels, &bad, &widest, &box);
+    // log-ok: the page's fixed name and numbers
     ESP_LOGI(TAG, "pagemeasure: %s (%s), %d labels, %d cut; the fullest text %ld px in a box of %ld",
              p->def->name, ui_lang() == UI_LANG_DE ? "de" : "en", labels, bad, (long)widest, (long)box);
 }

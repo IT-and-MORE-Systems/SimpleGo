@@ -81,7 +81,8 @@ static void file_sub(const p4_prep_t *f, char *out, size_t cap)
 
 static void thumb_release(void)
 {
-    if (s_f.thumb_img) lv_image_set_src(s_f.thumb_img, NULL);
+    /* the sheet may be gone already (lv_async runs the newest call first) */
+    if (s_f.thumb_img && lv_obj_is_valid(s_f.thumb_img)) lv_image_set_src(s_f.thumb_img, NULL);
     if (s_f.thumb) p4_files_pic_release(s_f.thumb);
     s_f.thumb = 0;
     s_f.thumb_img = NULL;
@@ -116,7 +117,7 @@ static lv_obj_t *file_row(lv_obj_t *pn, const p4_prep_t *f)
     lv_obj_t *card = ui_box(pn);
     lv_obj_set_size(card, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_style_radius(card, 18, 0);
-    lv_obj_set_style_bg_color(card, UI_COL(0x1C1C1F), 0);
+    lv_obj_set_style_bg_color(card, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(card, 14, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
@@ -125,16 +126,15 @@ static lv_obj_t *file_row(lv_obj_t *pn, const p4_prep_t *f)
     ui_overflow(card, 16);
     sg_files_node_t n;
     bool pic = sg_files_get(f->item, &n) == SG_FILES_OK &&
-               (n.area == SG_AREA_PHOTOS || n.area == SG_AREA_VIDEOS);
+               (n.area == SG_AREA_PHOTOS || n.kind == SG_XFTP_KIND_VIDEO);
     if (pic) {
+        /* 48 px as decoded (no scaling, no clip_corner while the sheet rises) */
         lv_obj_t *box = ui_box(card);
-        lv_obj_set_size(box, 56, 56);
-        lv_obj_set_style_radius(box, 10, 0);
-        lv_obj_set_style_clip_corner(box, true, 0);
+        lv_obj_set_size(box, 48, 48);
+        lv_obj_set_style_radius(box, 12, 0);
         lv_obj_set_style_bg_color(box, UI_COL(UI_C_SURFACE), 0);
         lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
         s_f.thumb_img = lv_image_create(box);
-        lv_image_set_scale(s_f.thumb_img, 256 * 56 / 48);
         lv_obj_center(s_f.thumb_img);
         s_f.thumb = p4_files_pic_item(f->item, P4_PIC_ROW);
     } else {
@@ -244,6 +244,7 @@ static void main_cb(void *user)
 static void cancelled(lv_event_t *e)
 {
     (void)e;
+    thumb_release();                    /* now, while its sheet is there */
     s_f.ok[s_f.at] = false;
     s_f.at++;
     /* after the sheet's own close */

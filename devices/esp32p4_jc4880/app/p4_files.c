@@ -1113,6 +1113,27 @@ static void test_send(int k, int slot)
     }
 }
 
+/* Phone 19t: "files drop SLOT": every received file of contact SLOT that is
+ * not loaded and not loading goes, as the chat's delete does
+ * (p4_files_remove: the store's entry and the description). Counts only. */
+static void test_drop(int slot)
+{
+    int n = 0, busy = 0;
+    for (int h = 0; h < SG_XFTP_RX_MAX; h++) {
+        sg_xftp_rx_info_t info;
+        if (sg_xftp_rx_info(h, &info) != 0 || info.contact != slot) continue;
+        if (info.state == SG_XFTP_RX_LOADING || info.state == SG_XFTP_RX_DONE) {
+            busy++;
+            continue;
+        }
+        char id[SG_XFTP_MSGID_MAX + 1];
+        snprintf(id, sizeof(id), "%s", info.msg_id);
+        if (p4_files_remove(slot, id) == 0) n++;
+        else busy++;
+    }
+    ESP_LOGI(TAG, "drop: %d waiting file(s) of contact %d removed, %d kept", n, slot, busy);
+}
+
 /* Phone 18s: "files strip global on|off", "files strip S inherit|on|off",
  * "files strip show S" */
 static bool test_strip(const char *s)
@@ -1148,7 +1169,8 @@ bool p4_files_test_line(const char *line)
     } else if (strcmp(line, "files pics") == 0) {
         int n = diag_walk(0, 0, 0);
         ESP_LOGI(TAG, "pics: %d photo(s) in the vault", n);
-    } else if (strcmp(line, "files servers") == 0) sg_xftp_rx_log_servers(tor_mode());
+    } else if (sscanf(line, "files drop %d", &fa) == 1) test_drop(fa);
+    else if (strcmp(line, "files servers") == 0) sg_xftp_rx_log_servers(tor_mode());
     /* the newest approval goes (a test starts again from an unknown server) */
     else if (strcmp(line, "files untrust") == 0) ESP_LOGI(TAG, "untrust: %d", sg_xftp_trusted_remove(0));
     else if (sscanf(line, "files sendtest %d %d", &fa, &fn) == 2) test_send(fa, fn);

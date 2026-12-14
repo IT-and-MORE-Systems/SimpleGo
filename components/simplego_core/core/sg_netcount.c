@@ -9,8 +9,11 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "sdkconfig.h"
+#include <stdbool.h>
+#include <stdint.h>
+#include "sg_netleaks.h"
 
-#if CONFIG_SIMPLEGO_TEST_NET_COUNT
+#if CONFIG_SIMPLEGO_TEST_NET_COUNT || CONFIG_SIMPLEGO_NET_LEAK_COUNT
 
 #include <stdatomic.h>
 #include <string.h>
@@ -25,12 +28,31 @@
 static atomic_uint s_tcp, s_udp, s_gai, s_dns;
 static int64_t s_since;
 
+/* Phone 19t: the leak counters (sg_netleaks.h), never reset */
+static atomic_uint s_leak_tcp, s_leak_dns, s_leak_udp;
+static sg_netleaks_is_tor_fn s_is_tor;
+
+void sg_netleaks_set_classifier(sg_netleaks_is_tor_fn fn)
+{
+    s_is_tor = fn;
+}
+
+void sg_netleaks_get(uint32_t *tcp_not_tor, uint32_t *dns, uint32_t *udp_other)
+{
+    if (tcp_not_tor) *tcp_not_tor = atomic_load(&s_leak_tcp);
+    if (dns) *dns = atomic_load(&s_leak_dns);
+    if (udp_other) *udp_other = atomic_load(&s_leak_udp);
+}
+
 err_t __real_tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port,
                          tcp_connected_fn connected);
 err_t __wrap_tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port,
                          tcp_connected_fn connected)
 {
     atomic_fetch_add(&s_tcp, 1);
+    sg_netleaks_is_tor_fn is_tor = s_is_tor;
+    if (!ipaddr || !IP_IS_V4(ipaddr) || !is_tor || !is_tor(ip_2_ip4(ipaddr)->addr, port))
+        atomic_fetch_add(&s_leak_tcp, 1);
     return __real_tcp_connect(pcb, ipaddr, port, connected);
 }
 
@@ -38,6 +60,7 @@ err_t __real_udp_sendto(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *ds
 err_t __wrap_udp_sendto(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *dst_ip, u16_t dst_port)
 {
     atomic_fetch_add(&s_udp, 1);
+    if (dst_port != 67) atomic_fetch_add(&s_leak_udp, 1);   /* DHCP goes through udp_sendto_if */
     return __real_udp_sendto(pcb, p, dst_ip, dst_port);
 }
 
@@ -58,9 +81,11 @@ err_t __wrap_dns_gethostbyname_addrtype(const char *hostname, ip_addr_t *addr,
                                         u8_t dns_addrtype)
 {
     atomic_fetch_add(&s_dns, 1);
+    atomic_fetch_add(&s_leak_dns, 1);
     return __real_dns_gethostbyname_addrtype(hostname, addr, found, callback_arg, dns_addrtype);
 }
 
+#if CONFIG_SIMPLEGO_TEST_NET_COUNT
 bool sg_netcount_line(const char *line)
 {
     if (strcmp(line, "netcount reset") == 0) {
@@ -82,3 +107,19 @@ bool sg_netcount_line(const char *line)
 }
 
 #endif /* CONFIG_SIMPLEGO_TEST_NET_COUNT */
+
+#else /* no counter in this build */
+
+void sg_netleaks_set_classifier(sg_netleaks_is_tor_fn fn)
+{
+    (void)fn;
+}
+
+void sg_netleaks_get(uint32_t *tcp_not_tor, uint32_t *dns, uint32_t *udp_other)
+{
+    if (tcp_not_tor) *tcp_not_tor = 0;
+    if (dns) *dns = 0;
+    if (udp_other) *udp_other = 0;
+}
+
+#endif

@@ -178,6 +178,17 @@ menu "Debug Options"
             "netcount reset" clears them. Proves that TOR_STRICT without
             Tor sends nothing outside Wi-Fi itself.
 
+    config SIMPLEGO_NET_LEAK_COUNT
+        bool "Count what the IP stack sends outside Tor (Tor builds)"
+        default n
+        help
+            Phone 19t: wraps the same lwIP entry points as
+            SIMPLEGO_TEST_NET_COUNT in any build and counts TCP connects
+            to a target the device's classifier does not know (Tor's own
+            targets), DNS lookups and UDP datagrams other than DHCP
+            (sg_netleaks.h). Nothing about a destination is kept. The
+            device hands the counts to its Tor status (leak counters).
+
     config SIMPLEGO_TEST_SERIAL_BY_DEVICE
         bool "The device reads the serial console (test builds only)"
         depends on SIMPLEGO_TEST_LINK_PASTE

@@ -48,8 +48,9 @@ idf_component_register(
 )
 
 # Test builds: count every outgoing connection, DNS query and UDP datagram
-# (core/sg_netcount.c) by wrapping lwIP's entry points at link time.
-if(CONFIG_SIMPLEGO_TEST_NET_COUNT)
+# (core/sg_netcount.c) by wrapping lwIP's entry points at link time; Phone
+# 19t: the same wraps feed the leak counters of a Tor build.
+if(CONFIG_SIMPLEGO_TEST_NET_COUNT OR CONFIG_SIMPLEGO_NET_LEAK_COUNT)
     foreach(fn tcp_connect udp_sendto lwip_getaddrinfo dns_gethostbyname_addrtype)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${fn}")
     endforeach()

@@ -38,6 +38,20 @@ bool p4_tor_start_pending(void);
 /** The current view (any task, cheap); false: no Tor start to show */
 bool p4_tor_view(p4_tor_view_t *out);
 
+/* ---- Phone 19t: the real Tor (a build with sdkconfig.defaults.devtor);
+ * without the component these do nothing ---- */
+
+/** Once at boot, before the first simplego_core_init() */
+void p4_tor_init(void);
+/** After every simplego_core_init(): Tor's transport for TOR_STRICT */
+void p4_tor_register(void);
+/** The core's transport mode (sg_platform_t.transport_mode_changed):
+ *  TOR_STRICT starts Tor, DIRECT stops it */
+void p4_tor_mode(bool strict);
+/** The Wi-Fi: associated or not (link), an address got or lost (ip) */
+void p4_tor_link(bool up);
+void p4_tor_ip(bool up);
+
 /** After the unlock: Tor's start begins. Main task. */
 void p4_tor_begin(void);
 

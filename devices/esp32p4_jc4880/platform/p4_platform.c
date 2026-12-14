@@ -92,14 +92,16 @@ static void p4_sd_unmount(void)
 }
 
 /* Step 4 of a mode change, and once after the core read the stored mode.
- * No Tor component yet: SNTP is the only direct traffic of the device's
- * own that the mode decides. */
+ * SNTP is the only direct traffic of the device's own that the mode
+ * decides; Phone 19t: TOR_STRICT starts the Tor component (if the image
+ * has it), DIRECT stops it. */
 static void p4_transport_mode_changed(sg_transport_mode_t mode)
 {
     const bool strict = mode == SG_TRANSPORT_TOR_STRICT;
     ESP_LOGI(TAG_TR, "transport mode %s: SNTP %s", strict ? "TOR_STRICT" : "DIRECT",
              strict ? "off" : "allowed");
     p4_wifi_sntp_allow(!strict);
+    p4_tor_mode(strict);
 }
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE

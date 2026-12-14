@@ -257,6 +257,7 @@ static bool lock_in_place(void)
                           (unsigned)(sg_mem_arena_size() / 1024), (long long)(ta / 1000));
     p4_platform_register();
     if (simplego_core_init() != 0) return false;
+    p4_tor_register();
     if (sg_profile_boot() != SG_PROFILE_LOCKED) return false;
     simplego_core_mount_storage();
     ui_lock_rearm();
@@ -299,6 +300,7 @@ void app_main(void)
     mem_report("board up");
 
     p4_platform_register();
+    p4_tor_init();              /* Phone 19t: Tor (if the image has it), status OFF */
     int rc = simplego_core_init();
     if (rc == SIMPLEGO_CORE_SAFE_STATE) {
         /* entropy safe state (sg_entropy.h): the screen only. NVS is read
@@ -312,6 +314,7 @@ void app_main(void)
         ESP_LOGE(TAG, "simplego_core_init failed");
         return;
     }
+    p4_tor_register();
     if (nvs_init() != ESP_OK) {
         ESP_LOGE(TAG, "cannot continue without NVS");
         return;

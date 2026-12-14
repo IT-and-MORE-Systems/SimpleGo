@@ -30,6 +30,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "p4_wifi.h"
+#include "p4_tor.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -391,12 +392,14 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         const wifi_event_sta_connected_t *e = data;
         ESP_LOGI(TAG, "associated: channel %d, authmode %d, %lld ms after connect",
                  e->channel, e->authmode, (esp_timer_get_time() - s_t_connect_us) / 1000);
+        p4_tor_link(true);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *e = data;
         bool was_up = s_up;
         s_up = false;
         if (was_up) s_t_down_us = esp_timer_get_time();
         ESP_LOGW(TAG, "network down: disconnected, reason %d, rssi %d", e->reason, e->rssi);
+        p4_tor_link(false);
         if (!s_started) return;
         if (s_join_active) {
             /* the old network's leave, from join_begin */
@@ -427,11 +430,13 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             s_t_down_us = 0;
         }
         if (s_join_active) join_finish(P4_WIFI_JOIN_OK);
+        p4_tor_ip(true);
         start_sntp();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
         if (s_up) s_t_down_us = esp_timer_get_time();
         s_up = false;
         ESP_LOGW(TAG, "network down: lost IP");
+        p4_tor_ip(false);
     }
 }
 

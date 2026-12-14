@@ -12,21 +12,52 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "simplego_core.h"
 #include "sg_transport.h"
 #include "ui_img_cache.h"
 
 static const char *TAG = "P4_TOR";
 
-/* The Tor component's getters and calls, if the image has them (weak:
- * without Tor the address is NULL and nothing here reports a start) */
+#if CONFIG_SIMPLEGO_TOR_PLATFORM
+/* Phone 19t: the Tor component is in the image (a build with
+ * sdkconfig.defaults.devtor, archive 0.110.0) */
+#define P4_TOR_LINKED 1
+#include "simplego_tor.h"
+#include "simplego_tor_start.h"
+#else
+#define P4_TOR_LINKED 0
+/* without the component nothing here reports a start (weak: NULL) */
 extern void simplego_tor_status_public_v2(sg_tor_status_public_v2_t *out) __attribute__((weak));
 extern void simplego_tor_status_unlocked_v2(sg_tor_status_unlocked_v2_t *out) __attribute__((weak));
 extern int sgtor_new_circuits(void) __attribute__((weak));     /* simplego_tor_start.h */
+#endif
 
 static bool real_tor(void)
 {
+#if P4_TOR_LINKED
+    return true;
+#else
     return simplego_tor_status_public_v2 != NULL;
+#endif
+}
+
+static bool has_unlocked(void)
+{
+#if P4_TOR_LINKED
+    return true;
+#else
+    return simplego_tor_status_unlocked_v2 != NULL;
+#endif
+}
+
+static bool has_new_circuits(void)
+{
+#if P4_TOR_LINKED
+    return true;
+#else
+    return sgtor_new_circuits != NULL;
+#endif
 }
 
 /* a new identity the user asked for: asked (Tor is still READY for a
@@ -314,7 +345,7 @@ bool p4_tor_unlocked(sg_tor_status_unlocked_v2_t *out)
         return true;
     }
 #endif
-    if (!simplego_tor_status_unlocked_v2) return false;
+    if (!has_unlocked()) return false;
     simplego_tor_status_unlocked_v2(out);
     return true;
 }
@@ -322,13 +353,13 @@ bool p4_tor_unlocked(sg_tor_status_unlocked_v2_t *out)
 bool p4_tor_rebuild_supported(void)
 {
     p4_tor_view_t v;
-    return p4_tor_view(&v) && (v.sim || sgtor_new_circuits != NULL);
+    return p4_tor_view(&v) && (v.sim || has_new_circuits());
 }
 
 bool p4_tor_rebuild_possible(void)
 {
     p4_tor_view_t v;
-    return p4_tor_view(&v) && (v.sim || sgtor_new_circuits != NULL) && v.pub.phase == SG_TOR_PHASE_READY &&
+    return p4_tor_view(&v) && (v.sim || has_new_circuits()) && v.pub.phase == SG_TOR_PHASE_READY &&
            s_rebuild == REBUILD_NONE;
 }
 
@@ -373,6 +404,117 @@ bool p4_tor_start_pending(void)
     }
 }
 
+/* ======================================================================
+ * Phone 19t: the real Tor's lifecycle
+ * ====================================================================*/
+
+#if P4_TOR_LINKED
+/* Start and stop run on a task of their own: sgtor_start_cancel() needs at
+ * least 24 KB of stack (docs/integration-phone.md 5a), more than the LVGL
+ * and main tasks have free. Internal RAM: the stop may write Tor's Guard
+ * state to flash, which a task with its stack in PSRAM must not do. The
+ * task exists only while it works. */
+#define TORCTL_STACK (24 * 1024 + 2048)
+#define TORCTL_STOP_MS 10000
+
+typedef enum { CTL_START, CTL_STOP } ctl_op_t;
+
+static SemaphoreHandle_t s_ctl_mu;      /* one start or stop at a time */
+static SemaphoreHandle_t s_ctl_done;    /* a stop someone waits for */
+static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
+
+static void ctl_task(void *arg)
+{
+    ctl_op_t op = (ctl_op_t)(uintptr_t)arg;
+    xSemaphoreTake(s_ctl_mu, portMAX_DELAY);
+    int64_t t0 = esp_timer_get_time();
+    if (op == CTL_STOP) {
+        if (s_tor_started) {
+            int rc = sgtor_start_cancel(TORCTL_STOP_MS);
+            s_tor_started = false;
+            ESP_LOGI(TAG, "Tor stopped (rc %d) in %lld ms", rc, (long long)((esp_timer_get_time() - t0) / 1000));
+        }
+        xSemaphoreGive(s_ctl_done);
+    } else if (!s_tor_started && !s_offline) {
+        int rc = simplego_tor_start();
+        s_tor_started = rc == 0;
+        ESP_LOGI(TAG, "Tor's start begins (rc %d)", rc);
+    }
+    xSemaphoreGive(s_ctl_mu);
+    vTaskDelete(NULL);
+}
+
+static bool ctl(ctl_op_t op)
+{
+    if (!s_ctl_mu) return false;
+    if (op == CTL_STOP) xSemaphoreTake(s_ctl_done, 0);
+    if (xTaskCreatePinnedToCore(ctl_task, "torctl", TORCTL_STACK, (void *)(uintptr_t)op, 4, NULL,
+                                tskNO_AFFINITY) != pdPASS) {
+        ESP_LOGE(TAG, "no task for Tor's %s", op == CTL_STOP ? "stop" : "start");
+        return false;
+    }
+    return true;
+}
+
+/* a stop, and the caller waits for it (main task, a lock) */
+static void ctl_stop_wait(void)
+{
+    if (!ctl(CTL_STOP)) return;
+    if (xSemaphoreTake(s_ctl_done, pdMS_TO_TICKS(TORCTL_STOP_MS + 2000)) != pdTRUE)
+        ESP_LOGE(TAG, "Tor's stop was not confirmed");
+}
+#endif
+
+void p4_tor_init(void)
+{
+#if P4_TOR_LINKED
+    s_ctl_mu = xSemaphoreCreateMutex();
+    s_ctl_done = xSemaphoreCreateBinary();
+    /* the store (/sdcard/tor) and the start ceiling come from Kconfig */
+    simplego_tor_init();
+    simplego_tor_status_init();
+    ESP_LOGI(TAG, "Tor linked: start ceiling %d KiB", CONFIG_SIMPLEGO_TOR_START_CEILING_KB);
+#endif
+}
+
+void p4_tor_register(void)
+{
+#if P4_TOR_LINKED
+    /* after simplego_core_init(): in a test build this replaces the
+     * fault-injecting test transport, so TOR_STRICT is real Tor */
+    simplego_core_register_tor_transport(simplego_tor_transport());
+#endif
+}
+
+void p4_tor_mode(bool strict)
+{
+#if P4_TOR_LINKED
+    if (strict) ctl(CTL_START);
+    else ctl(CTL_STOP);
+#else
+    (void)strict;
+#endif
+}
+
+void p4_tor_link(bool up)
+{
+#if P4_TOR_LINKED
+    simplego_tor_status_link(up, SG_TOR_LINK_WIFI);
+    if (!up) simplego_tor_network_changed(false);
+#else
+    (void)up;
+#endif
+}
+
+void p4_tor_ip(bool up)
+{
+#if P4_TOR_LINKED
+    simplego_tor_network_changed(up);
+#else
+    (void)up;
+#endif
+}
+
 void p4_tor_cancel(void)
 {
     s_offline = true;
@@ -380,8 +522,9 @@ void p4_tor_cancel(void)
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
 #endif
-    /* The Tor component plugs in here: stop its start (sgtor_start_cancel,
-     * from a task with at least 24 KB of stack) */
+#if P4_TOR_LINKED
+    ctl(CTL_STOP);      /* sgtor_start_cancel() on a task of its own */
+#endif
     ESP_LOGI(TAG, "Tor's start cancelled: offline");
 }
 
@@ -401,7 +544,9 @@ void p4_tor_restart(void)
     }
 #endif
     ui_images_trim_from_task(200);
-    /* The Tor component plugs in here: its start again */
+#if P4_TOR_LINKED
+    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) ctl(CTL_START);
+#endif
     ESP_LOGI(TAG, "Tor's start again");
 }
 
@@ -415,13 +560,16 @@ void p4_tor_begin(void)
         return;
     }
 #endif
-    /* The Tor component plugs in here: once it is linked, its start
-     * begins now (the shared block stays with the Phone). Nothing to do
-     * without it. */
+#if P4_TOR_LINKED
+    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) ctl(CTL_START);
+#endif
 }
 
 void p4_tor_end(void)
 {
+#if P4_TOR_LINKED
+    ctl_stop_wait();
+#endif
     s_offline = false;
     s_rebuild = REBUILD_NONE;
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE

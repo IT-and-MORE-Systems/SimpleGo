@@ -136,6 +136,10 @@ typedef struct {
 
 static globe_t *s_g;
 
+/* Phone 18f: the colours (land, sea), violet while Tor connects, the
+ * accent for every other connecting */
+static uint32_t s_land_rgb = 0xB98BDC, s_sea_rgb = 0x1F132B;
+
 static inline uint32_t land(uint32_t x, uint32_t y)
 {
     uint32_t j = y * MAP_W + x;
@@ -212,8 +216,9 @@ static void tables(globe_t *g)
 
 static void paint(globe_t *g, uint32_t shift)
 {
-    /* land #B98BDC over #1F132B, B G R */
-    static const int base[3] = { 43, 19, 31 }, hi[3] = { 220, 139, 185 };
+    /* land over sea (Tor: #B98BDC over #1F132B), B G R */
+    const int base[3] = { (int)(s_sea_rgb & 0xFF), (int)((s_sea_rgb >> 8) & 0xFF), (int)(s_sea_rgb >> 16) };
+    const int hi[3] = { (int)(s_land_rgb & 0xFF), (int)((s_land_rgb >> 8) & 0xFF), (int)(s_land_rgb >> 16) };
     for (int n = 0; n < g->n; n++) {
         const pixel_t *p = &g->p[n];
         uint32_t sum = 0;
@@ -296,6 +301,14 @@ bool ui_globe_show(lv_obj_t *globe, bool on)
     if (!s_g && !make(globe)) return false;
     if (lv_obj_is_hidden(globe)) lv_obj_set_hidden(globe, false);
     return true;
+}
+
+void ui_globe_colours(lv_obj_t *globe, uint32_t land, uint32_t sea)
+{
+    if (land == s_land_rgb && sea == s_sea_rgb) return;
+    s_land_rgb = land;
+    s_sea_rgb = sea;
+    (void)globe;            /* the next turn paints them */
 }
 
 void ui_globe_turn(lv_obj_t *globe, int64_t ms)

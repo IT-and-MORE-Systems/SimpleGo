@@ -65,7 +65,7 @@ typedef struct {
     ui_go_status_t st;
     lv_obj_t *ring_l, *ring_r, *ring_mid;   /* the rim alone (connecting) */
     lv_obj_t *line;             /* Phone 19: the pulse line (connecting) */
-    lv_obj_t *globe;            /* Phone 19f: the globe (Tor connecting) */
+    lv_obj_t *globe;            /* Phone 19f: the globe (Tor connecting; Phone 18f: any connecting) */
     bool tor;                   /* Tor is what connects now */
     bool globe_ind;             /* the indicator shown is the globe (kept
                                  * while it fades out, connected) */
@@ -311,7 +311,14 @@ static void go_apply(void)
      * Tor connects, the turning globe stands where the line would */
     bool line = g->look == UI_GO_LOOK_REST && (g->st == UI_GO_ST_CONNECTING || (g->conn_on && g->line_opa > 0));
     lv_obj_set_hidden(g->label, g->look == UI_GO_LOOK_REST && g->st == UI_GO_ST_CONNECTING);
-    if (g->st == UI_GO_ST_CONNECTING) g->globe_ind = g->tor;
+    /* Phone 18f (Sascha 2026-12-14): the globe for every connecting,
+     * violet while Tor connects, in the accent colour otherwise; the line
+     * only when the globe has no memory */
+    if (g->st == UI_GO_ST_CONNECTING) {
+        g->globe_ind = true;
+        if (g->tor) ui_globe_colours(g->globe, 0xB98BDC, 0x1F132B);
+        else ui_globe_colours(g->globe, UI_C_ACC_TOP, UI_C_ACC_SURFACE);
+    }
     bool globe = ui_globe_show(g->globe, line && g->globe_ind);
     lv_obj_set_hidden(g->line, !line || globe);
     if (globe) {

@@ -17,6 +17,7 @@
 #include "ui_dock.h"
 #include "widgets/ui_statusbar.h"
 #include "sg_files.h"
+#include "sg_send.h"
 #include "sg_profile.h"
 #include "simplego_core.h"
 #include "sg_relays.h"
@@ -378,7 +379,7 @@ static void centre_paint(ui_page_t *p)
                   UI_C_META);
     tile_line_set(c->tile_line[T_CONTACTS], ui_str(S_SEC_TILE_NOT_SET), UI_C_META);
     tile_line_set(c->tile_line[T_FILES],
-                  ui_str(sg_files_ready() && sg_files_auto_clean() ? S_SEC_META_REMOVED : S_SEC_META_KEPT),
+                  ui_str(sg_send_strip_global() ? S_SEC_META_REMOVED : S_SEC_META_KEPT),   /* Phone 18f: when sending */
                   UI_C_META);
     tile_line_set(c->tile_line[T_DEVICE], ui_str(S_SEC_SEALED), C_GOOD);
     tile_line_set(c->tile_line[T_LEVEL], ui_str(level_name(level)), UI_C_META);
@@ -419,7 +420,7 @@ static void open_tile(lv_event_t *e)
         ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_CONTACTS, tr);
         break;
     case T_FILES:
-        ui_nav_push(&ui_pg_set_storage, 0, tr);     /* the received files' switch */
+        ui_nav_push(&ui_pg_set_files, 0, tr);       /* Phone 18f: Settings > Files */
         break;
     case T_DEVICE:
         ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_DEVICE, tr);

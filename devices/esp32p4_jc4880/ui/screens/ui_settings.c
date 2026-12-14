@@ -25,6 +25,7 @@
 #include "widgets/ui_go.h"
 #include "ui_dock.h"
 #include "sg_files.h"
+#include "sg_send.h"
 #include "sg_xftp.h"
 #include "esp_heap_caps.h"
 #include "sodium.h"
@@ -278,6 +279,7 @@ static lv_obj_t *switch_row(lv_obj_t *card, ui_str_t title, ui_str_t sub_s, bool
 
 typedef struct {
     lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *calc_sub, *appear_sub, *bg_sub, *go_sub;
+    lv_obj_t *files_sub;        /* Phone 18f: Files */
 } settings_ctx_t;
 
 static void open_wifi(lv_event_t *e)
@@ -327,6 +329,7 @@ static void settings_paint(ui_page_t *p)
     lv_label_set_text(c->calc_sub, t);
     lv_label_set_text(c->go_sub, ui_str(ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? S_SET_GO_SUB_DEACT
                                                                                   : S_SET_GO_SUB_STANDBY));
+    if (c->files_sub) lv_label_set_text(c->files_sub, ui_str(sg_send_strip_global() ? S_SET_FILES_ON : S_SET_FILES_OFF));
     snprintf(t, sizeof(t), ui_str(S_APPEARANCE_SUB), ui_accent_name(ui_accent()),
              ui_str(ui_go_in_field() ? S_GO_IN_FIELD : S_GO_IN_DOCK));
     lv_label_set_text(c->appear_sub, t);
@@ -357,6 +360,9 @@ static void settings_build(ui_page_t *p)
     cap_gap(col, ui_str(S_CAP_PRIVACY), false);
     card = ui_card(col);
     nav_row(card, &ui_img_lr_lock_44, S_CALCULATOR, "", open_page, (void *)&ui_pg_set_lock, &c->calc_sub);
+    /* Phone 18f: Files, below Calculator (the vault must be open: its switches live in the profile's index) */
+    if (sg_files_ready())
+        nav_row(card, &ui_img_lr_shield_44, S_SET_FILES, "", open_page, (void *)&ui_pg_set_files, &c->files_sub);
     nav_row(card, &ui_img_lr_kb_tap_44, S_SET_GO, "", open_page, (void *)&ui_pg_set_go, &c->go_sub);
     cap_gap(col, ui_str(S_CAP_DEVICE), false);
     card = ui_card(col);
@@ -1150,7 +1156,7 @@ const ui_page_def_t ui_pg_set_tz = {
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *sd_sub, *hist_sub, *copy_sw, *clean_sw;
+    lv_obj_t *sd_sub, *hist_sub, *copy_sw;
 } storage_ctx_t;
 
 static void storage_paint(ui_page_t *p)
@@ -1197,19 +1203,6 @@ static void copy_tapped(lv_event_t *e)
     ui_switch_set(c->copy_sw, on);
 }
 
-/* Phone 18 addendum 4: "Remove metadata from received files", per profile,
- * off by default (to be confirmed by Sascha) */
-static void clean_tapped(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    storage_ctx_t *c = p->ctx;
-    bool on = !sg_files_auto_clean();
-    if (sg_files_set_auto_clean(on) != SG_FILES_OK) {
-        ui_toast(ui_str(S_ST_FAILED));
-        return;
-    }
-    ui_switch_set(c->clean_sw, on);
-}
 
 /* a switch row with two balanced lines beside the switch */
 static lv_obj_t *switch_row(lv_obj_t *card, ui_str_t title, ui_str_t sub_s, bool on, lv_obj_t **sw)
@@ -1237,8 +1230,7 @@ static void storage_build(ui_page_t *p)
         lv_obj_t *vc = ui_card(col);
         lv_obj_t *r = switch_row(vc, S_SET_COPY, S_SET_COPY_SUB, sg_files_auto_copy(), &c->copy_sw);
         lv_obj_add_event_cb(r, copy_tapped, LV_EVENT_CLICKED, p);
-        r = switch_row(vc, S_SET_AUTO_CLEAN, S_SET_AUTO_CLEAN_SUB, sg_files_auto_clean(), &c->clean_sw);
-        lv_obj_add_event_cb(r, clean_tapped, LV_EVENT_CLICKED, p);
+        /* Phone 18f: "Remove metadata from received files" moved to Settings > Files */
     }
     storage_check();
     storage_paint(p);
@@ -1248,6 +1240,94 @@ const ui_page_def_t ui_pg_set_storage = {
     .name = "storage",
     .build = storage_build,
     .ctx_size = sizeof(storage_ctx_t),
+};
+
+/* ======================================================================
+ * Files (Phone 18f, P18s-2-SettingsFiles): metadata when you send (on by
+ * default, a contact can differ) and when you receive (off by default,
+ * moved here from Storage)
+ * ====================================================================*/
+
+typedef struct {
+    lv_obj_t *send_sw, *recv_sw;
+} files_ctx_t;
+
+static void files_send_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    files_ctx_t *c = p->ctx;
+    bool on = !sg_send_strip_global();
+    if (sg_send_set_strip_global(on) != 0) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    ui_switch_set(c->send_sw, on);
+    ui_page_t *st = ui_nav_find(&ui_pg_settings);
+    if (st) settings_paint(st);
+}
+
+/* Phone 18 addendum 4: "Remove metadata from received files", per profile,
+ * off by default */
+static void files_recv_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    files_ctx_t *c = p->ctx;
+    bool on = !sg_files_auto_clean();
+    if (sg_files_set_auto_clean(on) != SG_FILES_OK) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    ui_switch_set(c->recv_sw, on);
+}
+
+/* the row of P18s-2: Leuchtring 44, title, two lines, the switch */
+static lv_obj_t *icon_switch_row(lv_obj_t *card, const lv_image_dsc_t *icon, ui_str_t title, ui_str_t sub_s, bool on,
+                                 lv_obj_t **sw)
+{
+    lv_obj_t *sub = NULL;
+    lv_obj_t *r = ui_card_row(card, icon, ui_str(title), ui_str(sub_s), false, &sub);
+    if (sub) {
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_height(sub, LV_SIZE_CONTENT);
+        ui_label_balance(sub, UI_W - 48 - 32 - 44 - 14 - 52 - 14);
+    }
+    *sw = ui_switch(r, on);
+    lv_obj_set_clickable(r, true);
+    return r;
+}
+
+/* the note under a card: 13/18, #8A8A92 */
+static void files_note(lv_obj_t *col, ui_str_t s)
+{
+    lv_obj_t *l = ui_label(col, &ui_font_inter_400_13, 0x8A8A92, 18, ui_str(s));
+    lv_obj_set_width(l, lv_pct(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_pad_hor(l, 4, 0);
+    lv_obj_set_style_margin_top(l, -2, 0);
+}
+
+static void files_build(ui_page_t *p)
+{
+    files_ctx_t *c = p->ctx;
+    lv_obj_t *col = page_column(p, ui_str(S_SET_FILES));
+    cap_gap(col, ui_str(S_FILES_CAP_SEND), true);
+    lv_obj_t *card = ui_card(col);
+    lv_obj_t *r = icon_switch_row(card, &ui_img_lr_shield_check_44, S_META_REMOVE, S_FILES_SEND_LINE,
+                                  sg_send_strip_global(), &c->send_sw);
+    lv_obj_add_event_cb(r, files_send_tapped, LV_EVENT_CLICKED, p);
+    files_note(col, S_FILES_SEND_NOTE);
+    cap_gap(col, ui_str(S_FILES_CAP_RECV), false);
+    card = ui_card(col);
+    r = icon_switch_row(card, &ui_img_lr_download_44, S_META_REMOVE, S_FILES_RECV_LINE, sg_files_auto_clean(),
+                        &c->recv_sw);
+    lv_obj_add_event_cb(r, files_recv_tapped, LV_EVENT_CLICKED, p);
+    files_note(col, S_FILES_RECV_NOTE);
+}
+
+const ui_page_def_t ui_pg_set_files = {
+    .name = "files",
+    .build = files_build,
+    .ctx_size = sizeof(files_ctx_t),
 };
 
 /* ======================================================================

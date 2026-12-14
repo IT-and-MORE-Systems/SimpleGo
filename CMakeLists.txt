@@ -21,6 +21,16 @@ if(IDF_TARGET STREQUAL "esp32p4")
     idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/dependencies.lock")
 endif()
 
+# Phone 19t: the Tor transport (components/simplego_tor of the Native Tor
+# repository, pinned archive) is in the image only of a P4 build with the
+# development overlay sdkconfig.defaults.devtor (its 10.25 MB app slot holds
+# Phone plus Tor). The T-Deck never gets Tor code.
+set(_sg_defaults "${SDKCONFIG_DEFAULTS};$ENV{SDKCONFIG_DEFAULTS}")
+if(IDF_TARGET STREQUAL "esp32p4" AND _sg_defaults MATCHES "sdkconfig\\.defaults\\.devtor")
+    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/components/simplego_tor")
+    idf_build_set_property(SIMPLEGO_TOR 1)
+endif()
+
 # Project name
 project(simplex_client)
 

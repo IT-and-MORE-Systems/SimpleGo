@@ -1,0 +1,54 @@
+menu "SimpleGo Tor"
+
+    config SIMPLEGO_TOR_PLATFORM
+        bool "Build Tor's platform layer (allocation, Guard state, directory flash, system hooks)"
+        default y
+        help
+            The C services the Tor archive imports: allocation in PSRAM, the Guard
+            state on the partition SIMPLEGO_TOR_STATE_PARTITION (NVS on it), the
+            tor_dir partition if the image has one, priorities, the libc clock and
+            the POSIX identity stubs. Say no only if the device provides its own
+            (the laboratory desk image does).
+
+    config SIMPLEGO_TOR_STATE_PARTITION
+        string "Partition label of the Guard state"
+        default "tor_state"
+        depends on SIMPLEGO_TOR_PLATFORM
+        help
+            A data partition of at least 12 KB (any subtype; SimpleGo Phone: 256 KB,
+            subtype 0x43). Tor keeps its Guard and circuit timeout state there as
+            NVS. Never on a removable card.
+
+    choice SIMPLEGO_TOR_DIR_STORE
+        prompt "Where the stored directory lives"
+        default SIMPLEGO_TOR_DIR_STORE_SDCARD
+        help
+            Two copies of the verified directory (format v4, about 2.3 MB each), so
+            the next start is a warm start. A torn write leaves the other copy valid.
+
+        config SIMPLEGO_TOR_DIR_STORE_SDCARD
+            bool "Files in /sdcard/tor (the device mounts /sdcard)"
+            help
+                A missing or unreadable card means memory only: a cold start from
+                the network every time, never a wait.
+        config SIMPLEGO_TOR_DIR_STORE_FLASH
+            bool "The tor_dir flash partition (16 MB)"
+        config SIMPLEGO_TOR_DIR_STORE_NONE
+            bool "Memory only (every start is a cold start)"
+    endchoice
+
+    config SIMPLEGO_TOR_START_CEILING_KB
+        int "Ceiling of Tor's normal heap during the start, in KB (0: none)"
+        default 0
+        help
+            Crossing it stops the start with BLOCKED, reason MEMORY, instead of an
+            allocation failure. Measured lowest passing values on the desk board
+            (#103): warm 12 MiB, cold 17 MiB.
+
+    config SIMPLEGO_TOR_PHASE_ROWS
+        bool "Print one line per status phase change (SG96)"
+        default y
+        help
+            Time since boot, progress and counts only; no identity.
+
+endmenu

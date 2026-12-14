@@ -54,3 +54,9 @@ set(DEVICE_REQUIRES
     sg_image
     sg_markdown
 )
+# Phone 19t: the Tor transport, in a build with sdkconfig.defaults.devtor
+# (the root CMakeLists.txt adds the component and sets this property)
+idf_build_get_property(_sg_tor SIMPLEGO_TOR)
+if(_sg_tor)
+    list(APPEND DEVICE_REQUIRES simplego_tor)
+endif()

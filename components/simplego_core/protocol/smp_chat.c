@@ -9,6 +9,7 @@
 
 #include "smp_chat.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -122,6 +123,103 @@ int smp_chat_json_escape(const char *s, char *out, size_t cap)
     }
     out[n] = '\0';
     return (int)n;
+}
+
+/* ---- Phone 18f: a file's chat messages ---- */
+
+typedef struct {
+    char *b;
+    size_t n, cap;
+    bool bad;
+} jbuf_t;
+
+static void jb_raw(jbuf_t *j, const char *t)
+{
+    size_t k = strlen(t);
+    if (j->bad || k >= j->cap - j->n) { j->bad = true; return; }
+    memcpy(j->b + j->n, t, k + 1);
+    j->n += k;
+}
+
+static void jb_str(jbuf_t *j, const char *t)
+{
+    if (j->bad) return;
+    jb_raw(j, "\"");
+    if (j->bad) return;
+    int e = smp_chat_json_escape(t, j->b + j->n, j->cap - j->n);
+    if (e < 0) { j->bad = true; return; }
+    j->n += (size_t)e;
+    jb_raw(j, "\"");
+}
+
+static void jb_num(jbuf_t *j, uint64_t v)
+{
+    char t[24];
+    snprintf(t, sizeof(t), "%llu", (unsigned long long)v);
+    jb_raw(j, t);
+}
+
+static int jb_end(jbuf_t *j)
+{
+    if (j->bad) { if (j->cap) j->b[0] = '\0'; return -1; }
+    return (int)j->n;
+}
+
+int smp_chat_file_msg_json(char *out, size_t cap, const chat_file_msg_t *m)
+{
+    if (!out || !cap || !m || !m->msg_id || !m->type || !m->name) return -1;
+    jbuf_t j = { out, 0, cap, false };
+    out[0] = '\0';
+    jb_raw(&j, "{\"v\":\"1-16\",\"msgId\":");
+    jb_str(&j, m->msg_id);
+    jb_raw(&j, ",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":");
+    jb_str(&j, m->type);
+    jb_raw(&j, ",\"text\":");
+    jb_str(&j, m->text ? m->text : "");
+    if (m->preview) {
+        jb_raw(&j, ",\"image\":");
+        jb_str(&j, m->preview);
+    }
+    if (m->duration >= 0) {
+        jb_raw(&j, ",\"duration\":");
+        jb_num(&j, (uint64_t)m->duration);
+    }
+    jb_raw(&j, "},\"file\":{\"fileName\":");
+    jb_str(&j, m->name);
+    jb_raw(&j, ",\"fileSize\":");
+    jb_num(&j, m->size);
+    /* the description follows in x.msg.file.descr parts (part 0 is this) */
+    jb_raw(&j, ",\"fileDescr\":{\"fileDescrText\":\"\",\"fileDescrPartNo\":0,\"fileDescrComplete\":false}}}}");
+    return jb_end(&j);
+}
+
+int smp_chat_file_descr_json(char *out, size_t cap, const char *msg_id, const char *file_msg_id,
+                             const char *part, size_t part_len, int part_no, bool complete)
+{
+    if (!out || !cap || !msg_id || !file_msg_id || (!part && part_len) || part_no < 1) return -1;
+    jbuf_t j = { out, 0, cap, false };
+    out[0] = '\0';
+    jb_raw(&j, "{\"v\":\"1-16\",\"msgId\":");
+    jb_str(&j, msg_id);
+    jb_raw(&j, ",\"event\":\"x.msg.file.descr\",\"params\":{\"msgId\":");
+    jb_str(&j, file_msg_id);
+    jb_raw(&j, ",\"fileDescr\":{\"fileDescrText\":\"");
+    /* the part, escaped piecewise (it is not NUL-terminated) */
+    char t[257];
+    for (size_t off = 0; off < part_len && !j.bad;) {
+        size_t k = part_len - off < 256 ? part_len - off : 256;
+        memcpy(t, part + off, k);
+        t[k] = '\0';
+        if (strlen(t) != k) { j.bad = true; break; }     /* a NUL inside */
+        int e = smp_chat_json_escape(t, j.b + j.n, j.cap - j.n);
+        if (e < 0) { j.bad = true; break; }
+        j.n += (size_t)e;
+        off += k;
+    }
+    jb_raw(&j, "\",\"fileDescrPartNo\":");
+    jb_num(&j, (uint64_t)part_no);
+    jb_raw(&j, complete ? ",\"fileDescrComplete\":true}}}" : ",\"fileDescrComplete\":false}}}");
+    return jb_end(&j);
 }
 
 int smp_chat_conn_info_json(char *out, size_t cap, const char *display_name)

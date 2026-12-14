@@ -101,6 +101,10 @@ typedef enum {
 peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *message,
                                              const char *msg_id);
 
+/** Phone 18f: a whole chat message body (a file's x.msg.new, a part of
+ *  its description), sent as peer_send_chat_message_ex sends a text. */
+peer_send_result_t peer_send_chat_json(contact_t *contact, const char *json, size_t len);
+
 // Auftrag 49b: Send delivery receipt to peer (enables checkmarks)
 bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8_t *msg_hash);
 

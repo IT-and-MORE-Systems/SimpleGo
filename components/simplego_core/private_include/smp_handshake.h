@@ -44,6 +44,11 @@ const char *handshake_last_chat_msg_id(void);
  *  "" clears it. */
 void handshake_use_chat_msg_id(const char *msg_id);
 
+/** Phone 18f: the next send_chat_message sends this whole chat message
+ *  body (JSON with its own msgId) instead of a text; one-shot, cleared
+ *  by the send (and by NULL). */
+void handshake_use_chat_body(const char *json, size_t len);
+
 bool send_chat_message(
     smp_tls_t *ssl,
     uint8_t *block,

@@ -117,6 +117,27 @@ void smp_chat_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *));
  */
 int smp_chat_json_escape(const char *s, char *out, size_t cap);
 
+/* Phone 18f: a file the device sends (x.msg.new with its file invitation;
+ * the description follows in x.msg.file.descr parts, as the apps send
+ * it after the upload) */
+typedef struct {
+    const char *msg_id;    /* the message's own id */
+    const char *type;      /* "image", "video", "voice", "file" */
+    const char *text;      /* caption, NULL: "" */
+    const char *preview;   /* image, video: the data URI ("data:image/jpg;base64,..."), NULL none */
+    int32_t duration;      /* voice, video: seconds; -1 none */
+    const char *name;      /* the file's name */
+    uint64_t size;         /* the bytes the recipient gets */
+} chat_file_msg_t;
+
+/** The x.msg.new of a file. Returns the length, or -1 if it does not fit. */
+int smp_chat_file_msg_json(char *out, size_t cap, const chat_file_msg_t *m);
+
+/** One part (from 1) of a file's description: msg_id the event's own id,
+ *  file_msg_id the file message's. Returns the length, or -1. */
+int smp_chat_file_descr_json(char *out, size_t cap, const char *msg_id, const char *file_msg_id,
+                             const char *part, size_t part_len, int part_no, bool complete);
+
 /**
  * The device's connInfo: an x.info chat message with its profile
  * (display name escaped, empty full name). Returns the length, or -1.

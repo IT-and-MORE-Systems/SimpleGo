@@ -118,6 +118,18 @@ void handshake_use_chat_msg_id(const char *msg_id) {
     }
 }
 
+/* Phone 18f: a whole chat message body (JSON) to send instead of a text,
+ * one-shot like the message id; the caller keeps it until the send ends */
+static const char *s_raw_body;
+static size_t s_raw_len;
+
+void handshake_use_chat_body(const char *json, size_t len) {
+    s_raw_body = json;
+    s_raw_len = json ? len : 0;
+}
+
+#define CHAT_BODY_MAX 15000     /* a body that still fits the ratchet's padded message */
+
 static int build_chat_message(const char *message, uint8_t *output, int max_len) {
     int p = 0;
     
@@ -159,6 +171,13 @@ static int build_chat_message(const char *message, uint8_t *output, int max_len)
     // aMessage = A_MSG = 'M' + msgBody (ChatMessage JSON)
     output[p++] = 'M';
     
+    if (s_raw_body) {
+        /* Phone 18f: the caller's JSON as it is (it carries its own msgId) */
+        if (p + (int)s_raw_len > max_len) return -1;
+        memcpy(&output[p], s_raw_body, s_raw_len);
+        return p + (int)s_raw_len;
+    }
+
     // msgBody = ChatMessage JSON format, with the random msgId drawn
     // above. The text is JSON-escaped; nothing is written past max_len.
     char pre[128];
@@ -563,12 +582,25 @@ bool send_chat_message(
     
     handshake_state.ratchet = ratchet;
     
-    // Build A_MSG plaintext (msgId and JSON escaping included)
-    uint8_t msg_plain[1024];
-    int msg_plain_len = build_chat_message(message, msg_plain, sizeof(msg_plain));
+    // Build A_MSG plaintext (msgId and JSON escaping included). Phone 18f:
+    // a whole body (a file's message, its description) needs more room.
+    size_t plain_cap = s_raw_body ? s_raw_len + 128 : 1024;
+    if (s_raw_body && s_raw_len > CHAT_BODY_MAX) {
+        ESP_LOGE(TAG, "   [FAIL] chat body too large");
+        s_raw_body = NULL;
+        return false;
+    }
+    uint8_t *msg_plain = heap_caps_malloc(plain_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!msg_plain) {
+        s_raw_body = NULL;
+        return false;
+    }
+    int msg_plain_len = build_chat_message(message, msg_plain, (int)plain_cap);
+    s_raw_body = NULL;
     if (msg_plain_len < 0) {
         ESP_LOGE(TAG, "   [FAIL] Failed to build A_MSG!");
-        sodium_memzero(msg_plain, sizeof(msg_plain));
+        sodium_memzero(msg_plain, plain_cap);
+        free(msg_plain);
         return false;
     }
 
@@ -579,7 +611,8 @@ bool send_chat_message(
         msg_plain, msg_plain_len,
         true, "A_MSG", NULL, 0
     );
-    sodium_memzero(msg_plain, sizeof(msg_plain));
+    sodium_memzero(msg_plain, plain_cap);
+    free(msg_plain);
 
     if (ok) {
         ESP_LOGI(TAG, "");

@@ -917,6 +917,14 @@ peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *mes
     return ok ? PEER_SEND_OK : PEER_SEND_FAILED;
 }
 
+peer_send_result_t peer_send_chat_json(contact_t *contact, const char *json, size_t len) {
+    if (!json || !len) return PEER_SEND_FAILED;
+    handshake_use_chat_body(json, len);
+    peer_send_result_t r = peer_send_chat_message_ex(contact, "", NULL);
+    handshake_use_chat_body(NULL, 0);   /* also when nothing was sent */
+    return r;
+}
+
 // ============== Send Delivery Receipt ==============
 
 bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8_t *msg_hash) {

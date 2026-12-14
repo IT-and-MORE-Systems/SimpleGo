@@ -131,6 +131,9 @@ typedef enum {
     P4_PIC_VIEWPREV,        /* the preview of the message as the viewer shows it until the
                              * picture is there: fitted into 480 x 800, whole, like the
                              * picture (addendum 3) */
+    P4_PIC_PICK,            /* Phone 18f: a vault item, 144 x 144, cover (the picker's grid) */
+    P4_PIC_SEND,            /* Phone 18f: a vault item fitted into 48 x 48, whole (the preview
+                             * a sent picture's message carries) */
     P4_PIC_KINDS
 } p4_pic_t;
 

@@ -14,6 +14,7 @@
  */
 #include "p4_events.h"
 #include "p4_files.h"
+#include "p4_send.h"
 #include "p4_memwatch.h"
 #include "p4_wifi.h"
 #include "simplego_core.h"
@@ -204,6 +205,7 @@ static void handle(const sg_event_t *e)
     case SG_EVT_FILE_OUT:
         /* Phone 18f: a file being sent changed (the message id is not logged) */
         ESP_LOGI(TAG, "a file for contact [%d] changed", e->contact_idx);
+        p4_send_wake();
         break;
     case SG_EVT_MSG_EXPIRED:
         /* Phone 18s: the message id is not logged */

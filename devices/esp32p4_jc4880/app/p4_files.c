@@ -1634,10 +1634,13 @@ static void decode_one(pic_t *p)
             if (which == P4_PIC_BUBBLE || which == P4_PIC_PREVIEW) lim.out_alloc = &SLOT_ALLOC;
             bool hd = which == P4_PIC_VIEWER_HD;
             bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV || hd;
-            bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW, thumb = which == P4_PIC_THUMB;
-            uint16_t sm = which == P4_PIC_ROW ? 48 : 44;       /* a row's thumbnail: 48 (addendum 3) */
-            uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? sm : thumb ? 136 : P4_PIC_BUBBLE_W;
-            uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? sm : thumb ? 136 : P4_PIC_BUBBLE_H;
+            bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW || which == P4_PIC_SEND;
+            bool thumb = which == P4_PIC_THUMB || which == P4_PIC_PICK;
+            uint16_t sm = which == P4_PIC_ROW || which == P4_PIC_SEND ? 48 : 44;   /* a row's: 48 (addendum 3) */
+            uint16_t th = which == P4_PIC_PICK ? 144 : 136;
+            uint16_t bw = viewer ? P4_PIC_VIEWER_W : small ? sm : thumb ? th : P4_PIC_BUBBLE_W;
+            uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? sm : thumb ? th : P4_PIC_BUBBLE_H;
+            bool fit = viewer || which == P4_PIC_SEND;
             size_t hd_bytes = 0;
             if (hd && !hd_box(buf, len, &bw, &bh, &hd_bytes)) {
                 rc = SG_IMAGE_ERR_NOMEM;        /* nothing sharper to have: the viewer keeps its picture */
@@ -1648,8 +1651,8 @@ static void decode_one(pic_t *p)
                     s_hd_alloc.ctx = block;
                     lim.out_alloc = &s_hd_alloc;
                 }
-                s_img_may_pause = which == P4_PIC_THUMB || which == P4_PIC_ROW;
-                rc = sg_image_decode_ex(buf, len, bw, bh, viewer ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
+                s_img_may_pause = which == P4_PIC_THUMB || which == P4_PIC_ROW || which == P4_PIC_PICK;
+                rc = sg_image_decode_ex(buf, len, bw, bh, fit ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
                                         &lim, &img);
                 s_img_may_pause = false;
             }
@@ -1669,7 +1672,8 @@ static void decode_one(pic_t *p)
                      which == P4_PIC_VIEWER_HD ? "viewer, sharper" :
                      which == P4_PIC_PREVIEW ? "preview" :
                      which == P4_PIC_CHIP ? "chip" : which == P4_PIC_THUMB ? "thumbnail" :
-                     which == P4_PIC_ROW ? "row" : "bubble",
+                     which == P4_PIC_ROW ? "row" : which == P4_PIC_PICK ? "picker" :
+                     which == P4_PIC_SEND ? "sent preview" : "bubble",
                      (unsigned)len, sg_image_strerror(rc), img.width, img.height,
                      img.scale_denom > 1 ? " (from a reduced DCT)" : "",
                      img.reduced ? " (a smaller scale: memory)" : "", (long long)((t2 - t1) / 1000),
@@ -1678,6 +1682,7 @@ static void decode_one(pic_t *p)
             if (rc == SG_IMAGE_ERR_CANCELLED && s_run) retry = true;
             if (rc == SG_IMAGE_OK && which == P4_PIC_THUMB) round_corners(&img, 14, UI_C_BACKGROUND);
             if (rc == SG_IMAGE_OK && which == P4_PIC_ROW) round_corners(&img, 12, UI_C_SURFACE);
+            if (rc == SG_IMAGE_OK && which == P4_PIC_PICK) round_corners(&img, 14, UI_C_BACKGROUND);
         }
     }
     if (buf) {

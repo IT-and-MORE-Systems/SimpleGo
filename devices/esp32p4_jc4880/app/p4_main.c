@@ -37,6 +37,7 @@
 #include "p4_c6_update.h"
 #include "p4_events.h"
 #include "p4_files.h"
+#include "p4_send.h"
 #include "p4_memwatch.h"
 #include "p4_tor.h"
 #include "p4_scrub.h"
@@ -225,6 +226,8 @@ static bool lock_in_place(void)
     int64_t tap = ui_lock_started_us();
     /* Phone 18: no download, no decode, before anything else goes */
     if (!p4_files_stop()) return false;
+    /* Phone 18f: no upload either (a queued file is uploaded again later) */
+    if (!p4_send_stop()) return false;
     /* Phone 19d: Tor's start (simulated in test builds) ends */
     p4_tor_end();
     p4_events_stop();
@@ -382,6 +385,8 @@ void app_main(void)
         p4_events_start();
         /* Phone 18: received files (pending ones back, loading by the rules) */
         p4_files_start();
+        /* Phone 18f: files the user sends (the upload task) */
+        p4_send_start();
 
         /* the chat list's last messages (SD), then the UI: setup or chats,
          * coming in over the calculator */

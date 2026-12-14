@@ -40,6 +40,7 @@
 #include "p4_send.h"
 #include "p4_memwatch.h"
 #include "p4_tor.h"
+#include "p4_console.h"
 #include "p4_scrub.h"
 #include "ui_main.h"
 #include "ui_images.h"
@@ -271,6 +272,9 @@ static bool lock_in_place(void)
 
 void app_main(void)
 {
+    /* Phone 19t: stdout and stderr never fail (Tor's Rust code aborts on a
+     * failed write to stderr; the USB console fails without a host) */
+    p4_console_harden();
     esp_chip_info_t chip;
     esp_chip_info(&chip);
     ESP_LOGI(TAG, "SimpleGo %s on ESP32-P4 rev v%d.%d, %d cores",

@@ -765,7 +765,6 @@ static void finish_async(void *arg)
     ESP_LOGI(TAG, "%s: the UI is built, %lld ms after the screen came",
              s_t.cancelled ? "Cancelled, offline" : "Tor ready", (long long)((esp_timer_get_time() - s_t.t0) / 1000));
     ui_emoji_profile_open();            /* deferred from ui_start */
-    p4_files_slots_reserve();           /* the bubble pictures' places (p4_files_start) */
     ui_nav_reset(&ui_pg_chats, 0, UI_TR_PUSH);
     /* offline: the bar says it and stays; a tap on it starts Tor again */
     if (s_t.cancelled) ui_statusbar_sticky("Tor stopped: offline", ui_torstart_restart);
@@ -1000,6 +999,7 @@ bool ui_torstart_begin(void)
 {
     if (!p4_tor_start_pending()) return false;
     ui_bcache_view(NULL);           /* Phone 19i: no bubble picture lives during the Tor start */
+    p4_files_slots_drop();          /* Phone 19u: nor their places */
     bool reduced = s_t.reduced;
     memset(&s_t, 0, sizeof(s_t));
     s_t.reduced = reduced;

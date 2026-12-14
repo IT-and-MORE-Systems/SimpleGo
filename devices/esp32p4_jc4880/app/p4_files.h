@@ -74,9 +74,16 @@ typedef enum {
  * put back and loaded as the rules say. */
 void p4_files_start(void);
 
-/** Phone 19d: the bubble pictures' places (2.8 MB, one block) now; at
- *  the start unless Tor's start is pending, then once its screen is done */
-void p4_files_slots_reserve(void);
+/** Phone 19u: the bubble pictures' places (2.8 MB, one block) are taken
+ *  by the first bubble picture and given back, zeroed, once no conversation
+ *  is open and no picture is in them. A conversation opens and closes
+ *  (the LVGL task); drop: none is open any more (the Tor start screen). */
+void p4_files_slots_open(void);
+void p4_files_slots_close(void);
+void p4_files_slots_drop(void);
+/** tests: the places' block held now (bytes, 0: none), places in use, the
+ *  most in use, times the block was taken since the start */
+void p4_files_slots_stats(size_t *held, int *used, int *peak, uint32_t *takes);
 /* The lock, first: no download, no decode runs any more, the tasks are
  * gone (a download's written part wiped by its sink). False: something
  * did not stop (the lock then restarts the device). */

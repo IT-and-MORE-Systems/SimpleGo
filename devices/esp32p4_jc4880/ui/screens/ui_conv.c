@@ -2413,6 +2413,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_pad_bottom(c->list, 12, 0);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
     ui_bcache_view(c->list);
+    p4_files_slots_open();              /* Phone 19u: the bubble pictures' places, taken by the first */
     lv_obj_set_style_pad_row(c->list, 8, 0);
     ui_scroll_ver(c->list);
     lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
@@ -2491,6 +2492,7 @@ static void conv_destroy(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     ui_bcache_view(NULL);               /* Phone 19i: every bubble picture freed and zeroed */
+    p4_files_slots_close();             /* Phone 19u: their places given back once the pictures went */
     if (c->reload) lv_timer_delete(c->reload);
     c->reload = NULL;
     if (c->files) lv_timer_delete(c->files);

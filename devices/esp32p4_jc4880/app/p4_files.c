@@ -1341,6 +1341,9 @@ static void hd_drop(void)
     hd_release_block();
 }
 
+static int s_slot_open;                 /* conversations open (p4_files_slots_open) */
+static const sg_image_out_alloc_t SLOT_ALLOC;
+
 #define PIC_GRACE_US    (2000 * 1000)   /* a conversation drawn again takes its pictures back */
 
 /* released pictures whose grace is over go (and all of them if force) */
@@ -1445,6 +1448,9 @@ void p4_files_pic_release(int handle)
         /* a ready picture stays a moment: the list may be drawn again */
         if (p->state == P4_PIC_READY && s_run) p->idle_until = esp_timer_get_time() + PIC_GRACE_US;
         else pic_clear(p);
+        if (s_slot_open == 0 && p->used && p->img.out_alloc == &SLOT_ALLOC) {
+            pic_clear(p);               /* Phone 19u: no grace with no conversation open (the places go back) */
+        }
     }
     unlock();
 }
@@ -1566,30 +1572,100 @@ static void arena_asked(bool now)
  * A chat full of pictures keeps a bubble picture (300 x 200) for every
  * row, and pictures come and go as rows are drawn: in the heap they left
  * it in pieces (4 MB free, the largest 368 KB, so the viewer's picture
- * found no room). They get fixed places in one block reserved at the
- * unlock, while the heap is still in one piece; past them, the heap. */
+ * found no room). They get fixed places in one block; past them, the heap.
+ * Phone 19u: the block (2.8 MB) is taken by the first bubble picture and
+ * given back once no conversation is open and no picture is in it (the
+ * conversation's close, the lock, the Tor start), as the bubble cache does.
+ * Every place is zeroed when its picture goes, so the block goes back
+ * zeroed. */
 #define SLOT_BYTES  ((size_t)P4_PIC_BUBBLE_W * P4_PIC_BUBBLE_H * 3)
 #define SLOT_N      16
 static uint8_t *s_slots;
 static uint32_t s_slot_used;            /* a bit a place */
 static int s_slot_peak;
+static bool s_slot_nomem;               /* no block this time: logged once */
+static uint32_t s_slot_takes;
 
-void p4_files_slots_reserve(void)
+/* under the lock: the block back once nothing needs it (its places were
+ * zeroed one by one as their pictures went) */
+static void slots_give_back(void)
 {
+    if (!s_slots || s_slot_used || s_slot_open > 0) return;
+    heap_caps_free(s_slots);
+    s_slots = NULL;
+    ESP_LOGI(TAG, "bubble picture places given back (%u KB; at most %d in use)",
+             (unsigned)(SLOT_N * SLOT_BYTES / 1024), s_slot_peak);
+}
+
+/* under the lock: with no conversation open, the released pictures in the
+ * places go now (no grace), then the block */
+static void slots_trim(void)
+{
+    if (s_slot_open > 0) return;
+    for (int i = 0; s_pic && i < PIC_MAX; i++) {
+        pic_t *p = &s_pic[i];
+        if (p->used && !p->refs && !p->busy && p->img.out_alloc == &SLOT_ALLOC) pic_clear(p);
+    }
+    slots_give_back();
+}
+
+void p4_files_slots_open(void)
+{
+    if (!s_mx) return;
     lock();
-    if (!s_slots) s_slots = heap_caps_calloc(SLOT_N, SLOT_BYTES, MALLOC_CAP_SPIRAM);
-    bool ok = s_slots != NULL;
+    s_slot_open++;
+    s_slot_nomem = false;
     unlock();
-    if (!ok) ESP_LOGW(TAG, "no block for the bubble pictures: they come from the heap");
+}
+
+void p4_files_slots_close(void)
+{
+    if (!s_mx) return;
+    lock();
+    if (s_slot_open > 0) s_slot_open--;
+    slots_trim();
+    unlock();
+}
+
+void p4_files_slots_drop(void)
+{
+    if (!s_mx) return;
+    lock();
+    s_slot_open = 0;
+    slots_trim();
+    unlock();
+}
+
+void p4_files_slots_stats(size_t *held, int *used, int *peak, uint32_t *takes)
+{
+    if (s_mx) lock();
+    if (held) *held = s_slots ? (size_t)SLOT_N * SLOT_BYTES : 0;
+    if (used) *used = __builtin_popcount(s_slot_used);
+    if (peak) *peak = s_slot_peak;
+    if (takes) *takes = s_slot_takes;
+    if (s_mx) unlock();
 }
 
 static void *slot_alloc(void *ctx, size_t n)
 {
     (void)ctx;
-    if (!s_slots || n != SLOT_BYTES) return NULL;
+    if (n != SLOT_BYTES) return NULL;
     void *p = NULL;
     lock();
-    for (int i = 0; i < SLOT_N; i++) {
+    if (!s_slots && !s_slot_nomem) {
+        int64_t t0 = esp_timer_get_time();
+        s_slots = heap_caps_malloc((size_t)SLOT_N * SLOT_BYTES, MALLOC_CAP_SPIRAM);
+        if (s_slots) {
+            s_slot_takes++;
+            ESP_LOGI(TAG, "bubble picture places taken (%u KB) in %lld us",
+                     (unsigned)(SLOT_N * SLOT_BYTES / 1024), (long long)(esp_timer_get_time() - t0));
+        } else {
+            s_slot_nomem = true;
+            ESP_LOGW(TAG, "no block for the bubble pictures (largest free %u KB): they come from the heap",
+                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        }
+    }
+    for (int i = 0; s_slots && i < SLOT_N; i++) {
         if (!(s_slot_used & (1u << i))) {
             s_slot_used |= 1u << i;
             p = s_slots + (size_t)i * SLOT_BYTES;
@@ -1606,11 +1682,16 @@ static void slot_free(void *ctx, void *p, size_t n)
 {
     (void)ctx;
     (void)n;
-    if (!s_slots || !p) return;
-    size_t off = (size_t)((uint8_t *)p - s_slots);
-    sodium_memzero(p, SLOT_BYTES);
+    if (!p) return;
     lock();
-    if (off < (size_t)SLOT_N * SLOT_BYTES) s_slot_used &= ~(1u << (off / SLOT_BYTES));
+    if (s_slots && (uint8_t *)p >= s_slots) {
+        size_t off = (size_t)((uint8_t *)p - s_slots);
+        if (off < (size_t)SLOT_N * SLOT_BYTES) {
+            sodium_memzero(p, SLOT_BYTES);
+            s_slot_used &= ~(1u << (off / SLOT_BYTES));
+            slots_give_back();
+        }
+    }
     unlock();
 }
 
@@ -1810,9 +1891,7 @@ void p4_files_start(void)
     s_slot_used = 0;
     unlock();
     sg_image_set_pause(img_pause);
-    /* Phone 19d: during Tor's start no picture shows, and the 2.8 MB are
-     * Tor's: the places come when the start screen is done */
-    if (!p4_tor_start_pending()) p4_files_slots_reserve();
+    s_slot_nomem = false;               /* Phone 19u: the places come with the first bubble picture */
     if (!s_ent || !s_pic) {
         ESP_LOGE(TAG, "no memory for the file table");
         return;
@@ -1884,6 +1963,7 @@ void p4_files_wipe(void)
     }
     s_slots = NULL;
     s_slot_used = 0;
+    s_slot_open = 0;
     s_seq = 0;
     unlock();
     changed();

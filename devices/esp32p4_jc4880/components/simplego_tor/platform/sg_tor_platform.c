@@ -37,6 +37,11 @@
 
 /* Every Rust allocation of the archive goes to PSRAM (its global allocator). */
 void *lab_alloc(size_t bytes, size_t alignment) { return heap_caps_aligned_alloc(alignment, bytes, PSRAM); }
+/* #112: the heap's own realloc (in place when it can be: always for a
+ * shrink; null keeps the old block), and the largest block a request of 1 MiB
+ * or more must fit before it is tried. */
+void *lab_realloc(void *p, size_t bytes) { return heap_caps_realloc(p, bytes, PSRAM); }
+size_t lab_largest_free(void) { return heap_caps_get_largest_free_block(PSRAM); }
 
 /* The C libraries inside the archive (zstd, SQLite, ring; renamed by the
  * archive's build) allocate from PSRAM, counted. */
@@ -92,8 +97,10 @@ size_t tor_c_heap_take(void)
 
 /* ---- system ------------------------------------------------------------- */
 
+extern unsigned sgtor_task_priority_cap(unsigned p);
 void tor_lower_priority(void) { vTaskPrioritySet(NULL, tskIDLE_PRIORITY); }
-void tor_task_priority(unsigned p) { vTaskPrioritySet(NULL, p); }
+/* #112: never above CONFIG_SIMPLEGO_TOR_TASK_PRIORITY. */
+void tor_task_priority(unsigned p) { vTaskPrioritySet(NULL, sgtor_task_priority_cap(p)); }
 unsigned tor_wdt_events(void) { return 0; }
 void tor_stacks(unsigned phase) { (void)phase; }
 void tor_set_libc_time(int64_t ms)

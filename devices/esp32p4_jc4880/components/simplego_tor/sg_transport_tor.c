@@ -12,6 +12,8 @@
 #include "sdkconfig.h"
 #include "esp_heap_caps.h"
 #include "esp_pthread.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "simplego_tor.h"
 #include <errno.h>
 #include <stddef.h>
@@ -124,6 +126,11 @@ static int start_with(int (*fn)(void))
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
     cfg.inherit_cfg = true;
     cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    /* #112: Tor's own name, priority and core (sg_tor_threads.c); the archive
+     * names each thread it spawns. */
+    cfg.thread_name = "tor";
+    cfg.prio = CONFIG_SIMPLEGO_TOR_TASK_PRIORITY;
+    cfg.pin_to_core = CONFIG_SIMPLEGO_TOR_TASK_CORE < 0 ? tskNO_AFFINITY : CONFIG_SIMPLEGO_TOR_TASK_CORE;
     if (esp_pthread_set_cfg(&cfg) != ESP_OK) return -1;
     int rc = fn();
     if (!had) saved = esp_pthread_get_default_config();

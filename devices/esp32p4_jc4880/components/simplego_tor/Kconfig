@@ -45,6 +45,25 @@ menu "SimpleGo Tor"
             allocation failure. Measured lowest passing values on the desk board
             (#103): warm 12 MiB, cold 17 MiB.
 
+    config SIMPLEGO_TOR_TASK_PRIORITY
+        int "FreeRTOS priority of Tor's threads"
+        range 1 24
+        default 3
+        help
+            The priority Tor's threads start with and the highest any of them
+            takes; its directory work (stored directory, parse ahead, decode,
+            deflate) runs lower, at 1 or the idle priority. The default 3 is below
+            the ESP-IDF default for POSIX threads (5) and below a UI task at 4 or
+            more (LVGL's port task: 4 or higher), so the screen keeps running while
+            Tor works. Long directory loops give up the CPU at least every 200 ms.
+
+    config SIMPLEGO_TOR_TASK_CORE
+        int "Core of Tor's threads (-1: no affinity)"
+        range -1 1
+        default -1
+        help
+            Pin Tor's threads to one core, or let FreeRTOS place them (-1).
+
     config SIMPLEGO_TOR_PHASE_ROWS
         bool "Print one line per status phase change (SG96)"
         default y

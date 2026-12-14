@@ -11,7 +11,7 @@
 #             lab's build-desk.ps1). An empty value means prebuilt.
 #   -D SIMPLEGO_TOR_ARCHIVE=NONE builds the C side only (the image does not link).
 # SPDX-License-Identifier: AGPL-3.0
-set(srcs "sg_transport_tor.c" "sg_tor_status.c" "sg_tor_hw.c")
+set(srcs "sg_transport_tor.c" "sg_tor_status.c" "sg_tor_hw.c" "sg_tor_threads.c")
 # Requirements cannot depend on Kconfig (they are resolved before it is read).
 set(priv pthread esp_hw_support esp_timer mbedtls nvs_flash esp_partition)
 if(CONFIG_SIMPLEGO_TOR_PLATFORM)

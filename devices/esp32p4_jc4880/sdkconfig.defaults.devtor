@@ -7,7 +7,7 @@
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
 CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
 
-# Phone 19t: the Tor component (components/simplego_tor, archive 0.110.0;
+# Phone 19t: the Tor component (components/simplego_tor, archive 0.112.0 since Phone 19u;
 # the root CMakeLists.txt adds it when this file is in the defaults). Its
 # profile (profiles/phone.defaults) merged with the Phone's own settings as
 # Sascha decided on 2026-12-14; the Phone's values stay where they differ:
@@ -20,6 +20,11 @@ CONFIG_SIMPLEGO_TOR_PLATFORM=y
 CONFIG_SIMPLEGO_TOR_STATE_PARTITION="tor_state"
 CONFIG_SIMPLEGO_TOR_DIR_STORE_SDCARD=y
 CONFIG_SIMPLEGO_TOR_START_CEILING_KB=15872
+# Phone 19u: Tor's threads at priority 2 (below the UI worker and the draw
+# units at 3 and LVGL at 4), no core affinity (Sascha, 2026-12-14; Native
+# Tor comm-031: acceptable)
+CONFIG_SIMPLEGO_TOR_TASK_PRIORITY=2
+CONFIG_SIMPLEGO_TOR_TASK_CORE=-1
 # Phone 19t: Tor's leak counters from lwIP (sg_netleaks.h)
 CONFIG_SIMPLEGO_NET_LEAK_COUNT=y
 

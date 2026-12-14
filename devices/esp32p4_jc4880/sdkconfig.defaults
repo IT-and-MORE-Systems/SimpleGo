@@ -35,6 +35,11 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # so a window of data waiting in lwIP does not take internal RAM
 CONFIG_LWIP_L2_TO_L3_COPY=y
 CONFIG_LWIP_TCP_WND_DEFAULT=65535
+# Phone 18f: the send buffer of 4 segments (5760) let an XFTP upload move
+# about 25 KB/s at a 230 ms round trip; 32 KB lets it fill the path as the
+# window does for downloads. lwIP's buffers are in PSRAM
+# (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP), taken only while data waits.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
 CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
 CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y

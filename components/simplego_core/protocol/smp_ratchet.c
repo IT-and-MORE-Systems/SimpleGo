@@ -66,8 +66,11 @@ bool ratchet_set_active(uint8_t idx) {
     if (idx >= MAX_RATCHETS) return false;
     if (!ratchet_states) return false;
 
-    // Save current working state back to PSRAM array
-    memcpy(&ratchet_states[active_ratchet_idx], &ratchet_state, sizeof(ratchet_state_t));
+    // Save current working state back to PSRAM array. Phone 19u: not after
+    // the active slot was wiped (index 0xFF, no valid slot): that copy went
+    // 127 slots past the end of the array, into the next PSRAM block.
+    if (active_ratchet_idx < MAX_RATCHETS)
+        memcpy(&ratchet_states[active_ratchet_idx], &ratchet_state, sizeof(ratchet_state_t));
     // Load requested slot into working state
     memcpy(&ratchet_state, &ratchet_states[idx], sizeof(ratchet_state_t));
     active_ratchet_idx = idx;

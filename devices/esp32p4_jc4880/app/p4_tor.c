@@ -425,6 +425,10 @@ bool p4_tor_start_pending(void)
  * state to flash, which a task with its stack in PSRAM must not do. The
  * task exists only while it works. */
 #define TORCTL_STACK (24 * 1024 + 2048)
+/* Phone 19t: a normal start needs no such stack (it creates Tor's thread
+ * and returns); only a stop (sgtor_start_cancel) and a first start (it
+ * stops Tor first) take TORCTL_STACK of internal RAM */
+#define TORCTL_START_STACK (8 * 1024)
 #define TORCTL_STOP_MS 10000
 
 typedef enum { CTL_START, CTL_STOP } ctl_op_t;
@@ -433,6 +437,8 @@ static SemaphoreHandle_t s_ctl_mu;      /* one start or stop at a time */
 static SemaphoreHandle_t s_ctl_done;    /* a stop someone waits for */
 static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
 static volatile uint32_t s_start_gen;   /* counts the starts (the start report's) */
+static volatile bool s_start_queued;    /* a start task exists and has not run yet */
+static volatile int8_t s_prov = -1;     /* the noted Guard state: -1 not read yet */
 
 /* ---- the Guard state's first start ----
  * Tor never creates a Guard state itself (docs/integration-phone.md 4): the
@@ -447,10 +453,12 @@ static bool prov_get(void)
 {
     nvs_handle_t h;
     uint8_t v = 0;
+    if (s_prov >= 0) return s_prov == 1;
     if (nvs_open(PROV_NS, NVS_READONLY, &h) != ESP_OK) return false;
     esp_err_t e = nvs_get_u8(h, PROV_KEY, &v);
     nvs_close(h);
-    return e == ESP_OK && v == 1;
+    s_prov = (e == ESP_OK && v == 1) ? 1 : 0;
+    return s_prov == 1;
 }
 
 static void prov_set(bool on)
@@ -461,6 +469,7 @@ static void prov_set(bool on)
     else nvs_erase_key(h, PROV_KEY);
     nvs_commit(h);
     nvs_close(h);
+    s_prov = on ? 1 : 0;
 }
 
 /* The cold start provisions on Tor's thread, after simplego_tor_start_cold()
@@ -600,6 +609,7 @@ static void ctl_task(void *arg)
                 ESP_LOGW(TAG, "no start report");
         }
     }
+    if (op == CTL_START) s_start_queued = false;
     xSemaphoreGive(s_ctl_mu);
     if (s_prov_check) prov_confirm();
     vTaskDelete(NULL);
@@ -608,10 +618,18 @@ static void ctl_task(void *arg)
 static bool ctl(ctl_op_t op)
 {
     if (!s_ctl_mu) return false;
+    if (op == CTL_START) {
+        /* the unlock asks twice (p4_tor_begin, then the stored mode in
+         * simplego_core_load): one start task, not two stacks at once */
+        if (s_tor_started || s_start_queued) return true;
+        s_start_queued = true;
+    }
     if (op == CTL_STOP) xSemaphoreTake(s_ctl_done, 0);
-    if (xTaskCreatePinnedToCore(ctl_task, "torctl", TORCTL_STACK, (void *)(uintptr_t)op, 4, NULL,
+    uint32_t stack = op == CTL_START && s_prov == 1 ? TORCTL_START_STACK : TORCTL_STACK;
+    if (xTaskCreatePinnedToCore(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL,
                                 tskNO_AFFINITY) != pdPASS) {
         ESP_LOGE(TAG, "no task for Tor's %s", op == CTL_STOP ? "stop" : "start");
+        if (op == CTL_START) s_start_queued = false;
         return false;
     }
     return true;

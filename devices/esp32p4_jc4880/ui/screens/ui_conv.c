@@ -2360,6 +2360,19 @@ static void back(lv_event_t *e)
     ui_nav_pop();
 }
 
+/* Phone 18f: the conversation's bubbles back in the picture cache (the
+ * picker used it for its own rows) */
+void ui_conv_bcache_view(void)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_conv);
+    if (!p) {
+        ui_bcache_view(NULL);
+        return;
+    }
+    conv_ctx_t *c = p->ctx;
+    ui_bcache_view(c->list);
+}
+
 static void contact_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);

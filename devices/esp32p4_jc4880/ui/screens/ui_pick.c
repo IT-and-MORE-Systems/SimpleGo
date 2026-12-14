@@ -20,6 +20,7 @@
 #include "ui_main.h"
 #include "theme/ui_theme.h"
 #include "ui_images.h"
+#include "widgets/ui_bcache.h"
 #include "p4_files.h"
 #include "p4_send.h"
 #include "sg_files.h"
@@ -40,6 +41,8 @@ static const char *TAG = "UI_PICK";
 #define TABS_H      56
 #define SHEET_H     137
 #define ROW_H       72
+#define BUILD_FIRST 36          /* cells built at once; more as the list nears its end */
+#define BUILD_MORE  24
 
 enum { TAB_PHOTOS = 0, TAB_VIDEOS, TAB_DOCS, TAB_ALL, TAB_N };
 
@@ -65,9 +68,11 @@ typedef struct {
     lv_obj_t *body, *sheet, *sum, *clean, *send, *empty;
     lv_timer_t *timer;
     bool preparing;
+    int next_node;              /* the next node of the tab to build a cell for */
 } pick_ctx_t;
 
 static void body_build(ui_page_t *p);
+static int cells_more(pick_ctx_t *c, int max);
 
 /* ---- small pieces ---- */
 
@@ -108,11 +113,12 @@ static void mark_paint(lv_obj_t *m, bool on)
         lv_image_set_src(t, &ui_img_check_dark_16);
         lv_obj_center(t);
     } else {
-        lv_obj_set_style_bg_color(m, UI_COL(UI_C_ON_GOLD), 0);
-        lv_obj_set_style_bg_opa(m, 90, 0);
+        /* opaque (as the vault's mark): no blending over the picture while it scrolls */
+        lv_obj_set_style_bg_color(m, UI_COL(0x2A2A2E), 0);
+        lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(m, 2, 0);
-        lv_obj_set_style_border_color(m, UI_COL(0xFFFFFF), 0);
-        lv_obj_set_style_border_opa(m, 70, 0);
+        lv_obj_set_style_border_color(m, UI_COL(0x8A8A92), 0);
+        lv_obj_set_style_border_opa(m, LV_OPA_COVER, 0);
     }
 }
 
@@ -133,6 +139,7 @@ static void cell_paint(cell_t *k, bool on)
         lv_obj_set_style_border_color(k->box, UI_COL(UI_C_ACC), 0);
     }
     mark_paint(k->mark, on);
+    if (!k->grid) ui_bcache_dirty(k->box);      /* the row's finished picture is old */
 }
 
 /* ---- the sheet below ---- */
@@ -199,15 +206,26 @@ static cell_t *cell_add(pick_ctx_t *c, uint32_t item, lv_obj_t *box, lv_obj_t *i
 
 static void grid_cell(pick_ctx_t *c, lv_obj_t *grid, const sg_files_node_t *n)
 {
+    /* no clip_corner (it halved the scroll's frames): the picture comes
+     * with its corners rounded into the page's ground (P4_PIC_PICK); the
+     * ring of a chosen one is drawn over it (border_post) */
     lv_obj_t *b = ui_box(grid);
     lv_obj_set_size(b, TILE, TILE);
     lv_obj_set_style_radius(b, 14, 0);
-    lv_obj_set_style_clip_corner(b, true, 0);
+    lv_obj_set_style_border_post(b, true, 0);
     lv_obj_set_style_bg_color(b, UI_COL(UI_C_SURFACE), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
     lv_obj_set_clickable(b, true);
-    cell_t *k = cell_add(c, n->id, b, b, true);
-    if (n->kind == SG_XFTP_KIND_VIDEO) {
+    /* a picture's file, a video message's preview; a video sent as a
+     * file has no picture to show (its own bytes are no image) */
+    bool pic = n->area == SG_AREA_PHOTOS || n->kind == SG_XFTP_KIND_VIDEO;
+    cell_t *k = cell_add(c, n->id, b, pic ? b : NULL, true);
+    if (!pic) {
+        lv_obj_t *ic = lv_image_create(b);
+        lv_image_set_src(ic, &ui_img_lr_video_44);
+        lv_obj_center(ic);
+    }
+    if (n->area == SG_AREA_VIDEOS) {
         lv_obj_t *pl = lv_image_create(b);
         lv_image_set_src(pl, &ui_img_play_32);
         lv_obj_align(pl, LV_ALIGN_BOTTOM_LEFT, 8, -8);
@@ -223,19 +241,18 @@ static void list_cell(pick_ctx_t *c, lv_obj_t *list, const sg_files_node_t *n)
     lv_obj_t *r = ui_box(list);
     lv_obj_set_size(r, lv_pct(100), ROW_H);
     lv_obj_set_style_radius(r, 18, 0);
-    lv_obj_set_style_bg_color(r, UI_COL(0x1C1C1F), 0);
+    lv_obj_set_style_bg_color(r, UI_COL(UI_C_SURFACE), 0);     /* the ground a row picture is rounded into */
     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_hor(r, 12, 0);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(r, 12, 0);
     lv_obj_set_clickable(r, true);
-    ui_overflow(r, 16);
-    bool pic = n->area == SG_AREA_PHOTOS || n->area == SG_AREA_VIDEOS;
+    /* nothing drawn outside it: the picture cache takes only such rows */
+    bool pic = n->area == SG_AREA_PHOTOS || n->kind == SG_XFTP_KIND_VIDEO;
     lv_obj_t *tile = ui_box(r);
     lv_obj_set_size(tile, 48, 48);
     lv_obj_set_style_radius(tile, 12, 0);
-    lv_obj_set_style_clip_corner(tile, true, 0);
     lv_obj_set_style_bg_color(tile, UI_COL(UI_C_DISC), 0);
     lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
     cell_t *k = cell_add(c, n->id, r, pic ? tile : NULL, false);
@@ -264,6 +281,9 @@ static void list_cell(pick_ctx_t *c, lv_obj_t *list, const sg_files_node_t *n)
     lv_label_set_long_mode(s, LV_LABEL_LONG_MODE_DOTS);
     k->mark = mark_new(r, sel_index(c, n->id) >= 0);
     lv_obj_add_event_cb(r, cell_tapped, LV_EVENT_CLICKED, k);
+    /* a row is drawn once, then copied while the list moves (its text and
+     * rounded ground cost a frame half its time) */
+    ui_bcache_attach(r, NULL);
 }
 
 static void cells_free(pick_ctx_t *c)
@@ -295,6 +315,10 @@ static void pick_tick(lv_timer_t *t)
         return;
     }
     if (!c->body || ui_nav_busy()) return;
+    /* the next cells once the end is near and no finger is down */
+    if (c->next_node < c->n_nodes && lv_obj_get_scroll_bottom(c->body) < 600 &&
+        lv_display_get_inactive_time(NULL) > 150)
+        cells_more(c, BUILD_MORE);
     lv_area_t va;
     lv_obj_get_coords(c->body, &va);
     int32_t margin = lv_obj_get_height(c->body) / 2;
@@ -310,12 +334,17 @@ static void pick_tick(lv_timer_t *t)
             lv_image_set_src(k->img, NULL);
             p4_files_pic_release(k->pic);
             k->pic = 0;
+            if (k->grid) lv_obj_set_style_bg_opa(k->box, LV_OPA_COVER, 0);
+            else ui_bcache_dirty(k->box);
         }
         if (k->pic && !lv_image_get_src(k->img)) {
             const lv_image_dsc_t *img = NULL;
             if (p4_files_pic_state(k->pic, &img) == P4_PIC_READY && img) {
                 lv_image_set_src(k->img, img);
                 lv_obj_center(k->img);
+                /* the picture covers its tile: no rounded ground drawn under it */
+                if (k->grid) lv_obj_set_style_bg_opa(k->box, LV_OPA_TRANSP, 0);
+                else ui_bcache_dirty(k->box);
             }
         }
     }
@@ -366,6 +395,23 @@ static void back(lv_event_t *e)
     ui_nav_pop();
 }
 
+/* up to max more cells of the tab; returns how many were built. A long
+ * list costs every frame of a scroll (LVGL moves every cell), so only the
+ * first ones are built, the rest as the list nears its end. */
+static int cells_more(pick_ctx_t *c, int max)
+{
+    bool grid = c->tab == TAB_PHOTOS || c->tab == TAB_VIDEOS;
+    int built = 0;
+    while (c->next_node < c->n_nodes && built < max) {
+        const sg_files_node_t *n = &c->nodes[c->next_node++];
+        if (!in_tab(n, c->tab)) continue;
+        if (grid) grid_cell(c, c->body, n);
+        else list_cell(c, c->body, n);
+        built++;
+    }
+    return built;
+}
+
 static void body_build(ui_page_t *p)
 {
     pick_ctx_t *c = p->ctx;
@@ -377,19 +423,15 @@ static void body_build(ui_page_t *p)
     lv_obj_set_style_pad_row(c->body, GRID_GAP, 0);
     lv_obj_set_style_pad_column(c->body, GRID_GAP, 0);
     lv_obj_scroll_to_y(c->body, 0, LV_ANIM_OFF);
-    int shown = 0;
-    for (int i = 0; i < c->n_nodes; i++) {
-        const sg_files_node_t *n = &c->nodes[i];
-        if (!in_tab(n, c->tab)) continue;
-        if (grid) grid_cell(c, c->body, n);
-        else list_cell(c, c->body, n);
-        shown++;
-    }
+    c->next_node = 0;
+    int shown = cells_more(c, BUILD_FIRST);
     if (!shown) {
         c->empty = ui_label_center(c->body, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48, ui_str(S_PICK_EMPTY));
         lv_obj_set_style_margin_top(c->empty, 40, 0);
     }
-    ESP_LOGI(TAG, "tab %d: %d file(s)", c->tab, shown);
+    int total = 0;
+    for (int i = 0; i < c->n_nodes; i++) total += in_tab(&c->nodes[i], c->tab);
+    ESP_LOGI(TAG, "tab %d: %d file(s), %d built", c->tab, total, shown);
 }
 
 static void pick_build(ui_page_t *p)
@@ -443,6 +485,7 @@ static void pick_build(ui_page_t *p)
     lv_obj_set_style_pad_top(c->body, 12, 0);
     lv_obj_set_style_pad_bottom(c->body, 24, 0);
     ui_scroll_ver(c->body);
+    ui_bcache_view(c->body);                    /* the list's rows as finished pictures */
     body_build(p);
 
     /* the sheet: #141416, top radius 28; the line, the shield; Send */
@@ -481,6 +524,7 @@ static void pick_build(ui_page_t *p)
 static void pick_destroy(ui_page_t *p)
 {
     pick_ctx_t *c = p->ctx;
+    ui_conv_bcache_view();                      /* the conversation's bubbles again */
     if (c->timer) lv_timer_delete(c->timer);
     c->timer = NULL;
     if (c->cells) {

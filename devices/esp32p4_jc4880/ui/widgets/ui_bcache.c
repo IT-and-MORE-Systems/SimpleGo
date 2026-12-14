@@ -516,8 +516,11 @@ static void bc_deleted(lv_event_t *e)
 static bool in_list(const bc_t *c)
 {
     lv_obj_t *row = lv_obj_get_parent(c->obj);
-    return row && lv_obj_get_parent(row) == s_list && !lv_obj_is_hidden(c->obj) &&
-           !lv_obj_is_hidden(row);
+    if (!row || lv_obj_is_hidden(c->obj)) return false;
+    /* Phone 18f: a row of the list itself (the picker's), not only a
+     * bubble in a row of it */
+    if (row == s_list) return true;
+    return lv_obj_get_parent(row) == s_list && !lv_obj_is_hidden(row);
 }
 
 /* how far rows [y1, y2] (screen) are from the visible part */

@@ -282,6 +282,8 @@ void ui_send_flow(int slot, const char *name, const void *preps, int n);
 /* the category list of a cleaned file ("Location, camera and time") */
 void ui_send_categories(uint8_t cats, char *out, size_t cap);
 void ui_send_wipe(void);
+/* the open conversation's list is the bubble cache's again (ui_bcache.h) */
+void ui_conv_bcache_view(void);
 
 /* ---- calculator displays (ui_lock.c) ---- */
 

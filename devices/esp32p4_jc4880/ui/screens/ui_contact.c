@@ -51,7 +51,8 @@ static int sel_of(uint8_t ov)
 static void status_paint(contact_ctx_t *c)
 {
     char t[96];
-    int ov = sg_send_contact_override(c->slot);
+    static const uint8_t OV[3] = { SG_STRIP_INHERIT, SG_STRIP_ON, SG_STRIP_OFF };
+    int ov = OV[c->sel];            /* the choice shown (its store may still run) */
     if (ov == SG_STRIP_ON) snprintf(t, sizeof(t), ui_str(S_CT_ST_ON), c->name);
     else if (ov == SG_STRIP_OFF) snprintf(t, sizeof(t), ui_str(S_CT_ST_OFF), c->name);
     else snprintf(t, sizeof(t), "%s", ui_str(sg_send_strip_global() ? S_CT_ST_INH_ON : S_CT_ST_INH_OFF));
@@ -104,6 +105,38 @@ static void gold_move(contact_ctx_t *c, bool anim)
     lv_anim_start(&a);
 }
 
+/* the contact's record is written on the UI's worker (flash: 0.35 s,
+ * which held the gold's first frames on this task) */
+typedef struct {
+    int slot;
+    uint8_t ov;
+    int rc;
+} store_t;
+
+static store_t s_store;
+
+static void store_run(void *arg)
+{
+    store_t *st = arg;
+    st->rc = sg_send_set_contact_override(st->slot, st->ov);
+}
+
+static void store_done(void *arg)
+{
+    store_t *st = arg;
+    if (st->rc == 0) return;
+    ui_toast(ui_str(S_ST_FAILED));
+    /* shown as it is stored */
+    ui_page_t *p = ui_nav_find(&ui_pg_contact);
+    if (!p) return;
+    contact_ctx_t *c = p->ctx;
+    int ov = sg_send_contact_override(c->slot);
+    c->sel = sel_of(ov < 0 ? SG_STRIP_INHERIT : (uint8_t)ov);
+    labels_paint(c);
+    gold_move(c, true);
+    status_paint(c);
+}
+
 static void seg_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
@@ -112,7 +145,8 @@ static void seg_tapped(lv_event_t *e)
     int i = (int)(intptr_t)lv_obj_get_user_data(t);
     if (i == c->sel) return;
     static const uint8_t ov[3] = { SG_STRIP_INHERIT, SG_STRIP_ON, SG_STRIP_OFF };
-    if (sg_send_set_contact_override(c->slot, ov[i]) != 0) {
+    s_store = (store_t){ .slot = c->slot, .ov = ov[i] };
+    if (!ui_work(store_run, store_done, &s_store)) {
         ui_toast(ui_str(S_ST_FAILED));
         return;
     }
@@ -227,7 +261,8 @@ static void contact_build(ui_page_t *p)
     lv_obj_set_width(l, lv_pct(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_hor(l, 4, 0);
-    lv_obj_set_style_margin_top(l, -2, 0);
+    lv_obj_set_style_margin_top(l, 4, 0);
+    ui_label_balance(l, UI_W - 48 - 8);
     ui_nav_rows(p, col);
 }
 

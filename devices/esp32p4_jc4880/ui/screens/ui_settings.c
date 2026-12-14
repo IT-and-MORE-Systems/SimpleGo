@@ -1252,32 +1252,64 @@ typedef struct {
     lv_obj_t *send_sw, *recv_sw;
 } files_ctx_t;
 
-static void files_send_tapped(lv_event_t *e)
+/* The two switches are stored in the vault's index, which is written as
+ * a whole: on the UI's worker, the switch moves at once and goes back if
+ * the store failed */
+typedef struct {
+    bool send;          /* which switch */
+    bool on;
+    int rc;
+} fstore_t;
+
+static fstore_t s_fstore;
+static bool s_fstore_busy;
+
+static void files_store_run(void *arg)
 {
-    ui_page_t *p = lv_event_get_user_data(e);
+    fstore_t *f = arg;
+    f->rc = f->send ? sg_send_set_strip_global(f->on) : sg_files_set_auto_clean(f->on);
+}
+
+static void files_store_done(void *arg)
+{
+    fstore_t *f = arg;
+    s_fstore_busy = false;
+    ui_page_t *p = ui_nav_find(&ui_pg_set_files);
+    if (f->rc != 0) {
+        ui_toast(ui_str(S_ST_FAILED));
+        if (p) {
+            files_ctx_t *c = p->ctx;
+            ui_switch_set(f->send ? c->send_sw : c->recv_sw, !f->on);
+        }
+    }
+    ui_page_t *st = ui_nav_find(&ui_pg_settings);
+    if (st) settings_paint(st);
+}
+
+static void files_switch(ui_page_t *p, bool send)
+{
     files_ctx_t *c = p->ctx;
-    bool on = !sg_send_strip_global();
-    if (sg_send_set_strip_global(on) != 0) {
+    if (s_fstore_busy) return;
+    bool on = !(send ? sg_send_strip_global() : sg_files_auto_clean());
+    s_fstore = (fstore_t){ .send = send, .on = on };
+    if (!ui_work(files_store_run, files_store_done, &s_fstore)) {
         ui_toast(ui_str(S_ST_FAILED));
         return;
     }
-    ui_switch_set(c->send_sw, on);
-    ui_page_t *st = ui_nav_find(&ui_pg_settings);
-    if (st) settings_paint(st);
+    s_fstore_busy = true;
+    ui_switch_set(send ? c->send_sw : c->recv_sw, on);
+}
+
+static void files_send_tapped(lv_event_t *e)
+{
+    files_switch(lv_event_get_user_data(e), true);
 }
 
 /* Phone 18 addendum 4: "Remove metadata from received files", per profile,
  * off by default */
 static void files_recv_tapped(lv_event_t *e)
 {
-    ui_page_t *p = lv_event_get_user_data(e);
-    files_ctx_t *c = p->ctx;
-    bool on = !sg_files_auto_clean();
-    if (sg_files_set_auto_clean(on) != SG_FILES_OK) {
-        ui_toast(ui_str(S_ST_FAILED));
-        return;
-    }
-    ui_switch_set(c->recv_sw, on);
+    files_switch(lv_event_get_user_data(e), false);
 }
 
 /* the row of P18s-2: Leuchtring 44, title, two lines, the switch */
@@ -1303,7 +1335,9 @@ static void files_note(lv_obj_t *col, ui_str_t s)
     lv_obj_set_width(l, lv_pct(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_hor(l, 4, 0);
-    lv_obj_set_style_margin_top(l, -2, 0);
+    lv_obj_set_style_margin_top(l, 4, 0);
+    lv_obj_set_style_margin_bottom(l, 6, 0);
+    ui_label_balance(l, UI_W - 48 - 8);        /* P18s-2: two even lines */
 }
 
 static void files_build(ui_page_t *p)

@@ -1363,6 +1363,14 @@ static void render_rows(ui_page_t *p)
                 rc.revealed = reveal_of(c, rc.key);
                 row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp, &rc);
                 if (row) lv_obj_set_user_data(row, ROW_FILE);
+            } else if (out && (h->flags & HISTORY_FLAG_INFO_REC) && h->text[0] == 'F' && h->msg_id[0]) {
+                /* Phone 18f: a file the device sends or sent */
+                if (ui_files_removed(c->idx, h->msg_id)) continue;
+                if (h->timestamp > 0) day_separator(c, h->timestamp);
+                row = ui_file_bubble_out(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp,
+                                         h->delivery_status == HISTORY_STATUS_PENDING ? NULL
+                                         : status_text(h->delivery_status, false));
+                if (row) lv_obj_set_user_data(row, ROW_FILE);
             } else {
                 bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
                        h->reactions, &row);

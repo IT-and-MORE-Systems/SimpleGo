@@ -26,6 +26,8 @@
 #include "ui_preview.h"
 #include "p4_files.h"
 #include "sg_files.h"
+#include "sg_outfile.h"
+#include "p4_send.h"
 #include "p4_board.h"
 #include "ui_big.h"
 #include "driver/ppa.h"
@@ -69,6 +71,11 @@ struct fb {
     lv_obj_t *img, *arc, *chip, *pct, *sub;
     lv_obj_t *ringc, *plate;    /* a picture's own targets: cancel, Load */
     bool parked;                /* far out of view: its pictures given back */
+    /* Phone 18f: a file the device sends */
+    bool out;
+    bool onion;                 /* its file server only over Tor: the amber note */
+    lv_obj_t *note;             /* that note, under the bubble */
+    char status[24];            /* "sent", "delivered" (the chat line's) */
 };
 
 static fb_t *s_live;
@@ -193,6 +200,8 @@ static void vault_line(fb_t *f, lv_obj_t *parent)
 static void status_line(lv_obj_t *parent, ui_str_t s)
 {
     lv_obj_t *l = ui_label(parent, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, ui_str(s));
+    /* on an own (gold) bubble: dark */
+    if (lv_obj_get_style_bg_grad(parent, 0)) lv_obj_set_style_text_color(l, UI_COL(UI_C_ON_GOLD), 0);
     ui_meta(l);
     lv_obj_set_width(l, lv_pct(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
@@ -202,9 +211,11 @@ static void status_line(lv_obj_t *parent, ui_str_t s)
 
 static void time_meta(fb_t *f, lv_obj_t *parent)
 {
-    char tm[8] = "";
+    char tm[8] = "", t[40];
     if (f->ts > 0) ui_time_clock(f->ts, tm, sizeof(tm));
-    lv_obj_t *m = ui_label(parent, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, tm);
+    if (f->out && f->status[0] && f->f.state == P4_FILE_STORED) snprintf(t, sizeof(t), "%s · %s", tm, f->status);
+    else snprintf(t, sizeof(t), "%s", tm);
+    lv_obj_t *m = ui_label(parent, UI_F_CAPTION, f->out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, t);
     lv_obj_set_width(m, lv_pct(100));
     lv_obj_set_style_text_align(m, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_pad_top(m, 6, 0);
@@ -510,10 +521,30 @@ static void pic_tapped(fb_t *f, lv_obj_t *target)
     open_viewer(f);
 }
 
+/* Phone 18f: an own file: the ring cancels, a failed one is tried again,
+ * a sent picture opens the viewer */
+static void out_tapped(fb_t *f, lv_obj_t *target)
+{
+    if (f->ringc && target == f->ringc) {
+        sg_outfile_cancel(f->slot, f->id);
+        return;
+    }
+    if (f->f.state == P4_FILE_FAILED) {
+        sg_outfile_retry(f->slot, f->id);
+        p4_send_wake();
+        return;
+    }
+    if (is_picture(f) && f->f.state == P4_FILE_STORED) open_viewer(f);
+}
+
 static void fb_tapped(lv_event_t *e)
 {
     fb_t *f = lv_event_get_user_data(e);
     if (!f || ui_nav_busy()) return;
+    if (f->out) {
+        out_tapped(f, lv_event_get_target_obj(e));
+        return;
+    }
     if (is_picture(f)) {
         pic_tapped(f, lv_event_get_target_obj(e));
         return;
@@ -562,6 +593,8 @@ static const lv_image_dsc_t *fb_image(fb_t *f)
 {
     const lv_image_dsc_t *img = NULL;
     bool file = f->f.state == P4_FILE_STORED || f->f.state == P4_FILE_RAM;
+    /* Phone 18f: a picture being sent is the vault's */
+    if (f->out && !file && f->f.item && !f->pic) f->pic = p4_files_pic_item(f->f.item, P4_PIC_BUBBLE);
     if (file && !f->pic) f->pic = p4_files_pic_get(f->slot, f->id, P4_PIC_BUBBLE);
     if (f->pic) {
         f->pic_st = p4_files_pic_state(f->pic, &img);
@@ -602,6 +635,7 @@ static void picture_body(fb_t *f, lv_obj_t *b)
     p4_file_state_t st = f->f.state;
     bool shown = st == P4_FILE_STORED || st == P4_FILE_RAM;
     if (shown && f->pic_st == P4_PIC_READY) return;
+    if (f->out && st == P4_FILE_FAILED) return;         /* the line below says it; a tap tries again */
     /* the preview under a veil (ConvPicture: rgba(10,10,11,.15)) */
     lv_obj_t *veil = ui_box(box);
     lv_obj_set_size(veil, lv_pct(100), lv_pct(100));
@@ -616,13 +650,14 @@ static void picture_body(fb_t *f, lv_obj_t *b)
         /* loading: the ring is the cancel target (the tap bubbles to the
          * box, which tells it apart) */
         bool cancel = st == P4_FILE_LOADING || st == P4_FILE_QUEUED;
+        if (f->out && f->f.done >= f->f.size && st == P4_FILE_LOADING) cancel = false;  /* uploaded */
         lv_obj_set_clickable(c, cancel);
         lv_obj_set_event_bubble(c, true);
         if (cancel) f->ringc = c;
         f->arc = ring(c, 58, 4, UI_C_GOLD_LIGHT, 46, true);
         lv_obj_center(f->arc);
         lv_arc_set_value(f->arc, st == P4_FILE_LOADING ? permille(&f->f) : 0);
-        if (st == P4_FILE_LOADING || st == P4_FILE_QUEUED) {
+        if (cancel) {
             lv_obj_t *x = lv_image_create(c);
             lv_image_set_src(x, &ui_img_x_22);
             lv_obj_center(x);
@@ -666,7 +701,22 @@ static void file_body(fb_t *f, lv_obj_t *b)
     lv_obj_set_clickable(row, false);
     p4_file_state_t st = f->f.state;
     bool voice = is_voice(f);
-    if (st == P4_FILE_LOADING) {
+    if (f->out && (st == P4_FILE_LOADING || st == P4_FILE_QUEUED)) {
+        /* Phone 18f: the gold ring with the cancel cross (no cross once uploaded) */
+        lv_obj_t *c = pill(row, UI_C_ON_GOLD, 140);
+        lv_obj_set_size(c, RING_FILE, RING_FILE);
+        f->arc = ring(c, RING_FILE, 4, UI_C_GOLD_LIGHT, 46, true);
+        lv_obj_center(f->arc);
+        lv_arc_set_value(f->arc, st == P4_FILE_LOADING ? permille(&f->f) : 0);
+        if (!(st == P4_FILE_LOADING && f->f.done >= f->f.size)) {
+            lv_obj_t *x = lv_image_create(c);
+            lv_image_set_src(x, &ui_img_x_22);
+            lv_obj_center(x);
+            lv_obj_set_clickable(c, true);
+            lv_obj_set_event_bubble(c, true);
+            f->ringc = c;
+        }
+    } else if (st == P4_FILE_LOADING) {
         /* conic ring 52 (#2A2A2E), inner 44 (#1C1C1F) with "65%" */
         lv_obj_t *c = ui_box(row);
         lv_obj_set_size(c, RING_FILE, RING_FILE);
@@ -700,7 +750,11 @@ static void file_body(fb_t *f, lv_obj_t *b)
     uint64_t size = f->known ? f->f.size : f->rec_size;
     ui_size_text(size, sz, sizeof(sz));
     if (f->ts > 0) ui_time_clock(f->ts, tm, sizeof(tm));
-    if (st == P4_FILE_LOADING) {
+    if (f->out && st == P4_FILE_LOADING) {
+        char a[16];
+        ui_size_text(f->f.done, a, sizeof(a));
+        snprintf(sub, sizeof(sub), ui_str(S_OUT_SENDING), a, sz);
+    } else if (st == P4_FILE_LOADING) {
         char a[16];
         ui_size_text(f->f.done, a, sizeof(a));
         snprintf(sub, sizeof(sub), ui_str(S_FILE_LOADING), a, sz);
@@ -717,7 +771,7 @@ static void file_body(fb_t *f, lv_obj_t *b)
     ui_meta(f->sub);
     lv_obj_set_width(f->sub, lv_pct(100));
     lv_label_set_long_mode(f->sub, LV_LABEL_LONG_MODE_DOTS);
-    if (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED) {
+    if (!f->out && (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED)) {
         lv_obj_t *p = load_plate(row, ui_str(S_FILE_LOAD));
         lv_obj_set_height(p, 36);
         lv_obj_set_style_pad_hor(p, 16, 0);
@@ -776,19 +830,37 @@ static void fb_draw(fb_t *f)
     lv_obj_clean(b);
     f->img = f->arc = f->chip = f->pct = f->sub = NULL;
     f->ringc = f->plate = NULL;
-    /* the received bubble's corner: 18 18 18 6 */
+    /* the received bubble's corner: 18 18 18 6 (own: 18 18 6 18, gold) */
     lv_obj_t *k = ui_box(b);
     lv_obj_set_ignore_layout(k, true);
     lv_obj_set_size(k, 18, 18);
     lv_obj_set_style_radius(k, 6, 0);
-    lv_obj_set_style_bg_color(k, UI_COL(UI_C_RECEIVED_BUBBLE), 0);
+    lv_obj_set_style_bg_color(k, UI_COL(f->out ? UI_C_ACC_BOTTOM : UI_C_RECEIVED_BUBBLE), 0);
     lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
-    lv_obj_align(k, LV_ALIGN_BOTTOM_LEFT, -10, 8);
+    if (f->out) lv_obj_align(k, LV_ALIGN_BOTTOM_RIGHT, 10, 8);
+    else lv_obj_align(k, LV_ALIGN_BOTTOM_LEFT, -10, 8);
     lv_obj_set_clickable(k, false);
-    if (is_picture(f)) picture_body(f, b);
-    else file_body(f, b);
+    if (is_picture(f)) {
+        picture_body(f, b);
+    } else if (f->out) {
+        /* Phone 18f: on the gold, the file in a dark panel (as the sent link's card) */
+        lv_obj_t *pn = ui_box(b);
+        lv_obj_set_size(pn, FILE_W, LV_SIZE_CONTENT);
+        lv_obj_set_style_radius(pn, 12, 0);
+        lv_obj_set_style_bg_color(pn, UI_COL(0x18181B), 0);
+        lv_obj_set_style_bg_opa(pn, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_all(pn, 12, 0);
+        lv_obj_set_flex_flow(pn, LV_FLEX_FLOW_COLUMN);
+        file_body(f, pn);
+        lv_obj_set_event_bubble(pn, true);          /* held: the bubble's */
+    } else {
+        file_body(f, b);
+    }
     if (f->caption[0]) caption_body(f, b);
-    switch (f->f.state) {
+    if (f->out) {
+        if (f->f.state == P4_FILE_FAILED) status_line(b, S_OUT_FAILED);
+        else if (f->f.state == P4_FILE_QUEUED) status_line(b, S_OUT_WAITING);
+    } else switch (f->f.state) {
     case P4_FILE_NO_CARD: status_line(b, S_FILE_NO_CARD); break;
     case P4_FILE_GONE: status_line(b, S_FILE_GONE); break;
     case P4_FILE_FAILED: status_line(b, S_FILE_FAILED); break;
@@ -798,8 +870,18 @@ static void fb_draw(fb_t *f)
     default: break;
     }
     if (is_picture(f) && f->pic && f->pic_st == P4_PIC_TOO_LARGE) status_line(b, S_FILE_TOO_LARGE);
-    vault_line(f, b);
-    if (is_picture(f)) time_meta(f, b);
+    if (!f->out) vault_line(f, b);
+    if (is_picture(f) || f->out) time_meta(f, b);
+    if (f->note) {
+        /* Phone 18f: only when the core knows its server is reachable over
+         * Tor only */
+        lv_obj_set_hidden(f->note, !f->onion);
+        if (f->onion) {
+            char t[96];
+            snprintf(t, sizeof(t), ui_str(S_OUT_ONION), f->contact);
+            lv_label_set_text(f->note, t);
+        }
+    }
     /* Phone 19i: a finished picture or file is drawn from its finished
      * pictures; one still loading or decoding moves on its own */
     ui_bcache_set_corner(b, k);
@@ -809,8 +891,46 @@ static void fb_draw(fb_t *f)
     ui_bcache_hold(b, moving);
 }
 
+/* Phone 18f: a file being sent, as the bubble draws it: waiting and the
+ * upload as QUEUED and LOADING (done in the file's own bytes), the send
+ * of its messages as LOADING at the end, a failure as FAILED */
+static bool fb_read_out(fb_t *f, p4_file_t *out)
+{
+    sg_outfile_info_t oi;
+    if (!sg_outfile_get(f->slot, f->id, &oi)) return false;
+    memset(out, 0, sizeof(*out));
+    out->kind = f->rec_kind == SG_INFO_KIND_PICTURE ? SG_XFTP_KIND_IMAGE
+              : f->rec_kind == SG_INFO_KIND_VIDEO ? SG_XFTP_KIND_VIDEO
+              : f->rec_kind == SG_INFO_KIND_VOICE ? SG_XFTP_KIND_VOICE : SG_XFTP_KIND_FILE;
+    out->size = oi.size;
+    out->duration = -1;
+    out->item = oi.item;
+    out->error = oi.error;
+    snprintf(out->name, sizeof(out->name), "%s", oi.name);
+    switch (oi.state) {
+    case SG_OUT_UPLOADING:
+        out->state = oi.total ? P4_FILE_LOADING : P4_FILE_QUEUED;
+        out->done = oi.total ? (uint64_t)((double)oi.done * (double)oi.size / (double)oi.total) : 0;
+        if (out->done > oi.size) out->done = oi.size;
+        break;
+    case SG_OUT_SENDING:
+        out->state = P4_FILE_LOADING;
+        out->done = oi.size;
+        break;
+    case SG_OUT_FAILED:
+        out->state = P4_FILE_FAILED;
+        break;
+    default:
+        out->state = P4_FILE_QUEUED;
+        break;
+    }
+    f->onion = oi.onion_only;
+    return true;
+}
+
 static bool fb_read(fb_t *f, p4_file_t *out)
 {
+    if (f->out && fb_read_out(f, out)) return true;
     bool known = p4_files_get(f->slot, f->id, out);
     if (!known) {
         memset(out, 0, sizeof(*out));
@@ -819,12 +939,35 @@ static bool fb_read(fb_t *f, p4_file_t *out)
     return known;
 }
 
+static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
+                            size_t len, int64_t ts, const ui_rich_cfg_t *caption, const char *status);
+
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                          size_t len, int64_t ts, const ui_rich_cfg_t *caption)
+{
+    return bubble_new(list, slot, contact, msg_id, record, len, ts, caption, NULL);
+}
+
+lv_obj_t *ui_file_bubble_out(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
+                             size_t len, int64_t ts, const char *status)
+{
+    return bubble_new(list, slot, contact, msg_id, record, len, ts, NULL, status ? status : "");
+}
+
+/* the own gold, as the conversation's own messages (top, base, bottom) */
+static lv_grad_dsc_t s_own_grad;
+
+/* status NULL: a received file */
+static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
+                            size_t len, int64_t ts, const ui_rich_cfg_t *caption, const char *status)
 {
     if (!list || !msg_id || strlen(msg_id) > SG_XFTP_MSGID_MAX) return NULL;
     fb_t *f = lv_malloc_zeroed(sizeof(*f));
     if (!f) return NULL;
+    if (status) {
+        f->out = true;
+        snprintf(f->status, sizeof(f->status), "%s", status);
+    }
     sg_info_t *info = lv_malloc_zeroed(sizeof(*info));
     if (info && sg_info_parse(record, len, info)) {
         f->rec_kind = info->kind;
@@ -852,7 +995,9 @@ lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const ch
     lv_obj_t *row = ui_box(list);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_flex_align_t side = f->out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START;
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, side, side);
+    lv_obj_set_style_pad_row(row, 4, 0);
     /* ConvPicture: padding 8 10 8, #1C1C1F; ConvFiles: 10 12 */
     lv_obj_t *b = ui_box(row);
     bool pic = is_picture(f);
@@ -861,8 +1006,16 @@ lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const ch
     lv_obj_set_style_pad_hor(b, pic ? 10 : 12, 0);
     lv_obj_set_style_pad_ver(b, pic ? 8 : 10, 0);
     lv_obj_set_style_radius(b, 18, 0);
-    lv_obj_set_style_bg_color(b, UI_COL(UI_C_RECEIVED_BUBBLE), 0);
+    lv_obj_set_style_bg_color(b, UI_COL(f->out ? UI_C_ACC : UI_C_RECEIVED_BUBBLE), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    if (f->out) {
+        lv_color_t col[3] = { UI_COL(UI_C_ACC_TOP), UI_COL(UI_C_ACC), UI_COL(UI_C_ACC_BOTTOM) };
+        lv_opa_t opa[3] = { LV_OPA_COVER, LV_OPA_COVER, LV_OPA_COVER };
+        uint8_t frac[3] = { 0, 140, 255 };
+        lv_grad_init_stops(&s_own_grad, col, opa, frac, 3);
+        lv_grad_vertical_init(&s_own_grad);
+        lv_obj_set_style_bg_grad(b, &s_own_grad, 0);
+    }
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
     ui_overflow(b, 0);
     f->b = b;
@@ -870,6 +1023,13 @@ lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const ch
     ui_bcache_attach(b, NULL);          /* Phone 19i: its corner piece comes with fb_draw */
     f->next = s_live;
     s_live = f;
+    if (f->out) {
+        f->note = ui_label(row, &ui_font_inter_400_13, 0xF2A23A, 18, "");
+        lv_obj_set_style_max_width(f->note, 330, 0);
+        lv_label_set_long_mode(f->note, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(f->note, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_hidden(f->note, true);
+    }
     fb_draw(f);
     return row;
 }
@@ -879,6 +1039,7 @@ static int fb_changed(fb_t *f, const p4_file_t *n, bool known)
 {
     if (known != f->known || n->state != f->f.state || n->item != f->f.item || n->has_preview != f->f.has_preview)
         return 2;
+    if (f->out && n->size != f->f.size) return 2;
     if (is_picture(f)) {
         const lv_image_dsc_t *img = NULL;
         p4_pic_state_t ps = f->pic ? p4_files_pic_state(f->pic, &img) : P4_PIC_WAIT;
@@ -904,7 +1065,7 @@ static void fb_progress(fb_t *f)
         lv_label_set_text(f->pct, t);
     }
     if (f->sub && f->f.state == P4_FILE_LOADING) {
-        snprintf(t, sizeof(t), ui_str(S_FILE_LOADING), a, s);
+        snprintf(t, sizeof(t), ui_str(f->out ? S_OUT_SENDING : S_FILE_LOADING), a, s);
         lv_label_set_text(f->sub, t);
     }
 }
@@ -948,7 +1109,7 @@ static bool fb_pressed(const fb_t *f)
 
 bool ui_files_tick(lv_obj_t *list)
 {
-    uint32_t gen = p4_files_gen();
+    uint32_t gen = p4_files_gen() + sg_outfile_gen() * 2654435761u;
     bool busy = false;
     for (fb_t *f = s_live; f; f = f->next) {
         if (f->list != list) continue;

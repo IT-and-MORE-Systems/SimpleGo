@@ -65,6 +65,11 @@ bool ui_conv_test_parts(int mask);
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                          size_t len, int64_t ts, const ui_rich_cfg_t *caption);
 bool ui_files_tick(lv_obj_t *list);
+/* Phone 18f: a file the device sends, on the right in the gold: its
+ * upload's ring (with the cancel cross) and "0.4 of 1.2 MB", then the
+ * picture or file as sent; status: the chat line's ("sent") */
+lv_obj_t *ui_file_bubble_out(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
+                             size_t len, int64_t ts, const char *status);
 /* the attachment of message msg_id was deleted from this chat (its row
  * is not shown) */
 bool ui_files_removed(int slot, const char *msg_id);

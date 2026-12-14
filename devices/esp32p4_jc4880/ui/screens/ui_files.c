@@ -712,8 +712,9 @@ static void file_body(fb_t *f, lv_obj_t *b)
             lv_obj_t *x = lv_image_create(c);
             lv_image_set_src(x, &ui_img_x_22);
             lv_obj_center(x);
+            /* its own target: the row it sits in passes no events on */
             lv_obj_set_clickable(c, true);
-            lv_obj_set_event_bubble(c, true);
+            lv_obj_add_event_cb(c, fb_tapped, LV_EVENT_CLICKED, f);
             f->ringc = c;
         }
     } else if (st == P4_FILE_LOADING) {

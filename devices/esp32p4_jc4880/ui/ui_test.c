@@ -989,6 +989,51 @@ static void big_blocks(void)
     ESP_LOGI(TAG, "bigblocks: %d, %u KB in all", g.n, (unsigned)sum);
 }
 
+/* Phone 19u "holders": the PSRAM holders the Phone knows by name, then the
+ * large blocks (numbers only; the LVGL lock for the UI's caches) */
+static void holders(void)
+{
+    multi_heap_info_t h;
+    heap_caps_get_info(&h, MALLOC_CAP_SPIRAM);
+    ESP_LOGI(TAG, "HOLD psram: free %u KB, largest %u KB, lowest free %u KB, used %u KB in %u blocks",
+             (unsigned)(h.total_free_bytes / 1024), (unsigned)(h.largest_free_block / 1024),
+             (unsigned)(h.minimum_free_bytes / 1024), (unsigned)(h.total_allocated_bytes / 1024),
+             (unsigned)h.allocated_blocks);
+    sg_mem_arena_stats_t a;
+    sg_mem_arena_stats(&a);
+    ESP_LOGI(TAG, "HOLD shared block: %u KB, held by %s", (unsigned)(a.size / 1024),
+             sg_mem_arena_user_name(a.holder));
+    size_t rl = 0;
+    p4_tor_region(NULL, &rl);
+    ESP_LOGI(TAG, "HOLD Tor region: %u KB", (unsigned)(rl / 1024));
+    size_t sh = 0;
+    int su = 0, sp = 0;
+    uint32_t st = 0;
+    p4_files_slots_stats(&sh, &su, &sp, &st);
+    ESP_LOGI(TAG, "HOLD bubble picture places: %u KB held, %d in use, at most %d, taken %u times",
+             (unsigned)(sh / 1024), su, sp, (unsigned)st);
+    sg_mem_stats_t cs;
+    sg_mem_stats(&cs);
+    ESP_LOGI(TAG, "HOLD core heap: %u KB live in %u blocks, peak %u KB", (unsigned)(cs.bytes / 1024),
+             (unsigned)cs.blocks, (unsigned)(cs.peak_bytes / 1024));
+    ui_big_stats_t b;
+    ui_big_stats(&b);
+    ESP_LOGI(TAG, "HOLD page images: %u KB in the block now, at most %u KB; %u to the heap since the start",
+             (unsigned)(b.used / 1024), (unsigned)(b.peak / 1024), (unsigned)b.from_heap);
+    lvgl_port_lock(0);
+    unsigned n, kb, made;
+    ui_images_stats(&n, &kb, &made);
+    ESP_LOGI(TAG, "HOLD UI images: %u unpacked, %u KB", n, kb);
+    ESP_LOGI(TAG, "HOLD bubble cache: %u KB", (unsigned)(ui_bcache_bytes() / 1024));
+    lv_mem_monitor_t lm;
+    lv_mem_monitor(&lm);
+    ESP_LOGI(TAG, "HOLD LVGL heap: %u KB used, at most %u KB", (unsigned)((lm.total_size - lm.free_size) / 1024),
+             (unsigned)(lm.max_used / 1024));
+    ui_emoji_report();
+    lvgl_port_unlock();
+    big_blocks();
+}
+
 /* a message on one line: "\n" is a line break (Phone 19j: the message
  * format's blocks) */
 static const char *msg_lines(const char *s)
@@ -2029,6 +2074,8 @@ bool ui_test_line(const char *line)
         p4_files_bench(a, false);
     } else if (strcmp(line, "bigblocks") == 0) {
         big_blocks();
+    } else if (strcmp(line, "holders") == 0) {
+        holders();
     } else if (sscanf(line, "htrace psram %d", &a) == 1) {
         p4_mem_trace(a, true);
     } else if (sscanf(line, "htrace %d", &a) == 1) {

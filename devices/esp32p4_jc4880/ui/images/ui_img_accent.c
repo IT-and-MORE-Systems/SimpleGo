@@ -154,6 +154,8 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_lr_sec_bars_40,
     &ui_img_lr_sec_refresh_56,
     &ui_img_music_22,
+    &ui_img_lr_download_44,
+    &ui_img_lr_timer_44,
     &ui_img_lr_docs_44,
     &ui_img_lr_pencil_44,
     &ui_img_mic_22,

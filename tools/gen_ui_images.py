@@ -78,6 +78,7 @@ NEUTRAL = {
     'ui_img_dk_count_dark',
     'ui_img_shield_clean', 'ui_img_shield_meta', 'ui_img_shield_loc', 'ui_img_shield_unknown',
     'ui_img_shield_clean_14', 'ui_img_shield_meta_14', 'ui_img_shield_loc_14',
+    'ui_img_shield_clean_24', 'ui_img_shield_warn_56',
     'ui_img_chevron_row', 'ui_img_eye', 'ui_img_eye_off', 'ui_img_dots', 'ui_img_key_shift',
     'ui_img_key_shift_on', 'ui_img_key_backspace', 'ui_img_plate_arrow', 'ui_img_plate_arrow_off',
     'ui_img_plus_dark', 'ui_img_calc_del', 'ui_img_lr_warning_72', 'ui_img_check_dark_26',
@@ -137,6 +138,8 @@ ICONS = {
     'relays': '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
     'display': '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
     'storage': '<path d="M7 3h8l4 4v14H7z"/><path d="M10 6v3M13 6v3M16 8v1"/>',
+    # Phone 18f: Settings > Files, When you receive
+    'download': '<path d="M12 4.5v9.5M8.2 10.4l3.8 3.8 3.8-3.8"/><path d="M5 15.5v3.5h14v-3.5"/>',
     'about': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     # not drawn in the artboards: a clock for the time zone (the about
     # icon's circle and stroke)
@@ -1687,6 +1690,11 @@ def main() -> int:
         ('ui_img_shield_loc', shield_mark(22, (0xF2, 0x64, 0x5A), 'pin'), 'Vault: a location present'),
         ('ui_img_shield_unknown', shield_mark(22, (0x8A, 0x8A, 0x92), 'ask'), 'Vault: a type not read yet'),
         ('ui_img_shield_clean_14', shield_mark(14, (0x4C, 0xC3, 0x77), 'tick', False), 'Vault6Home legend: clean'),
+        # Phone 18f: sending files
+        ('ui_img_shield_clean_24', shield_mark(24, (0x4C, 0xC3, 0x77), 'tick'), 'SendClean: metadata removed'),
+        ('ui_img_shield_warn_56', shield_mark(56, (0xF2, 0xA2, 0x3A), 'bang'), 'SendWarn: the file keeps its metadata'),
+        ('ui_img_lr_download_44', leuchtring(44, 2, 'download', 20), 'Settings > Files: when you receive'),
+        ('ui_img_lr_timer_44', leuchtring(44, 2, 'timer', 20), 'Contact: disappearing messages'),
         ('ui_img_shield_meta_14', shield_mark(14, (0xF2, 0xA2, 0x3A), 'bang', False), 'Vault6Home legend: metadata'),
         ('ui_img_shield_loc_14', shield_mark(14, (0xF2, 0x64, 0x5A), 'pin', False), 'Vault6Home legend: location'),
         ('ui_img_lr_docs_44', leuchtring(44, 2, 'doc_lines', 20), 'Vault6Home: Documents'),

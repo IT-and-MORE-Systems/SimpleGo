@@ -206,6 +206,10 @@ extern const uint8_t ui_img_shield_meta_z[675];
 extern const uint8_t ui_img_shield_loc_z[748];
 extern const uint8_t ui_img_shield_unknown_z[769];
 extern const uint8_t ui_img_shield_clean_14_z[203];
+extern const uint8_t ui_img_shield_clean_24_z[808];
+extern const uint8_t ui_img_shield_warn_56_z[1392];
+extern const uint8_t ui_img_lr_download_44_z[3553];
+extern const uint8_t ui_img_lr_timer_44_z[3878];
 extern const uint8_t ui_img_shield_meta_14_z[157];
 extern const uint8_t ui_img_shield_loc_14_z[205];
 extern const uint8_t ui_img_lr_docs_44_z[3911];
@@ -471,6 +475,10 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_shield_loc, ui_img_shield_loc_z, 748 },
     { &ui_img_shield_unknown, ui_img_shield_unknown_z, 769 },
     { &ui_img_shield_clean_14, ui_img_shield_clean_14_z, 203 },
+    { &ui_img_shield_clean_24, ui_img_shield_clean_24_z, 808 },
+    { &ui_img_shield_warn_56, ui_img_shield_warn_56_z, 1392 },
+    { &ui_img_lr_download_44, ui_img_lr_download_44_z, 3553 },
+    { &ui_img_lr_timer_44, ui_img_lr_timer_44_z, 3878 },
     { &ui_img_shield_meta_14, ui_img_shield_meta_14_z, 157 },
     { &ui_img_shield_loc_14, ui_img_shield_loc_14_z, 205 },
     { &ui_img_lr_docs_44, ui_img_lr_docs_44_z, 3911 },

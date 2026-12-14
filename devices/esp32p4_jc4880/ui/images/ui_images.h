@@ -254,6 +254,10 @@ extern lv_image_dsc_t ui_img_shield_meta;   /* 30x30, Vault: metadata present */
 extern lv_image_dsc_t ui_img_shield_loc;   /* 30x30, Vault: a location present */
 extern lv_image_dsc_t ui_img_shield_unknown;   /* 30x30, Vault: a type not read yet */
 extern lv_image_dsc_t ui_img_shield_clean_14;   /* 16x16, Vault6Home legend: clean */
+extern lv_image_dsc_t ui_img_shield_clean_24;   /* 32x32, SendClean: metadata removed */
+extern lv_image_dsc_t ui_img_shield_warn_56;   /* 64x64, SendWarn: the file keeps its metadata */
+extern lv_image_dsc_t ui_img_lr_download_44;   /* 72x72, Settings > Files: when you receive (accent) */
+extern lv_image_dsc_t ui_img_lr_timer_44;   /* 72x72, Contact: disappearing messages (accent) */
 extern lv_image_dsc_t ui_img_shield_meta_14;   /* 16x16, Vault6Home legend: metadata */
 extern lv_image_dsc_t ui_img_shield_loc_14;   /* 16x16, Vault6Home legend: location */
 extern lv_image_dsc_t ui_img_lr_docs_44;   /* 72x72, Vault6Home: Documents (accent) */
@@ -348,7 +352,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 263
+#define UI_IMG_PACKED_N 267
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -357,7 +361,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 178
+#define UI_IMG_ACCENT_N 180
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

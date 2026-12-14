@@ -1539,6 +1539,115 @@ static void test_policy(void)
     xftp_policy_set_own(NULL);
 }
 
+/* =====================================================================
+ * Phone 18f: the sender's side (chunk sizes, sizes, FNEW, SIDS)
+ * =================================================================== */
+static void test_upload_units(void)
+{
+    static const struct { uint64_t payload; int n; uint32_t first, last; uint64_t total; } CS[] = {
+        { 34, 1, 64u << 10, 64u << 10, 64u << 10 },
+        { 100033, 2, 64u << 10, 64u << 10, 128u << 10 },
+        { 196608, 3, 64u << 10, 64u << 10, 192u << 10 },          /* exactly 3/4 of 256 KB: small chunks */
+        { 196609, 1, 256u << 10, 256u << 10, 256u << 10 },
+        { 1000033, 1, 1u << 20, 1u << 20, 1u << 20 },
+        { 786432, 3, 256u << 10, 256u << 10, 768u << 10 },
+        { 5242916, 3, 4u << 20, 1u << 20, 6u << 20 },
+        { 20983898, 6, 4u << 20, 1u << 20, 21u << 20 },
+        { 16u << 20, 4, 4u << 20, 4u << 20, 16u << 20 },
+    };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof(CS) / sizeof(CS[0]); i++) {
+        uint32_t sz[64];
+        int n = xftp_chunk_sizes(CS[i].payload, sz, 64);
+        uint64_t t = 0;
+        for (int k = 0; k < n && k < 64; k++) t += sz[k];
+        bool c = n == CS[i].n && sz[0] == CS[i].first && sz[n - 1] == CS[i].last && t == CS[i].total;
+        if (!c) printf("     chunk sizes of %llu: %d chunks, %llu bytes\n", (unsigned long long)CS[i].payload, n,
+                       (unsigned long long)t);
+        ok &= c;
+    }
+    CHECK(ok, "upload: chunk sizes as prepareChunkSizes");
+    CHECK(xftp_chunk_sizes(1ull << 30, NULL, 0) == 256, "upload: 1 GB in 256 chunks of 4 MB");
+    CHECK(xftp_chunk_sizes(6ull << 30, NULL, 0) == -1, "upload: more chunks than a description takes refused");
+    char z[24];
+    bool zs = true;
+    xftp_size_str(64u << 10, z); zs &= !strcmp(z, "64kb");
+    xftp_size_str(4u << 20, z); zs &= !strcmp(z, "4mb");
+    xftp_size_str(1ull << 30, z); zs &= !strcmp(z, "1gb");
+    xftp_size_str(21u << 20, z); zs &= !strcmp(z, "21mb");
+    xftp_size_str(1025, z); zs &= !strcmp(z, "1025");
+    xftp_size_str(1536u << 10, z); zs &= !strcmp(z, "1536kb");
+    CHECK(zs, "upload: sizes as FileSize's strEncode");
+
+    /* FNEW: shape, signature, keys, size, digest, v4's storage field */
+    uint8_t sess[32], spk[32], ssk[64], rpk[32], rsk[64], dig[32];
+    randombytes_buf(sess, sizeof(sess));
+    randombytes_buf(dig, sizeof(dig));
+    crypto_sign_ed25519_keypair(spk, ssk);
+    crypto_sign_ed25519_keypair(rpk, rsk);
+    static uint8_t blk[XFTP_BLOCK_SIZE];
+    size_t ml;
+    for (int v = 3; v <= 4; v++) {
+        CHECK(xftp_fnew_block(sess, (uint16_t)v, ssk, spk, rpk, 4u << 20, dig, blk) == 0, "upload: FNEW block");
+        const uint8_t *m = xftp_unpad(blk, XFTP_BLOCK_SIZE, &ml);
+        size_t tl = ((size_t)m[1] << 8) | m[2];
+        const uint8_t *t = m + 3;
+        const uint8_t *sp = t + 65;
+        size_t sl = tl - 65;
+        size_t cmd = 1 + 32 + 1 + 1;            /* session, corrId, no entity */
+        const uint8_t *c = sp + cmd;
+        bool sig = t[0] == 64 && crypto_sign_ed25519_verify_detached(t + 1, sp, sl, spk) == 0;
+        bool f = sp[cmd - 1] == 0 && !memcmp(c, "FNEW ", 5) && c[5] == 44 &&
+                 !memcmp(c + 6, "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00", 12) &&
+                 !memcmp(c + 18, spk, 32) && c[50] == 0 && c[51] == 0x40 && c[52] == 0 && c[53] == 0 && c[54] == 32 &&
+                 !memcmp(c + 55, dig, 32) && c[87] == 1 && c[88] == 44 && !memcmp(c + 101, rpk, 32) && c[133] == '0';
+        bool len = v >= 4 ? (sl == cmd + 135 && c[134] == '0') : sl == cmd + 134;
+        CHECK(sig && f && len, v >= 4 ? "upload: FNEW v4 fields, storage time not asked"
+                                      : "upload: FNEW v3 fields, no storage field");
+    }
+    uint8_t sid[24];
+    randombytes_buf(sid, sizeof(sid));
+    CHECK(xftp_fput_block(sess, sid, sizeof(sid), ssk, blk) == 0, "upload: FPUT block");
+    {
+        const uint8_t *m = xftp_unpad(blk, XFTP_BLOCK_SIZE, &ml);
+        size_t tl = ((size_t)m[1] << 8) | m[2];
+        const uint8_t *t = m + 3;
+        bool sig = crypto_sign_ed25519_verify_detached(t + 1, t + 65, tl - 65, spk) == 0;
+        CHECK(sig && t[65 + 34] == 24 && !memcmp(t + 65 + 35, sid, 24) && !memcmp(t + 65 + 59, "FPUT", 4) &&
+              tl - 65 == 63, "upload: FPUT signed with the sender key, entity the sender id");
+    }
+    CHECK(xftp_fdel_block(sess, sid, sizeof(sid), ssk, blk) == 0, "upload: FDEL block");
+
+    /* SIDS with and without the storage time */
+    uint8_t cmd2[120];
+    size_t cl = 0;
+    memcpy(cmd2, "SIDS ", 5); cl = 5;
+    cmd2[cl++] = 24; memset(cmd2 + cl, 0x11, 24); cl += 24;
+    cmd2[cl++] = 1;
+    cmd2[cl++] = 24; memset(cmd2 + cl, 0x22, 24); cl += 24;
+    size_t base = cl;
+    cmd2[cl++] = '1'; cmd2[cl++] = 'T';
+    for (int i = 0; i < 8; i++) cmd2[cl++] = (uint8_t)((1797000000ull >> (56 - 8 * i)) & 0xff);
+    xftp_resp_t r;
+    resp_block(blk, sess, NULL, 0, cmd2, cl);
+    CHECK(xftp_parse_response(blk, XFTP_BLOCK_SIZE, sess, &r) == 0 && r.type == XFTP_RESP_SIDS &&
+          r.snd_id_len == 24 && r.snd_id[0] == 0x11 && r.rcp_id_len == 24 && r.rcp_id[23] == 0x22 &&
+          r.expires == 1797000000, "upload: SIDS with the expiry (v4)");
+    resp_block(blk, sess, NULL, 0, cmd2, base);
+    CHECK(xftp_parse_response(blk, XFTP_BLOCK_SIZE, sess, &r) == 0 && r.type == XFTP_RESP_SIDS && r.expires == 0,
+          "upload: SIDS without (v3)");
+    cmd2[base] = '1';
+    resp_block(blk, sess, NULL, 0, cmd2, base + 1);
+    CHECK(xftp_parse_response(blk, XFTP_BLOCK_SIZE, sess, &r) == XFTP_E_MALFORMED, "upload: SIDS cut refused");
+    cmd2[5 + 25] = 0;
+    resp_block(blk, sess, NULL, 0, cmd2, base);
+    CHECK(xftp_parse_response(blk, XFTP_BLOCK_SIZE, sess, &r) == XFTP_E_MALFORMED, "upload: SIDS without recipient refused");
+    resp_block(blk, sess, NULL, 0, "ERR DIGEST", 10);
+    CHECK(xftp_parse_response(blk, XFTP_BLOCK_SIZE, sess, &r) == 0 && r.err == XFTP_E_SRV_DIGEST, "upload: ERR DIGEST");
+    sodium_memzero(ssk, sizeof(ssk));
+    sodium_memzero(rsk, sizeof(rsk));
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 2;
@@ -1549,6 +1658,7 @@ int main(void)
     test_descr();
     test_chat_rx();
     test_policy();
+    test_upload_units();
     CHECK(s_blocks == 0, "every XFTP block freed");
     printf("%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

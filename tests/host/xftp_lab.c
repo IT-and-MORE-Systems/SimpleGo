@@ -9,6 +9,11 @@
  *                                           through smp_chat and the table of
  *                                           received files, then every file
  *   xftp_lab get DESCR OUTFILE [options]    one description (YAML) file
+ *   xftp_lab put SERVER INFILE DESCR [options]  Phone 18f: upload INFILE to
+ *                                           the server address (the device's
+ *                                           upload path), the recipient's
+ *                                           description to DESCR (lab only:
+ *                                           it holds the keys)
  *
  * options:
  *   --approve        approve the file's servers first (else an unknown
@@ -19,6 +24,9 @@
  *   --cancel-ms N    cancel every download N ms after the start (the lock)
  *   --cancel-bytes N cancel once N plaintext bytes reached the sink
  *   --idle MS        idle timeout of a request
+ *   --name NAME      put: the name in the file header (default "file.bin")
+ *   --change-pass N  put: the source gives other bytes from pass N on
+ *   --user-cancel-bytes N  put: the user's cancel once pass 2 read N bytes
  *   --decode         pictures and previews: decode to bubble (300x200
  *                    cover), viewer (480x800 fit) and preview (405x304 fit)
  *                    with sg_image (built with XFTP_LAB_IMAGE)
@@ -90,6 +98,41 @@ static const char *o_own;
 static uint64_t o_expect;
 static long o_cancel_ms = -1, o_cancel_bytes = -1;
 static uint32_t o_idle;
+static const char *o_name = "file.bin";
+static int o_change_pass = -1;
+static long o_user_cancel_bytes = -1;
+static volatile bool s_user_cancel;
+
+/* ---- put: the file as the source, read again for every pass ---- */
+typedef struct {
+    const char *path;
+    int pass;
+} psrc_t;
+
+static int put_produce(void *ctx, const sg_meta_out_t *out)
+{
+    psrc_t *p = ctx;
+    p->pass++;
+    FILE *f = fopen(p->path, "rb");
+    if (!f) return -1;
+    static uint8_t buf[50000];      /* not a multiple of anything */
+    size_t n;
+    int rc = 0;
+    while (rc == 0 && (n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (o_change_pass >= 0 && p->pass >= o_change_pass) buf[0] ^= 1;
+        rc = out->write(out->ctx, buf, n);
+        if (o_cancel_bytes >= 0 && p->pass >= 2 && ftell(f) >= o_cancel_bytes) xftp_client_cancel_all();
+        if (o_user_cancel_bytes >= 0 && p->pass >= 2 && ftell(f) >= o_user_cancel_bytes) s_user_cancel = true;
+    }
+    fclose(f);
+    return rc;
+}
+
+static void put_progress(void *ctx, uint64_t done, uint64_t total)
+{
+    (void)ctx;
+    printf("PROGRESS: %llu of %llu\n", (unsigned long long)done, (unsigned long long)total);
+}
 
 /* ---- the plaintext sink: a file, written to NAME.part, renamed on commit ---- */
 typedef struct {
@@ -313,7 +356,9 @@ int main(int argc, char **argv)
         printf("usage: xftp_lab chat BODIES OUTDIR [options] | get DESCR OUTFILE [options]\n");
         return 2;
     }
-    for (int i = 4; i < argc; i++) {
+    int first_opt = !strcmp(argv[1], "put") ? 5 : 4;
+    if (argc < first_opt) { printf("usage: xftp_lab put SERVER INFILE DESCR [options]\n"); return 2; }
+    for (int i = first_opt; i < argc; i++) {
         if (!strcmp(argv[i], "--approve")) o_approve = true;
         else if (!strcmp(argv[i], "--ram")) o_ram = true;
         else if (!strcmp(argv[i], "--decode")) o_decode = true;
@@ -322,6 +367,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--cancel-ms") && i + 1 < argc) o_cancel_ms = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cancel-bytes") && i + 1 < argc) o_cancel_bytes = atol(argv[++i]);
         else if (!strcmp(argv[i], "--idle") && i + 1 < argc) o_idle = (uint32_t)atol(argv[++i]);
+        else if (!strcmp(argv[i], "--name") && i + 1 < argc) o_name = argv[++i];
+        else if (!strcmp(argv[i], "--change-pass") && i + 1 < argc) o_change_pass = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--user-cancel-bytes") && i + 1 < argc) o_user_cancel_bytes = atol(argv[++i]);
         else { printf("unknown option %s\n", argv[i]); return 2; }
     }
     WSADATA w;
@@ -350,6 +398,54 @@ int main(int argc, char **argv)
                (unsigned)d.nreplicas, (unsigned long long)d.size);
         fails += download(-1, &d, argv[3], o_expect, false) != SG_XFTP_OK;
         xftp_descr_free(&d);
+    } else if (!strcmp(argv[1], "put")) {
+        xftp_server_t srv;
+        if (xftp_server_parse(argv[2], strlen(argv[2]), &srv) != XFTP_D_OK) { printf("bad server\n"); return 2; }
+        FILE *f = fopen(argv[3], "rb");
+        if (!f) { printf("cannot read the file\n"); return 2; }
+        fseek(f, 0, SEEK_END);
+        uint64_t size = (uint64_t)ftell(f);
+        fclose(f);
+        psrc_t ps = { .path = argv[3] };
+        xftp_put_src_t src = { .produce = put_produce, .ctx = &ps, .size = size, .name = o_name };
+        xftp_put_opts_t po;
+        memset(&po, 0, sizeof(po));
+        po.tr = sg_transport_direct();
+        po.peer_slot = -1;
+        po.servers = &srv;
+        po.nservers = 1;
+        po.progress = put_progress;
+        po.idle_ms = o_idle;
+        po.cancel = &s_user_cancel;
+        xftp_client_resume();
+        pthread_t th;
+        bool thread = o_cancel_ms >= 0;
+        if (thread) pthread_create(&th, NULL, cancel_thread, NULL);
+        s_peak = s_bytes;
+        xftp_put_result_t res;
+        int rc = xftp_upload(&src, &po, &res);
+        if (thread) pthread_join(th, NULL);
+        if (rc == SG_XFTP_OK) {
+            FILE *o = fopen(argv[4], "wb");
+            if (o) { fwrite(res.descr, 1, res.descr_len, o); fclose(o); }
+            printf("RESULT: UPLOADED bytes=%llu enc=%llu chunks=%u passes=%u conns=%u retries=%u version=%u "
+                   "digest_ms=%u create_ms=%u upload_ms=%u ms=%u expires_set=%d descr_len=%zu peak=%zu\n",
+                   (unsigned long long)size, (unsigned long long)res.enc_size, res.chunks, res.passes,
+                   res.connections, res.retries, res.version, res.ms_digest, res.ms_create, res.ms_upload,
+                   res.ms_total, res.expires != 0, res.descr_len, s_peak);
+            /* the description must parse with the receiver's own parser */
+            xftp_descr_t d;
+            int pr = xftp_descr_parse(res.descr, res.descr_len, &d);
+            printf("DESCR: %s, %u chunk(s), %llu bytes\n", pr == XFTP_D_OK ? "parses" : xftp_descr_strerror(pr),
+                   pr == XFTP_D_OK ? d.nchunks : 0, pr == XFTP_D_OK ? (unsigned long long)d.size : 0ull);
+            if (pr == XFTP_D_OK) xftp_descr_free(&d);
+            fails += pr != XFTP_D_OK;
+            xftp_put_free(&res);
+        } else {
+            printf("RESULT: NOT UPLOADED %s (%d) passes=%u retries=%u ms=%u\n", sg_xftp_strerror(rc), rc, res.passes,
+                   res.retries, res.ms_total);
+            fails++;
+        }
     } else if (!strcmp(argv[1], "chat")) {
         size_t len;
         char *b = read_file(argv[2], &len);

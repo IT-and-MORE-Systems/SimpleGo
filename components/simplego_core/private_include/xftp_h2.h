@@ -101,6 +101,13 @@ typedef struct {
     uint32_t end_stream_pending_sid; /* its stream */
     size_t hdr_len;
 
+    /* Phone 18f: a request whose body is written in parts (req_*) */
+    int64_t req_deadline;
+    uint64_t req_left;             /* body bytes still to send */
+    xftp_h2_data_cb req_cb;
+    void *req_ctx;
+    bool req_open;
+
     /* counters for the tests and the report */
     uint32_t pings, settings_frames, window_updates_sent, frames_in;
 } xftp_h2_t;
@@ -117,6 +124,21 @@ int xftp_h2_open(xftp_h2_t *h, const xftp_h2_io_t *io, const char *authority,
  * H2_OK when the response ended with status 200. */
 int xftp_h2_post(xftp_h2_t *h, const uint8_t *body, size_t len,
                  xftp_h2_data_cb cb, void *ctx, uint32_t timeout_ms);
+
+/* Phone 18f: POST / with a body of len bytes written in parts (an XFTP
+ * chunk is streamed from its encryption, never held whole):
+ *   begin   sends HEADERS (END_STREAM when len is 0);
+ *   write   sends the next part as DATA frames within the peer's windows,
+ *           waiting for WINDOW_UPDATE meanwhile (and answering PING and
+ *           SETTINGS); the last byte carries END_STREAM. Returns H2_OK,
+ *           1 when the server already answered (send no more, call end),
+ *           or an error;
+ *   end     reads the response (cb gets its DATA); H2_OK with status 200.
+ * More bytes than announced are refused (H2_ERR_ARG). timeout_ms bounds
+ * the whole request from begin. */
+int xftp_h2_req_begin(xftp_h2_t *h, uint64_t len, xftp_h2_data_cb cb, void *ctx, uint32_t timeout_ms);
+int xftp_h2_req_write(xftp_h2_t *h, const uint8_t *data, size_t n);
+int xftp_h2_req_end(xftp_h2_t *h);
 
 /* Send GOAWAY (best effort) and free the buffers. The stream below is the
  * caller's. */

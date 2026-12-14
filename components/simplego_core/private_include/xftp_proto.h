@@ -64,6 +64,8 @@ typedef enum {
     XFTP_E_SRV_SIZE = -23,
     XFTP_E_SRV_TIMEOUT = -24,
     XFTP_E_SRV_OTHER = -25,      /* any other server error */
+    XFTP_E_SRV_DIGEST = -26,     /* ERR DIGEST: an uploaded chunk is not the one created */
+    XFTP_E_SRV_QUOTA = -27,      /* ERR QUOTA: the server has no room */
 } xftp_proto_result_t;
 
 /* Pad msg to one block: 2-byte length, msg, '#'. */
@@ -115,6 +117,20 @@ int xftp_fget_block(const uint8_t *session_id, const uint8_t *rcp_id, size_t rcp
                     const uint8_t ed25519_sk[64], const uint8_t x25519_pub[32],
                     uint8_t block[XFTP_BLOCK_SIZE]);
 
+/* Phone 18f, the sender's commands (Protocol.hs):
+ * FNEW: "FNEW " FileInfo(short(sndKey SPKI) Word32(size) short(digest))
+ *       NonEmpty(count, short(rcpKey SPKI)...) Maybe(BasicAuth) and, from
+ *       v4, Maybe(storage hours); signed with the sender key, no entity.
+ * FPUT: the chunk follows the block as the request body; FDEL: deletes
+ *       the chunk. Both signed with the sender key, entity = sender id. */
+int xftp_fnew_block(const uint8_t *session_id, uint16_t version, const uint8_t snd_sk[64],
+                    const uint8_t snd_pk[32], const uint8_t rcp_pk[32], uint32_t size,
+                    const uint8_t digest[32], uint8_t block[XFTP_BLOCK_SIZE]);
+int xftp_fput_block(const uint8_t *session_id, const uint8_t *snd_id, size_t snd_id_len,
+                    const uint8_t snd_sk[64], uint8_t block[XFTP_BLOCK_SIZE]);
+int xftp_fdel_block(const uint8_t *session_id, const uint8_t *snd_id, size_t snd_id_len,
+                    const uint8_t snd_sk[64], uint8_t block[XFTP_BLOCK_SIZE]);
+
 /* The unsigned PING transmission block. */
 int xftp_ping_block(const uint8_t *session_id, uint8_t block[XFTP_BLOCK_SIZE]);
 
@@ -123,6 +139,7 @@ typedef enum {
     XFTP_RESP_OK,
     XFTP_RESP_PONG,
     XFTP_RESP_ERR,
+    XFTP_RESP_SIDS,                  /* FNEW: the sender id and one recipient id */
 } xftp_resp_type_t;
 
 typedef struct {
@@ -132,6 +149,11 @@ typedef struct {
     uint8_t srv_dh_pub[32];          /* FILE: the server's X25519 key */
     uint8_t nonce[XFTP_NONCE_LEN];   /* FILE */
     int err;                         /* ERR: XFTP_E_SRV_* */
+    uint8_t snd_id[XFTP_ID_MAX];     /* SIDS */
+    size_t snd_id_len;
+    uint8_t rcp_id[XFTP_ID_MAX];     /* SIDS: the first recipient id */
+    size_t rcp_id_len;
+    int64_t expires;                 /* SIDS (v4): when the server deletes it (Unix s), 0 */
 } xftp_resp_t;
 
 /* Decode a response block: one transmission whose session id must be

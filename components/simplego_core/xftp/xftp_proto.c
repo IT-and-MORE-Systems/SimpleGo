@@ -231,7 +231,7 @@ static int build_block(const uint8_t *session_id, const uint8_t *ent, size_t ent
                        uint8_t block[XFTP_BLOCK_SIZE])
 {
     if (ent_len > XFTP_ID_MAX) return XFTP_E_TOO_LARGE;
-    uint8_t t[1 + XFTP_SESSION_ID_LEN + 1 + 1 + XFTP_ID_MAX + 64];
+    uint8_t t[1 + XFTP_SESSION_ID_LEN + 1 + 1 + XFTP_ID_MAX + 192];
     size_t tl = 0;
     t[tl++] = XFTP_SESSION_ID_LEN;
     memcpy(t + tl, session_id, XFTP_SESSION_ID_LEN);
@@ -282,6 +282,52 @@ int xftp_fget_block(const uint8_t *session_id, const uint8_t *rcp_id, size_t rcp
     return build_block(session_id, rcp_id, rcp_id_len, cmd, sizeof(cmd), ed25519_sk, block);
 }
 
+static const uint8_t ED25519_SPKI[12] = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00 };
+
+int xftp_fnew_block(const uint8_t *session_id, uint16_t version, const uint8_t snd_sk[64],
+                    const uint8_t snd_pk[32], const uint8_t rcp_pk[32], uint32_t size,
+                    const uint8_t digest[32], uint8_t block[XFTP_BLOCK_SIZE])
+{
+    if (!session_id || !snd_sk || !snd_pk || !rcp_pk || !digest || !block) return XFTP_E_MALFORMED;
+    uint8_t cmd[5 + 1 + 44 + 4 + 1 + 32 + 1 + 1 + 44 + 1 + 1];
+    size_t n = 0;
+    memcpy(cmd, "FNEW ", 5);
+    n = 5;
+    cmd[n++] = 44;
+    memcpy(cmd + n, ED25519_SPKI, sizeof(ED25519_SPKI));
+    memcpy(cmd + n + sizeof(ED25519_SPKI), snd_pk, 32);
+    n += 44;
+    cmd[n++] = (uint8_t)(size >> 24);
+    cmd[n++] = (uint8_t)(size >> 16);
+    cmd[n++] = (uint8_t)(size >> 8);
+    cmd[n++] = (uint8_t)size;
+    cmd[n++] = 32;
+    memcpy(cmd + n, digest, 32);
+    n += 32;
+    cmd[n++] = 1;                        /* one recipient */
+    cmd[n++] = 44;
+    memcpy(cmd + n, ED25519_SPKI, sizeof(ED25519_SPKI));
+    memcpy(cmd + n + sizeof(ED25519_SPKI), rcp_pk, 32);
+    n += 44;
+    cmd[n++] = '0';                      /* no basic auth */
+    if (version >= 4) cmd[n++] = '0';    /* the server's storage time */
+    return build_block(session_id, NULL, 0, cmd, n, snd_sk, block);
+}
+
+int xftp_fput_block(const uint8_t *session_id, const uint8_t *snd_id, size_t snd_id_len,
+                    const uint8_t snd_sk[64], uint8_t block[XFTP_BLOCK_SIZE])
+{
+    if (!session_id || !snd_id || !snd_id_len || !snd_sk || !block) return XFTP_E_MALFORMED;
+    return build_block(session_id, snd_id, snd_id_len, (const uint8_t *)"FPUT", 4, snd_sk, block);
+}
+
+int xftp_fdel_block(const uint8_t *session_id, const uint8_t *snd_id, size_t snd_id_len,
+                    const uint8_t snd_sk[64], uint8_t block[XFTP_BLOCK_SIZE])
+{
+    if (!session_id || !snd_id || !snd_id_len || !snd_sk || !block) return XFTP_E_MALFORMED;
+    return build_block(session_id, snd_id, snd_id_len, (const uint8_t *)"FDEL", 4, snd_sk, block);
+}
+
 int xftp_ping_block(const uint8_t *session_id, uint8_t block[XFTP_BLOCK_SIZE])
 {
     if (!session_id || !block) return XFTP_E_MALFORMED;
@@ -297,7 +343,7 @@ int xftp_error_code(const uint8_t *name, size_t len)
     struct { const char *n; int c; } map[] = {
         { "AUTH", XFTP_E_SRV_AUTH }, { "NO_FILE", XFTP_E_SRV_NO_FILE },
         { "BLOCKED", XFTP_E_SRV_BLOCKED }, { "SIZE", XFTP_E_SRV_SIZE },
-        { "TIMEOUT", XFTP_E_SRV_TIMEOUT },
+        { "TIMEOUT", XFTP_E_SRV_TIMEOUT }, { "DIGEST", XFTP_E_SRV_DIGEST }, { "QUOTA", XFTP_E_SRV_QUOTA },
     };
     /* the name ends at a space (BLOCKED and CMD carry details) */
     size_t n = 0;
@@ -353,6 +399,39 @@ int xftp_parse_response(const uint8_t *block, size_t block_len,
     if (rest >= 4 && memcmp(c, "ERR ", 4) == 0) {
         out->type = XFTP_RESP_ERR;
         out->err = xftp_error_code(c + 4, rest - 4);
+        return XFTP_E_OK;
+    }
+    if (rest >= 5 && memcmp(c, "SIDS ", 5) == 0) {
+        /* short(sId) NonEmpty(count, short(rId)...) [v4: Maybe('T' Int64)] */
+        rd_t f = { .b = c + 5, .len = rest - 5 };
+        size_t sl2, rl;
+        const uint8_t *snd = short_str(&f, &sl2);
+        const uint8_t *cnt2 = take(&f, 1);
+        if (f.bad || !sl2 || sl2 > XFTP_ID_MAX || !cnt2 || *cnt2 < 1) return XFTP_E_MALFORMED;
+        memcpy(out->snd_id, snd, sl2);
+        out->snd_id_len = sl2;
+        for (unsigned i = 0; i < *cnt2; i++) {
+            const uint8_t *rid = short_str(&f, &rl);
+            if (f.bad || !rl || rl > XFTP_ID_MAX) return XFTP_E_MALFORMED;
+            if (i == 0) {
+                memcpy(out->rcp_id, rid, rl);
+                out->rcp_id_len = rl;
+            }
+        }
+        if (f.pos < f.len) {
+            const uint8_t *m = take(&f, 1);
+            if (m && *m == '1') {
+                const uint8_t *tt = take(&f, 1);
+                const uint8_t *ts = take(&f, 8);
+                if (f.bad || !tt || *tt != 'T' || !ts) return XFTP_E_MALFORMED;
+                uint64_t v = 0;
+                for (int i = 0; i < 8; i++) v = (v << 8) | ts[i];
+                out->expires = (int64_t)v;
+            } else if (!m || *m != '0') {
+                return XFTP_E_MALFORMED;
+            }
+        }
+        out->type = XFTP_RESP_SIDS;
         return XFTP_E_OK;
     }
     if (rest == 2 && memcmp(c, "OK", 2) == 0) { out->type = XFTP_RESP_OK; return XFTP_E_OK; }

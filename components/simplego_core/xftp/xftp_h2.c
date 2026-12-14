@@ -428,13 +428,12 @@ static int process_frame(xftp_h2_t *h, xftp_h2_data_cb cb, void *ctx, int64_t de
  * Requests
  * ------------------------------------------------------------------- */
 
-int xftp_h2_post(xftp_h2_t *h, const uint8_t *body, size_t len,
-                 xftp_h2_data_cb cb, void *ctx, uint32_t timeout_ms)
+int xftp_h2_req_begin(xftp_h2_t *h, uint64_t len, xftp_h2_data_cb cb, void *ctx, uint32_t timeout_ms)
 {
-    if (!h || !h->frame || (len && !body)) return H2_ERR_ARG;
+    if (!h || !h->frame || h->req_open) return H2_ERR_ARG;
     if (h->broken) return H2_ERR_IO;
     if (h->goaway || h->next_stream > 0x7ffffffdu) return H2_ERR_GOAWAY;
-    int64_t deadline = h->io.now_ms() + timeout_ms;
+    h->req_deadline = h->io.now_ms() + timeout_ms;
     h->last_progress = h->io.now_ms();
 
     h->sid = h->next_stream;
@@ -444,6 +443,9 @@ int xftp_h2_post(xftp_h2_t *h, const uint8_t *body, size_t len,
     h->end_stream = false;
     h->recv_unacked_stream = 0;
     h->send_window_stream = h->peer_initial_window;
+    h->req_left = len;
+    h->req_cb = cb;
+    h->req_ctx = ctx;
 
     /* HEADERS: :method POST (static 3), :scheme https (7), :path / (4),
      * :authority as a literal without indexing (name: static 1) */
@@ -458,11 +460,20 @@ int xftp_h2_post(xftp_h2_t *h, const uint8_t *body, size_t len,
     memcpy(hb + n, h->authority, al);
     n += al;
     int rc = send_frame(h, FT_HEADERS, FL_END_HEADERS | (len ? 0 : FL_END_STREAM), h->sid,
-                        hb, n, deadline);
+                        hb, n, h->req_deadline);
     if (rc) return rc;
+    h->req_open = true;
+    return H2_OK;
+}
 
+int xftp_h2_req_write(xftp_h2_t *h, const uint8_t *data, size_t len)
+{
+    if (!h || !h->req_open || (len && !data)) return H2_ERR_ARG;
+    if ((uint64_t)len > h->req_left) return H2_ERR_ARG;
+    int rc;
     size_t sent = 0;
     while (sent < len) {
+        if (h->end_stream) return 1;     /* the server answered early */
         int64_t allow = (int64_t)(len - sent);
         if (allow > (int64_t)h->peer_max_frame) allow = h->peer_max_frame;
         if (allow > (int64_t)H2_MAX_FRAME) allow = H2_MAX_FRAME;
@@ -470,23 +481,60 @@ int xftp_h2_post(xftp_h2_t *h, const uint8_t *body, size_t len,
         if (allow > h->send_window_stream) allow = h->send_window_stream;
         if (allow <= 0) {
             /* wait for WINDOW_UPDATE (or an early response) */
-            rc = process_frame(h, cb, ctx, deadline);
+            rc = process_frame(h, h->req_cb, h->req_ctx, h->req_deadline);
             if (rc) return rc;
-            if (h->end_stream) break;    /* the server answered early */
             continue;
         }
-        bool last = sent + (size_t)allow == len;
-        rc = send_frame(h, FT_DATA, last ? FL_END_STREAM : 0, h->sid, body + sent, (size_t)allow, deadline);
+        /* END_STREAM with the last byte of the whole body */
+        bool last = sent + (size_t)allow == len && h->req_left == (uint64_t)len;
+        rc = send_frame(h, FT_DATA, last ? FL_END_STREAM : 0, h->sid, data + sent, (size_t)allow,
+                        h->req_deadline);
         if (rc) return rc;
         sent += (size_t)allow;
         h->send_window_conn -= allow;
         h->send_window_stream -= allow;
     }
+    h->req_left -= len;
+    return H2_OK;
+}
 
+int xftp_h2_req_end(xftp_h2_t *h)
+{
+    if (!h || !h->req_open) return H2_ERR_ARG;
+    int rc = H2_OK;
+    h->req_open = false;
+    if (h->req_left && !h->end_stream) {
+        /* body not complete and no answer yet: nothing more can follow */
+        h->broken = true;
+        return H2_ERR_ARG;
+    }
     while (!h->end_stream) {
-        rc = process_frame(h, cb, ctx, deadline);
+        rc = process_frame(h, h->req_cb, h->req_ctx, h->req_deadline);
+        if (rc) return rc;
+    }
+    if (h->req_left) {
+        /* answered before the whole body went: our half of the stream is
+         * closed with RST_STREAM (NO_ERROR), RFC 9113 8.1 */
+        uint8_t p[4] = { 0, 0, 0, 0 };
+        rc = send_frame(h, FT_RST_STREAM, 0, h->sid, p, 4, h->req_deadline);
         if (rc) return rc;
     }
     h->sid = 0;
     return h->status == 200 ? H2_OK : H2_ERR_STATUS;
+}
+
+int xftp_h2_post(xftp_h2_t *h, const uint8_t *body, size_t len,
+                 xftp_h2_data_cb cb, void *ctx, uint32_t timeout_ms)
+{
+    if (!h || !h->frame || (len && !body)) return H2_ERR_ARG;
+    int rc = xftp_h2_req_begin(h, len, cb, ctx, timeout_ms);
+    if (rc) return rc;
+    if (len) {
+        rc = xftp_h2_req_write(h, body, len);
+        if (rc < 0) {
+            h->req_open = false;
+            return rc;
+        }
+    }
+    return xftp_h2_req_end(h);
 }

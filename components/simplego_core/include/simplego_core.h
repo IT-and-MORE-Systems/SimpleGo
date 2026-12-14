@@ -155,6 +155,13 @@ void simplego_core_chats_request(void);
  *  when it is not deferred). */
 bool simplego_core_chats_loaded(void);
 
+/** Phone 19t: true if the unlocked profile's stored transport mode is
+ *  TOR_STRICT. Readable before simplego_core_load() (it opens the profile's
+ *  NVS as that does), so a device can start Tor and decide on
+ *  simplego_core_defer_chats() first. The mode in effect changes only in
+ *  simplego_core_load() (sg_platform_t.transport_mode_changed). */
+bool simplego_core_stored_tor_strict(void);
+
 /** Mount the SD card (sg_platform_sd_mount) under the storage bus lock. */
 void simplego_core_mount_storage(void);
 

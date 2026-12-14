@@ -430,6 +430,15 @@ const sg_transport_t *simplego_core_transport(void)
 /* Core helpers                                                        */
 /* ------------------------------------------------------------------ */
 
+bool simplego_core_stored_tor_strict(void)
+{
+    if (smp_storage_init() != ESP_OK) return false;
+    uint8_t v = 0;
+    size_t got = 0;
+    return smp_storage_load_blob(NVS_KEY_MODE, &v, 1, &got) == ESP_OK && got == 1 &&
+           v == SG_TRANSPORT_TOR_STRICT;
+}
+
 void sg_core_transport_load(void)
 {
     ensure_init();

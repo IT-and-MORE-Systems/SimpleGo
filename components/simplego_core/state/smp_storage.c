@@ -25,6 +25,10 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_memory_utils.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "sg_entropy.h"    // random bytes from the fail-closed entropy pool
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -182,6 +186,46 @@ typedef struct {
     bool sealed;
 } rec_ref_t;
 
+/* Phone 19t: an NVS read or write runs the flash with the cache off; a task
+ * whose stack is in PSRAM must not do that (ESP-IDF asserts in
+ * spi_flash_disable_interrupts_caches_and_other_cpu). The core's network
+ * and PQ tasks and the device's file tasks have their stacks in PSRAM: from
+ * them, an NVS operation runs on a short-lived task with an internal stack
+ * while the caller waits. From any other task it runs as before. */
+#define NVS_JOB_STACK 6144
+
+typedef struct {
+    esp_err_t (*fn)(void *);
+    void *arg;
+    esp_err_t rc;
+    SemaphoreHandle_t done;
+} nvs_job_t;
+
+static void nvs_job_task(void *a)
+{
+    nvs_job_t *j = a;
+    j->rc = j->fn(j->arg);
+    xSemaphoreGive(j->done);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t on_internal_stack(esp_err_t (*fn)(void *), void *arg)
+{
+    /* where this task's stack is: the address of a local */
+    volatile int probe = 0;
+    if (!esp_ptr_external_ram((const void *)&probe)) return fn(arg);
+    nvs_job_t j = { .fn = fn, .arg = arg, .rc = ESP_FAIL, .done = xSemaphoreCreateBinary() };
+    if (!j.done) return ESP_ERR_NO_MEM;
+    if (xTaskCreate(nvs_job_task, "sg_nvs", NVS_JOB_STACK, &j, uxTaskPriorityGet(NULL), NULL) != pdPASS) {
+        vSemaphoreDelete(j.done);
+        ESP_LOGE(TAG, "no task for an NVS operation from a PSRAM stack");
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(j.done, portMAX_DELAY);
+    vSemaphoreDelete(j.done);
+    return j.rc;
+}
+
 static esp_err_t rec_ref(const char *key, rec_ref_t *r)
 {
     if (!storage.nvs_ready) {
@@ -230,7 +274,7 @@ static esp_err_t blob_write(const rec_ref_t *r, const void *data, size_t len, ui
     return ret;
 }
 
-esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len) {
+static esp_err_t save_blob_here(const char *key, const void *data, size_t len) {
     if (!key || !data || len == 0) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -250,7 +294,7 @@ esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len) {
     return ESP_OK;
 }
 
-esp_err_t smp_storage_load_blob(const char *key, void *buf, size_t buf_len, size_t *out_len) {
+static esp_err_t load_blob_here(const char *key, void *buf, size_t buf_len, size_t *out_len) {
     if (!key || !buf || buf_len == 0) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -297,7 +341,7 @@ esp_err_t smp_storage_load_blob(const char *key, void *buf, size_t buf_len, size
     return ESP_OK;
 }
 
-esp_err_t smp_storage_delete(const char *key) {
+static esp_err_t delete_here(const char *key) {
     if (!key) return ESP_ERR_INVALID_ARG;
     rec_ref_t r;
     esp_err_t ret = rec_ref(key, &r);
@@ -315,7 +359,7 @@ esp_err_t smp_storage_delete(const char *key) {
     return ret;
 }
 
-bool smp_storage_exists(const char *key) {
+static bool exists_here(const char *key) {
     if (!key) return false;
     rec_ref_t r;
     if (rec_ref(key, &r) != ESP_OK) return false;
@@ -326,7 +370,7 @@ bool smp_storage_exists(const char *key) {
 
 // ============== Write-Before-Send (Evgeny's Pattern) ==============
 
-esp_err_t smp_storage_save_blob_sync(const char *key, const void *data, size_t len) {
+static esp_err_t save_blob_sync_here(const char *key, const void *data, size_t len) {
     if (!key || !data || len == 0) return ESP_ERR_INVALID_ARG;
     if (len > SMP_STORAGE_MAX_BLOB_SIZE) return ESP_ERR_INVALID_SIZE;
     rec_ref_t r;
@@ -371,7 +415,7 @@ esp_err_t smp_storage_save_blob_sync(const char *key, const void *data, size_t l
 
 // ============== Raw access for sg_profile.c ==============
 
-esp_err_t smp_storage_rec_raw_set(const char *stored, const void *v, size_t len)
+static esp_err_t rec_raw_set_here(const char *stored, const void *v, size_t len)
 {
     if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = nvs_set_blob(storage.rec_handle, stored, v, len);
@@ -397,13 +441,13 @@ static esp_err_t raw_get(nvs_handle_t h, const char *name, uint8_t **out, size_t
     return ESP_OK;
 }
 
-esp_err_t smp_storage_rec_raw_get(const char *stored, uint8_t **out, size_t *len)
+static esp_err_t rec_raw_get_here(const char *stored, uint8_t **out, size_t *len)
 {
     if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     return raw_get(storage.rec_handle, stored, out, len);
 }
 
-esp_err_t smp_storage_rec_raw_erase(const char *stored)
+static esp_err_t rec_raw_erase_here(const char *stored)
 {
     if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = nvs_erase_key(storage.rec_handle, stored);
@@ -446,18 +490,101 @@ int smp_storage_plain_list(char (**names)[16])
     return list_ns(SMP_STORAGE_NVS_NAMESPACE, true, names);
 }
 
-esp_err_t smp_storage_plain_get(const char *key, uint8_t **out, size_t *len)
+static esp_err_t plain_get_here(const char *key, uint8_t **out, size_t *len)
 {
     if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     return raw_get(storage.nvs_handle, key, out, len);
 }
 
-esp_err_t smp_storage_plain_erase(const char *key)
+static esp_err_t plain_erase_here(const char *key)
 {
     if (!storage.nvs_ready) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = nvs_erase_key(storage.nvs_handle, key);
     nvs_commit(storage.nvs_handle);
     return ret;
+}
+
+/* ---- the public NVS functions: each runs on an internal stack ---- */
+
+typedef struct {
+    const char *key;
+    const void *data;
+    void *buf;
+    size_t len;
+    size_t *out_len;
+    uint8_t **out;
+    bool flag;
+} nvs_args_t;
+
+static esp_err_t j_save(void *a) { nvs_args_t *x = a; return save_blob_here(x->key, x->data, x->len); }
+static esp_err_t j_load(void *a) { nvs_args_t *x = a; return load_blob_here(x->key, x->buf, x->len, x->out_len); }
+static esp_err_t j_delete(void *a) { nvs_args_t *x = a; return delete_here(x->key); }
+static esp_err_t j_exists(void *a) { nvs_args_t *x = a; x->flag = exists_here(x->key); return ESP_OK; }
+static esp_err_t j_sync(void *a) { nvs_args_t *x = a; return save_blob_sync_here(x->key, x->data, x->len); }
+static esp_err_t j_raw_set(void *a) { nvs_args_t *x = a; return rec_raw_set_here(x->key, x->data, x->len); }
+static esp_err_t j_raw_get(void *a) { nvs_args_t *x = a; return rec_raw_get_here(x->key, x->out, x->out_len); }
+static esp_err_t j_raw_erase(void *a) { nvs_args_t *x = a; return rec_raw_erase_here(x->key); }
+static esp_err_t j_plain_get(void *a) { nvs_args_t *x = a; return plain_get_here(x->key, x->out, x->out_len); }
+static esp_err_t j_plain_erase(void *a) { nvs_args_t *x = a; return plain_erase_here(x->key); }
+
+esp_err_t smp_storage_save_blob(const char *key, const void *data, size_t len)
+{
+    nvs_args_t a = { .key = key, .data = data, .len = len };
+    return on_internal_stack(j_save, &a);
+}
+
+esp_err_t smp_storage_load_blob(const char *key, void *buf, size_t buf_len, size_t *out_len)
+{
+    nvs_args_t a = { .key = key, .buf = buf, .len = buf_len, .out_len = out_len };
+    return on_internal_stack(j_load, &a);
+}
+
+esp_err_t smp_storage_delete(const char *key)
+{
+    nvs_args_t a = { .key = key };
+    return on_internal_stack(j_delete, &a);
+}
+
+bool smp_storage_exists(const char *key)
+{
+    nvs_args_t a = { .key = key };
+    return on_internal_stack(j_exists, &a) == ESP_OK && a.flag;
+}
+
+esp_err_t smp_storage_save_blob_sync(const char *key, const void *data, size_t len)
+{
+    nvs_args_t a = { .key = key, .data = data, .len = len };
+    return on_internal_stack(j_sync, &a);
+}
+
+esp_err_t smp_storage_rec_raw_set(const char *stored, const void *v, size_t len)
+{
+    nvs_args_t a = { .key = stored, .data = v, .len = len };
+    return on_internal_stack(j_raw_set, &a);
+}
+
+esp_err_t smp_storage_rec_raw_get(const char *stored, uint8_t **out, size_t *len)
+{
+    nvs_args_t a = { .key = stored, .out = out, .out_len = len };
+    return on_internal_stack(j_raw_get, &a);
+}
+
+esp_err_t smp_storage_rec_raw_erase(const char *stored)
+{
+    nvs_args_t a = { .key = stored };
+    return on_internal_stack(j_raw_erase, &a);
+}
+
+esp_err_t smp_storage_plain_get(const char *key, uint8_t **out, size_t *len)
+{
+    nvs_args_t a = { .key = key, .out = out, .out_len = len };
+    return on_internal_stack(j_plain_get, &a);
+}
+
+esp_err_t smp_storage_plain_erase(const char *key)
+{
+    nvs_args_t a = { .key = key };
+    return on_internal_stack(j_plain_erase, &a);
 }
 
 // ============== SD Card Backend ==============

@@ -2300,6 +2300,15 @@ static void back(lv_event_t *e)
     ui_nav_pop();
 }
 
+static void contact_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    if (ui_nav_busy()) return;
+    cs_set(p, CS_REST);
+    ui_nav_push(&ui_pg_contact, c->idx, UI_TR_PUSH);
+}
+
 static void enc_paint(conv_ctx_t *c)
 {
     lv_label_set_text(c->enc, ui_str(sg_contact_pq_status(c->idx) == SG_PQ_ACTIVE ? S_E2E_PQ : S_E2E));
@@ -2357,7 +2366,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_pad_column(hd, 14, 0);
     lv_obj_t *bk = ui_back_button(hd, back, NULL);
     lv_obj_set_style_margin_right(bk, -12, 0);      /* the glow's margin */
-    ui_initial(hd, name, 44, &ui_font_sg_600_18);
+    lv_obj_t *av = ui_initial(hd, name, 44, &ui_font_sg_600_18);
     lv_obj_t *col = ui_box(hd);
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_height(col, LV_SIZE_CONTENT);
@@ -2377,6 +2386,11 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_flex_grow(c->enc, 1);
     ui_label_one_line(c->enc);
     enc_paint(c);
+    /* Phone 18f: the initial and the name open the contact's page */
+    lv_obj_set_clickable(av, true);
+    lv_obj_set_clickable(col, true);
+    lv_obj_add_event_cb(av, contact_tapped, LV_EVENT_CLICKED, p);
+    lv_obj_add_event_cb(col, contact_tapped, LV_EVENT_CLICKED, p);
     lv_obj_t *dots = ui_box(hd);
     lv_obj_set_size(dots, 48, 48);
     lv_obj_set_clickable(dots, true);

@@ -40,6 +40,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+/* Phone 19u: the index's arrays in PSRAM at any size (a small calloc would
+ * land in the internal RAM) */
+#define IDX_CALLOC(n, s) heap_caps_calloc(n, s, MALLOC_CAP_SPIRAM)
 static const char *TAG = "SG_FILES";
 #define FLOGI(...) ESP_LOGI(TAG, __VA_ARGS__)
 #define FLOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
@@ -305,6 +309,9 @@ static void idx_free(idx_t *x)
  * across the add (node_find again after it), or makes room first
  * (idx_room). */
 #define IDX_FIRST_CAP 32u
+#ifndef IDX_CALLOC
+#define IDX_CALLOC(n, s) calloc(n, s)
+#endif
 
 static bool grow(void **arr, uint32_t *cap, uint32_t need, uint32_t max, size_t elem)
 {
@@ -313,7 +320,7 @@ static bool grow(void **arr, uint32_t *cap, uint32_t need, uint32_t max, size_t 
     uint32_t nc = *cap ? *cap : IDX_FIRST_CAP;
     while (nc < need) nc *= 2;
     if (nc > max) nc = max;
-    void *a = calloc(nc, elem);
+    void *a = IDX_CALLOC(nc, elem);
     if (!a) return false;
     if (*arr) {
         memcpy(a, *arr, (size_t)*cap * elem);

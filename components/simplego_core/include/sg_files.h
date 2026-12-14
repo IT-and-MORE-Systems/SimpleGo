@@ -249,6 +249,10 @@ int sg_files_chat_pending_list(int slot, char (*out)[SG_XFTP_MSGID_MAX + 1], int
 int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, size_t *len);
 /** The preview kept with it (pending or stored). */
 int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len);
+/** Phone 18f: a file the device sent from the vault: the chat message's
+ *  reference to the item's stored file (shown like a received one; the
+ *  vault item stays when the message goes). name: what it was sent as. */
+int sg_files_chat_link_sent(int slot, const char *msg_id, uint32_t item, const char *name, uint64_t size);
 /** "Delete from this chat": the chat's reference goes, a vault copy stays. */
 int sg_files_chat_remove(int slot, const char *msg_id);
 /** Phone 18s: a disappearing message's time is up: its vault items (the

@@ -159,6 +159,31 @@ int xftp_policy_ops_used(void)
     return ops_used();
 }
 
+int xftp_policy_upload_servers(xftp_server_t *out, int cap)
+{
+    if (!out || cap <= 0) return 0;
+    int n = 0;
+    /* the device's own servers, if it has any: only those */
+    const char *p = s_own_override ? s_own_override : CONFIG_SIMPLEGO_XFTP_OWN_SERVERS;
+    while (p && *p && n < cap) {
+        while (*p == ' ') p++;
+        const char *e = strchr(p, ' ');
+        size_t k = e ? (size_t)(e - p) : strlen(p);
+        if (k && xftp_server_parse(p, k, &out[n]) == XFTP_D_OK) n++;
+        p += k;
+    }
+    if (n) return n;
+    /* else the presets of the operators the profile's relays belong to,
+     * as the apps' default file servers (SimpleX's when none is known) */
+    int ops = ops_used();
+    if (!(ops & (XFTP_OP_SIMPLEX | XFTP_OP_FLUX))) ops = XFTP_OP_SIMPLEX;
+    for (size_t i = 0; i < sizeof(PRESETS) / sizeof(PRESETS[0]) && n < cap; i++) {
+        if (!(ops & PRESETS[i].op)) continue;
+        if (xftp_server_parse(PRESETS[i].addr, strlen(PRESETS[i].addr), &out[n]) == XFTP_D_OK) n++;
+    }
+    return n;
+}
+
 int xftp_policy_preset_op(const xftp_server_t *srv)
 {
     for (size_t i = 0; srv && i < sizeof(PRESETS) / sizeof(PRESETS[0]); i++) {

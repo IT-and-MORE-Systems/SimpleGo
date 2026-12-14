@@ -140,6 +140,11 @@ void smp_notify_boot_status(const char *text, int progress);
 
 /** SG_EVT_FILE for the device (xftp_rx.c), any task. */
 void smp_notify_file(int slot, const char *msg_id);
+/** Phone 18f: a file being sent changed (SG_EVT_FILE_OUT): its chat line
+ *  was written, it was sent, it failed or it was cancelled. */
+void smp_notify_file_out(int slot, const char *msg_id);
+/** Phone 18f: the App Task runs its next turn now (any task). */
+void smp_app_wake(void);
 
 /* A queue of contact idx is gone or blocked: set the flag (one of
  * CONTACT_HS_PEER_GONE, _BLOCKED, _CQ_GONE, _RQ_GONE), log it and tell the

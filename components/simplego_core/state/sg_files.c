@@ -2204,6 +2204,35 @@ int sg_files_chat_save(int slot, const char *msg_id, uint32_t folder, uint32_t *
     return rc;
 }
 
+int sg_files_chat_link_sent(int slot, const char *msg_id, uint32_t item, const char *name, uint64_t size)
+{
+    if (slot < 0 || slot > 255 || !msg_id_ok(msg_id)) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    int rc = SG_FILES_OK;
+    node_t *n = node_find(item);
+    if (!n || n->folder || !n->blob) {
+        rc = SG_FILES_ERR_NOT_FOUND;
+    } else if (!cref_find(slot, msg_id)) {
+        cref_t *c = cref_add(slot, msg_id);
+        if (!c) {
+            rc = SG_FILES_ERR_FULL;
+        } else {
+            c->state = SG_FILES_CHAT_STORED;
+            c->kind = n->kind;
+            c->blob = n->blob;
+            blob_ref(n->blob);
+            c->item = item;
+            c->size = size ? size : n->size;
+            c->duration = n->duration;
+            copy_name(c->name, name_ok(name) ? name : n->name);
+            rc = idx_save();
+            if (rc != SG_FILES_OK) cref_drop(c);
+        }
+    }
+    mx_give();
+    return rc;
+}
+
 void sg_files_contact_gone(int slot, const char *last_name)
 {
     if (!enter()) return;

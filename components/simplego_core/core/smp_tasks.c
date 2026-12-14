@@ -29,6 +29,7 @@
 #include "smp_ack.h"       // smp_send_ack()
 #include "smp_peer.h"      // peer_send_chat_message()
 #include "smp_outbox.h"    // messages that wait for their contact's relay
+#include "sg_outfile.h"    // Phone 18f: files that wait to be sent
 #include "smp_handshake.h" // handshake_get_last_msg_id()
 #include "smp_ratchet.h"  // ratchet_set_active()
 #include "smp_history.h"  // encrypted chat history on SD
@@ -192,6 +193,16 @@ void smp_notify_file(int slot, const char *msg_id)
     if (!core_events_on() || !msg_id) return;
     sg_event_t evt = {0};
     evt.type = SG_EVT_FILE;
+    evt.contact_idx = slot;
+    snprintf(evt.text, sizeof(evt.text), "%s", msg_id);
+    core_emit(&evt);
+}
+
+void smp_notify_file_out(int slot, const char *msg_id)
+{
+    if (!core_events_on() || !msg_id) return;
+    sg_event_t evt = {0};
+    evt.type = SG_EVT_FILE_OUT;
     evt.contact_idx = slot;
     snprintf(evt.text, sizeof(evt.text), "%s", msg_id);
     core_emit(&evt);
@@ -1133,6 +1144,8 @@ static void app_wake(void)
     if (net_to_app_buf) xRingbufferSend(net_to_app_buf, &mark, 1, 0);
 }
 
+void smp_app_wake(void) { app_wake(); }
+
 /* "Delete from this chat": the messages to mark removed, for the App Task */
 #define HIDE_QUEUE 8
 static struct {
@@ -1270,6 +1283,9 @@ static void app_init_run(uint8_t **local_block_out)
     chat_rx_init();
     outbox_set_ops(&s_outbox_ops);
     outbox_load();   /* Phone 18t: messages that wait for their contact's relay */
+#if CONFIG_SIMPLEGO_FILES
+    sg_outfile_load();   /* Phone 18f: files that wait to be sent */
+#endif
     esp_err_t hist_ret = smp_history_init();
     if (hist_ret != ESP_OK)
         ESP_LOGW(TAG_APP, "History init failed -- SD not available?");
@@ -2452,6 +2468,9 @@ static void app_send_queue_store(void);
 static void app_store_pending(void)
 {
     app_send_queue_store();          /* Phone 18t: typed, not yet sent: pending */
+#if CONFIG_SIMPLEGO_FILES
+    sg_outfile_stop();               /* Phone 18f: the queued files stored, the RAM wiped */
+#endif
     app_save_contacts();
     smp_history_process_pending();
     app_pending_delete();
@@ -2959,6 +2978,9 @@ void smp_app_run(void)
          * outbox (stored), and is sent after the next connection */
         app_process_send_queue();
         outbox_flush(app_offline());
+#if CONFIG_SIMPLEGO_FILES
+        sg_outfile_app_work(app_offline());     /* Phone 18f: files being sent */
+#endif
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE && !CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
         app_test_serial_poll();
 #endif

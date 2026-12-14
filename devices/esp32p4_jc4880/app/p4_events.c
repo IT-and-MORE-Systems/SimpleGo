@@ -201,6 +201,10 @@ static void handle(const sg_event_t *e)
         ESP_LOGI(TAG, "file of contact [%d]: description complete or cancelled", e->contact_idx);
         p4_files_on_event(e);
         break;
+    case SG_EVT_FILE_OUT:
+        /* Phone 18f: a file being sent changed (the message id is not logged) */
+        ESP_LOGI(TAG, "a file for contact [%d] changed", e->contact_idx);
+        break;
     case SG_EVT_MSG_EXPIRED:
         /* Phone 18s: the message id is not logged */
         ESP_LOGI(TAG, "a disappearing message of contact [%d] went", e->contact_idx);

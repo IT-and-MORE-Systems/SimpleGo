@@ -34,6 +34,10 @@ bool xftp_policy_approved(const xftp_server_t *srv);
  * belong to (XFTP_OP_*), and the operator whose preset a server is (0:
  * none), by key hash and port. */
 int xftp_policy_ops_used(void);
+/* Phone 18f: where files are uploaded: the device's own servers if it has
+ * any, else the presets of the operators the profile's relays belong to
+ * (SimpleX's when none). Returns how many (at most cap). */
+int xftp_policy_upload_servers(xftp_server_t *out, int cap);
 int xftp_policy_preset_op(const xftp_server_t *srv);
 /* the approvals: how many, and for each the operator whose preset its
  * shown host is (0: none) */

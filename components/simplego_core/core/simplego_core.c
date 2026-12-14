@@ -10,6 +10,7 @@
 
 #include "sg_files.h"
 #include "simplego_core.h"
+#include "sg_outfile.h"
 #include "sg_profile.h"
 #include "core_platform.h"
 
@@ -479,6 +480,7 @@ void sg_contact_delete(int idx)
     char last[SG_FILES_NAME_MAX];
     snprintf(last, sizeof(last), "%s", sg_contact_name(idx));
     sg_files_contact_gone(idx, last);
+    sg_outfile_contact_gone(idx);       /* Phone 18f: files queued for it */
     sodium_memzero(last, sizeof(last));
 #endif
 

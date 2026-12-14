@@ -46,4 +46,10 @@ void p4_mem_report(void);
  *  PSRAM) first goes below below_kb; logged by p4_mem_report. 0 stops. */
 void p4_mem_trace(int below_kb, bool psram);
 
+/** Test builds (Phone 18f addendum 1): sample the largest free PSRAM
+ *  block and the free PSRAM every 100 ms from on until off; off logs the
+ *  first block, the lowest block and the lowest free total (numbers
+ *  only). label names the window in the log. No-op in other builds. */
+void p4_mem_psram_window(bool on, const char *label);
+
 #endif /* P4_MEMWATCH_H */

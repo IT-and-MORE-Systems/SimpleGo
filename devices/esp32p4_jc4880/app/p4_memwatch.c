@@ -226,7 +226,63 @@ void p4_mem_trace(int below_kb, bool psram)
 }
 #endif /* CONFIG_HEAP_TRACING_STANDALONE */
 
+/* Phone 18f addendum 1: the largest free PSRAM block during a window
+ * (the Tor start screen and the chat state load after it) */
+static esp_timer_handle_t s_pw_timer;
+static volatile bool s_pw_on;
+static size_t s_pw_first, s_pw_min_block, s_pw_min_free;
+static uint32_t s_pw_n;
+static int64_t s_pw_t0;
+
+static void pw_sample(void *arg)
+{
+    (void)arg;
+    if (!s_pw_on) return;
+    size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (s_pw_n == 0) s_pw_first = b;
+    if (b < s_pw_min_block) s_pw_min_block = b;
+    if (f < s_pw_min_free) s_pw_min_free = f;
+    s_pw_n++;
+}
+
+void p4_mem_psram_window(bool on, const char *label)
+{
+    if (!s_pw_timer) {
+        const esp_timer_create_args_t a = { .callback = pw_sample, .name = "psramwin" };
+        if (esp_timer_create(&a, &s_pw_timer) != ESP_OK) return;
+    }
+    if (on) {
+        if (s_pw_on) return;
+        s_pw_n = 0;
+        s_pw_min_block = SIZE_MAX;
+        s_pw_min_free = SIZE_MAX;
+        s_pw_t0 = esp_timer_get_time();
+        s_pw_on = true;
+        pw_sample(NULL);
+        esp_timer_start_periodic(s_pw_timer, 100 * 1000);
+        ESP_LOGI(TAG, "psramwin %s: start, largest block %u, free %u", label ? label : "", (unsigned)s_pw_first,
+                 (unsigned)s_pw_min_free);
+        return;
+    }
+    if (!s_pw_on) return;
+    esp_timer_stop(s_pw_timer);
+    pw_sample(NULL);
+    s_pw_on = false;
+    ESP_LOGI(TAG, "psramwin %s: %u samples in %lld ms; largest block at start %u, lowest largest block %u, "
+             "lowest free %u", label ? label : "", (unsigned)s_pw_n,
+             (long long)((esp_timer_get_time() - s_pw_t0) / 1000), (unsigned)s_pw_first,
+             (unsigned)s_pw_min_block, (unsigned)s_pw_min_free);
+}
+
 #else /* !CONFIG_SIMPLEGO_P4_MEM_WATCH */
+
+void p4_mem_psram_window(bool on, const char *label)
+{
+    (void)on;
+    (void)label;
+}
+
 
 void p4_mem_state(p4_mem_state_t s)
 {

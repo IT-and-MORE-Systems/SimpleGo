@@ -44,6 +44,7 @@
 #include "p4_tor.h"
 #include "simplego_core.h"
 #include "p4_files.h"
+#include "p4_memwatch.h"
 #include "widgets/ui_statusbar.h"
 #include "ui_dock.h"
 #include "misc/cache/instance/lv_image_cache.h"
@@ -760,6 +761,7 @@ static void finish_async(void *arg)
     s_t.done = true;
     s_t.locked = false;
     s_t.on = false;
+    p4_mem_psram_window(false, s_t.cancelled ? "torstart cancel" : "torstart ready");
     ESP_LOGI(TAG, "%s: the UI is built, %lld ms after the screen came",
              s_t.cancelled ? "Cancelled, offline" : "Tor ready", (long long)((esp_timer_get_time() - s_t.t0) / 1000));
     ui_emoji_profile_open();            /* deferred from ui_start */
@@ -874,6 +876,7 @@ static lv_obj_t *image_at(lv_obj_t *root, const lv_image_dsc_t *d, int x, int y,
 
 static void tor_build(ui_page_t *p)
 {
+    p4_mem_psram_window(true, "torstart");  /* test builds: addendum 1 of Phone 18f */
     tor_ctx_t *c = p->ctx;
     lv_obj_t *root = p->root;
     lv_obj_set_style_bg_color(root, UI_COL(C_BG), 0);

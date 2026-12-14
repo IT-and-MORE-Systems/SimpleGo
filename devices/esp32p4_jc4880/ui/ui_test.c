@@ -37,6 +37,7 @@
  *   secmeasure               Phone 19e: every text of a security page against its box
  *   pagemeasure              Phone 18f: every text of the page on top (and its sheet) against its box
  *   clip                     Phone 18f: whether the clipboard holds a text (its length only)
+ *   clip set                 Phone 18f: a test address into the clipboard, as Copy puts one
  *   torsim arm|now [noest|block]   Phone 19d: a simulated Tor start at the next
  *                            unlock (arm) or now; off; reduced 0|1; pause 0|1;
  *                            restart (Tor again after a Cancel); state
@@ -1219,6 +1220,9 @@ static bool do_calm(const char *s)
     else if (strcmp(s, "vaultmeasure") == 0) ui_vault_measure();          /* addendum 5 */
     else if (strcmp(s, "secmeasure") == 0) ui_security_measure();         /* Phone 19e */
     else if (strcmp(s, "pagemeasure") == 0) page_measure();               /* Phone 18f */
+    else if (strcmp(s, "clip set") == 0) {                                 /* Phone 18f: a test text, as Copy does */
+        ESP_LOGI(TAG, "clip: set %s", ui_clip_set("https://example.org/clip-test") ? "" : "failed");
+    }
     else if (strcmp(s, "clip") == 0) {                                     /* Phone 18f: its length only */
         const char *t = ui_clip_get();
         ESP_LOGI(TAG, "clip: %s%u bytes", t ? "" : "empty, ", (unsigned)(t ? strlen(t) : 0));
@@ -1972,6 +1976,7 @@ bool ui_test_line(const char *line)
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
                strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
                strcmp(line, "secmeasure") == 0 || strcmp(line, "pagemeasure") == 0 || strcmp(line, "clip") == 0 ||
+               strcmp(line, "clip set") == 0 ||
                strncmp(line, "rmrow ", 6) == 0 || strncmp(line, "strips ", 7) == 0 ||
                strncmp(line, "bcache ", 7) == 0) {
         ok = locked(do_calm, line);

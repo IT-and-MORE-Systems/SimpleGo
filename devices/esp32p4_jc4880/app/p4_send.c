@@ -22,6 +22,7 @@
 
 #include "p4_files.h"
 #include "sg_files.h"
+#include "sg_image.h"
 #include "sg_outfile.h"
 #include "ui_main.h"
 #include "ui_img_cache.h"
@@ -165,6 +166,22 @@ static bool preview(uint32_t item, sg_xftp_kind_t kind, bool strip, uint8_t **ou
 {
     (void)kind;
     (void)strip;        /* decoded pixels carry nothing but the picture */
+    *png = true;
+    /* the preview its message carried, if any: small, decoded here */
+    uint8_t *pv = NULL;
+    size_t pl = 0;
+    if (sg_files_item_preview(item, &pv, &pl) == SG_FILES_OK && pv && pl) {
+        sg_image_t img;
+        int rc = sg_image_decode(pv, pl, 48, 48, SG_IMAGE_FIT, SG_IMAGE_BGR888, &img);
+        sg_files_free(pv, pl);
+        if (rc == SG_IMAGE_OK) {
+            bool ok = p4_send_png(img.pixels, img.width, img.height, (int)img.stride, out, len);
+            ESP_LOGI(TAG, "preview (from its message's): %ux%u, %u bytes", img.width, img.height,
+                     (unsigned)(ok ? *len : 0));
+            sg_image_free(&img);
+            if (ok) return true;
+        }
+    }
     int h = p4_files_pic_item(item, P4_PIC_SEND);
     if (!h) return false;
     const lv_image_dsc_t *img = NULL;
@@ -177,7 +194,6 @@ static bool preview(uint32_t item, sg_xftp_kind_t kind, bool strip, uint8_t **ou
     bool ok = false;
     if (st == P4_PIC_READY && img && img->data) {
         ok = p4_send_png(img->data, (int)img->header.w, (int)img->header.h, (int)img->header.stride, out, len);
-        *png = true;
         ESP_LOGI(TAG, "preview: %ux%u, %u bytes", (unsigned)img->header.w, (unsigned)img->header.h,
                  (unsigned)(ok ? *len : 0));
     } else {

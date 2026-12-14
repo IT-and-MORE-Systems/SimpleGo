@@ -262,7 +262,6 @@ static void contact_build(ui_page_t *p)
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_hor(l, 4, 0);
     lv_obj_set_style_margin_top(l, 4, 0);
-    ui_label_balance(l, UI_W - 48 - 8);
     ui_nav_rows(p, col);
 }
 

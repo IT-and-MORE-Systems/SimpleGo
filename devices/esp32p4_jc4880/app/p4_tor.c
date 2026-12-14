@@ -25,6 +25,12 @@ static const char *TAG = "P4_TOR";
 #define P4_TOR_LINKED 1
 #include "simplego_tor.h"
 #include "simplego_tor_start.h"
+#include <dirent.h>
+#include <stdio.h>
+#include <unistd.h>
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
+#include "nvs.h"
 #else
 #define P4_TOR_LINKED 0
 /* without the component nothing here reports a start (weak: NULL) */
@@ -86,6 +92,10 @@ static int32_t eta_of(const sg_tor_status_public_v2_t *p)
 }
 
 static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
+/* Phone 19t: the profile is in TOR_STRICT: from its stored mode at the
+ * unlock (before simplego_core_load() puts that mode into effect), then
+ * from every mode change */
+static volatile bool s_strict;
 
 const char *p4_tor_phase_name(int phase)
 {
@@ -297,7 +307,7 @@ bool p4_tor_view(p4_tor_view_t *out)
         return true;
     }
 #endif
-    if (!real_tor() || simplego_core_transport_mode() != SG_TRANSPORT_TOR_STRICT) return false;
+    if (!real_tor() || !s_strict) return false;
     simplego_tor_status_public_v2(&out->pub);
     out->remaining_s = eta_of(&out->pub);
     rebuild_follow(out->pub.phase);
@@ -422,6 +432,121 @@ typedef enum { CTL_START, CTL_STOP } ctl_op_t;
 static SemaphoreHandle_t s_ctl_mu;      /* one start or stop at a time */
 static SemaphoreHandle_t s_ctl_done;    /* a stop someone waits for */
 static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
+static volatile uint32_t s_start_gen;   /* counts the starts (the start report's) */
+
+/* ---- the Guard state's first start ----
+ * Tor never creates a Guard state itself (docs/integration-phone.md 4): the
+ * first start of a device is simplego_tor_start_cold(), which provisions an
+ * empty one in "tor_state". The device notes that in its plain NVS (not the
+ * profile's: the Guard state belongs to the device). An erased flash takes
+ * both, so the next start is cold again. */
+#define PROV_NS     "p4_tor"
+#define PROV_KEY    "guards"
+
+static bool prov_get(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open(PROV_NS, NVS_READONLY, &h) != ESP_OK) return false;
+    esp_err_t e = nvs_get_u8(h, PROV_KEY, &v);
+    nvs_close(h);
+    return e == ESP_OK && v == 1;
+}
+
+static void prov_set(bool on)
+{
+    nvs_handle_t h;
+    if (nvs_open(PROV_NS, NVS_READWRITE, &h) != ESP_OK) return;
+    if (on) nvs_set_u8(h, PROV_KEY, 1);
+    else nvs_erase_key(h, PROV_KEY);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+/* ---- the start report ----
+ * From each start to READY (or its end), sampled every 200 ms: the phases,
+ * Tor's heap (UNLOCKED class: the device is unlocked while Tor starts), the
+ * largest free PSRAM block, the free PSRAM, the free internal RAM; then 15 s
+ * more for the chat state that loads at READY. Numbers and phase names only. */
+#define REPORT_STACK    4096            /* PSRAM: it only reads and logs */
+#define REPORT_TICK_MS  200
+#define REPORT_AFTER_MS 15000
+#define REPORT_MAX_MS   (20 * 60 * 1000)
+
+/* the archive's C heap (sg_tor_platform.c): now and peak, in bytes */
+extern size_t tor_c_heap(size_t *out, size_t n);
+
+typedef struct {
+    size_t ps_block, ps_free, in_free;
+    uint16_t heap_half_mb;
+} report_low_t;
+
+static void report_sample(report_low_t *l)
+{
+    size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t i = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    if (b < l->ps_block) l->ps_block = b;
+    if (f < l->ps_free) l->ps_free = f;
+    if (i < l->in_free) l->in_free = i;
+    sg_tor_status_unlocked_v2_t u;
+    simplego_tor_status_unlocked_v2(&u);
+    if (u.tor_heap_half_mb != 0xFFFF && (l->heap_half_mb == 0xFFFF || u.tor_heap_half_mb > l->heap_half_mb))
+        l->heap_half_mb = u.tor_heap_half_mb;
+}
+
+static void report_line(const char *what, int64_t ms, const report_low_t *l)
+{
+    size_t c[2] = { 0, 0 };
+    tor_c_heap(c, 2);
+    ESP_LOGI(TAG, "start report: %s after %lld ms; Tor's heap at most %u.%u MB, C heap peak %u KB; PSRAM lowest "
+             "largest block %u, lowest free %u; internal lowest free %u (minimum since boot %u)", what,
+             (long long)ms, l->heap_half_mb == 0xFFFF ? 0 : l->heap_half_mb / 2,
+             l->heap_half_mb == 0xFFFF ? 0 : (l->heap_half_mb % 2) * 5, (unsigned)(c[1] / 1024),
+             (unsigned)l->ps_block, (unsigned)l->ps_free, (unsigned)l->in_free,
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+}
+
+static void report_task(void *arg)
+{
+    uint32_t gen = (uint32_t)(uintptr_t)arg;
+    int64_t t0 = esp_timer_get_time();
+    report_low_t l = { SIZE_MAX, SIZE_MAX, SIZE_MAX, 0xFFFF };
+    uint8_t last = 0xFF;
+    int64_t ready_at = 0;
+    for (;;) {
+        int64_t ms = (esp_timer_get_time() - t0) / 1000;
+        if (gen != s_start_gen || !s_tor_started) {
+            report_line(ready_at ? "stopped, READY was reached" : "stopped before READY", ms, &l);
+            break;
+        }
+        report_sample(&l);
+        sg_tor_status_public_v2_t p;
+        simplego_tor_status_public_v2(&p);
+        if (p.phase != last) {
+            last = p.phase;
+            if (p.phase == SG_TOR_PHASE_BLOCKED)
+                ESP_LOGW(TAG, "start: phase blocked (reason %u) at %lld ms", p.blocked, (long long)ms);
+            else
+                ESP_LOGI(TAG, "start: phase %s at %lld ms, progress %u, estimate %d s", p4_tor_phase_name(p.phase),
+                         (long long)ms, p.progress, p.eta_s == SG_TOR_ETA_UNKNOWN ? -1 : (int)p.eta_s);
+        }
+        if (!ready_at && p.phase == SG_TOR_PHASE_READY) {
+            ready_at = ms;
+            report_line("READY", ms, &l);
+        }
+        if (ready_at && ms - ready_at >= REPORT_AFTER_MS) {
+            report_line("READY + 15 s (chat state loaded)", ms, &l);
+            break;
+        }
+        if (ms > REPORT_MAX_MS) {
+            report_line("no READY in 20 minutes", ms, &l);
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(REPORT_TICK_MS));
+    }
+    vTaskDeleteWithCaps(NULL);
+}
 
 static void ctl_task(void *arg)
 {
@@ -435,10 +560,19 @@ static void ctl_task(void *arg)
             ESP_LOGI(TAG, "Tor stopped (rc %d) in %lld ms", rc, (long long)((esp_timer_get_time() - t0) / 1000));
         }
         xSemaphoreGive(s_ctl_done);
-    } else if (!s_tor_started && !s_offline) {
-        int rc = simplego_tor_start();
+    } else if (!s_tor_started && !s_offline && s_strict) {
+        bool cold = !prov_get();
+        int rc = cold ? simplego_tor_start_cold() : simplego_tor_start();
+        if (cold && rc == 0) prov_set(true);
         s_tor_started = rc == 0;
-        ESP_LOGI(TAG, "Tor's start begins (rc %d)", rc);
+        ESP_LOGI(TAG, "Tor's start begins (rc %d%s)", rc, cold ? ", first start: an empty Guard state" : "");
+        if (s_tor_started) {
+            s_start_gen++;
+            if (xTaskCreatePinnedToCoreWithCaps(report_task, "torreport", REPORT_STACK,
+                                                (void *)(uintptr_t)s_start_gen, 2, NULL, tskNO_AFFINITY,
+                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+                ESP_LOGW(TAG, "no start report");
+        }
     }
     xSemaphoreGive(s_ctl_mu);
     vTaskDelete(NULL);
@@ -488,6 +622,7 @@ void p4_tor_register(void)
 
 void p4_tor_mode(bool strict)
 {
+    s_strict = strict;
 #if P4_TOR_LINKED
     if (strict) ctl(CTL_START);
     else ctl(CTL_STOP);
@@ -514,6 +649,62 @@ void p4_tor_ip(bool up)
     (void)up;
 #endif
 }
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Test console "tor [cold|dirclear]": the real Tor's state (phase names
+ * and numbers only); cold: the next start provisions an empty Guard state;
+ * dirclear: the stored directory on the card goes (Tor stopped only) */
+void p4_tor_console(const char *arg)
+{
+    while (*arg == ' ') arg++;
+#if P4_TOR_LINKED
+    if (strcmp(arg, "cold") == 0) {
+        prov_set(false);
+        ESP_LOGI(TAG, "tor: the next start is a first start (empty Guard state)");
+        return;
+    }
+    if (strcmp(arg, "dirclear") == 0) {
+        if (s_tor_started) {
+            ESP_LOGW(TAG, "tor: Tor runs; lock first");
+            return;
+        }
+        DIR *d = opendir("/sdcard/tor");
+        int n = 0, failed = 0;
+        if (d) {
+            struct dirent *e;
+            char path[300];
+            while ((e = readdir(d)) != NULL) {
+                if (e->d_type == DT_DIR) continue;
+                snprintf(path, sizeof(path), "/sdcard/tor/%s", e->d_name);
+                if (unlink(path) == 0) n++;
+                else failed++;
+            }
+            closedir(d);
+        }
+        ESP_LOGI(TAG, "tor: stored directory cleared, %d file(s) removed, %d failed", n, failed);
+        return;
+    }
+    sg_tor_status_public_v2_t p;
+    sg_tor_status_unlocked_v2_t u;
+    simplego_tor_status_public_v2(&p);
+    simplego_tor_status_unlocked_v2(&u);
+    size_t c[2] = { 0, 0 };
+    tor_c_heap(c, 2);
+    ESP_LOGI(TAG, "tor: %s, strict %d, offline %d, provisioned %d; phase %s, progress %u, blocked %u, ready %d, "
+             "estimate %d s (basis %u); heap %u.%u MB, C heap %u KB (peak %u KB); dir age %d min, guards %u of %u, "
+             "circuits %u, reconnects %u; leaks %lu/%lu/%lu",
+             s_tor_started ? "started" : "stopped", s_strict, s_offline, prov_get(), p4_tor_phase_name(p.phase),
+             p.progress, p.blocked, p.tor_ready, p.eta_s == SG_TOR_ETA_UNKNOWN ? -1 : (int)p.eta_s, p.eta_basis,
+             u.tor_heap_half_mb == 0xFFFF ? 0 : u.tor_heap_half_mb / 2,
+             u.tor_heap_half_mb == 0xFFFF ? 0 : (u.tor_heap_half_mb % 2) * 5, (unsigned)(c[0] / 1024),
+             (unsigned)(c[1] / 1024), u.dir_age_min, u.guards_usable, u.guards_primary, u.circuits_open,
+             u.reconnects, (unsigned long)p.leak_direct_tcp, (unsigned long)p.leak_dns, (unsigned long)p.leak_udp);
+#else
+    (void)arg;
+    ESP_LOGI(TAG, "tor: not in this build");
+#endif
+}
+#endif
 
 void p4_tor_cancel(void)
 {
@@ -545,7 +736,7 @@ void p4_tor_restart(void)
 #endif
     ui_images_trim_from_task(200);
 #if P4_TOR_LINKED
-    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) ctl(CTL_START);
+    if (s_strict) ctl(CTL_START);
 #endif
     ESP_LOGI(TAG, "Tor's start again");
 }
@@ -561,7 +752,10 @@ void p4_tor_begin(void)
     }
 #endif
 #if P4_TOR_LINKED
-    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) ctl(CTL_START);
+    /* Phone 19t: the profile's stored mode, so Tor starts and the chat state
+     * waits before simplego_core_load() (which confirms the mode) */
+    s_strict = simplego_core_stored_tor_strict();
+    if (s_strict) ctl(CTL_START);
 #endif
 }
 
@@ -570,6 +764,7 @@ void p4_tor_end(void)
 #if P4_TOR_LINKED
     ctl_stop_wait();
 #endif
+    s_strict = false;
     s_offline = false;
     s_rebuild = REBUILD_NONE;
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE

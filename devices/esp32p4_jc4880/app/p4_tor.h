@@ -108,6 +108,10 @@ void p4_torsim_pause(bool on);
 /** Phone 19i: a simulated start runs and is not READY: the core is kept
  *  from the relay as a real Tor start keeps it (TOR_STRICT) */
 bool p4_torsim_holds_relay(void);
+/** Phone 19t, test console "tor [cold|dirclear]": the real Tor's state;
+ *  cold: the next start provisions an empty Guard state; dirclear: the
+ *  stored directory on the card goes (only while Tor is stopped) */
+void p4_tor_console(const char *arg);
 #endif
 
 #endif /* P4_TOR_H */

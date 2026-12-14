@@ -31,6 +31,10 @@ static const char *TAG = "P4_TOR";
 #include "esp_heap_caps.h"
 #include "freertos/idf_additions.h"
 #include "nvs.h"
+#include "sg_netleaks.h"
+/* the archive's own check (exported, not in its public headers; the desk
+ * board's netcount.c uses it the same way): a target Tor connected to */
+extern bool sgtor_service_is_tor_target(uint32_t ip_be, uint16_t port);
 #else
 #define P4_TOR_LINKED 0
 /* without the component nothing here reports a start (weak: NULL) */
@@ -651,6 +655,10 @@ void p4_tor_init(void)
     s_ctl_done = xSemaphoreCreateBinary();
     /* the store (/sdcard/tor) and the start ceiling come from Kconfig */
     simplego_tor_init();
+    /* Phone 19t: the leak counters from lwIP (sg_netleaks.h): a TCP connect
+     * to a target Tor did not connect to, DNS lookups, UDP other than DHCP */
+    sg_netleaks_set_classifier(sgtor_service_is_tor_target);
+    simplego_tor_status_set_net_counts(sg_netleaks_get);
     simplego_tor_status_init();
     ESP_LOGI(TAG, "Tor linked: start ceiling %d KiB", CONFIG_SIMPLEGO_TOR_START_CEILING_KB);
 #endif

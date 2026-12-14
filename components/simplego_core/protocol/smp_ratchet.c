@@ -8,6 +8,7 @@
 
 #include "smp_ratchet.h"
 #include <inttypes.h>
+#include <stdlib.h>
 #include "smp_x448.h"
 #include "smp_crypto.h"
 #include "smp_storage.h"
@@ -33,8 +34,13 @@ static const char *TAG = "SMP_RATCH";
 
 static ratchet_state_t ratchet_state = {0};
 
-// Session 33: Multi-contact PSRAM backing store
-static ratchet_state_t *ratchet_states = NULL;  // PSRAM array[MAX_RATCHETS]
+// Session 33: Multi-contact PSRAM backing store. Phone 19u: one PSRAM block
+// per contact that has a ratchet (about 5.6 KB each), not all MAX_RATCHETS
+// slots at once (720 KB). A spare block is kept so that saving the working
+// state into a new slot never waits on the heap.
+static ratchet_state_t *ratchet_states[MAX_RATCHETS];
+static ratchet_state_t *ratchet_spare;
+static bool ratchet_multi_on;
 static uint8_t active_ratchet_idx = 0;
 
 // Saved X3DH keys (before ratchet_init_sender modifies them)
@@ -45,34 +51,59 @@ static bool s_recv_pq_valid = false;
 
 // ============== Session 33: Multi-Contact Functions ==============
 
-bool ratchet_multi_init(void) {
-    if (ratchet_states) return true;  // Already initialized
+static void ratchet_spare_fill(void) {
+    if (!ratchet_spare) ratchet_spare = heap_caps_calloc(1, sizeof(ratchet_state_t), MALLOC_CAP_SPIRAM);
+    if (!ratchet_spare) ESP_LOGE(TAG, "No spare ratchet slot (%zu bytes)", sizeof(ratchet_state_t));
+}
 
-    size_t total = sizeof(ratchet_state_t) * MAX_RATCHETS;
-    ratchet_states = heap_caps_calloc(MAX_RATCHETS, sizeof(ratchet_state_t), MALLOC_CAP_SPIRAM);
-    if (!ratchet_states) {
-        ESP_LOGE(TAG, "Failed to allocate ratchet PSRAM array (%zu bytes)", total);
-        return false;
+// The slot of contact idx, taken (from the spare) if it has none yet
+static ratchet_state_t *ratchet_slot_take(uint8_t idx) {
+    if (!ratchet_states[idx]) {
+        ratchet_states[idx] = ratchet_spare;
+        ratchet_spare = NULL;
+        if (!ratchet_states[idx]) ratchet_states[idx] = heap_caps_calloc(1, sizeof(ratchet_state_t), MALLOC_CAP_SPIRAM);
+        ratchet_spare_fill();
     }
+    return ratchet_states[idx];
+}
+
+bool ratchet_multi_init(void) {
+    if (ratchet_multi_on) return true;  // Already initialized
+
+    ratchet_spare_fill();
+    if (!ratchet_spare) return false;
+    ratchet_multi_on = true;
     // Copy current working state to slot 0
-    memcpy(&ratchet_states[0], &ratchet_state, sizeof(ratchet_state_t));
+    if (ratchet_state.initialized && !ratchet_slot_take(0)) return false;
+    if (ratchet_states[0]) memcpy(ratchet_states[0], &ratchet_state, sizeof(ratchet_state_t));
     active_ratchet_idx = 0;
-    ESP_LOGI(TAG, "Ratchet PSRAM array: %d slots, %zu bytes (per slot: %zu, PQ: %zu)",
-             MAX_RATCHETS, total, sizeof(ratchet_state_t), sizeof(pq_kem_state_t));
+    ESP_LOGI(TAG, "Ratchet PSRAM slots: up to %d, %zu bytes each when used (PQ: %zu)",
+             MAX_RATCHETS, sizeof(ratchet_state_t), sizeof(pq_kem_state_t));
     return true;
 }
 
 bool ratchet_set_active(uint8_t idx) {
     if (idx >= MAX_RATCHETS) return false;
-    if (!ratchet_states) return false;
+    if (!ratchet_multi_on) return false;
 
     // Save current working state back to PSRAM array. Phone 19u: not after
     // the active slot was wiped (index 0xFF, no valid slot): that copy went
     // 127 slots past the end of the array, into the next PSRAM block.
-    if (active_ratchet_idx < MAX_RATCHETS)
-        memcpy(&ratchet_states[active_ratchet_idx], &ratchet_state, sizeof(ratchet_state_t));
+    if (active_ratchet_idx < MAX_RATCHETS) {
+        ratchet_state_t *cur = ratchet_state.initialized ? ratchet_slot_take(active_ratchet_idx)
+                                                         : ratchet_states[active_ratchet_idx];
+        if (cur) {
+            memcpy(cur, &ratchet_state, sizeof(ratchet_state_t));
+        } else if (ratchet_state.initialized) {
+            // no PSRAM even for one slot: never go on with another contact's
+            // ratchet over this one (NVS holds its last saved state)
+            ESP_LOGE(TAG, "No PSRAM for ratchet slot [%d]: restart", active_ratchet_idx);
+            abort();
+        }
+    }
     // Load requested slot into working state
-    memcpy(&ratchet_state, &ratchet_states[idx], sizeof(ratchet_state_t));
+    if (ratchet_states[idx]) memcpy(&ratchet_state, ratchet_states[idx], sizeof(ratchet_state_t));
+    else sodium_memzero(&ratchet_state, sizeof(ratchet_state_t));
     active_ratchet_idx = idx;
 
     // 35h: If PSRAM slot was empty, try NVS as fallback
@@ -82,7 +113,8 @@ bool ratchet_set_active(uint8_t idx) {
             // Session 47: Also load PQ state (stored in separate NVS keys)
             pq_nvs_load(idx);
             // Also update PSRAM array so next swap works without NVS
-            memcpy(&ratchet_states[idx], &ratchet_state, sizeof(ratchet_state_t));
+            ratchet_state_t *slot = ratchet_slot_take(idx);
+            if (slot) memcpy(slot, &ratchet_state, sizeof(ratchet_state_t));
             ESP_LOGI(TAG, "Slot [%d] restored from NVS! send=%" PRIu32 " recv=%" PRIu32 "",
                      idx, ratchet_state.msg_num_send, ratchet_state.msg_num_recv);
         } else {
@@ -99,7 +131,7 @@ uint8_t ratchet_get_active(void) {
 
 // Bug #26: Securely wipe a ratchet slot on contact deletion
 void ratchet_wipe_slot(uint8_t idx) {
-    if (idx >= MAX_RATCHETS || !ratchet_states) return;
+    if (idx >= MAX_RATCHETS || !ratchet_multi_on) return;
 
     // If wiping the active slot, zero the working copy first
     if (idx == active_ratchet_idx) {
@@ -110,8 +142,12 @@ void ratchet_wipe_slot(uint8_t idx) {
         ESP_LOGI(TAG, "Wiped ratchet slot [%d] (PSRAM)", idx);
     }
 
-    // Wipe the PSRAM array slot
-    sodium_memzero(&ratchet_states[idx], sizeof(ratchet_state_t));
+    // Wipe the PSRAM array slot (and give it back)
+    if (ratchet_states[idx]) {
+        sodium_memzero(ratchet_states[idx], sizeof(ratchet_state_t));
+        heap_caps_free(ratchet_states[idx]);
+        ratchet_states[idx] = NULL;
+    }
 }
 
 // ============== Helper Functions ==============
@@ -1916,9 +1952,9 @@ ratchet_state_t *ratchet_get_state(void) { return &ratchet_state; }
  * status line may be one message behind. */
 bool ratchet_pq_of(uint8_t idx, uint8_t *pq_active, uint8_t *kem_state)
 {
-    if (idx >= MAX_RATCHETS || !ratchet_states) return false;
-    const ratchet_state_t *rs = (idx == active_ratchet_idx) ? &ratchet_state : &ratchet_states[idx];
-    if (!rs->initialized) return false;
+    if (idx >= MAX_RATCHETS || !ratchet_multi_on) return false;
+    const ratchet_state_t *rs = (idx == active_ratchet_idx) ? &ratchet_state : ratchet_states[idx];
+    if (!rs || !rs->initialized) return false;
     *pq_active = rs->pq.pq_active;
     *kem_state = rs->pq.pq_kem_state;
     return true;

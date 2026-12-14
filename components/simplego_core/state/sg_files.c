@@ -126,6 +126,7 @@ typedef struct {
     uint8_t flags;
     uint32_t next_id;
     uint32_t nblobs, nnodes, nrefs;
+    uint32_t cap_blobs, cap_nodes, cap_refs;   /* Phone 19u: what the arrays hold now */
     blob_t *blobs;
     node_t *nodes;
     cref_t *refs;
@@ -282,29 +283,61 @@ static void idx_free(idx_t *x)
 {
     if (!x) return;
     if (x->blobs) {
-        sodium_memzero(x->blobs, SG_FILES_BLOBS_MAX * sizeof(blob_t));
+        sodium_memzero(x->blobs, x->cap_blobs * sizeof(blob_t));
         free(x->blobs);
     }
     if (x->nodes) {
-        sodium_memzero(x->nodes, SG_FILES_NODES_MAX * sizeof(node_t));
+        sodium_memzero(x->nodes, x->cap_nodes * sizeof(node_t));
         free(x->nodes);
     }
     if (x->refs) {
-        sodium_memzero(x->refs, SG_FILES_REFS_MAX * sizeof(cref_t));
+        sodium_memzero(x->refs, x->cap_refs * sizeof(cref_t));
         free(x->refs);
     }
     sodium_memzero(x, sizeof(*x));
     free(x);
 }
 
+/* Phone 19u: the arrays grow with the index (doubling, at most their
+ * _MAX), so a vault with few files holds a few KB, not 0.9 MB. A grown
+ * array is a new block: the old one is zeroed and freed, so a pointer into
+ * it is stale afterwards. Who adds holds no pointer into the same array
+ * across the add (node_find again after it), or makes room first
+ * (idx_room). */
+#define IDX_FIRST_CAP 32u
+
+static bool grow(void **arr, uint32_t *cap, uint32_t need, uint32_t max, size_t elem)
+{
+    if (need <= *cap) return true;
+    if (need > max) return false;
+    uint32_t nc = *cap ? *cap : IDX_FIRST_CAP;
+    while (nc < need) nc *= 2;
+    if (nc > max) nc = max;
+    void *a = calloc(nc, elem);
+    if (!a) return false;
+    if (*arr) {
+        memcpy(a, *arr, (size_t)*cap * elem);
+        sodium_memzero(*arr, (size_t)*cap * elem);
+        free(*arr);
+    }
+    *arr = a;
+    *cap = nc;
+    return true;
+}
+
+/* room for more entries in x (false: past the _MAX, or no memory) */
+static bool idx_room(idx_t *x, uint32_t blobs, uint32_t nodes, uint32_t refs)
+{
+    return grow((void **)&x->blobs, &x->cap_blobs, x->nblobs + blobs, SG_FILES_BLOBS_MAX, sizeof(blob_t)) &&
+           grow((void **)&x->nodes, &x->cap_nodes, x->nnodes + nodes, SG_FILES_NODES_MAX, sizeof(node_t)) &&
+           grow((void **)&x->refs, &x->cap_refs, x->nrefs + refs, SG_FILES_REFS_MAX, sizeof(cref_t));
+}
+
 static idx_t *idx_new(void)
 {
     idx_t *x = calloc(1, sizeof(*x));
     if (!x) return NULL;
-    x->blobs = calloc(SG_FILES_BLOBS_MAX, sizeof(blob_t));
-    x->nodes = calloc(SG_FILES_NODES_MAX, sizeof(node_t));
-    x->refs = calloc(SG_FILES_REFS_MAX, sizeof(cref_t));
-    if (!x->blobs || !x->nodes || !x->refs) {
+    if (!idx_room(x, 1, 1, 1)) {
         idx_free(x);
         return NULL;
     }
@@ -382,6 +415,19 @@ static bool deserialise(idx_t *x, const uint8_t *b, size_t len)
     x->nrefs = (uint32_t)get_le(&r, 4);
     if (r.bad || x->nblobs > SG_FILES_BLOBS_MAX || x->nnodes > SG_FILES_NODES_MAX || x->nrefs > SG_FILES_REFS_MAX)
         return false;
+    {
+        /* the arrays for the counts read (x is new: its counts were 0) */
+        uint32_t nb = x->nblobs, nn = x->nnodes, nr = x->nrefs;
+        x->nblobs = x->nnodes = x->nrefs = 0;
+        bool room = idx_room(x, nb, nn, nr);
+        x->nblobs = nb;
+        x->nnodes = nn;
+        x->nrefs = nr;
+        if (!room) {
+            x->nblobs = x->nnodes = x->nrefs = 0;
+            return false;
+        }
+    }
     for (uint32_t i = 0; i < x->nblobs; i++) {
         blob_t *bl = &x->blobs[i];
         bl->id = get_le(&r, 8);
@@ -605,7 +651,7 @@ static uint32_t new_id(void)
 
 static blob_t *blob_add(uint64_t id, uint64_t size, uint8_t kind, uint8_t state)
 {
-    if (s_x->nblobs >= SG_FILES_BLOBS_MAX) return NULL;
+    if (!idx_room(s_x, 1, 0, 0)) return NULL;
     blob_t *b = &s_x->blobs[s_x->nblobs++];
     memset(b, 0, sizeof(*b));
     b->id = id;
@@ -701,7 +747,7 @@ static void migrate_notes(void)
     sg_note_info_t *notes = calloc(SG_VAULT_MAX_NOTES, sizeof(*notes));
     if (!notes) return;
     int n = sg_vault_list(notes, SG_VAULT_MAX_NOTES);
-    for (int i = 0; i < n && s_x->nnodes < SG_FILES_NODES_MAX; i++) {
+    for (int i = 0; i < n && idx_room(s_x, 0, 1, 0); i++) {
         node_t *nd = &s_x->nodes[s_x->nnodes++];
         memset(nd, 0, sizeof(*nd));
         nd->id = new_id();
@@ -1622,7 +1668,7 @@ int sg_files_depth(uint32_t id)
 
 static node_t *node_add(void)
 {
-    if (s_x->nnodes >= SG_FILES_NODES_MAX) return NULL;
+    if (!idx_room(s_x, 0, 1, 0)) return NULL;
     node_t *n = &s_x->nodes[s_x->nnodes++];
     memset(n, 0, sizeof(*n));
     n->id = new_id();
@@ -1912,7 +1958,7 @@ void sg_files_note_gone(uint32_t note)
 
 static cref_t *cref_add(int slot, const char *msg_id)
 {
-    if (s_x->nrefs >= SG_FILES_REFS_MAX) return NULL;
+    if (!idx_room(s_x, 0, 0, 1)) return NULL;
     cref_t *c = &s_x->refs[s_x->nrefs++];
     memset(c, 0, sizeof(*c));
     c->slot = (uint8_t)slot;
@@ -1965,7 +2011,9 @@ int sg_files_chat_offer(int slot, const char *msg_id, const sg_xftp_rx_info_t *i
         return SG_FILES_ERR_CLOSED;
     }
     rc = SG_FILES_OK;
-    cref_t *c = cref_find(slot, msg_id) ? NULL : cref_add(slot, msg_id);
+    /* Phone 19u: room for both blobs first (bd is held across the second add) */
+    bool room = idx_room(s_x, 2, 0, 1);
+    cref_t *c = cref_find(slot, msg_id) || !room ? NULL : cref_add(slot, msg_id);
     blob_t *bd = c ? blob_add(d, descr_len, 0, BLOB_OK) : NULL;
     blob_t *bp = (bd && p) ? blob_add(p, preview_len, 0, BLOB_OK) : NULL;
     if (!c || !bd || (p && !bp)) {
@@ -1973,7 +2021,7 @@ int sg_files_chat_offer(int slot, const char *msg_id, const sg_xftp_rx_info_t *i
         if (bd) s_x->nblobs--;
         sg_store_delete(d);
         if (p) sg_store_delete(p);
-        rc = c ? SG_FILES_ERR_FULL : SG_FILES_OK;
+        rc = c || !room ? SG_FILES_ERR_FULL : SG_FILES_OK;
     } else {
         bd->refs = 1;
         if (bp) bp->refs = 1;

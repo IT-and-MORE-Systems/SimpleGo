@@ -1326,12 +1326,50 @@ static void test_send(void)
     dir_clear();
 }
 
+/* Phone 19u: the index's arrays grow with it (32 entries at first, then
+ * doubling): many folders, a folder tree copied while the array grows under
+ * the copy, all of it read back after a reopen */
+static void test_grow(void)
+{
+    profile(1);
+    dir_clear();
+    s_nnotes = 0;
+    bool ok = sg_files_open() == SG_FILES_OK;
+    uint32_t top = 0, sub = 0;
+    ok = ok && sg_files_folder_new(SG_AREA_FILES, 0, "Top", &top) == 0;
+    char nm[24];
+    int made = 0;
+    for (int i = 0; ok && i < 40; i++) {
+        snprintf(nm, sizeof(nm), "c%02d", i);
+        if (sg_files_folder_new(SG_AREA_FILES, top, nm, &sub) == 0) made++;
+    }
+    for (int i = 0; ok && i < 209; i++) {
+        snprintf(nm, sizeof(nm), "f%03d", i);
+        if (sg_files_folder_new(SG_AREA_FILES, 0, nm, NULL) == 0) made++;
+    }
+    CHECK(ok && made == 249, "grow: 250 folders made as the arrays grew");
+    static sg_files_node_t kids[320];
+    uint32_t copy = 0;
+    CHECK(sg_files_copy(top, 0, &copy) == 0 && copy && sg_files_list(SG_AREA_FILES, copy, kids, 320) == 40,
+          "grow: a folder of 40 copied while the array grew past 256 nodes");
+    sg_files_close();
+    CHECK(sg_files_open() == SG_FILES_OK, "grow: reopened");
+    sg_files_node_t n;
+    CHECK(sg_files_list(SG_AREA_FILES, top, kids, 320) == 40 && sg_files_list(SG_AREA_FILES, copy, kids, 320) == 40 &&
+          sg_files_get(copy, &n) == 0 && n.folder && strcmp(n.name, "Top") == 0 &&
+          sg_files_list(SG_AREA_FILES, 0, kids, 320) == 211, "grow: every folder read back");
+    CHECK(sg_files_delete(copy) == 0 && sg_files_list(SG_AREA_FILES, top, kids, 320) == 40 &&
+          sg_files_list(SG_AREA_FILES, 0, kids, 320) == 210, "grow: the copy deleted, the original kept");
+    sg_files_close();
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
     mkdir(SG_STORE_DIR);
     test_store();
     test_files();
+    test_grow();
     test_send();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;

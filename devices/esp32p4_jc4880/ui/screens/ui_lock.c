@@ -591,6 +591,7 @@ static void wipe_async(void *arg)
     ui_nav_wipe();
     ui_emoji_profile_close();       /* Recent stored; the images derived for texts freed */
     ui_clip_wipe();                 /* Phone 19j: the copied address */
+    ui_send_wipe();                 /* Phone 18f: the files being chosen */
     ui_toast_clear();
     ui_calc_pages_wipe();
     ui_settings_wipe();

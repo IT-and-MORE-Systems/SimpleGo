@@ -24,6 +24,7 @@
 #include "widgets/ui_bcache.h"
 #include "widgets/ui_rich.h"
 #include "widgets/ui_clip.h"
+#include "sg_files.h"
 #include "ui_spring.h"
 #include "p4_memwatch.h"
 #include "p4_files.h"
@@ -375,6 +376,40 @@ lv_obj_t *ui_sheet_option(lv_obj_t *sheet, const char *label, ui_sheet_style_t s
     lv_obj_move_to_index(b, lv_obj_get_index(s->cancel));
     sheet_relayout(sheet);
     return b;
+}
+
+/* Phone 18f: the send sheet's pieces */
+void ui_sheet_hide_text(lv_obj_t *sheet)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    lv_obj_set_hidden(s->text, true);
+    sheet_relayout(sheet);
+}
+
+lv_obj_t *ui_sheet_main_plate(lv_obj_t *sheet)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    return s->main;
+}
+
+static void sheet_dim_tapped(lv_event_t *e)
+{
+    lv_obj_t *bd = lv_event_get_current_target_obj(e);
+    if (lv_event_get_target_obj(e) != bd) return;           /* the panel's own taps */
+    sheet_t *s = lv_obj_get_user_data(bd);
+    s->on_main = NULL;
+    lv_obj_send_event(bd, LV_EVENT_CANCEL, NULL);
+    ui_sheet_close(bd);
+}
+
+void ui_sheet_dim_closes(lv_obj_t *sheet)
+{
+    lv_obj_add_event_cb(sheet, sheet_dim_tapped, LV_EVENT_CLICKED, NULL);
+}
+
+void ui_sheet_relayout(lv_obj_t *sheet)
+{
+    sheet_relayout(sheet);
 }
 
 void ui_sheet_hide_cancel(lv_obj_t *sheet)
@@ -2018,6 +2053,21 @@ static void tile_link(lv_event_t *e)
     cs_set(p, CS_REST);
 }
 
+/* Phone 18f: the vault's files for this contact (Gallery: Photos, File: All) */
+static void tile_pick(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    conv_ctx_t *c = p->ctx;
+    if (!c->can_send || ui_nav_busy()) return;
+    if (!sg_files_ready()) {
+        ui_toast(ui_str(S_FILE_NO_CARD));
+        return;
+    }
+    int tab = lv_event_get_current_target_obj(e) == c->tile[0] ? 0 : 3;
+    cs_set(p, CS_REST);
+    ui_nav_push(&ui_pg_pick, (intptr_t)(c->idx | (tab << 8)), UI_TR_PUSH);
+}
+
 static lv_obj_t *tile_new(lv_obj_t *row, const lv_image_dsc_t *img, ui_str_t label)
 {
     /* flex 1, 112 high, padding 12 4 0, radius 18, #1F1F23, gap 7 */
@@ -2055,9 +2105,11 @@ static void tiles_build(ui_page_t *p, lv_obj_t *parent, int32_t inset, int32_t t
     c->tile[1] = tile_new(c->tiles, &ui_img_lr_camera_46, S_TILE_CAMERA);
     c->tile[2] = tile_new(c->tiles, &ui_img_lr_file_46, S_TILE_FILE);
     c->tile[3] = tile_new(c->tiles, &ui_img_lr_link_46, S_TILE_LINK);
-    lv_obj_add_event_cb(c->tile[0], tile_note, LV_EVENT_CLICKED, (void *)(intptr_t)S_NOTE_FILES);
+    /* Phone 18f: Gallery opens the picker on Photos, File on All; the
+     * camera keeps its note until it works */
+    lv_obj_add_event_cb(c->tile[0], tile_pick, LV_EVENT_CLICKED, p);
     lv_obj_add_event_cb(c->tile[1], tile_note, LV_EVENT_CLICKED, (void *)(intptr_t)S_NOTE_CAMERA);
-    lv_obj_add_event_cb(c->tile[2], tile_note, LV_EVENT_CLICKED, (void *)(intptr_t)S_NOTE_FILES);
+    lv_obj_add_event_cb(c->tile[2], tile_pick, LV_EVENT_CLICKED, p);
     lv_obj_add_event_cb(c->tile[3], tile_link, LV_EVENT_CLICKED, p);
 }
 

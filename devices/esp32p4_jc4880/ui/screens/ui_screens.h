@@ -266,6 +266,22 @@ lv_obj_t *ui_sheet_option(lv_obj_t *sheet, const char *label, ui_sheet_style_t s
 
 /** No Cancel plate (a choice must be made) */
 void ui_sheet_hide_cancel(lv_obj_t *sheet);
+/* Phone 18f: the text line hidden; the main plate (to put content before
+ * it); a tap on the dim closes the sheet like Cancel (LV_EVENT_CANCEL);
+ * the panel placed again after its content changed */
+void ui_sheet_hide_text(lv_obj_t *sheet);
+lv_obj_t *ui_sheet_main_plate(lv_obj_t *sheet);
+void ui_sheet_dim_closes(lv_obj_t *sheet);
+void ui_sheet_relayout(lv_obj_t *sheet);
+
+/* Phone 18f (ui_send.c): the files chosen in the picker for the contact
+ * in slot, read by p4_send_prepare: one file gets the send sheet, a file
+ * that keeps its metadata the warning first; the others go straight into
+ * the chat. Runs over the conversation on top. LVGL task. */
+void ui_send_flow(int slot, const char *name, const void *preps, int n);
+/* the category list of a cleaned file ("Location, camera and time") */
+void ui_send_categories(uint8_t cats, char *out, size_t cap);
+void ui_send_wipe(void);
 
 /* ---- calculator displays (ui_lock.c) ---- */
 

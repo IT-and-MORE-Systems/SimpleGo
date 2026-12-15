@@ -167,25 +167,41 @@ static int encode_smp_server(uint8_t *buf, int buf_size,
 
 // ============== Public API ==============
 
+/* Phone 19u: the per-contact rotation data (128 x its size, 106 KB in
+ * PSRAM) only while a rotation runs: taken by rotation_start or by a
+ * rotation resumed at start, zeroed and freed when it is done or aborted */
+static bool contacts_take(void)
+{
+    if (s_contacts) return true;
+    s_contacts = (rotation_contact_data_t *)heap_caps_calloc(128, sizeof(rotation_contact_data_t),
+                                                             MALLOC_CAP_SPIRAM);
+    if (!s_contacts) {
+        ESP_LOGE(TAG, "Failed to allocate rotation contacts in PSRAM!");
+        return false;
+    }
+    ESP_LOGI(TAG, "Rotation contacts allocated: %zu bytes in PSRAM", 128 * sizeof(rotation_contact_data_t));
+    return true;
+}
+
+static void contacts_drop(void)
+{
+    if (!s_contacts) return;
+    sodium_memzero(s_contacts, 128 * sizeof(rotation_contact_data_t));
+    heap_caps_free(s_contacts);
+    s_contacts = NULL;
+}
+
 void rotation_init(void)
 {
     if (s_initialized) return;
 
     memset(&s_ctx, 0, sizeof(s_ctx));
 
-    /* Allocate per-contact rotation data in PSRAM (~93 KB for 128 contacts) */
-    if (!s_contacts) {
-        s_contacts = (rotation_contact_data_t *)heap_caps_calloc(
-            128, sizeof(rotation_contact_data_t), MALLOC_CAP_SPIRAM);
-        if (!s_contacts) {
-            ESP_LOGE(TAG, "Failed to allocate rotation contacts in PSRAM!");
+    if (load_context() && s_ctx.state == ROT_GLOBAL_ACTIVE) {
+        if (!contacts_take()) {
+            memset(&s_ctx, 0, sizeof(s_ctx));
             return;
         }
-        ESP_LOGI(TAG, "Rotation contacts allocated: %zu bytes in PSRAM",
-                 128 * sizeof(rotation_contact_data_t));
-    }
-
-    if (load_context() && s_ctx.state == ROT_GLOBAL_ACTIVE) {
         ESP_LOGW(TAG, "Resuming active rotation to server [%d]", s_ctx.target_server_idx);
 
         // Restore per-contact data
@@ -246,18 +262,12 @@ bool rotation_start(uint8_t target_server_idx)
     snprintf(s_ctx.old_host, sizeof(s_ctx.old_host), "%s", home_relay.host);
     s_ctx.old_port = home_relay.port;
 
-    // Initialize per-contact state (re-allocate if freed after previous rotation)
-    if (!s_contacts) {
-        s_contacts = (rotation_contact_data_t *)heap_caps_calloc(
-            128, sizeof(rotation_contact_data_t), MALLOC_CAP_SPIRAM);
-        if (!s_contacts) {
-            ESP_LOGE(TAG, "Failed to allocate rotation contacts array");
-            return false;
-        }
-        s_initialized = true;
-        ESP_LOGI(TAG, "Rotation contacts re-allocated: %zu bytes in PSRAM",
-                 128 * sizeof(rotation_contact_data_t));
+    // Initialize per-contact state (taken now: only while a rotation runs)
+    if (!contacts_take()) {
+        memset(&s_ctx, 0, sizeof(s_ctx));
+        return false;
     }
+    s_initialized = true;
     memset(s_contacts, 0, 128 * sizeof(rotation_contact_data_t));
 
     /* Session 50 Fix A: Reset the live-switch guard so it fires again */
@@ -306,7 +316,7 @@ bool rotation_create_queue_for_contact(int contact_idx)
         ESP_LOGE(TAG, "rotation_create_queue: no active rotation");
         return false;
     }
-    if (contact_idx < 0 || contact_idx >= 128) return false;
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128) return false;
     if (!contacts_db.contacts || !contacts_db.contacts[contact_idx].active) {
         ESP_LOGE(TAG, "rotation_create_queue: contact [%d] not active", contact_idx);
         return false;
@@ -362,7 +372,7 @@ bool rotation_complete_queue_creation(int contact_idx,
                                        const uint8_t *snd_id, uint8_t snd_id_len,
                                        const uint8_t *srv_dh_public)
 {
-    if (contact_idx < 0 || contact_idx >= 128) return false;
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128) return false;
     rotation_contact_data_t *rd = &s_contacts[contact_idx];
 
     // Store IDs
@@ -402,7 +412,7 @@ bool rotation_complete_rq_creation(int contact_idx,
                                     const uint8_t *snd_id, uint8_t snd_id_len,
                                     const uint8_t *srv_dh_public)
 {
-    if (contact_idx < 0 || contact_idx >= 128) return false;
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128) return false;
     rotation_contact_data_t *rd = &s_contacts[contact_idx];
 
     // Store RQ IDs
@@ -442,7 +452,7 @@ bool rotation_complete_rq_creation(int contact_idx,
 
 int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
 {
-    if (contact_idx < 0 || contact_idx >= 128) return -1;
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128) return -1;
 
     rotation_contact_data_t *rd = &s_contacts[contact_idx];
     if (rd->state != ROT_QUEUE_CREATED) {
@@ -552,7 +562,7 @@ bool rotation_handle_qend(int contact_idx, const uint8_t *d, int len)
 
 bool rotation_handle_qkey(int contact_idx, const uint8_t *qkey_data, int qkey_len)
 {
-    if (contact_idx < 0 || contact_idx >= 128) return false;
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128) return false;
 
     rotation_contact_data_t *rd = &s_contacts[contact_idx];
     if (rd->state != ROT_QADD_SENT && rd->state != ROT_WAITING) {
@@ -680,7 +690,7 @@ bool rotation_handle_qkey(int contact_idx, const uint8_t *qkey_data, int qkey_le
 
 void rotation_mark_qadd_sent(int contact_idx)
 {
-    if (contact_idx < 0 || contact_idx >= 128) return;
+    if (!s_contacts || contact_idx < 0 || contact_idx >= 128) return;
     s_contacts[contact_idx].state = ROT_QADD_SENT;
     save_contact_data(contact_idx);
     ESP_LOGI(TAG, "[ROT][%d] QADD sent, waiting for QEND...", contact_idx);
@@ -803,9 +813,8 @@ void rotation_mark_qtest_received(int contact_idx)
         memset(&s_ctx, 0, sizeof(s_ctx));
         clear_all_rotation_nvs();
 
-        /* Free the 94 KB PSRAM rotation contacts array */
-        heap_caps_free(s_contacts);
-        s_contacts = NULL;
+        /* Free the PSRAM rotation contacts array */
+        contacts_drop();
         s_initialized = false;
 
         ESP_LOGI(TAG, "  SRAM after cleanup: Internal=%zu, PSRAM=%zu",
@@ -820,6 +829,10 @@ void rotation_mark_qtest_received(int contact_idx)
 
 void rotation_complete(void)
 {
+    if (!s_contacts) {
+        ESP_LOGW(TAG, "rotation_complete: no rotation data");
+        return;
+    }
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "+========================================+");
     ESP_LOGI(TAG, "|  QUEUE ROTATION - LIVE SWITCH          |");
@@ -1015,6 +1028,7 @@ void rotation_complete(void)
         }
         memset(&s_ctx, 0, sizeof(s_ctx));
         clear_all_rotation_nvs();
+        contacts_drop();                /* Phone 19u: nothing left to rotate */
     } else {
         /* Rotation stays active: waiting for QTEST or offline contacts */
         ESP_LOGW(TAG, "  %d awaiting QTEST, %d pending - rotation stays active",
@@ -1084,12 +1098,8 @@ void rotation_abort(void)
 {
     ESP_LOGW(TAG, "Rotation aborted!");
 
-    // Securely zero all rotation keys
-    for (int i = 0; i < 128; i++) {
-        if (s_contacts[i].state != ROT_IDLE) {
-            sodium_memzero(&s_contacts[i], sizeof(rotation_contact_data_t));
-        }
-    }
+    // Securely zero all rotation keys, then the array goes (Phone 19u)
+    contacts_drop();
 
     memset(&s_ctx, 0, sizeof(s_ctx));
     clear_all_rotation_nvs();

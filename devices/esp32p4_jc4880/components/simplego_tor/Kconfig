@@ -45,6 +45,16 @@ menu "SimpleGo Tor"
             allocation failure. Measured lowest passing values on the desk board
             (#103): warm 12 MiB, cold 17 MiB.
 
+    config SIMPLEGO_TOR_ARENA_THRESHOLD_KB
+        int "Allocations of Tor from this size on go to the arena, in KiB"
+        range 256 16384
+        default 1024
+        help
+            Only with a region from simplego_tor_set_arena(): every Tor
+            allocation of at least this size is made in the region, never in
+            the normal heap; smaller ones stay in the normal PSRAM heap. Without
+            a region this has no effect.
+
     config SIMPLEGO_TOR_TASK_PRIORITY
         int "FreeRTOS priority of Tor's threads"
         range 1 24
@@ -56,6 +66,27 @@ menu "SimpleGo Tor"
             the ESP-IDF default for POSIX threads (5) and below a UI task at 4 or
             more (LVGL's port task: 4 or higher), so the screen keeps running while
             Tor works. Long directory loops give up the CPU at least every 200 ms.
+
+    config SIMPLEGO_TOR_RUNTIME_PRIORITY
+        int "FreeRTOS priority of Tor's runtime workers (0: idle)"
+        range 0 24
+        default 3
+        help
+            The runtime's workers carry all of Tor's network work: TLS, cells,
+            circuits and the directory downloads. Capped at
+            SIMPLEGO_TOR_TASK_PRIORITY. Before 0.115.0 they always ran at the
+            idle priority (0): under a busy screen a cold start's consensus then
+            arrived at a few KB/s.
+
+    config SIMPLEGO_TOR_DECODE_PRIORITY
+        int "FreeRTOS priority of the consensus decoder during a download (0: idle)"
+        range 0 24
+        default 3
+        help
+            The thread that decodes a compressed consensus while it arrives.
+            Capped at SIMPLEGO_TOR_TASK_PRIORITY. It never slows the download
+            (its input is queued), but until it has finished the start cannot go
+            on. Before 0.115.0: the idle priority (0).
 
     config SIMPLEGO_TOR_TASK_CORE
         int "Core of Tor's threads (-1: no affinity)"

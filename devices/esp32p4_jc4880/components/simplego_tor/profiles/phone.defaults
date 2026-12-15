@@ -17,6 +17,8 @@ CONFIG_LIBC_PICOLIBC=y
 # Tor's threads have their stacks in PSRAM; the C libraries inside the archive
 # allocate there too.
 CONFIG_SPIRAM=y
+# #113 note: SPIRAM_USE_MALLOC works as well (Tor asks for PSRAM explicitly with
+# heap_caps_* and MALLOC_CAP_SPIRAM); CAPS_ALLOC is what the archive was measured with.
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y

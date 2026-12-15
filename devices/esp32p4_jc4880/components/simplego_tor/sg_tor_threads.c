@@ -55,6 +55,18 @@ unsigned sgtor_task_priority_cap(unsigned p)
     return p < CONFIG_SIMPLEGO_TOR_TASK_PRIORITY ? p : CONFIG_SIMPLEGO_TOR_TASK_PRIORITY;
 }
 
+/* #115: the runtime's workers (network, cells, TLS, the directory reads) and
+ * the streamed LZMA decoder of a consensus download. 0: the idle priority (as
+ * before 0.115.0, when both ran there whatever the Tor priority). */
+#ifndef CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY
+#define CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY CONFIG_SIMPLEGO_TOR_TASK_PRIORITY
+#endif
+#ifndef CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY
+#define CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY CONFIG_SIMPLEGO_TOR_TASK_PRIORITY
+#endif
+unsigned sgtor_runtime_priority(void) { return CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY; }
+unsigned sgtor_decode_priority(void) { return CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY; }
+
 static atomic_size_t stdio_dropped;
 
 ssize_t sgtor_stdio_write(int fd, const void *buf, size_t n)

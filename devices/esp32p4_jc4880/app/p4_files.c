@@ -1940,8 +1940,12 @@ static void decode_one(pic_t *p)
                 sg_mem_arena_give(SG_ARENA_DECODE, off + used);
             }
             int64_t t2 = esp_timer_get_time();
+            char how[64] = "";
+            if (file_in) snprintf(how, sizeof(how), "; the file read into the block in %lld ms", (long long)read_ms);
+            if (streamed) snprintf(how, sizeof(how), "; streamed from the store, reads %lld ms",
+                                   (long long)(prd.read_us / 1000));
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s%s in %lld ms (waited %lld ms for the block, %u KB "
-                     "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)%s%lld%s",
+                     "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)%s",
                      which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_VIEWPREV ? "viewer's preview" :
                      which == P4_PIC_VIEWER_HD ? "viewer, sharper" :
                      which == P4_PIC_PREVIEW ? "preview" :
@@ -1952,10 +1956,7 @@ static void decode_one(pic_t *p)
                      img.scale_denom > 1 ? " (from a reduced DCT)" : "",
                      img.reduced ? " (a smaller scale: memory)" : "", (long long)((t2 - t1) / 1000),
                      (long long)((t1 - t0) / 1000 - (read_ms > 0 ? read_ms : 0)), (unsigned)((off + used) / 1024),
-                     (unsigned)(img.heap_peak / 1024), (unsigned)((ps_free - img.heap_peak - img.len) / 1024),
-                     file_in ? "; the file read into the block in " : streamed ? "; streamed from the store, reads " : "",
-                     file_in ? (long long)read_ms : streamed ? (long long)(prd.read_us / 1000) : 0LL,
-                     file_in || streamed ? " ms" : "");
+                     (unsigned)(img.heap_peak / 1024), (unsigned)((ps_free - img.heap_peak - img.len) / 1024), how);
             if (rc == SG_IMAGE_ERR_CANCELLED && s_run) retry = true;
             if (rc == SG_IMAGE_OK && which == P4_PIC_THUMB) round_corners(&img, 14, UI_C_BACKGROUND);
             if (rc == SG_IMAGE_OK && which == P4_PIC_ROW) round_corners(&img, 12, UI_C_SURFACE);

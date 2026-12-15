@@ -156,6 +156,21 @@ static void flip(const char *p, long off)
     fclose(f);
 }
 
+/* Phone 19u: a stop for sg_store_load_into that says yes at its third ask */
+static bool stop_third(void *ctx)
+{
+    int *n = ctx;
+    return ++*n >= 3;
+}
+
+static bool is_zero(const uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (p[i]) return false;
+    }
+    return true;
+}
+
 static long fsize(const char *p)
 {
     struct stat st;
@@ -348,6 +363,40 @@ static void test_store(void)
     CHECK(sg_store_load(big, 19999, &b, &bl) == SG_STORE_ERR_TOO_LARGE && !b, "store: over the caller's limit refused");
     CHECK(sg_store_load(big, 20000, &b, &bl) == 0 && bl == 20000, "store: exactly the caller's limit loads");
     sg_store_free(b, bl);
+    /* Phone 19u: into the caller's buffer, in steps */
+    {
+        static uint8_t into[300000];
+        size_t il = 99;
+        CHECK(sg_store_load_into(big, into, 20000, &il, NULL, NULL) == 0 && il == 20000 &&
+                  memcmp(into, data, 20000) == 0,
+              "store into: exactly the buffer loads");
+        memset(into, 0xAA, sizeof(into));
+        CHECK(sg_store_load_into(big, into, 19999, &il, NULL, NULL) == SG_STORE_ERR_TOO_LARGE && il == 0 &&
+                  is_zero(into, 19999),
+              "store into: one byte short refused, what was read zeroed");
+        uint64_t many = 0;
+        put_blob(data, 300000, &many, 65536);
+        memset(into, 0, sizeof(into));
+        CHECK(sg_store_load_into(many, into, sizeof(into), &il, NULL, NULL) == 0 && il == 300000 &&
+                  memcmp(into, data, 300000) == 0,
+              "store into: 300,000 bytes in 10 steps");
+        int asks = 0;
+        memset(into, 0, sizeof(into));
+        CHECK(sg_store_load_into(many, into, sizeof(into), &il, stop_third, &asks) == SG_STORE_ERR_CANCELLED &&
+                  il == 0 && asks == 3 && is_zero(into, sizeof(into)),
+              "store into: stopped before the third step, the two steps read zeroed");
+        char mp[300];
+        blob_path(many, mp, sizeof(mp));
+        flip(mp, fsize(mp) - 100);
+        memset(into, 0, sizeof(into));
+        CHECK(sg_store_load_into(many, into, sizeof(into), &il, NULL, NULL) == SG_STORE_ERR_AUTH && il == 0 &&
+                  is_zero(into, sizeof(into)),
+              "store into: the last block changed refused, everything read zeroed");
+        flip(mp, fsize(mp) - 100);
+        CHECK(sg_store_load_into(many, NULL, 0, &il, NULL, NULL) == SG_STORE_ERR_TOO_LARGE,
+              "store into: no buffer, too large");
+        sodium_memzero(into, sizeof(into));
+    }
     /* the other profile */
     profile(2);
     char other[13];
@@ -502,6 +551,27 @@ static void test_files(void)
     CHECK(sg_files_load(item.id, sizeof(back), &b, &bl) == 0 && bl == sizeof(pic) && !memcmp(b, pic, bl),
           "files: the vault loads the same file");
     sg_files_free(b, bl);
+    {
+        static uint8_t into[70000];
+        size_t il = 0;
+        CHECK(sg_files_chat_load_into(3, "msgA", into, sizeof(into), &il, NULL, NULL) == 0 && il == sizeof(pic) &&
+                  !memcmp(into, pic, il),
+              "files into: the chat's file into a buffer");
+        memset(into, 0, sizeof(into));
+        CHECK(sg_files_load_into(item.id, into, sizeof(into), &il, NULL, NULL) == 0 && il == sizeof(pic) &&
+                  !memcmp(into, pic, il),
+              "files into: the vault's file into a buffer");
+        CHECK(sg_files_load_into(item.id, into, sizeof(pic) - 1, &il, NULL, NULL) == SG_FILES_ERR_TOO_LARGE &&
+                  is_zero(into, sizeof(pic) - 1),
+              "files into: a buffer one byte short refused");
+        int asks = 2;
+        CHECK(sg_files_chat_load_into(3, "msgA", into, sizeof(into), &il, stop_third, &asks) ==
+                  SG_FILES_ERR_CANCELLED,
+              "files into: stopped");
+        CHECK(sg_files_chat_load_into(3, "nope", into, sizeof(into), &il, NULL, NULL) == SG_FILES_ERR_NOT_FOUND,
+              "files into: an unknown message");
+        sodium_memzero(into, sizeof(into));
+    }
     long bytes = 0;
     bool aligned = false;
     int nf = dir_files(&bytes, &aligned);

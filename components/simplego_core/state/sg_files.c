@@ -1903,6 +1903,25 @@ int sg_files_load(uint32_t id, size_t max, uint8_t **buf, size_t *len)
                                          : rc == SG_STORE_ERR_AUTH ? SG_FILES_ERR_AUTH : SG_FILES_ERR_IO;
 }
 
+static int into_rc(int rc)
+{
+    return rc == SG_STORE_OK ? SG_FILES_OK : rc == SG_STORE_ERR_TOO_LARGE ? SG_FILES_ERR_TOO_LARGE
+         : rc == SG_STORE_ERR_AUTH ? SG_FILES_ERR_AUTH : rc == SG_STORE_ERR_CANCELLED ? SG_FILES_ERR_CANCELLED
+         : rc == SG_STORE_ERR_ARG ? SG_FILES_ERR_ARG : SG_FILES_ERR_IO;
+}
+
+int sg_files_load_into(uint32_t id, uint8_t *dst, size_t cap, size_t *len, sg_files_stop_t stop, void *ctx)
+{
+    if (!len) return SG_FILES_ERR_ARG;
+    *len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    uint64_t blob = n && !n->folder ? n->blob : 0;
+    mx_give();
+    if (!blob) return SG_FILES_ERR_NOT_FOUND;
+    return into_rc(sg_store_load_into(blob, dst, cap, len, stop, ctx));
+}
+
 void sg_files_free(uint8_t *buf, size_t len)
 {
     sg_store_free(buf, len);
@@ -2130,6 +2149,19 @@ int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, 
     int rc = sg_store_load(b, max, buf, len);
     return rc == SG_STORE_OK ? SG_FILES_OK : rc == SG_STORE_ERR_TOO_LARGE ? SG_FILES_ERR_TOO_LARGE
                                          : rc == SG_STORE_ERR_AUTH ? SG_FILES_ERR_AUTH : SG_FILES_ERR_IO;
+}
+
+int sg_files_chat_load_into(int slot, const char *msg_id, uint8_t *dst, size_t cap, size_t *len,
+                            sg_files_stop_t stop, void *ctx)
+{
+    if (!len) return SG_FILES_ERR_ARG;
+    *len = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    uint64_t b = c && c->state == SG_FILES_CHAT_STORED ? c->blob : 0;
+    mx_give();
+    if (!b) return SG_FILES_ERR_NOT_FOUND;
+    return into_rc(sg_store_load_into(b, dst, cap, len, stop, ctx));
 }
 
 int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len)

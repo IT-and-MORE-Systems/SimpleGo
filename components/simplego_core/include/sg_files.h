@@ -61,6 +61,7 @@ typedef enum {
     SG_FILES_ERR_DEPTH = -7,       /* deeper than SG_FILES_DEPTH_MAX, or into itself */
     SG_FILES_ERR_AUTH = -8,        /* a stored file is damaged */
     SG_FILES_ERR_TOO_LARGE = -9,
+    SG_FILES_ERR_CANCELLED = -10,  /* the *_into reads: stop() said so */
 } sg_files_err_t;
 
 /* The values are stored: those of addenda 4 and 5 come after the first
@@ -207,6 +208,12 @@ int sg_files_delete(uint32_t id);
 /** The content of an item's file (free with sg_files_free). */
 int sg_files_load(uint32_t id, size_t max, uint8_t **buf, size_t *len);
 void sg_files_free(uint8_t *buf, size_t len);
+/** Phone 19u: an item's file into the caller's buffer (cap bytes; the P4
+ *  reads a picture into its shared block). stop (NULL: none) is asked
+ *  before each 32 KB step: true ends it with SG_FILES_ERR_CANCELLED. On an
+ *  error what was read is zeroed; longer than cap: SG_FILES_ERR_TOO_LARGE. */
+typedef bool (*sg_files_stop_t)(void *ctx);
+int sg_files_load_into(uint32_t id, uint8_t *dst, size_t cap, size_t *len, sg_files_stop_t stop, void *ctx);
 
 /* Notes (sg_vault.c): an item per note, in parent when it is new. */
 int sg_files_note_put(uint32_t note, const char *title, int64_t edited, uint32_t parent);
@@ -247,6 +254,9 @@ int sg_files_chat_pending_data(int slot, const char *msg_id, char **descr, size_
 int sg_files_chat_pending_list(int slot, char (*out)[SG_XFTP_MSGID_MAX + 1], int *slots, int cap);
 /** A stored file's content. */
 int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, size_t *len);
+/** The same into the caller's buffer (see sg_files_load_into). */
+int sg_files_chat_load_into(int slot, const char *msg_id, uint8_t *dst, size_t cap, size_t *len,
+                            sg_files_stop_t stop, void *ctx);
 /** The preview kept with it (pending or stored). */
 int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len);
 /** Phone 18f: a file the device sent from the vault: the chat message's

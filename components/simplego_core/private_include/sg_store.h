@@ -48,6 +48,7 @@ enum {
     SG_STORE_ERR_NOKEY = -4,    /* no profile open */
     SG_STORE_ERR_AUTH = -5,     /* damaged, cut off or not this profile's */
     SG_STORE_ERR_TOO_LARGE = -6,
+    SG_STORE_ERR_CANCELLED = -7, /* sg_store_load_into: stop() said so */
 };
 
 /** Bytes a file of len bytes takes on the card. */
@@ -76,6 +77,14 @@ void sg_store_close(sg_store_r_t *r);
  *  when it is longer than max. */
 int sg_store_load(uint64_t id, size_t max, uint8_t **buf, size_t *len);
 void sg_store_free(uint8_t *buf, size_t len);
+
+/** Phone 19u: the whole file into the caller's buffer dst (cap bytes),
+ *  read in steps of SG_STORE_STEP; stop (NULL: none) is asked before each
+ *  step and ends the read when it says true (SG_STORE_ERR_CANCELLED). On
+ *  any error what was read is zeroed. Refused when longer than cap. */
+#define SG_STORE_STEP        (32u * 1024u)
+typedef bool (*sg_store_stop_t)(void *ctx);
+int sg_store_load_into(uint64_t id, uint8_t *dst, size_t cap, size_t *len, sg_store_stop_t stop, void *ctx);
 
 /** Overwrite and remove. SG_STORE_OK also when it was not there. */
 int sg_store_delete(uint64_t id);

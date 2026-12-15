@@ -333,11 +333,11 @@ void sg_store_close(sg_store_r_t *r)
     free(r);
 }
 
-int sg_store_load(uint64_t id, size_t max, uint8_t **buf, size_t *len)
+/* the most data a stored file can hold, from its size on the card (the
+ * exact length comes with the last block); TOO_LARGE when even the least
+ * it holds is longer than max */
+static int load_size(uint64_t id, size_t max, size_t *cap)
 {
-    if (!buf || !len) return SG_STORE_ERR_ARG;
-    *buf = NULL;
-    *len = 0;
     char path[64];
     if (!path_of(id, path, sizeof(path))) return SG_STORE_ERR_NOKEY;
     struct stat st;
@@ -345,28 +345,41 @@ int sg_store_load(uint64_t id, size_t max, uint8_t **buf, size_t *len)
     int s = stat(path, &st);
     sg_platform_storage_unlock();
     if (s != 0 || st.st_size < (off_t)SG_STORE_BLOCK || st.st_size % SG_STORE_BLOCK) return SG_STORE_ERR_IO;
-    /* the data is at most this; the exact length comes with the last block */
     uint64_t blocks = (uint64_t)st.st_size / SG_STORE_BLOCK;
     uint64_t most = SG_STORE_DATA0 + (blocks - 1) * SG_STORE_DATA;
     if (most > SIZE_MAX - 1) return SG_STORE_ERR_TOO_LARGE;
-    size_t cap = (size_t)most;
     if (blocks > 1 && (uint64_t)SG_STORE_DATA0 + (blocks - 2) * SG_STORE_DATA > max)
         return SG_STORE_ERR_TOO_LARGE;
-    if (cap > max) cap = max;
+    *cap = (size_t)most < max ? (size_t)most : max;
+    return SG_STORE_OK;
+}
+
+/* the end must follow: one more read gives nothing */
+static int load_end(sg_store_r_t *r)
+{
+    uint8_t one;
+    size_t more = 0;
+    int rc = sg_store_read(r, &one, 1, &more);
+    if (rc == SG_STORE_OK && more) rc = SG_STORE_ERR_TOO_LARGE;
+    sodium_memzero(&one, 1);
+    return rc;
+}
+
+int sg_store_load(uint64_t id, size_t max, uint8_t **buf, size_t *len)
+{
+    if (!buf || !len) return SG_STORE_ERR_ARG;
+    *buf = NULL;
+    *len = 0;
+    size_t cap = 0;
+    int sz = load_size(id, max, &cap);
+    if (sz != SG_STORE_OK) return sz;
     uint8_t *b = malloc(cap ? cap : 1);
     if (!b) return SG_STORE_ERR_NOMEM;
     sg_store_r_t *r = NULL;
     int rc = sg_store_open(id, &r);
     size_t got = 0;
     if (rc == SG_STORE_OK) rc = sg_store_read(r, b, cap, &got);
-    if (rc == SG_STORE_OK) {
-        /* the end must follow: one more read gives nothing */
-        uint8_t one;
-        size_t more = 0;
-        rc = sg_store_read(r, &one, 1, &more);
-        if (rc == SG_STORE_OK && more) rc = SG_STORE_ERR_TOO_LARGE;
-        sodium_memzero(&one, 1);
-    }
+    if (rc == SG_STORE_OK) rc = load_end(r);
     sg_store_close(r);
     if (rc != SG_STORE_OK) {
         sodium_memzero(b, cap);
@@ -374,6 +387,38 @@ int sg_store_load(uint64_t id, size_t max, uint8_t **buf, size_t *len)
         return rc;
     }
     *buf = b;
+    *len = got;
+    return SG_STORE_OK;
+}
+
+int sg_store_load_into(uint64_t id, uint8_t *dst, size_t cap, size_t *len, sg_store_stop_t stop, void *ctx)
+{
+    if (!len || (!dst && cap)) return SG_STORE_ERR_ARG;
+    *len = 0;
+    size_t most = 0;
+    int rc = load_size(id, cap, &most);
+    if (rc != SG_STORE_OK) return rc;
+    sg_store_r_t *r = NULL;
+    rc = sg_store_open(id, &r);
+    size_t got = 0;
+    while (rc == SG_STORE_OK) {
+        if (stop && stop(ctx)) {
+            rc = SG_STORE_ERR_CANCELLED;
+            break;
+        }
+        size_t want = most - got < SG_STORE_STEP ? most - got : SG_STORE_STEP;
+        if (want == 0) break;
+        size_t n = 0;
+        rc = sg_store_read(r, dst + got, want, &n);
+        got += n;
+        if (rc == SG_STORE_OK && n < want) break;   /* the end */
+    }
+    if (rc == SG_STORE_OK) rc = load_end(r);
+    sg_store_close(r);
+    if (rc != SG_STORE_OK) {
+        sodium_memzero(dst, got);
+        return rc;
+    }
     *len = got;
     return SG_STORE_OK;
 }

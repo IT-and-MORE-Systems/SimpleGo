@@ -657,7 +657,10 @@ static void el_state(const el_t *el, int32_t v, bool reverse, int32_t *dy, int32
  * ====================================================================*/
 
 static ppa_client_handle_t s_ppa_blend, s_ppa_srm;
-static uint8_t *s_shadow_a8;            /* SHADOW_W x UI_H, alpha 0 -> 255 */
+/* 2 x SHADOW_W x UI_H, alpha 0 -> 255 and its mirror image. Phone 19u:
+ * only while a push runs, with its page images (the shared block, else
+ * the heap): 150 KB no longer held from the first push on. */
+static uint8_t *s_shadow_a8;
 
 static bool ppa_ready(void)
 {
@@ -666,9 +669,16 @@ static bool ppa_ready(void)
     if (ppa_register_client(&c, &s_ppa_blend) != ESP_OK) return false;
     c.oper_type = PPA_OPERATION_SRM;
     if (ppa_register_client(&c, &s_ppa_srm) != ESP_OK) return false;
+    return true;
+}
+
+/* the push shadow's ramp for this push */
+static bool shadow_take(void)
+{
+    if (s_shadow_a8) return true;
     /* -24px 0 48px: a linear ramp across the 96 px left of the page */
     size_t n = (size_t)2 * SHADOW_W * UI_H;         /* the ramp and its mirror image */
-    s_shadow_a8 = heap_caps_aligned_alloc(128, (n + 127) & ~(size_t)127, MALLOC_CAP_SPIRAM);
+    s_shadow_a8 = ui_big_raw(n);
     if (!s_shadow_a8) return false;
     for (int32_t x = 0; x < SHADOW_W; x++) {
         s_shadow_a8[x] = (uint8_t)((x * 255 + SHADOW_W / 2) / (SHADOW_W - 1));
@@ -677,6 +687,12 @@ static bool ppa_ready(void)
     for (int32_t y = 1; y < UI_H; y++) memcpy(s_shadow_a8 + (size_t)y * 2 * SHADOW_W, s_shadow_a8, 2 * SHADOW_W);
     esp_cache_msync(s_shadow_a8, (n + 127) & ~(size_t)127, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     return true;
+}
+
+static void shadow_drop(void)
+{
+    ui_big_raw_free(s_shadow_a8);
+    s_shadow_a8 = NULL;
 }
 
 /* While s_q_on, blends go to a queue (non-blocking) and run back to back,
@@ -942,7 +958,7 @@ static void ppa_argb(const lv_draw_buf_t *b, int32_t x, int32_t y, uint32_t opa)
 static void ppa_shadow(int32_t x, uint32_t opa, bool mirror)
 {
     int32_t x0 = mirror ? x : x - SHADOW_W, y0 = 0, sx = 0, sy = 0, w = SHADOW_W, h = UI_H;
-    if (opa == 0 || !ppa_clip(&x0, &y0, &sx, &sy, &w, &h)) return;
+    if (opa == 0 || !s_shadow_a8 || !ppa_clip(&x0, &y0, &sx, &sy, &w, &h)) return;
     ppa_blend_oper_config_t c = {
         .in_bg = ppa_dst_in(x0, y0, w, h),
         .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
@@ -1370,6 +1386,7 @@ static void push_plate(ui_page_t *dest, ui_page_t *other)
 static bool push_setup(ui_page_t *under, ui_page_t *over)
 {
     if (!canvas_setup()) return false;
+    if (s_tr.tr == UI_TR_PUSH && !shadow_take()) return false;
     push_plate(s_tr.reverse ? under : over, s_tr.reverse ? over : under);
     /* queued blends, so the CPU scales the messages while they run */
     s_tr.push_q = q_ready();
@@ -2779,7 +2796,7 @@ static void tr_free(void)
     }
     s_tr.n_el = 0;
     reveal_free();
-
+    shadow_drop();
 }
 
 static void show_page(ui_page_t *show)

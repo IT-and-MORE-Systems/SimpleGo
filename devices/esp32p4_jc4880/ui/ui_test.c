@@ -119,6 +119,7 @@
 #include "sg_mem.h"
 #include "ui_big.h"
 #include "p4_tor.h"
+#include "p4_broker.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 #include "driver/usb_serial_jtag.h"
@@ -1034,6 +1035,43 @@ static void holders(void)
     big_blocks();
 }
 
+/* Phone 19w "frag": the free PSRAM by block size (counts and KB per class)
+ * and the used blocks; collected in the walk, logged after it */
+typedef struct {
+    uint32_t n[6], kb[6];
+    uint32_t used_n, used_kb;
+} frag_t;
+
+static bool frag_cb(walker_heap_into_t h, walker_block_info_t b, void *user)
+{
+    (void)h;
+    frag_t *f = user;
+    if (b.used) {
+        f->used_n++;
+        f->used_kb += (uint32_t)(b.size / 1024);
+        return true;
+    }
+    static const size_t LIM[5] = { 4096, 65536, 262144, 1048576, 4194304 };
+    int k = 0;
+    while (k < 5 && b.size >= LIM[k]) k++;
+    f->n[k]++;
+    f->kb[k] += (uint32_t)(b.size / 1024);
+    return true;
+}
+
+static void frag(void)
+{
+    static frag_t f;
+    memset(&f, 0, sizeof(f));
+    heap_caps_walk(MALLOC_CAP_SPIRAM, frag_cb, &f);
+    ESP_LOGI(TAG, "FRAG psram free by block: <4K %u (%u KB), <64K %u (%u KB), <256K %u (%u KB), <1M %u (%u KB), "
+             "<4M %u (%u KB), >=4M %u (%u KB); used %u blocks, %u KB; largest %u KB",
+             (unsigned)f.n[0], (unsigned)f.kb[0], (unsigned)f.n[1], (unsigned)f.kb[1], (unsigned)f.n[2],
+             (unsigned)f.kb[2], (unsigned)f.n[3], (unsigned)f.kb[3], (unsigned)f.n[4], (unsigned)f.kb[4],
+             (unsigned)f.n[5], (unsigned)f.kb[5], (unsigned)f.used_n, (unsigned)f.used_kb,
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+}
+
 /* a message on one line: "\n" is a line break (Phone 19j: the message
  * format's blocks) */
 static const char *msg_lines(const char *s)
@@ -1245,6 +1283,11 @@ static bool do_calm(const char *s)
 {
     if (strcmp(s, "bgtime hold") == 0) ui_bg_freeze(true);
     else if (strcmp(s, "bgtime run") == 0) ui_bg_freeze(false);
+    else if (strncmp(s, "bgtime set ", 11) == 0) ui_bg_time((uint32_t)strtoul(s + 11, NULL, 10));   /* Phone 19w */
+    else if (strcmp(s, "bgcheck on") == 0) ui_bg_check(1);
+    else if (strcmp(s, "bgcheck off") == 0) ui_bg_check(0);
+    else if (strcmp(s, "bgcheck report") == 0) ui_bg_check(2);
+    else if (strcmp(s, "bgcost") == 0) ui_bg_cost();
     else if (strcmp(s, "strips on") == 0) ui_bg_strips(true);
     else if (strcmp(s, "strips off") == 0) ui_bg_strips(false);
     else if (strcmp(s, "bcache on") == 0) ui_bcache_enable(true);     /* Phone 19i */
@@ -2078,7 +2121,7 @@ bool ui_test_line(const char *line)
                strcmp(line, "secmeasure") == 0 || strcmp(line, "pagemeasure") == 0 || strcmp(line, "clip") == 0 ||
                strcmp(line, "clip set") == 0 ||
                strncmp(line, "rmrow ", 6) == 0 || strncmp(line, "strips ", 7) == 0 ||
-               strncmp(line, "bcache ", 7) == 0) {
+               strncmp(line, "bcache ", 7) == 0 || strncmp(line, "bgcheck ", 8) == 0 || strcmp(line, "bgcost") == 0) {
         ok = locked(do_calm, line);
         if (!ok) ESP_LOGI(TAG, "calm: not valid");
     } else if (strncmp(line, "bg ", 3) == 0) {
@@ -2127,6 +2170,18 @@ bool ui_test_line(const char *line)
         p4_files_bench(a, false);
     } else if (strcmp(line, "bigblocks") == 0) {
         big_blocks();
+    } else if (strcmp(line, "frag") == 0) {
+        frag();
+    } else if (strcmp(line, "broker") == 0) {
+        p4_broker_report();
+    } else if (strcmp(line, "broker free") == 0) {
+        p4_broker_release_all("test console");
+        frag();
+    } else if (strncmp(line, "broker need ", 12) == 0) {
+        /* "broker need FREE_KB BLOCK_KB" */
+        unsigned fk = 0, bk = 0;
+        if (sscanf(line + 12, "%u %u", &fk, &bk) == 2)
+            p4_broker_need((size_t)fk * 1024, (size_t)bk * 1024, "test console", 1000);
     } else if (strcmp(line, "holders") == 0) {
         holders();
     } else if (sscanf(line, "htrace psram %d", &a) == 1) {

@@ -55,6 +55,15 @@ bool p4_broker_met(size_t free_need, size_t block_need);
  *  (waits at most lock_ms; recursive on the LVGL task). True: met. */
 bool p4_broker_need(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms);
 
+/** The same for Tor (its start, consensus, refresh, new identity, an
+ *  allocation that found no room): holders that keep their memory for
+ *  anything else (a hidden chat's sky: it must come back before it shows,
+ *  and only Tor's needs outweigh that risk) release for these too */
+bool p4_broker_need_tor(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms);
+
+/** Inside a holder's release: the need is Tor's */
+bool p4_broker_for_tor(void);
+
 /** Tor's heavy phases: holders that fill on their own take nothing new */
 void p4_broker_pressure(bool on, const char *why);
 bool p4_broker_under_pressure(void);

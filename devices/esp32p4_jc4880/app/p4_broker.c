@@ -27,6 +27,7 @@ static struct {
 } s_h[HOLDERS_MAX];
 static int s_n;
 static volatile bool s_pressure;
+static bool s_for_tor;                  /* the need being served is Tor's (under the LVGL lock) */
 
 static struct {
     uint32_t asked, met_at_once, met_after, short_left;
@@ -72,7 +73,24 @@ static size_t release_until(size_t free_need, size_t block_need, bool all, char 
     return total;
 }
 
+static bool need(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms, bool tor);
+
 bool p4_broker_need(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms)
+{
+    return need(free_need, block_need, why, lock_ms, false);
+}
+
+bool p4_broker_need_tor(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms)
+{
+    return need(free_need, block_need, why, lock_ms, true);
+}
+
+bool p4_broker_for_tor(void)
+{
+    return s_for_tor;
+}
+
+static bool need(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms, bool tor)
 {
     s_st.asked++;
     s_st.last_us = esp_timer_get_time();
@@ -91,7 +109,10 @@ bool p4_broker_need(size_t free_need, size_t block_need, const char *why, uint32
     }
     char names[160];
     int64_t t0 = esp_timer_get_time();
+    bool was = s_for_tor;
+    s_for_tor = tor;
     size_t got = release_until(free_need, block_need, false, names, sizeof(names));
+    s_for_tor = was;
     lvgl_port_unlock();
     size_t f1 = heap_caps_get_free_size(PSRAM_CAPS), b1 = heap_caps_get_largest_free_block(PSRAM_CAPS);
     bool ok = f1 >= free_need && b1 >= block_need;
@@ -134,7 +155,9 @@ void p4_broker_release_all(const char *why)
     if (!lvgl_port_lock(1000)) return;
     char names[160];
     size_t f0 = heap_caps_get_free_size(PSRAM_CAPS);
+    s_for_tor = true;
     size_t got = release_until(0, 0, true, names, sizeof(names));
+    s_for_tor = false;
     lvgl_port_unlock();
     ESP_LOGI(TAG, "%s: released %u KB (%s); free %u -> %u KB, block %u KB", why, (unsigned)(got / 1024),
              names[0] ? names : "nothing", (unsigned)(f0 / 1024),

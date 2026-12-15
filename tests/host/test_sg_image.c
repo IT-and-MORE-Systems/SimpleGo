@@ -742,6 +742,131 @@ static void t_pool(void)
     leak_check("pool");
 }
 
+/* ---- Phone 19u: a JPEG read in steps (sg_image_reader_t) ---- */
+typedef struct {
+    const buf_t *b;
+    size_t at, step, stop_at;   /* stop_at: the data ends there (a cut-off file); 0: the whole */
+    int reads, fail_at;         /* fail_at: that read fails (0: none) */
+    int rewinds;
+} mrd_t;
+
+static int mrd_read(void *ctx, uint8_t *buf, size_t cap, size_t *got)
+{
+    mrd_t *m = ctx;
+    *got = 0;
+    if (++m->reads == m->fail_at) return -1;
+    size_t end = m->stop_at ? m->stop_at : m->b->n;
+    size_t n = end - m->at;
+    if (n > cap) n = cap;
+    if (n > m->step) n = m->step;
+    memcpy(buf, m->b->d + m->at, n);
+    m->at += n;
+    *got = n;
+    return 0;
+}
+
+static int mrd_rewind(void *ctx)
+{
+    mrd_t *m = ctx;
+    m->at = 0;
+    m->rewinds++;
+    return 0;
+}
+
+static int same_pixels(const sg_image_t *a, const sg_image_t *b)
+{
+    return a->pixels && b->pixels && a->width == b->width && a->height == b->height && a->len == b->len &&
+           memcmp(a->pixels, b->pixels, a->len) == 0;
+}
+
+static void t_reader(void)
+{
+    sg_image_t a, b;
+    int rc;
+    /* the 2.2 MB photo of the P4's viewer test: 4000x3000 progressive */
+    buf_t ph = load("prog_4000.jpg");
+    size_t arena = 9216u * 1024;
+    uint8_t *pool = calloc(1, arena);
+    size_t used_buf = 0, used_rd = 0;
+    sg_image_limits_t lim = { .bg_rgb = 0xFFFFFF, .pool = pool, .pool_size = arena, .pool_used = &used_buf,
+                              .mem_budget = arena + 2u * 1024 * 1024 };
+    rc = sg_image_decode_ex(ph.d, ph.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &a);
+    CHECK(rc == 0 && a.width == 480 && a.height == 360 && !a.reduced, "reader: the photo from a buffer, 480x360");
+    memset(pool, 0, arena);
+    mrd_t m = { .b = &ph, .step = 4096 * 8 + 777 };
+    sg_image_reader_t rd = { mrd_read, mrd_rewind, &m };
+    lim.pool_used = &used_rd;
+    rc = sg_image_decode_reader(&rd, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &b);
+    CHECK(rc == 0 && same_pixels(&a, &b) && b.scale_denom == a.scale_denom && !b.reduced && b.progressive,
+          "reader: the same picture, pixel for pixel, read in uneven steps");
+    CHECK(used_rd <= used_buf + 64 * 1024 && b.heap_peak == 0,
+          "reader: the block holds the decode only (its read buffer beside it), no heap");
+    printf("     4000x3000 progressive: block %zu KB from a buffer (file outside), %zu KB read in steps\n",
+           used_buf / 1024, used_rd / 1024);
+    sg_image_free(&a);
+    sg_image_free(&b);
+    /* the file and its decode in the block together: no room (Phone 19u).
+     * The vector is small; the P4's photo of these dimensions is 2,155,827
+     * bytes, so the decode gets the block less that */
+    memset(pool, 0, arena);
+    size_t off = (2155827u + 127) & ~(size_t)127;
+    memcpy(pool, ph.d, ph.n);
+    lim.pool = pool + off;
+    lim.pool_size = arena - off;
+    lim.pool_used = &used_buf;
+    rc = sg_image_decode_ex(pool, ph.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_BGR888, &lim, &a);
+    CHECK(rc == SG_IMAGE_ERR_NOMEM, "reader: a 2.1 MB file in the block beside its decode leaves too little");
+    sg_image_free(&a);
+    free(pool);
+    sg_image_info_t i1, i2;
+    m = (mrd_t){ .b = &ph, .step = 1000 };
+    CHECK(sg_image_probe(ph.d, ph.n, &i1) == 0 && sg_image_probe_reader(&rd, &i2) == 0 &&
+              memcmp(&i1, &i2, sizeof(i1)) == 0,
+          "reader: probed the same as from a buffer");
+    free(ph.d);
+
+    /* turned, and a smaller scale (the decode again from the start) */
+    buf_t o6 = load("orient6.jpg");
+    m = (mrd_t){ .b = &o6, .step = 100 };
+    rc = sg_image_decode(o6.d, o6.n, 300, 200, SG_IMAGE_COVER, SG_IMAGE_RGB888, &a);
+    int rc2 = sg_image_decode_reader(&rd, 300, 200, SG_IMAGE_COVER, SG_IMAGE_RGB888, NULL, &b);
+    CHECK(rc == 0 && rc2 == 0 && b.orientation == 6 && same_pixels(&a, &b), "reader: EXIF orientation 6 as from a buffer");
+    sg_image_free(&a);
+    sg_image_free(&b);
+    free(o6.d);
+    buf_t big = load("prog_2048.jpg");
+    m = (mrd_t){ .b = &big, .step = 65536 };
+    sg_image_limits_t l3 = { .mem_budget = 3 * 1024 * 1024 };
+    rc = sg_image_decode_ex(big.d, big.n, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &l3, &a);
+    rc2 = sg_image_decode_reader(&rd, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, &l3, &b);
+    CHECK(rc == 0 && rc2 == 0 && b.reduced && b.scale_denom == 8 && same_pixels(&a, &b) && m.rewinds >= 3,
+          "reader: a 3 MB budget, 1/8 after a second decode from the start, as from a buffer");
+    sg_image_free(&a);
+    sg_image_free(&b);
+
+    /* cut off, a read error, PNG, no reader */
+    m = (mrd_t){ .b = &big, .step = 4096, .stop_at = big.n / 2 };
+    rc = sg_image_decode_reader(&rd, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, NULL, &b);
+    CHECK(rc == SG_IMAGE_ERR_CORRUPT && b.pixels == NULL, "reader: a file cut off in the middle refused");
+    m = (mrd_t){ .b = &big, .step = 4096, .stop_at = big.n - 2 };
+    rc = sg_image_decode_reader(&rd, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, NULL, &b);
+    CHECK(rc == SG_IMAGE_ERR_CORRUPT && b.pixels == NULL, "reader: its EOI missing refused");
+    m = (mrd_t){ .b = &big, .step = 4096, .fail_at = 6 };
+    rc = sg_image_decode_reader(&rd, 480, 800, SG_IMAGE_FIT, SG_IMAGE_RGB888, NULL, &b);
+    CHECK(rc == SG_IMAGE_ERR_CORRUPT && b.pixels == NULL, "reader: a read error refuses it as damaged");
+    free(big.d);
+    buf_t png = load("rgb.png");
+    m = (mrd_t){ .b = &png, .step = 4096 };
+    rc = sg_image_decode_reader(&rd, 300, 200, SG_IMAGE_COVER, SG_IMAGE_RGB888, NULL, &b);
+    CHECK(rc == SG_IMAGE_ERR_FORMAT && sg_image_probe_reader(&rd, &i2) == SG_IMAGE_ERR_FORMAT &&
+              i2.format == SG_IMAGE_SRC_PNG,
+          "reader: PNG only from a buffer (format error, probe says PNG)");
+    free(png.d);
+    CHECK(sg_image_decode_reader(NULL, 300, 200, SG_IMAGE_COVER, SG_IMAGE_RGB888, NULL, &b) == SG_IMAGE_ERR_ARG,
+          "reader: none, bad argument");
+    leak_check("reader");
+}
+
 int main(int argc, char **argv)
 {
     g_dir = argc > 1 ? argv[1] : "vectors/image";
@@ -755,6 +880,7 @@ int main(int argc, char **argv)
     t_pool();
     t_compact();
     t_out_alloc();
+    t_reader();
     printf("\n%d ok, %d failed\n", g_ok, g_fail);
     printf(g_fail ? "FAIL\n" : "PASS\n");
     return g_fail ? 1 : 0;

@@ -131,6 +131,23 @@ int sg_image_decode(const uint8_t *data, size_t len, uint16_t box_w, uint16_t bo
 int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
                        sg_image_pixfmt_t pixfmt, const sg_image_limits_t *limits, sg_image_t *out);
 
+/* Phone 19u: a JPEG read in steps from the caller (a stored file read
+ * from the card), so the whole file is never in memory: the decode holds
+ * only its coefficients, its output and a 32 KB read buffer.
+ *   read    up to cap bytes into buf, *got 0 at the end; non-zero: the
+ *           data failed (a read error, damaged): the picture is refused
+ *   rewind  back to the start (a decode at a smaller scale reads again)
+ * The data must end as a JPEG file does: cut off, it is refused. PNG is
+ * decoded only from a buffer: SG_IMAGE_ERR_FORMAT here (probe: with
+ * info->format set). */
+typedef struct {
+    int (*read)(void *ctx, uint8_t *buf, size_t cap, size_t *got);
+    int (*rewind)(void *ctx);
+    void *ctx;
+} sg_image_reader_t;
+int sg_image_decode_reader(const sg_image_reader_t *rd, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
+                           sg_image_pixfmt_t pixfmt, const sg_image_limits_t *limits, sg_image_t *out);
+
 /* Zeroes and frees the pixels; *img is empty afterwards. */
 void sg_image_free(sg_image_t *img);
 
@@ -145,6 +162,8 @@ typedef struct {
                              * decode needs at any size (0: one scan) */
 } sg_image_info_t;
 int sg_image_probe(const uint8_t *data, size_t len, sg_image_info_t *info);
+/* The same from a reader (Phone 19u; JPEG only, see sg_image_decode_reader) */
+int sg_image_probe_reader(const sg_image_reader_t *rd, sg_image_info_t *info);
 
 /* Every decode that is running stops with SG_IMAGE_ERR_CANCELLED and frees
  * what it held (a profile lock). sg_image_busy() counts the decodes still

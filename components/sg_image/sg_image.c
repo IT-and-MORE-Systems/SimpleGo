@@ -87,6 +87,7 @@ typedef struct {
 typedef struct {
     const uint8_t *data;
     size_t len;
+    const sg_image_reader_t *rd;   /* Phone 19u: a JPEG read in steps instead of data */
     uint16_t box_w, box_h;
     sg_image_fit_t fit;
     sg_image_pixfmt_t pixfmt;
@@ -526,6 +527,77 @@ static void jpeg_setup(ctx_t *c, struct jpeg_decompress_struct *ci, jerr_t *e, j
     pg->c = c;
 }
 
+/* ---- Phone 19u: a JPEG read in steps (sg_image_reader_t) ----
+ * libjpeg-turbo's source manager over the caller's reader: a buffer of
+ * READER_BUF from the decode's counted memory (libjpeg's permanent pool,
+ * freed with the decompressor). The end of the data behaves as with a
+ * buffer (a warning, which refuses the picture); a read error refuses it
+ * as damaged. */
+#define READER_BUF (32u * 1024u)
+
+typedef struct {
+    struct jpeg_source_mgr pub;
+    const sg_image_reader_t *rd;
+    JOCTET *buf;
+} reader_src_t;
+
+static void rs_init(j_decompress_ptr ci)
+{
+    (void)ci;
+}
+
+static boolean rs_fill(j_decompress_ptr ci)
+{
+    static const JOCTET eoi[2] = { 0xFF, JPEG_EOI };
+    reader_src_t *s = (reader_src_t *)ci->src;
+    size_t got = 0;
+    if (s->rd->read(s->rd->ctx, s->buf, READER_BUF, &got) != 0) ERREXIT(ci, JERR_FILE_READ);
+    if (got == 0) {
+        /* as jpeg_mem_src at the end: a fake EOI after a warning */
+        WARNMS(ci, JWRN_JPEG_EOF);
+        s->pub.next_input_byte = eoi;
+        s->pub.bytes_in_buffer = 2;
+        return TRUE;
+    }
+    s->pub.next_input_byte = s->buf;
+    s->pub.bytes_in_buffer = got;
+    return TRUE;
+}
+
+static void rs_skip(j_decompress_ptr ci, long n)
+{
+    reader_src_t *s = (reader_src_t *)ci->src;
+    if (n <= 0) return;
+    while (n > (long)s->pub.bytes_in_buffer) {
+        n -= (long)s->pub.bytes_in_buffer;
+        (void)rs_fill(ci);
+    }
+    s->pub.next_input_byte += n;
+    s->pub.bytes_in_buffer -= (size_t)n;
+}
+
+static void rs_term(j_decompress_ptr ci)
+{
+    (void)ci;
+}
+
+/* the reader from its start as the decompressor's source (after
+ * jpeg_create_decompress) */
+static void reader_src(j_decompress_ptr ci, const sg_image_reader_t *rd)
+{
+    if (!rd->rewind || rd->rewind(rd->ctx) != 0) ERREXIT(ci, JERR_FILE_READ);
+    reader_src_t *s = (reader_src_t *)(*ci->mem->alloc_small)((j_common_ptr)ci, JPOOL_PERMANENT, sizeof(*s));
+    memset(s, 0, sizeof(*s));
+    s->buf = (JOCTET *)(*ci->mem->alloc_large)((j_common_ptr)ci, JPOOL_PERMANENT, READER_BUF);
+    s->rd = rd;
+    s->pub.init_source = rs_init;
+    s->pub.fill_input_buffer = rs_fill;
+    s->pub.skip_input_data = rs_skip;
+    s->pub.resync_to_restart = jpeg_resync_to_restart;
+    s->pub.term_source = rs_term;
+    ci->src = &s->pub;
+}
+
 static int decode_jpeg(ctx_t *c)
 {
     struct jpeg_decompress_struct ci;
@@ -542,7 +614,8 @@ static int decode_jpeg(ctx_t *c)
     }
     jpeg_create_decompress(&ci);
     ci.progress = &pg.pub;
-    jpeg_mem_src(&ci, c->data, (unsigned long)c->len);
+    if (c->rd) reader_src(&ci, c->rd);
+    else jpeg_mem_src(&ci, c->data, (unsigned long)c->len);
     jpeg_save_markers(&ci, JPEG_APP0 + 1, 0xFFFF);
     if (jpeg_read_header(&ci, TRUE) != JPEG_HEADER_OK) {
         e.fail = SG_IMAGE_ERR_CORRUPT;
@@ -621,7 +694,7 @@ static int decode_jpeg(ctx_t *c)
     return rc;
 }
 
-static int probe_jpeg(const uint8_t *data, size_t len, sg_image_info_t *info)
+static int probe_jpeg(const uint8_t *data, size_t len, const sg_image_reader_t *rd, sg_image_info_t *info)
 {
     ctx_t c;
     memset(&c, 0, sizeof(c));
@@ -638,7 +711,8 @@ static int probe_jpeg(const uint8_t *data, size_t len, sg_image_info_t *info)
         return rc;
     }
     jpeg_create_decompress(&ci);
-    jpeg_mem_src(&ci, data, (unsigned long)len);
+    if (rd) reader_src(&ci, rd);
+    else jpeg_mem_src(&ci, data, (unsigned long)len);
     jpeg_save_markers(&ci, JPEG_APP0 + 1, 0xFFFF);
     if (jpeg_read_header(&ci, TRUE) != JPEG_HEADER_OK) {
         e.fail = SG_IMAGE_ERR_CORRUPT;
@@ -757,21 +831,39 @@ static sg_image_src_t sniff(const uint8_t *d, size_t n)
     return 0;
 }
 
-int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
-                       sg_image_pixfmt_t pixfmt, const sg_image_limits_t *limits, sg_image_t *out)
+/* the first bytes of a reader's data (from its start) */
+static sg_image_src_t sniff_reader(const sg_image_reader_t *rd)
+{
+    uint8_t head[8];
+    size_t n = 0, got = 0;
+    if (!rd->read || !rd->rewind || rd->rewind(rd->ctx) != 0) return 0;
+    while (n < sizeof(head)) {
+        if (rd->read(rd->ctx, head + n, sizeof(head) - n, &got) != 0 || got == 0) break;
+        n += got;
+    }
+    sg_image_src_t k = sniff(head, n);
+    memset(head, 0, sizeof(head));
+    return k;
+}
+
+static int decode_common(const uint8_t *data, size_t len, const sg_image_reader_t *rd, uint16_t box_w,
+                         uint16_t box_h, sg_image_fit_t fit, sg_image_pixfmt_t pixfmt,
+                         const sg_image_limits_t *limits, sg_image_t *out)
 {
     if (!out) return SG_IMAGE_ERR_ARG;
     memset(out, 0, sizeof(*out));
-    if (!data || len == 0 || box_w == 0 || box_h == 0) return SG_IMAGE_ERR_ARG;
+    if ((rd ? !rd->read || !rd->rewind : !data || len == 0) || box_w == 0 || box_h == 0) return SG_IMAGE_ERR_ARG;
     if (fit != SG_IMAGE_COVER && fit != SG_IMAGE_FIT) return SG_IMAGE_ERR_ARG;
     if (pixfmt != SG_IMAGE_RGB888 && pixfmt != SG_IMAGE_BGR888 && pixfmt != SG_IMAGE_RGB565) return SG_IMAGE_ERR_ARG;
-    sg_image_src_t kind = sniff(data, len);
+    sg_image_src_t kind = rd ? sniff_reader(rd) : sniff(data, len);
     if (!kind) return SG_IMAGE_ERR_FORMAT;
+    if (rd && kind != SG_IMAGE_SRC_JPEG) return SG_IMAGE_ERR_FORMAT;     /* PNG: only from a buffer */
 
     ctx_t c;
     memset(&c, 0, sizeof(c));
     c.data = data;
     c.len = len;
+    c.rd = rd;
     c.box_w = box_w;
     c.box_h = box_h;
     c.fit = fit;
@@ -824,6 +916,36 @@ int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t
     return rc;
 }
 
+int sg_image_decode_ex(const uint8_t *data, size_t len, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
+                       sg_image_pixfmt_t pixfmt, const sg_image_limits_t *limits, sg_image_t *out)
+{
+    return decode_common(data, len, NULL, box_w, box_h, fit, pixfmt, limits, out);
+}
+
+int sg_image_decode_reader(const sg_image_reader_t *rd, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
+                           sg_image_pixfmt_t pixfmt, const sg_image_limits_t *limits, sg_image_t *out)
+{
+    if (!rd) {
+        if (out) memset(out, 0, sizeof(*out));
+        return SG_IMAGE_ERR_ARG;
+    }
+    return decode_common(NULL, 0, rd, box_w, box_h, fit, pixfmt, limits, out);
+}
+
+int sg_image_probe_reader(const sg_image_reader_t *rd, sg_image_info_t *info)
+{
+    if (!info) return SG_IMAGE_ERR_ARG;
+    memset(info, 0, sizeof(*info));
+    if (!rd || !rd->read || !rd->rewind) return SG_IMAGE_ERR_ARG;
+    sg_image_src_t kind = sniff_reader(rd);
+    if (!kind) return SG_IMAGE_ERR_FORMAT;
+    if (kind != SG_IMAGE_SRC_JPEG) {
+        info->format = kind;
+        return SG_IMAGE_ERR_FORMAT;     /* PNG: probed from a buffer */
+    }
+    return probe_jpeg(NULL, 0, rd, info);
+}
+
 int sg_image_decode(const uint8_t *data, size_t len, uint16_t box_w, uint16_t box_h, sg_image_fit_t fit,
                     sg_image_pixfmt_t pixfmt, sg_image_t *out)
 {
@@ -845,7 +967,7 @@ int sg_image_probe(const uint8_t *data, size_t len, sg_image_info_t *info)
     if (!data || len == 0) return SG_IMAGE_ERR_ARG;
     sg_image_src_t kind = sniff(data, len);
     if (!kind) return SG_IMAGE_ERR_FORMAT;
-    if (kind == SG_IMAGE_SRC_JPEG) return probe_jpeg(data, len, info);
+    if (kind == SG_IMAGE_SRC_JPEG) return probe_jpeg(data, len, NULL, info);
 
     img_mem_t m = { .budget = 64 * 1024 };
     LodePNGState st;

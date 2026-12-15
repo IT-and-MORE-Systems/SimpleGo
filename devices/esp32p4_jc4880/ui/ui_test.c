@@ -1059,6 +1059,50 @@ static bool frag_cb(walker_heap_into_t h, walker_block_info_t b, void *user)
     return true;
 }
 
+/* Phone 19w "fragmap": the used PSRAM per MiB of the heap's address range
+ * (KB and blocks), where long-lived blocks split the free space */
+#define FMAP_N 48
+typedef struct {
+    intptr_t start;
+    uint32_t kb[FMAP_N], n[FMAP_N];
+    bool set;
+} fmap_t;
+
+static bool fmap_cb(walker_heap_into_t h, walker_block_info_t b, void *user)
+{
+    fmap_t *m = user;
+    if (!m->set) {
+        m->start = h.start;
+        m->set = true;
+    }
+    if (!b.used) return true;
+    intptr_t off = (intptr_t)b.ptr - m->start;
+    if (off < 0) return true;
+    int i = (int)(off >> 20);
+    if (i >= FMAP_N) return true;
+    m->kb[i] += (uint32_t)((b.size + 1023) / 1024);
+    m->n[i]++;
+    return true;
+}
+
+static void fragmap(void)
+{
+    static fmap_t m;
+    memset(&m, 0, sizeof(m));
+    heap_caps_walk(MALLOC_CAP_SPIRAM, fmap_cb, &m);
+    char line[200];
+    int at = 0;
+    for (int i = 0; i < FMAP_N; i++) {
+        if (!m.n[i]) continue;
+        at += snprintf(line + at, sizeof(line) - at, "%d:%u/%u ", i, (unsigned)m.kb[i], (unsigned)m.n[i]);
+        if (at > 150) {
+            ESP_LOGI(TAG, "FMAP MiB:KB/blocks %s", line);
+            at = 0;
+        }
+    }
+    if (at) ESP_LOGI(TAG, "FMAP MiB:KB/blocks %s", line);
+}
+
 static void frag(void)
 {
     static frag_t f;
@@ -2172,6 +2216,8 @@ bool ui_test_line(const char *line)
         big_blocks();
     } else if (strcmp(line, "frag") == 0) {
         frag();
+    } else if (strcmp(line, "fragmap") == 0) {
+        fragmap();
     } else if (strcmp(line, "broker") == 0) {
         p4_broker_report();
     } else if (strcmp(line, "broker free") == 0) {

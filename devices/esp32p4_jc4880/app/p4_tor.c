@@ -17,6 +17,7 @@
 #include "simplego_core.h"
 #include "sg_transport.h"
 #include "ui_img_cache.h"
+#include "p4_broker.h"
 
 static const char *TAG = "P4_TOR";
 
@@ -112,6 +113,35 @@ static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
  * unlock (before simplego_core_load() puts that mode into effect), then
  * from every mode change */
 static volatile bool s_strict;
+
+/* ---- Phone 19w: what Tor needs of the PSRAM outside its region ----
+ * Asked of the memory broker (p4_broker.h) before a start and a new
+ * identity, and when the directory refresh begins. The totals are Native
+ * Tor's budget (phone-tor-comm-038, section 1: Tor's normal heap with its
+ * slack, outside the 7 MiB region: cold 12.1 MB, warm 10.4 MB, refresh
+ * 11.1 MB, rest 8.6 MB). The block: every request of 1 MiB or more goes to
+ * the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB), the largest below it
+ * that failed in Phone 19v was 606,212 B. A refresh and a new identity
+ * need their total less what Tor holds already. */
+#define MB_X10(n)           ((size_t)(n) * 1024u * 1024u / 10u)
+#define NEED_COLD           MB_X10(121)
+#define NEED_WARM           MB_X10(104)
+#define NEED_REFRESH        MB_X10(111)
+#define NEED_IDENTITY       MB_X10(111)
+#ifndef CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB
+#define CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB 1024
+#endif
+#define NEED_BLOCK          ((size_t)CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB * 1024u)
+#define MEM_RETRY_MS        3000
+typedef enum { NEED_K_COLD = 0, NEED_K_WARM, NEED_K_REFRESH, NEED_K_IDENTITY } need_kind_t;
+static volatile bool s_mem_blocked;     /* Tor waits for memory (BLOCKED, reason MEMORY) */
+static volatile uint32_t s_mem_short_kb; /* how much the last need was short (free total) */
+static bool tor_need(need_kind_t k, const char *why);
+static void mem_retry_arm(bool on);
+#if P4_TOR_LINKED
+static bool dir_stored(void);
+static void memwatch_task(void *arg);
+#endif
 
 const char *p4_tor_phase_name(int phase)
 {
@@ -325,10 +355,12 @@ bool p4_tor_view(p4_tor_view_t *out)
 #endif
     if (!real_tor() || !s_strict) return false;
 #if P4_TOR_LINKED
-    if (!s_region && !lab_noregion() && !s_tor_started && !s_start_queued && !s_offline) {
+    if (((!s_region && !lab_noregion()) || s_mem_blocked) && !s_tor_started && !s_start_queued && !s_offline) {
         /* Phone 19v: TOR_STRICT without a region (chosen while running in
          * DIRECT, no free 7 MiB block): Tor does not start before the next
-         * boot; the start screen's existing "not enough memory" text */
+         * boot; the start screen's existing "not enough memory" text.
+         * Phone 19w: the same while Tor waits for the memory its start or
+         * its refresh needs (the broker could not free enough) */
         out->pub.version = SG_TOR_STATUS_PUBLIC_V2_VERSION;
         out->pub.phase = SG_TOR_PHASE_BLOCKED;
         out->pub.blocked = SG_TOR_BLOCKED_MEMORY;
@@ -422,6 +454,11 @@ bool p4_tor_rebuild(void)
         return true;
     }
 #endif
+    /* Phone 19w: the broker first; short: Tor stays as it is */
+    if (!tor_need(NEED_K_IDENTITY, "Tor's new identity")) {
+        s_rebuild = REBUILD_NONE;
+        return false;
+    }
     if (sgtor_new_circuits() != 0) {
         s_rebuild = REBUILD_NONE;       /* Tor is not running */
         return false;
@@ -666,6 +703,18 @@ static void ctl_task(void *arg)
             }
         }
         bool cold = !prov_get();
+        /* Phone 19w: the memory first (the broker frees what nothing shows);
+         * short: BLOCKED, reason MEMORY, and a new try every MEM_RETRY_MS */
+        if (!tor_need(cold || !dir_stored() ? NEED_K_COLD : NEED_K_WARM, "Tor's start")) {
+            s_mem_blocked = true;
+            mem_retry_arm(true);
+            s_start_queued = false;
+            xSemaphoreGive(s_ctl_mu);
+            vTaskDelete(NULL);
+            return;
+        }
+        s_mem_blocked = false;
+        mem_retry_arm(false);
         int rc = cold ? simplego_tor_start_cold() : simplego_tor_start();
         s_tor_started = rc == 0;
         if (cold && rc == 0) s_prov_check = true;
@@ -676,6 +725,11 @@ static void ctl_task(void *arg)
                                                 (void *)(uintptr_t)s_start_gen, 2, NULL, tskNO_AFFINITY,
                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
                 ESP_LOGW(TAG, "no start report");
+            /* Phone 19w: the heavy phases for the broker (its need takes
+             * the LVGL lock: a stack of its own, in PSRAM) */
+            if (xTaskCreatePinnedToCoreWithCaps(memwatch_task, "tormem", 4096, (void *)(uintptr_t)s_start_gen, 2,
+                                                NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+                ESP_LOGW(TAG, "no memory watch for Tor");
         }
     }
     if (op == CTL_START) s_start_queued = false;
@@ -710,6 +764,164 @@ static void ctl_stop_wait(void)
     if (!ctl(CTL_STOP)) return;
     if (xSemaphoreTake(s_ctl_done, pdMS_TO_TICKS(TORCTL_STOP_MS + 2000)) != pdTRUE)
         ESP_LOGE(TAG, "Tor's stop was not confirmed");
+}
+
+/* ---- Phone 19w: Tor's memory through the broker ---- */
+
+/* the stored directory is on the card (a warm start); its age as Tor last
+ * reported it (minutes, -1: not known) */
+static volatile int16_t s_dir_age_min = -1;
+
+static bool dir_stored(void)
+{
+    DIR *d = opendir("/sdcard/tor");
+    if (!d) return false;
+    struct dirent *e;
+    bool any = false;
+    while (!any && (e = readdir(d)) != NULL) any = e->d_type != DT_DIR;
+    closedir(d);
+    /* a directory past its hour fetches a new consensus at the start: the
+     * cold start's need */
+    return any && s_dir_age_min < 60;
+}
+
+static bool tor_need(need_kind_t k, const char *why)
+{
+    static const size_t TOTAL[] = { NEED_COLD, NEED_WARM, NEED_REFRESH, NEED_IDENTITY };
+    static const char *const KIND[] = { "cold", "warm", "refresh", "identity" };
+    size_t have = 0;
+    if (k == NEED_K_REFRESH || k == NEED_K_IDENTITY) {
+        sg_tor_status_unlocked_v2_t u;
+        simplego_tor_status_unlocked_v2(&u);
+        if (u.tor_heap_half_mb != 0xFFFF) have = (size_t)u.tor_heap_half_mb * 512u * 1024u;
+    }
+    size_t need = TOTAL[k] > have ? TOTAL[k] - have : 0;
+    bool ok = p4_broker_need(need, NEED_BLOCK, why, 2000);
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    s_mem_short_kb = ok ? 0 : (uint32_t)((need > f ? need - f : 0) / 1024);
+    ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB: %s%s",
+             why, KIND[k], (unsigned)(TOTAL[k] / 1024), (unsigned)(have / 1024), (unsigned)(NEED_BLOCK / 1024),
+             (unsigned)(f / 1024), (unsigned)(b / 1024), ok ? "met" : "SHORT",
+             ok ? "" : b < NEED_BLOCK && f >= need ? " (no block large enough)" : "");
+    if (!ok) ESP_LOGW(TAG, "memory for %s: short by %u KB", why, (unsigned)s_mem_short_kb);
+    return ok;
+}
+
+/* a new try of a start that waits for memory: a cheap look every
+ * MEM_RETRY_MS, the broker asked again every 20th (it logs) */
+static esp_timer_handle_t s_mem_retry;
+static uint32_t s_mem_tries;
+
+static void mem_retry_cb(void *arg)
+{
+    (void)arg;
+    if (!s_mem_blocked || s_tor_started || s_start_queued || s_offline || !s_strict) return;
+    bool cold = !prov_get() || !dir_stored();
+    if (++s_mem_tries % 20 != 0 && !p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK)) return;
+    ESP_LOGI(TAG, "Tor waits for memory: trying the start again (try %lu)", (unsigned long)s_mem_tries);
+    ctl(CTL_START);
+}
+
+static void mem_retry_arm(bool on)
+{
+    if (!s_mem_retry) {
+        const esp_timer_create_args_t a = { .callback = mem_retry_cb, .name = "tormemretry" };
+        if (esp_timer_create(&a, &s_mem_retry) != ESP_OK) return;
+    }
+    if (on && !esp_timer_is_active(s_mem_retry)) {
+        s_mem_tries = 0;
+        esp_timer_start_periodic(s_mem_retry, (uint64_t)MEM_RETRY_MS * 1000);
+    } else if (!on && esp_timer_is_active(s_mem_retry)) {
+        esp_timer_stop(s_mem_retry);
+    }
+}
+
+/* Tor's heavy phases while it runs: the start until READY, the directory
+ * refresh, a reconnect (a new identity). Pressure on meanwhile; the refresh
+ * asks the broker as it begins, and if its memory cannot be found Tor stops
+ * cleanly and waits (BLOCKED, MEMORY) instead of failing an allocation. */
+#define MEMWATCH_MS     250
+
+static void memwatch_task(void *arg)
+{
+    uint32_t gen = (uint32_t)(uintptr_t)arg;
+    uint8_t last = 0xFF;
+    while (gen == s_start_gen && s_tor_started) {
+        sg_tor_status_public_v2_t p;
+        simplego_tor_status_public_v2(&p);
+        if (p.phase != last) {
+            bool heavy = p.phase != SG_TOR_PHASE_READY;
+            p4_broker_pressure(heavy, p4_tor_phase_name(p.phase));
+            if (p.phase == SG_TOR_PHASE_DIR_UPDATE && !tor_need(NEED_K_REFRESH, "Tor's directory refresh")) {
+                ESP_LOGW(TAG, "the refresh's memory is not there: Tor stops and waits (BLOCKED, MEMORY)");
+                s_mem_blocked = true;
+                ctl(CTL_STOP);
+                mem_retry_arm(true);
+                break;
+            }
+            last = p.phase;
+        }
+        if (p.phase == SG_TOR_PHASE_READY || p.phase == SG_TOR_PHASE_DIR_UPDATE) {
+            sg_tor_status_unlocked_v2_t u;
+            simplego_tor_status_unlocked_v2(&u);
+            s_dir_age_min = u.dir_age_min;
+        }
+        vTaskDelay(pdMS_TO_TICKS(MEMWATCH_MS));
+    }
+    p4_broker_pressure(false, "Tor stopped");
+    vTaskDeleteWithCaps(NULL);
+}
+
+/* ---- the last chance: an allocation of Tor's found no room ----
+ * The archive's global allocator calls lab_alloc and lab_realloc
+ * (sg_tor_platform.c); the link wraps them (device.cmake). A null would end
+ * in Rust's allocation abort, so first the broker frees what nothing shows
+ * and the allocation is tried once more. */
+extern void *__real_lab_alloc(size_t bytes, size_t alignment);
+extern void *__real_lab_realloc(void *p, size_t bytes);
+static volatile uint32_t s_rescue_n, s_rescue_ok;
+
+static bool rescue(size_t bytes, size_t align)
+{
+    s_rescue_n++;
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    ESP_LOGW(TAG, "Tor's allocation of %u B found no room (free %u KB, block %u KB): asking the broker",
+             (unsigned)bytes, (unsigned)(f / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    return p4_broker_need(f + bytes, bytes + align + 64, "Tor's allocation", 500);
+}
+
+void *__wrap_lab_alloc(size_t bytes, size_t alignment)
+{
+    void *p = __real_lab_alloc(bytes, alignment);
+    if (p || !bytes) return p;
+    rescue(bytes, alignment);
+    p = __real_lab_alloc(bytes, alignment);
+    if (p) s_rescue_ok++;
+    else ESP_LOGE(TAG, "Tor's allocation of %u B: still no room", (unsigned)bytes);
+    return p;
+}
+
+void *__wrap_lab_realloc(void *old, size_t bytes)
+{
+    void *p = __real_lab_realloc(old, bytes);
+    if (p || !bytes) return p;
+    rescue(bytes, 16);
+    p = __real_lab_realloc(old, bytes);
+    if (p) s_rescue_ok++;
+    else ESP_LOGE(TAG, "Tor's reallocation to %u B: still no room", (unsigned)bytes);
+    return p;
+}
+#else
+static bool tor_need(need_kind_t k, const char *why)
+{
+    (void)k;
+    (void)why;
+    return true;
+}
+static void mem_retry_arm(bool on)
+{
+    (void)on;
 }
 #endif
 
@@ -915,6 +1127,8 @@ void p4_tor_cancel(void)
 {
     s_offline = true;
     s_rebuild = REBUILD_NONE;
+    s_mem_blocked = false;              /* Phone 19w: no new try while offline */
+    mem_retry_arm(false);
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
 #endif
@@ -972,6 +1186,8 @@ void p4_tor_end(void)
     s_strict = false;
     s_offline = false;
     s_rebuild = REBUILD_NONE;
+    s_mem_blocked = false;
+    mem_retry_arm(false);
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     sim_stop();
     s_sim.ever = false;

@@ -59,4 +59,10 @@ set(DEVICE_REQUIRES
 idf_build_get_property(_sg_tor SIMPLEGO_TOR)
 if(_sg_tor)
     list(APPEND DEVICE_REQUIRES simplego_tor)
+    # Phone 19w: an allocation of Tor's that finds no room asks the memory
+    # broker before it fails (app/p4_tor.c, __wrap_lab_alloc)
+    if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+        idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lab_alloc" APPEND)
+        idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lab_realloc" APPEND)
+    endif()
 endif()

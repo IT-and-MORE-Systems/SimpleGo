@@ -116,16 +116,18 @@ static volatile bool s_strict;
 
 /* ---- Phone 19w: what Tor needs of the PSRAM outside its region ----
  * Asked of the memory broker (p4_broker.h) before a start and a new
- * identity, and when the directory refresh begins. The totals are Native
- * Tor's budget (phone-tor-comm-038, section 1: Tor's normal heap with its
- * slack, outside the 7 MiB region: cold 12.1 MB, warm 10.4 MB, refresh
- * 11.1 MB, rest 8.6 MB). The block: every request of 1 MiB or more goes to
- * the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB), the largest below it
- * that failed in Phone 19v was 606,212 B. A refresh and a new identity
- * need their total less what Tor holds already. */
+ * identity, when a start begins to fetch a whole consensus and when the
+ * directory refresh begins: the free PSRAM plus what Tor holds already must
+ * reach the total. The totals: Native Tor's budget (phone-tor-comm-038,
+ * section 1: refresh 11.1 MB), raised where the device measured more on
+ * archive 0.115.0 (Phone 19w): a warm start took 11.0 MB outside the region
+ * (runs B, Tor's heap 9.5 MB, the chat state after READY included; budget
+ * 10.4), a cold start (whole consensus) took more than 11.9 MB and aborted
+ * at 12.6 MB free (run A1; budget 12.1). The block: every request of 1 MiB
+ * or more goes to the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB). */
 #define MB_X10(n)           ((size_t)(n) * 1024u * 1024u / 10u)
-#define NEED_COLD           MB_X10(121)
-#define NEED_WARM           MB_X10(104)
+#define NEED_COLD           MB_X10(135)
+#define NEED_WARM           MB_X10(115)
 #define NEED_REFRESH        MB_X10(111)
 #define NEED_IDENTITY       MB_X10(111)
 #ifndef CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB
@@ -136,6 +138,7 @@ static volatile bool s_strict;
 typedef enum { NEED_K_COLD = 0, NEED_K_WARM, NEED_K_REFRESH, NEED_K_IDENTITY } need_kind_t;
 static volatile bool s_mem_blocked;     /* Tor waits for memory (BLOCKED, reason MEMORY) */
 static volatile uint32_t s_mem_short_kb; /* how much the last need was short (free total) */
+static volatile bool s_need_cold;       /* stopped for a whole consensus: the next start needs NEED_COLD */
 static bool tor_need(need_kind_t k, const char *why);
 static void mem_retry_arm(bool on);
 #if P4_TOR_LINKED
@@ -705,7 +708,7 @@ static void ctl_task(void *arg)
         bool cold = !prov_get();
         /* Phone 19w: the memory first (the broker frees what nothing shows);
          * short: BLOCKED, reason MEMORY, and a new try every MEM_RETRY_MS */
-        if (!tor_need(cold || !dir_stored() ? NEED_K_COLD : NEED_K_WARM, "Tor's start")) {
+        if (!tor_need(cold || s_need_cold || !dir_stored() ? NEED_K_COLD : NEED_K_WARM, "Tor's start")) {
             s_mem_blocked = true;
             mem_retry_arm(true);
             s_start_queued = false;
@@ -790,13 +793,13 @@ static bool tor_need(need_kind_t k, const char *why)
     static const size_t TOTAL[] = { NEED_COLD, NEED_WARM, NEED_REFRESH, NEED_IDENTITY };
     static const char *const KIND[] = { "cold", "warm", "refresh", "identity" };
     size_t have = 0;
-    if (k == NEED_K_REFRESH || k == NEED_K_IDENTITY) {
+    if (k == NEED_K_REFRESH || k == NEED_K_IDENTITY || s_tor_started) {
         sg_tor_status_unlocked_v2_t u;
         simplego_tor_status_unlocked_v2(&u);
         if (u.tor_heap_half_mb != 0xFFFF) have = (size_t)u.tor_heap_half_mb * 512u * 1024u;
     }
     size_t need = TOTAL[k] > have ? TOTAL[k] - have : 0;
-    bool ok = p4_broker_need(need, NEED_BLOCK, why, 2000);
+    bool ok = p4_broker_need_tor(need, NEED_BLOCK, why, 2000);
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     s_mem_short_kb = ok ? 0 : (uint32_t)((need > f ? need - f : 0) / 1024);
     ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB: %s%s",
@@ -816,7 +819,7 @@ static void mem_retry_cb(void *arg)
 {
     (void)arg;
     if (!s_mem_blocked || s_tor_started || s_start_queued || s_offline || !s_strict) return;
-    bool cold = !prov_get() || !dir_stored();
+    bool cold = !prov_get() || s_need_cold || !dir_stored();
     if (++s_mem_tries % 20 != 0 && !p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK)) return;
     ESP_LOGI(TAG, "Tor waits for memory: trying the start again (try %lu)", (unsigned long)s_mem_tries);
     ctl(CTL_START);
@@ -852,13 +855,21 @@ static void memwatch_task(void *arg)
         if (p.phase != last) {
             bool heavy = p.phase != SG_TOR_PHASE_READY;
             p4_broker_pressure(heavy, p4_tor_phase_name(p.phase));
-            if (p.phase == SG_TOR_PHASE_DIR_UPDATE && !tor_need(NEED_K_REFRESH, "Tor's directory refresh")) {
-                ESP_LOGW(TAG, "the refresh's memory is not there: Tor stops and waits (BLOCKED, MEMORY)");
+            /* a start that fetches a whole consensus (the stored one is gone
+             * or too old, which a start after a boot cannot know before) needs
+             * a cold start's memory; the refresh its own */
+            bool consensus = p.phase == SG_TOR_PHASE_DIR_CONSENSUS;
+            if ((consensus && !tor_need(NEED_K_COLD, "Tor's consensus download")) ||
+                (p.phase == SG_TOR_PHASE_DIR_UPDATE && !tor_need(NEED_K_REFRESH, "Tor's directory refresh"))) {
+                ESP_LOGW(TAG, "the memory for Tor's %s is not there: Tor stops and waits (BLOCKED, MEMORY)",
+                         consensus ? "consensus download" : "refresh");
+                if (consensus) s_need_cold = true;
                 s_mem_blocked = true;
                 ctl(CTL_STOP);
                 mem_retry_arm(true);
                 break;
             }
+            if (p.phase == SG_TOR_PHASE_READY) s_need_cold = false;
             last = p.phase;
         }
         if (p.phase == SG_TOR_PHASE_READY || p.phase == SG_TOR_PHASE_DIR_UPDATE) {
@@ -888,7 +899,7 @@ static bool rescue(size_t bytes, size_t align)
     ESP_LOGW(TAG, "Tor's allocation of %u B found no room (free %u KB, block %u KB): asking the broker",
              (unsigned)bytes, (unsigned)(f / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    return p4_broker_need(f + bytes, bytes + align + 64, "Tor's allocation", 500);
+    return p4_broker_need_tor(f + bytes, bytes + align + 64, "Tor's allocation", 500);
 }
 
 void *__wrap_lab_alloc(size_t bytes, size_t alignment)

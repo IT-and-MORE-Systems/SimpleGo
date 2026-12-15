@@ -1783,13 +1783,15 @@ static int prd_rewind(void *ctx)
  * end (the decoder stops at the picture's end marker) */
 static bool prd_end(prd_t *x)
 {
-    static uint8_t rest[256];
+    uint8_t rest[256];                  /* on the picture task's stack (PSRAM), not in internal RAM */
     size_t got = 0;
-    for (int i = 0; i < 64; i++) {
-        if (sg_files_reader_read(x->r, rest, sizeof(rest), &got) != SG_FILES_OK) return false;
-        if (got == 0) return true;
+    bool end = false;
+    for (int i = 0; i < 64 && !end; i++) {
+        if (sg_files_reader_read(x->r, rest, sizeof(rest), &got) != SG_FILES_OK) break;
+        end = got == 0;
     }
-    return false;                       /* more than a few KB after the picture: refused */
+    sodium_memzero(rest, sizeof(rest));
+    return end;                         /* more than a few KB after the picture: refused */
 }
 
 /* the size of the stored file a picture is decoded from, 0: none (a

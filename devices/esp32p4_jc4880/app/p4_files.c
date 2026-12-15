@@ -10,7 +10,9 @@
  *   p4_img  decodes pictures for the screen in the shared block of
  *           sg_mem (sg_mem_arena_take(SG_ARENA_DECODE)); only the result
  *           comes from the heap. Asked for the block at once (an unlock's
- *           Argon2id), it cancels the decode and tries again later.
+ *           Argon2id), it cancels the decode and tries again later. The
+ *           viewer's picture (and one too large for a copy in the heap
+ *           now) is read into the block too, the decode above it.
  *
  * The table of files (state, the running download) and the pictures are
  * behind one mutex, never held across a download, a decode or a read of
@@ -1556,10 +1558,21 @@ static bool pic_data(int slot, const char *id, uint32_t item, p4_pic_t which, ui
     return false;
 }
 
+/* Phone 19u: a picture read into the block stops at its next step when
+ * someone asks for the block (any ask: the read runs again later) */
+static volatile bool s_read_stop;
+
+static bool read_stop(void *ctx)
+{
+    (void)ctx;
+    return s_read_stop || !s_run;
+}
+
 static void arena_asked(bool now)
 {
     /* an unlock's Argon2id or a page change needs the block: the decode
      * stops and runs again later; a sharper picture kept in it goes */
+    s_read_stop = true;
     if (now) sg_image_cancel_all();
     if (s_hd_holds) {
         lock();
@@ -1700,10 +1713,19 @@ static const sg_image_out_alloc_t SLOT_ALLOC = { .take = slot_alloc, .give = slo
 /* the sharper picture for a zoom: twice the viewer's box, else 1.5 times,
  * never past the picture's own size, and only while 4 MB of PSRAM stay
  * free beside it (the 17b memory rule) */
+static bool hd_box_of(const sg_image_info_t *info, uint16_t *bw, uint16_t *bh, size_t *bytes);
+
 static bool hd_box(const uint8_t *buf, size_t len, uint16_t *bw, uint16_t *bh, size_t *bytes)
 {
     sg_image_info_t in;
-    if (sg_image_probe(buf, len, &in) != SG_IMAGE_OK || !in.width || !in.height) return false;
+    if (sg_image_probe(buf, len, &in) != SG_IMAGE_OK) return false;
+    return hd_box_of(&in, bw, bh, bytes);
+}
+
+static bool hd_box_of(const sg_image_info_t *info, uint16_t *bw, uint16_t *bh, size_t *bytes)
+{
+    sg_image_info_t in = *info;
+    if (!in.width || !in.height) return false;
     /* twice the viewer's box, never past the picture's own size, at most
      * HD_MAX of the block (the rest is the decode's) */
     float sc = (float)(P4_PIC_VIEWER_W * 2) / in.width;
@@ -1717,6 +1739,77 @@ static bool hd_box(const uint8_t *buf, size_t len, uint16_t *bw, uint16_t *bh, s
     *bh = (uint16_t)fh;
     *bytes = (size_t)fw * fh * 3;
     return true;
+}
+
+/* ---- the picture from the store, through the shared block (Phone 19u) ----
+ * The viewer's picture is no longer copied into the heap (which needed
+ * LOAD_KEEP free beside it and found no room with Tor's region reserved).
+ * A JPEG is decoded straight from the store in 32 KB steps
+ * (sg_image_decode_reader): the decode has the whole block, the file is
+ * never whole in memory. A PNG is read whole into the block's start and
+ * decoded in the rest, if that leaves READ_POOL_MIN. Any other picture too
+ * large for a copy in the heap now comes the same way. Both stop at their
+ * next step when the block is asked for and run again later. */
+#define READ_POOL_MIN   (4u * 1024 * 1024)
+
+typedef struct {
+    sg_files_reader_t *r;
+    bool watch;                 /* the block is held: an ask for it stops the read */
+    bool stopped;
+    int64_t read_us;
+} prd_t;
+
+static int prd_read(void *ctx, uint8_t *buf, size_t cap, size_t *got)
+{
+    prd_t *x = ctx;
+    *got = 0;
+    if (x->watch && read_stop(NULL)) {
+        x->stopped = true;
+        return -1;
+    }
+    int64_t t = esp_timer_get_time();
+    int rc = sg_files_reader_read(x->r, buf, cap, got);
+    x->read_us += esp_timer_get_time() - t;
+    return rc == SG_FILES_OK ? 0 : -1;
+}
+
+static int prd_rewind(void *ctx)
+{
+    prd_t *x = ctx;
+    return sg_files_reader_rewind(x->r) == SG_FILES_OK ? 0 : -1;
+}
+
+/* after a decode from the reader: the rest of the file to its verified
+ * end (the decoder stops at the picture's end marker) */
+static bool prd_end(prd_t *x)
+{
+    static uint8_t rest[256];
+    size_t got = 0;
+    for (int i = 0; i < 64; i++) {
+        if (sg_files_reader_read(x->r, rest, sizeof(rest), &got) != SG_FILES_OK) return false;
+        if (got == 0) return true;
+    }
+    return false;                       /* more than a few KB after the picture: refused */
+}
+
+/* the size of the stored file a picture is decoded from, 0: none (a
+ * preview, a video's picture, a file held in RAM without a card) */
+static uint64_t pic_file_size(int slot, const char *id, uint32_t item, p4_pic_t which)
+{
+    if (!sg_files_ready()) return 0;
+    if (slot < 0) {
+        sg_files_node_t n;
+        if (sg_files_get(item, &n) != SG_FILES_OK || n.folder || n.kind == SG_XFTP_KIND_VIDEO) return 0;
+        return n.size;
+    }
+    if (which == P4_PIC_PREVIEW || which == P4_PIC_CHIP || which == P4_PIC_VIEWPREV) return 0;
+    lock();
+    ent_t *e = ent_find(slot, id);
+    bool ram = e && e->state == P4_FILE_RAM && e->ram;
+    unlock();
+    sg_files_chat_t c;
+    if (ram || sg_files_chat_get(slot, id, &c) != SG_FILES_OK || c.state != SG_FILES_CHAT_STORED) return 0;
+    return c.size;
 }
 
 static void decode_one(pic_t *p)
@@ -1735,19 +1828,67 @@ static void decode_one(pic_t *p)
     sg_image_t img;
     memset(&img, 0, sizeof(img));
     bool retry = false;
-    if (pic_data(slot, id, item, which, &buf, &len, &store_buf)) {
+    bool hd = which == P4_PIC_VIEWER_HD;
+    bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV || hd;
+    /* Phone 19u: the viewer's picture from the store through the block (a
+     * JPEG decoded from the reader, a PNG read whole into it); another one
+     * only when the heap has no room for its copy now */
+    uint64_t fsz = pic_file_size(slot, id, item, which);
+    bool from_store = fsz && sg_mem_arena_size() > READ_POOL_MIN && (which == P4_PIC_VIEWER || hd || fsz > load_max());
+    bool in_block = false;              /* a PNG: the whole file into the block */
+    bool streamed = false;              /* a JPEG: decoded from the reader */
+    prd_t prd = { 0 };
+    sg_image_reader_t srd = { prd_read, prd_rewind, &prd };
+    sg_image_info_t sin;
+    memset(&sin, 0, sizeof(sin));
+    if (from_store) {
+        int orc = slot < 0 ? sg_files_reader_open(item, &prd.r, NULL) : sg_files_chat_reader_open(slot, id, &prd.r, NULL);
+        int prc = orc == SG_FILES_OK ? sg_image_probe_reader(&srd, &sin) : SG_IMAGE_ERR_ARG;
+        streamed = prc == SG_IMAGE_OK;
+        in_block = !streamed && orc == SG_FILES_OK && sin.format == SG_IMAGE_SRC_PNG &&
+                   fsz <= sg_mem_arena_size() - READ_POOL_MIN;
+        if (!streamed) {
+            sg_files_reader_close(prd.r);
+            prd.r = NULL;
+        }
+    }
+    if (streamed || in_block || pic_data(slot, id, item, which, &buf, &len, &store_buf)) {
         int64_t t0 = esp_timer_get_time();
+        s_read_stop = false;
         uint8_t *block = sg_mem_arena_take(SG_ARENA_DECODE, ARENA_WAIT_MS);
         int64_t t1 = esp_timer_get_time();
-        if (!block) {
-            retry = true;
-        } else {
+        if (!block) retry = true;       /* held too long: later */
+        prd.watch = true;
+        size_t off = 0;                 /* the decode's start: past the file in the block */
+        bool file_in = false;           /* the file's bytes are at the block's start */
+        int64_t read_ms = -1;
+        if (block && in_block) {
+            int rd = slot < 0 ? sg_files_load_into(item, block, (size_t)fsz, &len, read_stop, NULL)
+                              : sg_files_chat_load_into(slot, id, block, (size_t)fsz, &len, read_stop, NULL);
+            int64_t t = esp_timer_get_time();
+            read_ms = (t - t1) / 1000;
+            t1 = t;
+            if (rd == SG_FILES_OK) {
+                buf = block;
+                file_in = true;
+                off = (len + 127) & ~(size_t)127;
+            } else {
+                /* nothing of it left in the block (the store zeroed it) */
+                ESP_LOGI(TAG, "picture's file into the block: %s after %lld ms",
+                         rd == SG_FILES_ERR_CANCELLED ? "stopped, the block was asked for" : "not read",
+                         (long long)read_ms);
+                sg_mem_arena_give(SG_ARENA_DECODE, 0);
+                block = NULL;
+                len = 0;
+                if (rd == SG_FILES_ERR_CANCELLED && s_run) retry = true;
+            }
+        }
+        if (block) {
             size_t used = 0;
             size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-            sg_image_limits_t lim = decode_limits(block, &used);
+            sg_image_limits_t lim = decode_limits(block + off, &used);
+            lim.pool_size = (sg_mem_arena_size() - off) & ~(size_t)127;
             if (which == P4_PIC_BUBBLE || which == P4_PIC_PREVIEW) lim.out_alloc = &SLOT_ALLOC;
-            bool hd = which == P4_PIC_VIEWER_HD;
-            bool viewer = which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV || hd;
             bool small = which == P4_PIC_CHIP || which == P4_PIC_ROW || which == P4_PIC_SEND;
             bool thumb = which == P4_PIC_THUMB || which == P4_PIC_PICK;
             uint16_t sm = which == P4_PIC_ROW || which == P4_PIC_SEND ? 48 : 44;   /* a row's: 48 (addendum 3) */
@@ -1756,32 +1897,51 @@ static void decode_one(pic_t *p)
             uint16_t bh = viewer ? P4_PIC_VIEWER_H : small ? sm : thumb ? th : P4_PIC_BUBBLE_H;
             bool fit = viewer || which == P4_PIC_SEND;
             size_t hd_bytes = 0;
-            if (hd && !hd_box(buf, len, &bw, &bh, &hd_bytes)) {
+            if (hd && !(streamed ? hd_box_of(&sin, &bw, &bh, &hd_bytes) : hd_box(buf, len, &bw, &bh, &hd_bytes))) {
                 rc = SG_IMAGE_ERR_NOMEM;        /* nothing sharper to have: the viewer keeps its picture */
             } else {
                 if (hd) {
-                    /* the result at the block's top end, the decode below it */
-                    lim.pool_size = (sg_mem_arena_size() - hd_bytes) & ~(size_t)127;
+                    /* the result at the block's top end, the decode below it
+                     * (above the file) */
+                    lim.pool_size = (sg_mem_arena_size() - off - hd_bytes) & ~(size_t)127;
                     s_hd_alloc.ctx = block;
                     lim.out_alloc = &s_hd_alloc;
                 }
                 s_img_may_pause = which == P4_PIC_THUMB || which == P4_PIC_ROW || which == P4_PIC_PICK;
-                rc = sg_image_decode_ex(buf, len, bw, bh, fit ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
-                                        &lim, &img);
+                if (streamed) {
+                    rc = sg_image_decode_reader(&srd, bw, bh, fit ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
+                                                &lim, &img);
+                    if (prd.stopped) {
+                        rc = SG_IMAGE_ERR_CANCELLED;    /* the block was asked for: again later */
+                    } else if (rc == SG_IMAGE_OK && !prd_end(&prd)) {
+                        rc = SG_IMAGE_ERR_CORRUPT;      /* the file's end did not verify */
+                    }
+                    if (rc != SG_IMAGE_OK) sg_image_free(&img);
+                    len = (size_t)fsz;
+                } else {
+                    rc = sg_image_decode_ex(buf, len, bw, bh, fit ? SG_IMAGE_FIT : SG_IMAGE_COVER, SG_IMAGE_BGR888,
+                                            &lim, &img);
+                }
                 s_img_may_pause = false;
+            }
+            if (file_in) {
+                /* the file is done with: zeroed now, not only at the give
+                 * (a sharper picture keeps the block) */
+                sodium_memzero(block, len);
+                buf = NULL;
             }
             if (hd && rc == SG_IMAGE_OK && img.out_alloc == &s_hd_alloc) {
                 /* kept in the block while the viewer zooms */
                 lock();
                 s_hd_holds = true;
-                s_hd_dirty = used;
+                s_hd_dirty = off + used;
                 unlock();
             } else {
-                sg_mem_arena_give(SG_ARENA_DECODE, used);
+                sg_mem_arena_give(SG_ARENA_DECODE, off + used);
             }
             int64_t t2 = esp_timer_get_time();
             ESP_LOGI(TAG, "decode (%s) of %u bytes: %s, %ux%u%s%s in %lld ms (waited %lld ms for the block, %u KB "
-                     "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)",
+                     "of it used, %u KB from the heap past it, PSRAM at the lowest %u KB)%s%lld%s",
                      which == P4_PIC_VIEWER ? "viewer" : which == P4_PIC_VIEWPREV ? "viewer's preview" :
                      which == P4_PIC_VIEWER_HD ? "viewer, sharper" :
                      which == P4_PIC_PREVIEW ? "preview" :
@@ -1791,14 +1951,18 @@ static void decode_one(pic_t *p)
                      (unsigned)len, sg_image_strerror(rc), img.width, img.height,
                      img.scale_denom > 1 ? " (from a reduced DCT)" : "",
                      img.reduced ? " (a smaller scale: memory)" : "", (long long)((t2 - t1) / 1000),
-                     (long long)((t1 - t0) / 1000), (unsigned)(used / 1024), (unsigned)(img.heap_peak / 1024),
-                     (unsigned)((ps_free - img.heap_peak - img.len) / 1024));
+                     (long long)((t1 - t0) / 1000 - (read_ms > 0 ? read_ms : 0)), (unsigned)((off + used) / 1024),
+                     (unsigned)(img.heap_peak / 1024), (unsigned)((ps_free - img.heap_peak - img.len) / 1024),
+                     file_in ? "; the file read into the block in " : streamed ? "; streamed from the store, reads " : "",
+                     file_in ? (long long)read_ms : streamed ? (long long)(prd.read_us / 1000) : 0LL,
+                     file_in || streamed ? " ms" : "");
             if (rc == SG_IMAGE_ERR_CANCELLED && s_run) retry = true;
             if (rc == SG_IMAGE_OK && which == P4_PIC_THUMB) round_corners(&img, 14, UI_C_BACKGROUND);
             if (rc == SG_IMAGE_OK && which == P4_PIC_ROW) round_corners(&img, 12, UI_C_SURFACE);
             if (rc == SG_IMAGE_OK && which == P4_PIC_PICK) round_corners(&img, 14, UI_C_BACKGROUND);
         }
     }
+    sg_files_reader_close(prd.r);
     if (buf) {
         if (store_buf) {
             sg_files_free(buf, len);

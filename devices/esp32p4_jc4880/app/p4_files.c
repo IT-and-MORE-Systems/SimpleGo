@@ -24,6 +24,7 @@
 #include "p4_files.h"
 #include "ui_img_cache.h"
 #include "p4_tor.h"
+#include "p4_broker.h"
 #include "p4_wifi.h"
 #include "ui_main.h"
 #include "screens/ui_screens.h"    /* ui_work */
@@ -1887,6 +1888,16 @@ static void decode_one(pic_t *p)
         }
         if (block) {
             size_t used = 0;
+            /* Phone 19w: the result's memory first, from the broker (what
+             * nothing shows: the chat under the viewer); the places' block
+             * with the first bubble picture */
+            if (which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV) {
+                size_t out = (size_t)P4_PIC_VIEWER_W * P4_PIC_VIEWER_H * 3;
+                p4_broker_need(out + 256 * 1024, out + 4096, "the viewer's picture", 200);
+            } else if ((which == P4_PIC_BUBBLE || which == P4_PIC_PREVIEW) && !s_slots && !s_slot_nomem) {
+                size_t all = (size_t)SLOT_N * SLOT_BYTES;
+                p4_broker_need(all + 256 * 1024, all + 4096, "the bubble pictures' places", 200);
+            }
             size_t ps_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             sg_image_limits_t lim = decode_limits(block + off, &used);
             lim.pool_size = (sg_mem_arena_size() - off) & ~(size_t)127;

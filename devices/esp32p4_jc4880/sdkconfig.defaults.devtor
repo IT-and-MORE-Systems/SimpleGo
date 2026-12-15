@@ -20,10 +20,10 @@ CONFIG_SIMPLEGO_TOR_PLATFORM=y
 CONFIG_SIMPLEGO_TOR_STATE_PARTITION="tor_state"
 CONFIG_SIMPLEGO_TOR_DIR_STORE_SDCARD=y
 CONFIG_SIMPLEGO_TOR_START_CEILING_KB=15872
-# Phone 19u: Tor's threads at priority 2 (below the UI worker and the draw
-# units at 3 and LVGL at 4), no core affinity (Sascha, 2026-12-14; Native
-# Tor comm-031: acceptable)
-CONFIG_SIMPLEGO_TOR_TASK_PRIORITY=2
+# Phone 19u: Tor's threads at priority 3 (level with the UI worker and the
+# draw units, below LVGL at 4), no core affinity (Sascha, 2026-12-15: at 2
+# the stored directory's decode took 100 s instead of 8 s)
+CONFIG_SIMPLEGO_TOR_TASK_PRIORITY=3
 CONFIG_SIMPLEGO_TOR_TASK_CORE=-1
 # Phone 19t: Tor's leak counters from lwIP (sg_netleaks.h)
 CONFIG_SIMPLEGO_NET_LEAK_COUNT=y

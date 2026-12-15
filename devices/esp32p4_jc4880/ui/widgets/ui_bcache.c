@@ -45,6 +45,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "p4_broker.h"
 
 /* LVGL's own (lv_draw.c), used by its snapshot the same way */
 void lv_draw_dispatch_wait_for_request(void);
@@ -431,11 +432,14 @@ static void bc_task(void *arg)
     }
 }
 
+static const p4_holder_t s_holder;      /* Phone 19w (below) */
+
 static void units_init(void)
 {
     static bool tried;
     if (tried) return;
     tried = true;
+    p4_broker_add(&s_holder);
     for (int i = 0; i < BC_UNITS; i++) {
         bc_unit_t *u = lv_draw_create_unit(sizeof(bc_unit_t));
         u->base.name = "SG_BUBBLES";
@@ -583,6 +587,9 @@ static void tick(lv_timer_t *t)
      * again when the finger goes back and forth) */
     while (s_bytes > KEEP_BYTES && evict_farthest(&v, near)) {
     }
+    /* Phone 19w: none made while Tor's heavy phases need the memory (the
+     * bubbles are drawn by LVGL meanwhile, with the same pixels) */
+    if (p4_broker_under_pressure()) return;
     /* the nearest missing tiles are made, in this tick's time; while the
      * list moves only the ones about to show, one per tick */
     int32_t want = moving ? vh / 4 : near;
@@ -693,6 +700,30 @@ void ui_bcache_free_all(void)
     for (bc_t *c = s_all; c; c = c->next) drop(c);
     if (had) ESP_LOGI(TAG, "pictures freed and zeroed: %u bytes", (unsigned)had);
 }
+
+/* ---- Phone 19w: a holder of the memory broker ----
+ * Transparent: without its pictures every bubble is drawn by LVGL with the
+ * same pixels, only slower; so all of it may go, shown or not. It fills
+ * again on its own (tick) while the conversation is on top and no pressure
+ * is on. */
+static size_t holder_held(void)
+{
+    return s_bytes;
+}
+
+static size_t holder_release(void)
+{
+    size_t had = s_bytes;
+    if (had) ui_bcache_free_all();
+    return had;
+}
+
+static const p4_holder_t s_holder = {
+    .what = "bubble cache",
+    .held = holder_held,
+    .release = holder_release,
+    .order = 10,
+};
 
 void ui_bcache_enable(bool on)
 {

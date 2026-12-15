@@ -215,11 +215,26 @@ typedef struct bg_view {
     uint32_t seed;
     lv_image_dsc_t strips[STRIP_MAX];   /* the picture in strips (view_draw) */
     bool released;              /* Phone 19w: its pictures given to the broker (hidden until made again) */
+    /* Phone 19w: a layer drawn in strips (the dock, a chat) keeps its picture
+     * in blocks of STRIP_ROWS rows, one per strip: made again after a need,
+     * it finds room between the blocks of a heap in pieces (px: the first) */
+    uint8_t *chunk[STRIP_MAX];
+    uint8_t nchunk;
     struct bg_view *next;
 } bg_view_t;
 
 static bg_view_t *s_views;
+
+/* row y of the picture */
+static inline uint8_t *ROW(const bg_view_t *v, int y)
+{
+    if (v->nchunk) return v->chunk[y / STRIP_ROWS] + (size_t)(y % STRIP_ROWS) * v->stride;
+    return v->px + (size_t)y * v->stride;
+}
 static const p4_holder_t s_holder;      /* Phone 19w: the broker's holder (below) */
+struct bg_view;
+static bool remake(struct bg_view *v);
+static bool place_shown(const struct bg_view *v);
 static bool s_strips_off;               /* Phone 19h, tests: as one picture, as before */
 static lv_timer_t *s_timer;
 static int64_t s_last_us;
@@ -312,7 +327,13 @@ static ui_bg_kind_t wanted(const bg_view_t *v, int *strength)
 
 static void free_parts(bg_view_t *v)
 {
-    heap_caps_free(v->px);
+    if (v->nchunk) {
+        for (int i = 0; i < v->nchunk; i++) heap_caps_free(v->chunk[i]);
+        memset(v->chunk, 0, sizeof(v->chunk));
+        v->nchunk = 0;
+    } else {
+        heap_caps_free(v->px);
+    }
     heap_caps_free(v->base);
     heap_caps_free(v->sets);
     heap_caps_free(v->row_set);
@@ -356,7 +377,24 @@ static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
     if (kind == UI_BG_OFF) return true;
     v->stride = (size_t)v->w * 3;
     v->bytes = (v->stride * v->h + ALIGN - 1) & ~(size_t)(ALIGN - 1);
-    v->px = heap_caps_aligned_calloc(ALIGN, 1, v->bytes, MALLOC_CAP_SPIRAM);
+    if (v->radius == 0 && v->h > STRIP_ROWS && v->h <= STRIP_MAX * STRIP_ROWS) {
+        /* in the strips' blocks (Phone 19w) */
+        int n = (int)(v->h + STRIP_ROWS - 1) / STRIP_ROWS;
+        bool ok = true;
+        for (int i = 0; i < n; i++) {
+            size_t rows = (size_t)LV_MIN(STRIP_ROWS, v->h - i * STRIP_ROWS);
+            v->chunk[i] = heap_caps_aligned_calloc(ALIGN, 1, (rows * v->stride + ALIGN - 1) & ~(size_t)(ALIGN - 1),
+                                                   MALLOC_CAP_SPIRAM);
+            v->nchunk = (uint8_t)(i + 1);
+            if (!v->chunk[i]) {
+                ok = false;
+                break;
+            }
+        }
+        v->px = ok ? v->chunk[0] : NULL;
+    } else {
+        v->px = heap_caps_aligned_calloc(ALIGN, 1, v->bytes, MALLOC_CAP_SPIRAM);
+    }
     v->base = s_check ? heap_caps_malloc(v->bytes, MALLOC_CAP_SPIRAM) : NULL;
     v->sets = heap_caps_malloc(sizeof(struct motion) * SETS, MALLOC_CAP_SPIRAM);
     v->row_set = heap_caps_calloc((size_t)v->h, 1, MALLOC_CAP_SPIRAM);
@@ -597,7 +635,7 @@ static void put_row(bg_view_t *v, int y, const uint8_t *line)
     size_t bytes = (size_t)v->w * 3;
     int64_t t = s_m.on ? esp_timer_get_time() : 0;
     if (v->base && base_live(v)) memcpy(v->base + (size_t)y * v->stride, line, bytes);
-    memcpy(v->px + (size_t)y * v->stride, line, bytes);
+    memcpy(ROW(v, y), line, bytes);
     if (s_m.on) s_m.write_us += (uint64_t)(esp_timer_get_time() - t);
 }
 
@@ -796,7 +834,7 @@ static void put(bg_view_t *v, int cls, float x, float y, const uint8_t col[3], i
     uint32_t cb = col[0] * alpha, cg = col[1] * alpha, cr = col[2] * alpha;     /* of 65536 */
     for (int j = b0; j < b1; j++) {
         const uint8_t *sa = s->a + j * n;
-        uint8_t *p = v->px + (size_t)(y0 + j) * v->stride + (size_t)(x0 + a0) * 3;
+        uint8_t *p = ROW(v, y0 + j) + (size_t)(x0 + a0) * 3;
         for (int i = a0; i < a1; i++, p += 3) {
             uint32_t k = sa[i];
             if (!k) continue;
@@ -819,7 +857,7 @@ static void dot(bg_view_t *v, float x, float y, const uint8_t col[3], int alpha)
         int px = ix + (k & 1), py = iy + (k >> 1);
         if (px < 0 || py < 0 || px >= v->w || py >= v->h) continue;
         uint32_t a = (uint32_t)(w[k] * alpha);
-        uint8_t *p = v->px + (size_t)py * v->stride + (size_t)px * 3;
+        uint8_t *p = ROW(v, py) + (size_t)px * 3;
         for (int c = 0; c < 3; c++) {
             uint32_t n = p[c] + ((col[c] * a) >> 8);
             p[c] = n > 255 ? 255 : (uint8_t)n;
@@ -869,7 +907,7 @@ static void restore(bg_view_t *v, const rect_t *r)
     size_t off = (size_t)r->x0 * 3, len = (size_t)(r->x1 - r->x0) * 3;
     if (!v->base) {
         /* Phone 19w: made again (the base is not kept) */
-        for (int y = r->y0; y < r->y1; y++) base_seg(v, y, r->x0, r->x1, v->px + (size_t)y * v->stride + off);
+        for (int y = r->y0; y < r->y1; y++) base_seg(v, y, r->x0, r->x1, ROW(v, y) + off);
         return;
     }
     /* the check (tests): the stored base as before, and the remake compared with it where the base is kept up to date */
@@ -890,7 +928,7 @@ static void restore(bg_view_t *v, const rect_t *r)
                 }
             }
         }
-        memcpy(v->px + o, v->base + o, len);
+        memcpy(ROW(v, y) + off, v->base + o, len);
     }
 }
 
@@ -912,7 +950,7 @@ static void corners(bg_view_t *v)
             if (in == 16) continue;
             int xs[2] = { i, (int)v->w - 1 - i }, ys[2] = { j, (int)v->h - 1 - j };
             for (int k = 0; k < 4; k++) {
-                uint8_t *p = v->px + (size_t)ys[k >> 1] * v->stride + (size_t)xs[k & 1] * 3;
+                uint8_t *p = ROW(v, ys[k >> 1]) + (size_t)xs[k & 1] * 3;
                 for (int c = 0; c < 3; c++) p[c] = (uint8_t)((p[c] * in + g[c] * (16 - in)) / 16);
             }
         }
@@ -991,18 +1029,34 @@ static void meteor_tick(int64_t now)
 /* ---- a frame ---- */
 
 /* rows y0 .. y1 of the picture out of the cache, in short steps */
-static void sync_rows(bg_view_t *v, int y0, int y1)
+static void sync_span(uint8_t *base, size_t from, size_t end)
 {
-    size_t end = (size_t)y1 * v->stride;
-    if (end > v->bytes) end = v->bytes;
-    for (size_t o = (size_t)y0 * v->stride; o < end; o += SYNC_CHUNK) {
+    for (size_t o = from; o < end; o += SYNC_CHUNK) {
         size_t n = end - o < SYNC_CHUNK ? end - o : SYNC_CHUNK;
         int64_t t = s_m.on ? esp_timer_get_time() : 0;
-        esp_cache_msync(v->px + o, n, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        esp_cache_msync(base + o, n, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
         if (s_m.on) {
             uint32_t us = (uint32_t)(esp_timer_get_time() - t);
             if (us > s_m.sync_max) s_m.sync_max = us;
         }
+    }
+}
+
+static void sync_rows(bg_view_t *v, int y0, int y1)
+{
+    if (y1 > v->h) y1 = (int)v->h;
+    if (!v->nchunk) {
+        size_t end = (size_t)y1 * v->stride;
+        if (end > v->bytes) end = v->bytes;
+        sync_span(v->px, (size_t)y0 * v->stride, end);
+        return;
+    }
+    /* block by block (Phone 19w) */
+    for (int y = y0; y < y1;) {
+        int c = y / STRIP_ROWS, r0 = y % STRIP_ROWS;
+        int r1 = LV_MIN(STRIP_ROWS, y1 - c * STRIP_ROWS);
+        sync_span(v->chunk[c], (size_t)r0 * v->stride, (size_t)r1 * v->stride);
+        y = c * STRIP_ROWS + r1;
     }
 }
 
@@ -1338,7 +1392,16 @@ static void frame_cb(lv_timer_t *t)
     int64_t t0 = esp_timer_get_time();
     meteor_tick(now);
     for (bg_view_t *v = s_views; v; v = v->next) {
-        if (v->released) continue;      /* Phone 19w: made again before it shows (p4_broker_before_show) */
+        if (v->released) {
+            /* Phone 19w: made again before it shows (p4_broker_before_show);
+             * if that found no room, again here once a second */
+            static int64_t s_retry_us;
+            if (place_shown(v) && now - s_retry_us > 1000000) {
+                s_retry_us = now;
+                if (remake(v)) any = true;
+            }
+            continue;
+        }
         int str;
         ui_bg_kind_t k = wanted(v, &str);
         if (k != v->kind || str != v->strength) {
@@ -1393,9 +1456,12 @@ static void view_draw(lv_event_t *e)
 {
     bg_view_t *v = lv_event_get_user_data(e);
     lv_obj_t *o = v->obj;
-    if (s_strips_off || !v->px || v->radius || v->h <= STRIP_ROWS ||
-        lv_obj_get_style_image_opa(o, LV_PART_MAIN) < LV_OPA_MAX ||
-        lv_obj_get_style_image_recolor_opa(o, LV_PART_MAIN) > LV_OPA_MIN)
+    if (!v->px) return;
+    /* a picture in blocks is always drawn in its strips (Phone 19w), at
+     * the object's opacity */
+    if (!v->nchunk && (s_strips_off || v->radius || v->h <= STRIP_ROWS ||
+                       lv_obj_get_style_image_opa(o, LV_PART_MAIN) < LV_OPA_MAX ||
+                       lv_obj_get_style_image_recolor_opa(o, LV_PART_MAIN) > LV_OPA_MIN))
         return;                 /* lv_image draws it as one */
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t co;
@@ -1406,7 +1472,7 @@ static void view_draw(lv_event_t *e)
         lv_image_dsc_t *st = &v->strips[n];
         *st = v->dsc;
         st->header.h = (uint32_t)rows;
-        st->data = v->px + (size_t)y * v->stride;
+        st->data = ROW(v, y);
         st->data_size = (uint32_t)(v->stride * rows);
         lv_area_t a = { co.x1, co.y1 + y, co.x1 + v->w - 1, co.y1 + y + rows - 1 };
         y += rows;
@@ -1419,6 +1485,7 @@ static void view_draw(lv_event_t *e)
         lv_draw_image_dsc_init(&d);
         d.src = st;
         d.base.obj = o;
+        if (v->nchunk) d.opa = lv_obj_get_style_image_opa(o, LV_PART_MAIN);
         lv_draw_image(layer, &d, &a);
     }
     lv_event_stop_processing(e);
@@ -1681,10 +1748,9 @@ static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int
 }
 
 /* ---- Phone 19w: the layers' pictures as a holder of the memory broker ----
- * A layer that does not show (its page under another, the dock on a page
- * without it, a preview of a page below) gives its pictures back when
- * someone needs the memory, and is made again, whole, before it shows: the
- * first frame that shows it is the one it would have shown. */
+ * A chat's sky that does not show (its page under another) gives its
+ * picture back when Tor needs the memory, and is made again, whole, before
+ * it shows: the first frame that shows it is the one it would have shown. */
 
 static size_t view_bytes(const bg_view_t *v)
 {
@@ -1711,11 +1777,17 @@ static bool place_shown(const bg_view_t *v)
 static size_t holder_release(void)
 {
     size_t n = 0;
+    /* only for Tor's needs (else the memory may not be there when the layer
+     * shows again, as a viewer's picture still held during the way back),
+     * and only a chat's sky: the dock and the previews are small and come
+     * back at once */
+    if (!p4_broker_for_tor()) return 0;
     for (bg_view_t *v = s_views; v; v = v->next) {
-        if (v->released || !v->px || place_shown(v)) continue;
+        if (v->role != ROLE_CHAT || v->released || !v->px || place_shown(v)) continue;
         size_t b = view_bytes(v);
         /* zeroed: a chat's sky is not secret, but nothing of a page stays */
-        memset(v->px, 0, v->bytes);
+        for (int y = 0; y < v->h; y += v->nchunk ? STRIP_ROWS : (int)v->h)
+            memset(ROW(v, y), 0, v->nchunk ? (size_t)LV_MIN(STRIP_ROWS, v->h - y) * v->stride : v->bytes);
         free_parts(v);
         v->dsc.data = NULL;
         v->released = true;
@@ -1734,22 +1806,47 @@ static bool inside(lv_obj_t *o, lv_obj_t *root)
     return false;
 }
 
+/* a released layer made whole again (shown or about to show); the broker
+ * is asked for room if the first try finds none (what else does not show,
+ * and the transparent holders, go). False: still no room (tried again
+ * every second while it would show) */
+static bool remake(bg_view_t *v)
+{
+    int str;
+    ui_bg_kind_t k = wanted(v, &str);
+    if (k == UI_BG_OFF) {
+        v->released = false;
+        v->kind = k;
+        lv_obj_set_hidden(v->obj, true);
+        return true;
+    }
+    bool ok = build(v, k, str);
+    if (!ok) {
+        /* still marked released: the broker does not take it again */
+        size_t need = v->bytes + sizeof(struct motion) * SETS + 256u * 1024u;
+        p4_broker_need(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) + need, (size_t)STRIP_ROWS * v->stride + 4096,
+                       "a background made again", 0);
+        ok = build(v, k, str);
+    }
+    if (!ok) {
+        free_parts(v);
+        ESP_LOGW(TAG, "a %dx%d layer: no room to make it again yet", (int)v->w, (int)v->h);
+        return false;
+    }
+    v->released = false;
+    lv_image_set_src(v->obj, &v->dsc);
+    lv_obj_set_hidden(v->obj, false);
+    render(v, 0, true);
+    ESP_LOGI(TAG, "a %dx%d layer made again before it shows", (int)v->w, (int)v->h);
+    return true;
+}
+
 static void holder_before_show(lv_obj_t *root)
 {
     for (bg_view_t *v = s_views; v; v = v->next) {
         if (!v->released) continue;
         if (root ? !inside(lv_obj_get_parent(v->obj), root) : !place_shown(v)) continue;
-        int str;
-        ui_bg_kind_t k = wanted(v, &str);
-        v->released = false;
-        if (k != UI_BG_OFF && build(v, k, str)) {
-            lv_image_set_src(v->obj, &v->dsc);
-            lv_obj_set_hidden(v->obj, false);
-            render(v, 0, true);
-            ESP_LOGI(TAG, "a %dx%d layer made again before it shows", (int)v->w, (int)v->h);
-        } else {
-            lv_obj_set_hidden(v->obj, true);
-        }
+        remake(v);
     }
     ui_bg_kick();
 }

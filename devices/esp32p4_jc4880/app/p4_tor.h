@@ -44,11 +44,15 @@ bool p4_tor_view(p4_tor_view_t *out);
 
 /** Once at boot, before the first simplego_core_init() */
 void p4_tor_init(void);
-/** Phone 19u: Tor's PSRAM region (CONFIG_SIMPLEGO_P4_TOR_REGION_KB),
- *  reserved at boot right after the shared block; false if none. The
- *  block is not given to Tor yet (archive 0.113.0). */
+/** Phone 19v: Tor's PSRAM region (SIMPLEGO_TOR_ARENA_MIN_BYTES, 7 MiB),
+ *  reserved at boot right after the shared block, only when the stored
+ *  mode is TOR_STRICT; false if not reserved. Handed to Tor with
+ *  simplego_tor_set_arena() before its first start. */
 bool p4_tor_region_reserve(void);
+#define P4_TOR_REGION_BYTES 7340032u    /* SIMPLEGO_TOR_ARENA_MIN_BYTES */
 bool p4_tor_region(void **base, size_t *len);
+/** Test builds: the region's figures (simplego_tor_arena_stats), numbers only */
+void p4_tor_arena_log(void);
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);
 /** The core's transport mode (sg_platform_t.transport_mode_changed):

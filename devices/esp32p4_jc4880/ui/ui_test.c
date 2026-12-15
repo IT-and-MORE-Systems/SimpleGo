@@ -1530,8 +1530,58 @@ static void pinch(int cx, int cy, int d0, int d1, int ms)
 static uint32_t s_mon_f0;
 static int64_t s_mon_t0;
 
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && CONFIG_FREERTOS_USE_TRACE_FACILITY
+/* Phone 19v (comm-034): idle time per core, and the busiest tasks, between
+ * "mon start" and "mon read" (FreeRTOS run-time stats; the counter is
+ * microseconds). Names and percentages only. */
+#define CPU_MAX 80
+static TaskStatus_t s_cpu0[CPU_MAX];
+static UBaseType_t s_cpu0_n;
+
+static void cpu_start(void)
+{
+    s_cpu0_n = uxTaskGetSystemState(s_cpu0, CPU_MAX, NULL);
+}
+
+static void cpu_read(int64_t wall_us)
+{
+    static TaskStatus_t now[CPU_MAX];
+    UBaseType_t n = uxTaskGetSystemState(now, CPU_MAX, NULL);
+    double idle[2] = { 0, 0 };
+    struct { char name[16]; double pct; } top[6];
+    memset(top, 0, sizeof(top));
+    for (UBaseType_t i = 0; i < n; i++) {
+        uint32_t base = 0;
+        for (UBaseType_t j = 0; j < s_cpu0_n; j++)
+            if (s_cpu0[j].xHandle == now[i].xHandle) base = s_cpu0[j].ulRunTimeCounter;
+        double pct = (double)(now[i].ulRunTimeCounter - base) * 100.0 / (double)wall_us;
+        if (strncmp(now[i].pcTaskName, "IDLE", 4) == 0) {
+            int c = now[i].pcTaskName[4] == '1' ? 1 : 0;
+            idle[c] += pct;
+            continue;
+        }
+        for (int k = 0; k < 6; k++) {
+            if (pct > top[k].pct) {
+                for (int m = 5; m > k; m--) top[m] = top[m - 1];
+                snprintf(top[k].name, sizeof(top[k].name), "%s", now[i].pcTaskName);
+                top[k].pct = pct;
+                break;
+            }
+        }
+    }
+    ESP_LOGI(TAG, "CPU: idle core0 %.1f %%, core1 %.1f %% (busy %.1f / %.1f %%) in %lld ms", idle[0], idle[1],
+             100.0 - idle[0], 100.0 - idle[1], (long long)(wall_us / 1000));
+    for (int k = 0; k < 6 && top[k].pct > 0.05; k++)
+        ESP_LOGI(TAG, "CPU: task %s %.1f %%", top[k].name, top[k].pct);
+}
+#else
+static void cpu_start(void) {}
+static void cpu_read(int64_t wall_us) { (void)wall_us; ESP_LOGI(TAG, "CPU: run-time stats not in this build"); }
+#endif
+
 static void mon_start(void)
 {
+    cpu_start();
     heap_caps_monitor_local_minimum_free_size_stop();
     heap_caps_monitor_local_minimum_free_size_start();
     ui_fps_gap_reset();
@@ -1544,6 +1594,7 @@ static void mon_read(void)
     uint32_t gap, late, f = ui_fps_frames() - s_mon_f0;
     int64_t ms = (esp_timer_get_time() - s_mon_t0) / 1000;
     ui_fps_gap_get(&gap, &late);
+    cpu_read(ms * 1000);
     ESP_LOGI(TAG, "MON: %lu frames in %lld ms, longest gap %lu us, %lu later than 25 ms; PSRAM free %u lowest %u; "
              "internal free %u lowest %u", (unsigned long)f, (long long)ms, (unsigned long)gap, (unsigned long)late,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
@@ -2049,6 +2100,8 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "mem") == 0) {
         mem();
         p4_mem_report();
+    } else if (strcmp(line, "arena") == 0) {
+        p4_tor_arena_log();
     } else if (strcmp(line, "mon start") == 0) {
         mon_start();
     } else if (strcmp(line, "mon read") == 0) {

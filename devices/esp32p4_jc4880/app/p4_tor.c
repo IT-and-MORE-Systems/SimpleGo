@@ -32,6 +32,7 @@ static const char *TAG = "P4_TOR";
 #include "esp_heap_caps.h"
 #include "freertos/idf_additions.h"
 #include "nvs.h"
+#include "nvs_flash.h"
 #include "sg_netleaks.h"
 /* the archive's own check (exported, not in its public headers; the desk
  * board's netcount.c uses it the same way): a target Tor connected to */
@@ -95,6 +96,15 @@ static int32_t eta_of(const sg_tor_status_public_v2_t *p)
     bool known = p->eta_basis == SG_TOR_ETA_WARM || p->eta_basis == SG_TOR_ETA_COLD;
     return known && p->eta_s != SG_TOR_ETA_UNKNOWN ? (int32_t)p->eta_s : -1;
 }
+
+/* Phone 19v: Tor's region, reserved at boot while the PSRAM is in one
+ * piece (16-byte aligned, as simplego_tor_set_arena wants it) */
+static void *s_region;
+static size_t s_region_len;
+static bool s_arena_set;                /* simplego_tor_set_arena() done (once per boot) */
+static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
+static volatile bool s_start_queued;    /* a start task exists and has not run yet */
+static bool region_take(void);
 
 static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
 /* Phone 19t: the profile is in TOR_STRICT: from its stored mode at the
@@ -313,6 +323,20 @@ bool p4_tor_view(p4_tor_view_t *out)
     }
 #endif
     if (!real_tor() || !s_strict) return false;
+#if P4_TOR_LINKED
+    if (!s_region && !s_tor_started && !s_start_queued && !s_offline) {
+        /* Phone 19v: TOR_STRICT without a region (chosen while running in
+         * DIRECT, no free 7 MiB block): Tor does not start before the next
+         * boot; the start screen's existing "not enough memory" text */
+        out->pub.version = SG_TOR_STATUS_PUBLIC_V2_VERSION;
+        out->pub.phase = SG_TOR_PHASE_BLOCKED;
+        out->pub.blocked = SG_TOR_BLOCKED_MEMORY;
+        out->pub.exit_path = SG_TOR_EXIT_OFF_BUILD;
+        out->pub.tor_only = true;
+        out->pub.eta_s = SG_TOR_ETA_UNKNOWN;
+        return true;
+    }
+#endif
     simplego_tor_status_public_v2(&out->pub);
     out->remaining_s = eta_of(&out->pub);
     rebuild_follow(out->pub.phase);
@@ -440,9 +464,8 @@ typedef enum { CTL_START, CTL_STOP } ctl_op_t;
 
 static SemaphoreHandle_t s_ctl_mu;      /* one start or stop at a time */
 static SemaphoreHandle_t s_ctl_done;    /* a stop someone waits for */
-static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
+
 static volatile uint32_t s_start_gen;   /* counts the starts (the start report's) */
-static volatile bool s_start_queued;    /* a start task exists and has not run yet */
 static volatile int8_t s_prov = -1;     /* the noted Guard state: -1 not read yet */
 
 /* ---- the Guard state's first start ----
@@ -539,6 +562,11 @@ static void report_line(const char *what, int64_t ms, const report_low_t *l)
 {
     size_t c[2] = { 0, 0 };
     tor_c_heap(c, 2);
+    simplego_tor_arena_stats_t a = {0};
+    simplego_tor_arena_stats(&a);
+    ESP_LOGI(TAG, "start report: region %u KB, peak %u, text peak %u, list peak %u, refused %u (busy %u)",
+             (unsigned)(a.len / 1024), (unsigned)a.peak, (unsigned)a.text_peak, (unsigned)a.list_peak,
+             (unsigned)a.refused, (unsigned)a.busy_refused);
     ESP_LOGI(TAG, "start report: %s after %lld ms; Tor's heap at most %u.%u MB, C heap peak %u KB; PSRAM lowest "
              "largest block %u, lowest free %u; internal lowest free %u (minimum since boot %u)", what,
              (long long)ms, l->heap_half_mb == 0xFFFF ? 0 : l->heap_half_mb / 2,
@@ -598,9 +626,32 @@ static void ctl_task(void *arg)
             int rc = sgtor_start_cancel(TORCTL_STOP_MS);
             s_tor_started = false;
             ESP_LOGI(TAG, "Tor stopped (rc %d) in %lld ms", rc, (long long)((esp_timer_get_time() - t0) / 1000));
+            /* nothing of Tor points into the region any more: zero it as the
+             * shared block */
+            if (rc == 0 && s_arena_set && s_region) {
+                int64_t z = esp_timer_get_time();
+                memset(s_region, 0, s_region_len);
+                ESP_LOGI(TAG, "Tor region zeroed in %lld ms", (long long)((esp_timer_get_time() - z) / 1000));
+            }
         }
         xSemaphoreGive(s_ctl_done);
     } else if (!s_tor_started && !s_offline && s_strict) {
+        /* the region goes to Tor before its first start; without one (DIRECT
+         * at boot, no free 7 MiB block now) Tor does not start: the screen
+         * says BLOCKED, memory, and the next boot reserves it */
+        if (!s_arena_set) {
+            if (!s_region) region_take();
+            if (s_region && simplego_tor_set_arena(s_region, s_region_len) == ESP_OK) {
+                s_arena_set = true;
+                ESP_LOGI(TAG, "Tor region handed over: %u KB", (unsigned)(s_region_len / 1024));
+            } else {
+                ESP_LOGW(TAG, "Tor region: %s, Tor does not start until the next boot", s_region ? "refused" : "none");
+                if (op == CTL_START) s_start_queued = false;
+                xSemaphoreGive(s_ctl_mu);
+                vTaskDelete(NULL);
+                return;
+            }
+        }
         bool cold = !prov_get();
         int rc = cold ? simplego_tor_start_cold() : simplego_tor_start();
         s_tor_started = rc == 0;
@@ -649,22 +700,49 @@ static void ctl_stop_wait(void)
 }
 #endif
 
-/* Phone 19u: Tor's region, reserved at boot while the PSRAM is in one
- * piece (16-byte aligned, as simplego_tor_set_arena will want it) */
-static void *s_region;
-static size_t s_region_len;
+/* Phone 19u: Tor's region (see region_take) */
 
-bool p4_tor_region_reserve(void)
+static bool region_take(void)
 {
-#if CONFIG_SIMPLEGO_P4_TOR_REGION_KB > 0
+#if P4_TOR_LINKED
     if (s_region) return true;
-    size_t n = (size_t)CONFIG_SIMPLEGO_P4_TOR_REGION_KB * 1024;
-    s_region = heap_caps_aligned_calloc(16, 1, n, MALLOC_CAP_SPIRAM);
+    s_region = heap_caps_aligned_calloc(16, 1, P4_TOR_REGION_BYTES, MALLOC_CAP_SPIRAM);
     if (!s_region) return false;
-    s_region_len = n;
+    s_region_len = P4_TOR_REGION_BYTES;
     return true;
 #else
     return false;
+#endif
+}
+
+/* At boot, before anything fragments the PSRAM: only when Tor is to run
+ * (the stored mode is TOR_STRICT; with the Tor App: "the App is active") */
+bool p4_tor_region_reserve(void)
+{
+#if P4_TOR_LINKED
+    if (s_region) return true;
+    nvs_flash_init();           /* the stored mode is in plain NVS; a no-op if already up */
+    if (!simplego_core_stored_tor_strict()) return false;
+    return region_take();
+#else
+    return false;
+#endif
+}
+
+void p4_tor_arena_log(void)
+{
+#if P4_TOR_LINKED
+    simplego_tor_arena_stats_t a = {0};
+    if (simplego_tor_arena_stats(&a) != ESP_OK) {
+        ESP_LOGI(TAG, "arena: none");
+        return;
+    }
+    ESP_LOGI(TAG, "arena: len %u, used %u, peak %u, largest free %u, text peak %u, list peak %u, refused %u (busy %u), "
+             "biggest %u", (unsigned)a.len, (unsigned)a.used, (unsigned)a.peak, (unsigned)a.largest_free,
+             (unsigned)a.text_peak, (unsigned)a.list_peak, (unsigned)a.refused, (unsigned)a.busy_refused,
+             (unsigned)a.biggest);
+#else
+    ESP_LOGI(TAG, "arena: not in this build");
 #endif
 }
 

@@ -77,6 +77,33 @@ menu "ESP32-P4 JC4880 board"
             internal RAM first goes below N KB (CONFIG_HEAP_TASK_TRACKING
             adds the use per task). Costs a little CPU time.
 
+endmenu
+
+menu "ESP32-P4 JC4880 board"
+    depends on SIMPLEGO_DEVICE_ESP32P4_JC4880
+
+    config SIMPLEGO_P4_BRINGUP
+        bool "Bring-up build (test builds only)"
+        default n
+        help
+            Runs simplego_core_selftest() and ten sntrup761 key pairs
+            before the core starts (about 14 s) and logs the position of
+            every touch. Never in a build that is given to anyone: once
+            there is a UI, touch positions can spell out a PIN.
+
+    config SIMPLEGO_P4_MEM_WATCH
+        bool "Watch the internal RAM (test builds only)"
+        default n
+        help
+            A task looks at the free internal RAM every millisecond and
+            keeps the lowest value per state (start, idle, invitation,
+            handshake, message) and the moments of every new low; the
+            console's "mem" logs them with the stack never used by every
+            task. With CONFIG_HEAP_TRACING_STANDALONE, "htrace N" traces
+            the allocations and keeps those still held when the free
+            internal RAM first goes below N KB (CONFIG_HEAP_TASK_TRACKING
+            adds the use per task). Costs a little CPU time.
+
     config SIMPLEGO_P4_TOR_REGION_KB
         int "Tor's PSRAM region reserved at boot, KB (0: none)"
         default 0

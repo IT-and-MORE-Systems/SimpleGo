@@ -1215,6 +1215,20 @@ void smp_request_load_history(int slot)
     }
 }
 
+/* Phone 19u: the batch (HISTORY_MAX_LOAD messages) only until the UI has
+ * read it: the UI sets the count to 0 when it is done with it, and only
+ * this task (the batch's writer) sets it above 0 again, after it took the
+ * batch; so with the count at 0 nobody reads it, and it goes, zeroed. */
+static void history_batch_trim(void)
+{
+    if (!smp_history_batch || s_history_load_pending >= 0 ||
+        __atomic_load_n(&smp_history_batch_count, __ATOMIC_ACQUIRE) != 0)
+        return;
+    sodium_memzero(smp_history_batch, HISTORY_MAX_LOAD * sizeof(history_message_t));
+    heap_caps_free(smp_history_batch);
+    smp_history_batch = NULL;
+}
+
 /* The recent history of slot into the shared batch, SG_EVT_HISTORY_BATCH
  * to the UI. read: the UI shows it (its request), its messages are read */
 static void history_load(int slot, bool read)
@@ -2394,6 +2408,7 @@ static void app_local_work(void)
         s_history_load_pending = -1;
         history_load(slot, true);
     }
+    history_batch_trim();
 }
 
 /* True while the App Task has no relay connection (it owns the main

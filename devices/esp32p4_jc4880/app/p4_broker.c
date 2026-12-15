@@ -28,6 +28,18 @@ static struct {
 static int s_n;
 static volatile bool s_pressure;
 static bool s_for_tor;                  /* the need being served is Tor's (under the LVGL lock) */
+static volatile bool s_off;             /* tests: no broker (as before Phone 19w) */
+
+void p4_broker_enable(bool on)
+{
+    s_off = !on;
+    ESP_LOGW(TAG, "broker %s", on ? "on" : "OFF (tests: every need met, nothing released)");
+}
+
+bool p4_broker_enabled(void)
+{
+    return !s_off;
+}
 
 static struct {
     uint32_t asked, met_at_once, met_after, short_left;
@@ -92,6 +104,7 @@ bool p4_broker_for_tor(void)
 
 static bool need(size_t free_need, size_t block_need, const char *why, uint32_t lock_ms, bool tor)
 {
+    if (s_off) return true;
     s_st.asked++;
     s_st.last_us = esp_timer_get_time();
     if (p4_broker_met(free_need, block_need)) {
@@ -133,6 +146,7 @@ static bool need(size_t free_need, size_t block_need, const char *why, uint32_t 
 
 void p4_broker_pressure(bool on, const char *why)
 {
+    if (s_off) on = false;
     if (s_pressure == on) return;
     s_pressure = on;
     ESP_LOGI(TAG, "pressure %s (%s)", on ? "on" : "off", why);

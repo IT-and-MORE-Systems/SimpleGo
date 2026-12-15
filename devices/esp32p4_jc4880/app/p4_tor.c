@@ -810,6 +810,7 @@ static bool dir_stored(void)
 
 static bool tor_need(need_kind_t k, const char *why)
 {
+    if (!p4_broker_enabled()) return true;      /* tests: no check (as before Phone 19w) */
     static const size_t TOTAL[] = { NEED_COLD, NEED_WARM, NEED_REFRESH, NEED_IDENTITY };
     static const char *const KIND[] = { "cold", "warm", "refresh", "identity" };
     size_t have = 0;

@@ -2218,6 +2218,8 @@ bool ui_test_line(const char *line)
         frag();
     } else if (strcmp(line, "fragmap") == 0) {
         fragmap();
+    } else if (strcmp(line, "broker off") == 0 || strcmp(line, "broker on") == 0) {
+        p4_broker_enable(line[8] == 'n');
     } else if (strcmp(line, "broker") == 0) {
         p4_broker_report();
     } else if (strcmp(line, "broker free") == 0) {

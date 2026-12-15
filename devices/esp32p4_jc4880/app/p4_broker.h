@@ -78,6 +78,12 @@ void p4_broker_report(void);
  *  a start's larger allocations can use (a walk of the heap: not often) */
 size_t p4_broker_big_free(uint32_t *count);
 
+/** Tests ("broker off|on"): off, every need counts as met and nothing is
+ *  released or refused (Tor starts and refreshes without a check, as before
+ *  Phone 19w) */
+void p4_broker_enable(bool on);
+bool p4_broker_enabled(void);
+
 /** Test console: release every holder now, as a need would */
 void p4_broker_release_all(const char *why);
 

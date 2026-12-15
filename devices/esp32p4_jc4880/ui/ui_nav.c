@@ -22,6 +22,7 @@
 #include "widgets/ui_bg.h"
 #include "screens/ui_screens.h"   /* ui_torstart_locked */
 #include "p4_board.h"
+#include "p4_broker.h"                     /* Phone 19w: released holders back before a page shows */
 #include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
 #include "core/lv_obj_draw_private.h"           /* lv_obj_get_ext_draw_size */
 
@@ -543,6 +544,7 @@ static lv_draw_buf_t *snap(ui_page_t *p, bool with_dock, bool bare, bool no_plat
     if (plate_hidden) lv_obj_set_hidden(p->plate, true);
     lv_obj_set_hidden(p->root, false);
     lv_obj_update_layout(p->root);
+    p4_broker_before_show(p->root);     /* Phone 19w: what a need released is there again */
     lv_draw_buf_t *b = ui_big_snap(p->root, FB_CF);
     lv_obj_set_hidden(p->root, true);
     if (bare) {
@@ -2813,6 +2815,7 @@ static void show_page(ui_page_t *show)
     ui_go_front();
     if (show) {
         lv_obj_set_hidden(show->root, false);
+        p4_broker_before_show(NULL);        /* Phone 19w: what shows now (the page, the dock), before LVGL draws it */
         if (show->def->shown) show->def->shown(show);
     }
 }

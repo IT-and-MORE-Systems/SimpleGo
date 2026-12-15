@@ -105,6 +105,7 @@ static bool s_arena_set;                /* simplego_tor_set_arena() done (once p
 static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
 static volatile bool s_start_queued;    /* a start task exists and has not run yet */
 static bool region_take(void);
+static bool lab_noregion(void);
 
 static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
 /* Phone 19t: the profile is in TOR_STRICT: from its stored mode at the
@@ -324,7 +325,7 @@ bool p4_tor_view(p4_tor_view_t *out)
 #endif
     if (!real_tor() || !s_strict) return false;
 #if P4_TOR_LINKED
-    if (!s_region && !s_tor_started && !s_start_queued && !s_offline) {
+    if (!s_region && !lab_noregion() && !s_tor_started && !s_start_queued && !s_offline) {
         /* Phone 19v: TOR_STRICT without a region (chosen while running in
          * DIRECT, no free 7 MiB block): Tor does not start before the next
          * boot; the start screen's existing "not enough memory" text */
@@ -624,6 +625,13 @@ static void ctl_task(void *arg)
     if (op == CTL_STOP) {
         if (s_tor_started) {
             int rc = sgtor_start_cancel(TORCTL_STOP_MS);
+            /* a cancel during the stored directory's load can take longer (Phone 19v:
+             * rc -1 after 10 s, stopped some 20 s later): ask again until it has
+             * returned 0, so the region can be zeroed */
+            for (int again = 0; rc != 0 && again < 6; again++) {
+                ESP_LOGW(TAG, "Tor is still stopping (rc %d), waiting", rc);
+                rc = sgtor_start_cancel(TORCTL_STOP_MS);
+            }
             s_tor_started = false;
             ESP_LOGI(TAG, "Tor stopped (rc %d) in %lld ms", rc, (long long)((esp_timer_get_time() - t0) / 1000));
             /* nothing of Tor points into the region any more: zero it as the
@@ -639,6 +647,10 @@ static void ctl_task(void *arg)
         /* the region goes to Tor before its first start; without one (DIRECT
          * at boot, no free 7 MiB block now) Tor does not start: the screen
          * says BLOCKED, memory, and the next boot reserves it */
+        if (lab_noregion()) {
+            s_arena_set = true;         /* lab: Tor allocates as 0.112.0, no region */
+            ESP_LOGW(TAG, "Tor region: LAB, no region (tor region off)");
+        }
         if (!s_arena_set) {
             if (!s_region) region_take();
             if (s_region && simplego_tor_set_arena(s_region, s_region_len) == ESP_OK) {
@@ -702,9 +714,32 @@ static void ctl_stop_wait(void)
 
 /* Phone 19u: Tor's region (see region_take) */
 
+/* Test builds: "tor region off|on" (stored in plain NVS, next boot): no
+ * region at all, Tor allocates as 0.112.0; a lab aid to get a stored
+ * directory while the region build cannot finish a refresh */
+static bool lab_noregion(void)
+{
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE && P4_TOR_LINKED
+    static int8_t v = -1;
+    if (v < 0) {
+        nvs_handle_t h;
+        uint8_t b = 0;
+        v = 0;
+        if (nvs_open("p4_tor", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_u8(h, "labnoreg", &b) == ESP_OK && b == 1) v = 1;
+            nvs_close(h);
+        }
+    }
+    return v == 1;
+#else
+    return false;
+#endif
+}
+
 static bool region_take(void)
 {
 #if P4_TOR_LINKED
+    if (lab_noregion()) return false;
     if (s_region) return true;
     s_region = heap_caps_aligned_calloc(16, 1, P4_TOR_REGION_BYTES, MALLOC_CAP_SPIRAM);
     if (!s_region) return false;
@@ -819,6 +854,16 @@ void p4_tor_console(const char *arg)
     if (strcmp(arg, "cold") == 0) {
         prov_set(false);
         ESP_LOGI(TAG, "tor: the next start is a first start (empty Guard state)");
+        return;
+    }
+    if (strcmp(arg, "region off") == 0 || strcmp(arg, "region on") == 0) {
+        nvs_handle_t h;
+        if (nvs_open("p4_tor", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_u8(h, "labnoreg", arg[7] == 'o' && arg[8] == 'f' ? 1 : 0);
+            nvs_commit(h);
+            nvs_close(h);
+        }
+        ESP_LOGW(TAG, "tor: region %s from the next boot", arg + 7);
         return;
     }
     if (strcmp(arg, "dirclear") == 0) {

@@ -1892,8 +1892,19 @@ static void decode_one(pic_t *p)
              * nothing shows: the chat under the viewer); the places' block
              * with the first bubble picture */
             if (which == P4_PIC_VIEWER || which == P4_PIC_VIEWPREV) {
+                /* the picture fitted into the viewer's box (its size as
+                 * shown, after the orientation): at most that */
                 size_t out = (size_t)P4_PIC_VIEWER_W * P4_PIC_VIEWER_H * 3;
-                p4_broker_need(out + 256 * 1024, out + 4096, "the viewer's picture", 200);
+                sg_image_info_t vi;
+                bool known = streamed ? (vi = sin, true) : buf && len && sg_image_probe(buf, len, &vi) == SG_IMAGE_OK;
+                if (known && vi.width && vi.height) {
+                    float sc = (float)P4_PIC_VIEWER_W / vi.width;
+                    if ((float)P4_PIC_VIEWER_H / vi.height < sc) sc = (float)P4_PIC_VIEWER_H / vi.height;
+                    size_t fw = (size_t)(vi.width * sc) + 1, fh = (size_t)(vi.height * sc) + 1;
+                    if (fw * fh * 3 < out) out = fw * fh * 3;
+                }
+                if (!p4_broker_met(out + 256 * 1024, out + 4096))
+                    p4_broker_need(out + 256 * 1024, out + 4096, "the viewer's picture", 200);
             } else if ((which == P4_PIC_BUBBLE || which == P4_PIC_PREVIEW) && !s_slots && !s_slot_nomem) {
                 size_t all = (size_t)SLOT_N * SLOT_BYTES;
                 p4_broker_need(all + 256 * 1024, all + 4096, "the bubble pictures' places", 200);

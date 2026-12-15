@@ -74,6 +74,10 @@ void p4_broker_before_show(lv_obj_t *root);
 /** The holders' bytes, releases and rebuilds, the needs asked (numbers) */
 void p4_broker_report(void);
 
+/** The free PSRAM in blocks of at least 256 KB (their sum and count): what
+ *  a start's larger allocations can use (a walk of the heap: not often) */
+size_t p4_broker_big_free(uint32_t *count);
+
 /** Test console: release every holder now, as a need would */
 void p4_broker_release_all(const char *why);
 

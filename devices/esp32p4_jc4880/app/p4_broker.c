@@ -165,6 +165,30 @@ void p4_broker_release_all(const char *why)
              (unsigned)(heap_caps_get_largest_free_block(PSRAM_CAPS) / 1024));
 }
 
+typedef struct {
+    size_t sum;
+    uint32_t n;
+} big_t;
+
+static bool big_cb(walker_heap_into_t h, walker_block_info_t b, void *user)
+{
+    (void)h;
+    big_t *g = user;
+    if (!b.used && b.size >= 256u * 1024u) {
+        g->sum += b.size;
+        g->n++;
+    }
+    return true;
+}
+
+size_t p4_broker_big_free(uint32_t *count)
+{
+    big_t g = { 0, 0 };
+    heap_caps_walk(PSRAM_CAPS, big_cb, &g);
+    if (count) *count = g.n;
+    return g.sum;
+}
+
 void p4_broker_report(void)
 {
     for (int i = 0; i < s_n; i++) {

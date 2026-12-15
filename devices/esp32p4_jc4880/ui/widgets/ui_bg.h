@@ -84,6 +84,14 @@ void ui_bg_ahead_fix(bool on);
  *  default) or as one picture by LVGL as before (off, for a comparison) */
 void ui_bg_strips(bool on);
 void ui_bg_ahead_report(bool reset);
+/** Phone 19w, tests: 1 the base kept as before (Phone 19v) and every row
+ *  part made again compared with it, 0 the base made again where needed
+ *  (the default), 2 the comparison's counts */
+void ui_bg_check(int mode);
+/** Phone 19w, tests: the shared motions as at ms after the start, held */
+void ui_bg_time(uint32_t ms);
+/** Phone 19w, tests: the time a whole chat layer takes to make (logged) */
+void ui_bg_cost(void);
 
 /** Test builds: the measurement over ms milliseconds (frame and layer
  *  times, the CPU share), logged */

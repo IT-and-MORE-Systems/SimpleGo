@@ -41,6 +41,7 @@
 #include "ui_nav.h"
 #include "ui_main.h"
 #include "theme/ui_theme.h"
+#include "p4_broker.h"
 
 #include <math.h>
 #include <string.h>
@@ -194,8 +195,11 @@ typedef struct bg_view {
     int strength;               /* of 256 */
     int32_t w, h, radius;
     uint32_t ground;
-    uint8_t *px, *base;
+    uint8_t *px, *base;         /* base: Phone 19w, only in the check (bgcheck on, tests) */
     size_t stride, bytes;
+    struct motion *sets;        /* Phone 19w: the motions the base rows were made with (a ring) */
+    uint8_t *row_set;           /* per row: its set in the ring */
+    uint8_t set_next;
     lv_image_dsc_t dsc;
     star_t *stars;
     int n_stars;
@@ -210,10 +214,12 @@ typedef struct bg_view {
     bool dirty;                 /* a chat: changed since it was last shown */
     uint32_t seed;
     lv_image_dsc_t strips[STRIP_MAX];   /* the picture in strips (view_draw) */
+    bool released;              /* Phone 19w: its pictures given to the broker (hidden until made again) */
     struct bg_view *next;
 } bg_view_t;
 
 static bg_view_t *s_views;
+static const p4_holder_t s_holder;      /* Phone 19w: the broker's holder (below) */
 static bool s_strips_off;               /* Phone 19h, tests: as one picture, as before */
 static lv_timer_t *s_timer;
 static int64_t s_last_us;
@@ -221,6 +227,19 @@ static int64_t s_last_us;
 static float s_drift_u, s_breath_u;                 /* 0..1 of their period */
 #define AUR_N 5
 static float s_aur_ph[AUR_N][3];                    /* the aurora's clouds: x, y, strength (rad) */
+/* Phone 19w: the motions a band of base rows was made with: its rows can be
+ * made again, byte for byte, where a light or a shooting star covered them,
+ * so the base itself (a second picture of the layer) is not kept */
+struct motion {
+    float breath_u;
+    float aur[AUR_N][3];
+    uint32_t acc;                                   /* the accent then (the aurora's third cloud) */
+};
+#define SETS 256                                    /* a chat's base is made in 64 to 65 parts */
+static bool s_check;                                /* tests: the base kept too, every remake compared */
+static struct {
+    uint32_t rects, rows, diff_px, max_diff;
+} s_chk;
 static int64_t s_next_meteor_us;
 static uint8_t s_lut[1024];                         /* 1 - d / 0.7 at d^2 = i / 1024 * 0.49 */
 
@@ -295,6 +314,10 @@ static void free_parts(bg_view_t *v)
 {
     heap_caps_free(v->px);
     heap_caps_free(v->base);
+    heap_caps_free(v->sets);
+    heap_caps_free(v->row_set);
+    v->sets = NULL;
+    v->row_set = NULL;
     heap_caps_free(v->stars);
     heap_caps_free(v->sparks);
     heap_caps_free(v->last);
@@ -334,7 +357,10 @@ static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
     v->stride = (size_t)v->w * 3;
     v->bytes = (v->stride * v->h + ALIGN - 1) & ~(size_t)(ALIGN - 1);
     v->px = heap_caps_aligned_calloc(ALIGN, 1, v->bytes, MALLOC_CAP_SPIRAM);
-    v->base = heap_caps_malloc(v->bytes, MALLOC_CAP_SPIRAM);
+    v->base = s_check ? heap_caps_malloc(v->bytes, MALLOC_CAP_SPIRAM) : NULL;
+    v->sets = heap_caps_malloc(sizeof(struct motion) * SETS, MALLOC_CAP_SPIRAM);
+    v->row_set = heap_caps_calloc((size_t)v->h, 1, MALLOC_CAP_SPIRAM);
+    v->set_next = 0;
     uint32_t seed = v->seed;
     if (kind == UI_BG_STARS) {
         v->n_stars = (int)((v->w + 12) * (v->h + 8) / STAR_AREA[v->role]);
@@ -361,7 +387,8 @@ static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
         for (int i = 0; v->sparks && i < v->n_sparks; i++) spark_new(v, &v->sparks[i], &seed, true);
     }
     v->last = heap_caps_calloc(v->n_stars + v->n_sparks + 1, sizeof(rect_t), MALLOC_CAP_SPIRAM);
-    if (!v->px || !v->base || !v->last || (v->n_stars && !v->stars) || (v->n_sparks && !v->sparks)) {
+    if (!v->px || (s_check && !v->base) || !v->sets || !v->row_set || !v->last || (v->n_stars && !v->stars) ||
+        (v->n_sparks && !v->sparks)) {
         ESP_LOGW(TAG, "no memory for a %dx%d layer", (int)v->w, (int)v->h);
         free_parts(v);          /* kind stays: no new try until the choice changes */
         return false;
@@ -422,11 +449,18 @@ static const struct {
 
 /* the clouds of the layer now: radial gradients (rx, ry at a), linear to
  * nothing at 70 % of their radius, as CSS draws them */
-static int blobs_now(const bg_view_t *v, blob_t *b)
+static void motion_now(struct motion *m)
+{
+    m->breath_u = s_breath_u;
+    memcpy(m->aur, s_aur_ph, sizeof(m->aur));
+    m->acc = UI_C_ACC;
+}
+
+static int blobs_of(const bg_view_t *v, const struct motion *m, blob_t *b)
 {
     float W = (float)v->w, H = (float)v->h;
     if (v->kind == UI_BG_STARS) {
-        float k = 0.7f + 0.3f * swing(s_breath_u);
+        float k = 0.7f + 0.3f * swing(m->breath_u);
         b[0] = (blob_t){ 0.82f * W, 0.30f * H, 0.60f * W, 1.20f * H, { 0 }, 0.16f * k };
         bgr(0x3C5AAA, b[0].col);
         b[1] = (blob_t){ 0.15f * W, 0.90f * H, 0.50f * W, 1.20f * H, { 0 }, 0.12f * k };
@@ -437,12 +471,12 @@ static int blobs_now(const bg_view_t *v, blob_t *b)
     }
     if (v->kind == UI_BG_AURORA) {
         for (int i = 0; i < AUR_N; i++) {
-            b[i].cx = (AUR[i].cx + AUR[i].ax * sinf(s_aur_ph[i][0])) * W;
-            b[i].cy = (AUR[i].cy + AUR[i].ay * sinf(s_aur_ph[i][1])) * H;
+            b[i].cx = (AUR[i].cx + AUR[i].ax * sinf(m->aur[i][0])) * W;
+            b[i].cy = (AUR[i].cy + AUR[i].ay * sinf(m->aur[i][1])) * H;
             b[i].rx = AUR[i].rx * W;
             b[i].ry = AUR[i].ry * H;
-            b[i].a = AUR[i].a * (0.75f + 0.25f * sinf(s_aur_ph[i][2]));
-            bgr(AUR[i].col ? AUR[i].col : UI_C_ACC, b[i].col);
+            b[i].a = AUR[i].a * (0.75f + 0.25f * sinf(m->aur[i][2]));
+            bgr(AUR[i].col ? AUR[i].col : m->acc, b[i].col);
         }
         return AUR_N;
     }
@@ -562,15 +596,21 @@ static void put_row(bg_view_t *v, int y, const uint8_t *line)
 {
     size_t bytes = (size_t)v->w * 3;
     int64_t t = s_m.on ? esp_timer_get_time() : 0;
-    if (base_live(v)) memcpy(v->base + (size_t)y * v->stride, line, bytes);
+    if (v->base && base_live(v)) memcpy(v->base + (size_t)y * v->stride, line, bytes);
     memcpy(v->px + (size_t)y * v->stride, line, bytes);
     if (s_m.on) s_m.write_us += (uint64_t)(esp_timer_get_time() - t);
 }
 
-static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
+static void base_rows(bg_view_t *v, int y0, int n)
 {
     static int32_t acc[NS_MAX * 3], sa[NS_MAX * 3], sb[NS_MAX * 3];     /* 8.8: off the 4 px grid */
     static uint8_t line[480 * 3];
+    /* Phone 19w: the motions now, kept for these rows (base_seg) */
+    uint8_t slot = v->set_next++;
+    motion_now(&v->sets[slot]);
+    memset(v->row_set + y0, slot, (size_t)n);
+    blob_t b[AUR_N];
+    int nb = blobs_of(v, &v->sets[slot], b);
     uint8_t g[3];
     bgr(v->ground, g);
     int w = (int)v->w;
@@ -621,6 +661,107 @@ static void base_rows(bg_view_t *v, int y0, int n, const blob_t *b, int nb)
         int end = gy + REPY < y0 + n ? gy + REPY : y0 + n;
         for (; y < end; y++) put_row(v, y, line);
     }
+}
+
+/* ---- Phone 19w: a part of a base row made again ----
+ * The same work as base_rows for the samples a part needs, with the
+ * motions its row was made with: the same bytes. The clouds' samples step
+ * along the row by adding SUB to dx; the remake does the same additions
+ * from the cloud's first sample (a float sum depends on its start). */
+
+/* the samples j0 .. j1 of the row at yc (8.8, from the ground), zero where
+ * no cloud reaches; the return as sample_row's (a cloud reaches the row) */
+static bool sample_rng(const bg_view_t *v, float yc, const blob_t *b, int nb, const uint8_t g[3], int32_t *acc,
+                       int ns, int j0, int j1)
+{
+    bool any = false;
+    memset(&acc[j0 * 3], 0, sizeof(int32_t) * 3 * (size_t)(j1 - j0 + 1));
+    for (int k = 0; k < nb; k++) {
+        float dy = (yc - b[k].cy) / b[k].ry;
+        float qy = dy * dy;
+        if (qy >= 0.49f) continue;
+        float half = b[k].rx * sqrtf(0.49f - qy);
+        int i0 = (int)ceilf((b[k].cx - half - 0.5f) / SUB), i1 = (int)floorf((b[k].cx + half - 0.5f) / SUB);
+        if (i0 < 0) i0 = 0;
+        if (i1 > ns - 1) i1 = ns - 1;
+        if (i0 > i1) continue;
+        any = true;
+        float sx = 1024.0f / 0.49f / (b[k].rx * b[k].rx);
+        int iqy = (int)(qy * (1024.0f / 0.49f));
+        int amp = (int)(b[k].a * v->strength + 0.5f);
+        int dc0 = b[k].col[0] - g[0], dc1 = b[k].col[1] - g[1], dc2 = b[k].col[2] - g[2];
+        float dx = i0 * SUB + 0.5f - b[k].cx;
+        for (int i = i0; i <= i1; i++, dx += SUB) {
+            if (i < j0) continue;
+            if (i > j1) break;
+            int q = iqy + (int)(dx * dx * sx);
+            if (q >= 1024) continue;
+            int f = s_lut[q] * amp;
+            int32_t *p = &acc[i * 3];
+            p[0] += (dc0 * f) >> 8;
+            p[1] += (dc1 * f) >> 8;
+            p[2] += (dc2 * f) >> 8;
+        }
+    }
+    return any;
+}
+
+/* pixels x0 .. x1 - 1 of a line out of the sums, as build_line makes them */
+static void build_seg(const int32_t *acc, bool any, const uint8_t g[3], int x0, int x1, uint8_t *o)
+{
+    const int G0 = g[0] << 8, G1 = g[1] << 8, G2 = g[2] << 8, TOP = 255 << 8;
+    for (int x = x0; x < x1; x++, o += 3) {
+        if (!any) {
+            o[0] = g[0];
+            o[1] = g[1];
+            o[2] = g[2];
+            continue;
+        }
+        const int32_t *p = &acc[(x / SUB) * 3];
+        int k = x % SUB;
+        int e0 = G0 + p[0], e1 = G1 + p[1], e2 = G2 + p[2];
+        int f0 = G0 + p[3], f1 = G1 + p[4], f2 = G2 + p[5];
+        if (e0 >= 0 && e1 >= 0 && e2 >= 0 && f0 >= 0 && f1 >= 0 && f2 >= 0 && e0 <= TOP && e1 <= TOP &&
+            e2 <= TOP && f0 <= TOP && f1 <= TOP && f2 <= TOP) {
+            o[0] = (uint8_t)((e0 + k * ((f0 - e0) / SUB)) >> 8);
+            o[1] = (uint8_t)((e1 + k * ((f1 - e1) / SUB)) >> 8);
+            o[2] = (uint8_t)((e2 + k * ((f2 - e2) / SUB)) >> 8);
+        } else {
+            int c0 = (e0 + (f0 - e0) * k / SUB) >> 8, c1 = (e1 + (f1 - e1) * k / SUB) >> 8,
+                c2 = (e2 + (f2 - e2) * k / SUB) >> 8;
+            o[0] = (uint8_t)(c0 < 0 ? 0 : c0 > 255 ? 255 : c0);
+            o[1] = (uint8_t)(c1 < 0 ? 0 : c1 > 255 ? 255 : c1);
+            o[2] = (uint8_t)(c2 < 0 ? 0 : c2 > 255 ? 255 : c2);
+        }
+    }
+}
+
+/* pixels x0 .. x1 - 1 of base row y into out */
+static void base_seg(const bg_view_t *v, int y, int x0, int x1, uint8_t *out)
+{
+    static int32_t acc[NS_MAX * 3], sa[NS_MAX * 3], sc[NS_MAX * 3];
+    blob_t b[AUR_N];
+    int nb = blobs_of(v, &v->sets[v->row_set[y]], b);
+    uint8_t g[3];
+    bgr(v->ground, g);
+    int ns = ((int)v->w + SUB - 1) / SUB + 1;
+    int j0 = x0 / SUB, j1 = (x1 - 1) / SUB + 1;
+    if (j1 > ns - 1) j1 = ns - 1;
+    bool any;
+    if (v->kind != UI_BG_AURORA) {
+        any = sample_rng(v, y + 0.5f, b, nb, g, acc, ns, j0, j1);
+    } else {
+        int gy = (y / REPY) * REPY;
+        int s = (gy / SUBY) * SUBY;
+        bool any_a = sample_rng(v, s + 0.5f, b, nb, g, sa, ns, j0, j1);
+        bool any_c = sample_rng(v, s + SUBY + 0.5f, b, nb, g, sc, ns, j0, j1);
+        any = any_a || any_c;
+        if (any) {
+            int f = (gy + REPY / 2 - s) * 256 / SUBY;
+            for (int i = j0 * 3; i < (j1 + 1) * 3; i++) acc[i] = sa[i] + (((sc[i] - sa[i]) * f) >> 8);
+        }
+    }
+    build_seg(acc, any, g, x0, x1, out);
 }
 
 /* ---- adding light on top ---- */
@@ -726,8 +867,29 @@ static void restore(bg_view_t *v, const rect_t *r)
 {
     if (r->x1 <= r->x0) return;
     size_t off = (size_t)r->x0 * 3, len = (size_t)(r->x1 - r->x0) * 3;
+    if (!v->base) {
+        /* Phone 19w: made again (the base is not kept) */
+        for (int y = r->y0; y < r->y1; y++) base_seg(v, y, r->x0, r->x1, v->px + (size_t)y * v->stride + off);
+        return;
+    }
+    /* the check (tests): the stored base as before, and the remake compared with it where the base is kept up to date */
+    static uint8_t seg[480 * 3];
+    bool cmp = base_live(v);
+    if (cmp) s_chk.rects++;
     for (int y = r->y0; y < r->y1; y++) {
         size_t o = (size_t)y * v->stride + off;
+        if (cmp) {
+            base_seg(v, y, r->x0, r->x1, seg);
+            s_chk.rows++;
+            for (size_t i = 0; i < len; i++) {
+                int d = (int)seg[i] - (int)v->base[o + i];
+                if (d < 0) d = -d;
+                if (d) {
+                    s_chk.diff_px++;
+                    if ((uint32_t)d > s_chk.max_diff) s_chk.max_diff = (uint32_t)d;
+                }
+            }
+        }
         memcpy(v->px + o, v->base + o, len);
     }
 }
@@ -1073,15 +1235,13 @@ static inline int64_t m_part(int i, int64_t t)
 static void render(bg_view_t *v, float dt_ms, bool full)
 {
     int64_t t = m_part(0, 0);
-    blob_t b[AUR_N];
-    int nb = blobs_now(v, b);
     /* 1. a band of the base, or all of it */
     if (full) {
-        base_rows(v, 0, (int)v->h, b, nb);
+        base_rows(v, 0, (int)v->h);
     } else {
         int n = v->band_rows, y = v->band;
         if (y + n > v->h) n = (int)v->h - y;
-        base_rows(v, y, n, b, nb);
+        base_rows(v, y, n);
         t = m_part(0, t);
         v->band = (y + n) % (int)v->h;
         /* 2. what the light covered, back from the base (the band is
@@ -1131,11 +1291,9 @@ static void chat_tick(bg_view_t *v, float dt)
     } else if (!hold) {
         {
             /* half a band in each of the two steps */
-            blob_t b[AUR_N];
-            int nb = blobs_now(v, b);
             int n = (v->band_rows + 1) / 2, y = v->band;
             if (y + n > v->h) n = (int)v->h - y;
-            base_rows(v, y, n, b, nb);
+            base_rows(v, y, n);
             v->band = (y + n) % (int)v->h;
             rect_t band = { 0, (int16_t)y, (int16_t)v->w, (int16_t)(y + n) };
             v->drift_x = -6 + 12 * swing(s_drift_u);
@@ -1180,6 +1338,7 @@ static void frame_cb(lv_timer_t *t)
     int64_t t0 = esp_timer_get_time();
     meteor_tick(now);
     for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->released) continue;      /* Phone 19w: made again before it shows (p4_broker_before_show) */
         int str;
         ui_bg_kind_t k = wanted(v, &str);
         if (k != v->kind || str != v->strength) {
@@ -1485,6 +1644,7 @@ static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int
     static bool hooked;
     if (!hooked) {
         lv_display_add_event_cb(lv_display_get_default(), ahead_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+        p4_broker_add(&s_holder);       /* Phone 19w */
         hooked = true;
     }
     bg_view_t *v = heap_caps_calloc(1, sizeof(*v), MALLOC_CAP_SPIRAM);
@@ -1519,6 +1679,88 @@ static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int
     ui_bg_kick();
     return v->obj;
 }
+
+/* ---- Phone 19w: the layers' pictures as a holder of the memory broker ----
+ * A layer that does not show (its page under another, the dock on a page
+ * without it, a preview of a page below) gives its pictures back when
+ * someone needs the memory, and is made again, whole, before it shows: the
+ * first frame that shows it is the one it would have shown. */
+
+static size_t view_bytes(const bg_view_t *v)
+{
+    if (!v->px) return 0;
+    size_t n = v->bytes * (v->base ? 2 : 1) + sizeof(struct motion) * SETS + (size_t)v->h;
+    n += sizeof(star_t) * (size_t)v->n_stars + sizeof(spark_t) * (size_t)v->n_sparks;
+    n += sizeof(rect_t) * (size_t)(v->n_stars + v->n_sparks + 1);
+    return n;
+}
+
+static size_t holder_held(void)
+{
+    size_t n = 0;
+    for (bg_view_t *v = s_views; v; v = v->next) n += view_bytes(v);
+    return n;
+}
+
+/* the layer would show if its own object showed (it is hidden while released) */
+static bool place_shown(const bg_view_t *v)
+{
+    return shown(lv_obj_get_parent(v->obj));
+}
+
+static size_t holder_release(void)
+{
+    size_t n = 0;
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->released || !v->px || place_shown(v)) continue;
+        size_t b = view_bytes(v);
+        /* zeroed: a chat's sky is not secret, but nothing of a page stays */
+        memset(v->px, 0, v->bytes);
+        free_parts(v);
+        v->dsc.data = NULL;
+        v->released = true;
+        lv_obj_set_hidden(v->obj, true);
+        n += b;
+    }
+    return n;
+}
+
+static bool inside(lv_obj_t *o, lv_obj_t *root)
+{
+    for (; o; o = lv_obj_get_parent(o)) {
+        if (o == root) return true;
+        if (lv_obj_is_hidden(o)) return false;
+    }
+    return false;
+}
+
+static void holder_before_show(lv_obj_t *root)
+{
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (!v->released) continue;
+        if (root ? !inside(lv_obj_get_parent(v->obj), root) : !place_shown(v)) continue;
+        int str;
+        ui_bg_kind_t k = wanted(v, &str);
+        v->released = false;
+        if (k != UI_BG_OFF && build(v, k, str)) {
+            lv_image_set_src(v->obj, &v->dsc);
+            lv_obj_set_hidden(v->obj, false);
+            render(v, 0, true);
+            ESP_LOGI(TAG, "a %dx%d layer made again before it shows", (int)v->w, (int)v->h);
+        } else {
+            lv_obj_set_hidden(v->obj, true);
+        }
+    }
+    ui_bg_kick();
+}
+
+static const p4_holder_t s_holder = {
+    .what = "backgrounds",
+    .held = holder_held,
+    .release = holder_release,
+    .before_show = holder_before_show,
+    .order = 20,
+};
 
 /* ---- the three places ---- */
 
@@ -1627,4 +1869,76 @@ void ui_bg_measure(uint32_t ms)
     s_m.t0 = esp_timer_get_time();
     s_m.end = lv_timer_create(m_end, ms, NULL);
     lv_timer_set_repeat_count(s_m.end, 1);
+}
+
+/* Phone 19w, tests "bgtime set MS": the shared motions as at MS after
+ * the start, held (screens of two builds compared at the same moment) */
+void ui_bg_time(uint32_t ms)
+{
+    double t = (double)ms;
+    s_drift_u = (float)fmod(t / 80000.0, 1.0);
+    s_breath_u = (float)fmod(t / 36000.0, 1.0);
+    for (int i = 0; i < AUR_N; i++) {
+        for (int k = 0; k < 3; k++) {
+            float T = k == 0 ? AUR[i].tx : k == 1 ? AUR[i].ty : AUR[i].ta;
+            s_aur_ph[i][k] = (float)fmod(2.0 * 3.14159265358979 * t / (1000.0 * T), 2.0 * 3.14159265358979);
+        }
+    }
+    s_freeze = true;
+    /* every layer made whole at this moment */
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (!v->px || v->released) continue;
+        v->met.on = false;
+        int str = v->strength;
+        if (build(v, v->kind, str)) {
+            lv_image_set_src(v->obj, &v->dsc);
+            render(v, 0, true);
+        }
+    }
+    ESP_LOGI(TAG, "backgrounds' time set to %lu ms and held", (unsigned long)ms);
+}
+
+/* Phone 19w, tests "bgcost": what a whole chat layer costs to make, as a
+ * picture drawn at every frame would (its base and its light) */
+void ui_bg_cost(void)
+{
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (v->role != ROLE_CHAT || !v->px || v->released) continue;
+        int64_t t0 = esp_timer_get_time();
+        base_rows(v, 0, (int)v->h);
+        int64_t t1 = esp_timer_get_time();
+        light(v, 0, NULL);
+        meteor_draw(v, &v->last[v->n_stars + v->n_sparks]);
+        int64_t t2 = esp_timer_get_time();
+        sync_out(v);
+        int64_t t3 = esp_timer_get_time();
+        invalidate(v);
+        ESP_LOGI(TAG, "cost of a whole %dx%d chat layer (kind %d): base %lld us, light %lld us (%d stars, %d sparks), "
+                 "cache write-back %lld us", (int)v->w, (int)v->h, (int)v->kind, (long long)(t1 - t0),
+                 (long long)(t2 - t1), v->n_stars, v->n_sparks, (long long)(t3 - t2));
+    }
+}
+
+/* Phone 19w, tests "bgcheck on|off|report": the base kept as before and
+ * every remake compared with it (layers made from now on) */
+void ui_bg_check(int mode)
+{
+    if (mode == 2) {
+        ESP_LOGI(TAG, "check: %s; %lu rect(s), %lu row part(s) made again and compared, %lu byte(s) differ, "
+                 "largest difference %lu", s_check ? "on" : "off", (unsigned long)s_chk.rects,
+                 (unsigned long)s_chk.rows, (unsigned long)s_chk.diff_px, (unsigned long)s_chk.max_diff);
+        return;
+    }
+    s_check = mode == 1;
+    memset(&s_chk, 0, sizeof(s_chk));
+    /* the layers are made again with or without the base */
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (!v->px || v->released) continue;
+        int str = v->strength;
+        if (build(v, v->kind, str)) {
+            lv_image_set_src(v->obj, &v->dsc);
+            render(v, 0, true);
+        }
+    }
+    ESP_LOGI(TAG, "check %s: the base %s", s_check ? "on" : "off", s_check ? "kept, remakes compared" : "made again where needed");
 }

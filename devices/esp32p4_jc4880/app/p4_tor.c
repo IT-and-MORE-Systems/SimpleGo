@@ -128,8 +128,11 @@ static volatile bool s_strict;
 #define MB_X10(n)           ((size_t)(n) * 1024u * 1024u / 10u)
 #define NEED_COLD           MB_X10(135)
 #define NEED_WARM           MB_X10(115)
-#define NEED_REFRESH        MB_X10(111)
-#define NEED_IDENTITY       MB_X10(111)
+/* Tor running: the free PSRAM itself (Tor's own heap figure does not add up
+ * with the budget: a refresh admitted at 1.7 MB free with 10 MB "held"
+ * aborted in run E, and Phone 19v saw one abort at 3.2 MB free) */
+#define NEED_REFRESH        MB_X10(45)
+#define NEED_IDENTITY       MB_X10(20)
 #ifndef CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB
 #define CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB 1024
 #endif
@@ -139,6 +142,11 @@ typedef enum { NEED_K_COLD = 0, NEED_K_WARM, NEED_K_REFRESH, NEED_K_IDENTITY } n
 static volatile bool s_mem_blocked;     /* Tor waits for memory (BLOCKED, reason MEMORY) */
 static volatile uint32_t s_mem_short_kb; /* how much the last need was short (free total) */
 static volatile bool s_need_cold;       /* stopped for a whole consensus: the next start needs NEED_COLD */
+/* the archive's requests of 64 KB or more since the start (measure only):
+ * 64-128 K, 128-256 K, 256-512 K, 512 K-1 M, 1 M or more; the largest below
+ * 1 MiB */
+static volatile uint32_t s_big_req[5];
+static volatile size_t s_big_req_max;
 static bool tor_need(need_kind_t k, const char *why);
 static void mem_retry_arm(bool on);
 #if P4_TOR_LINKED
@@ -609,6 +617,9 @@ static void report_line(const char *what, int64_t ms, const report_low_t *l)
     ESP_LOGI(TAG, "start report: region %u KB, peak %u, big-place peak %u, list peak %u, refused %u (busy %u)",
              (unsigned)(a.len / 1024), (unsigned)a.peak, bigp, (unsigned)a.list_peak,
              (unsigned)a.refused, (unsigned)a.busy_refused);
+    ESP_LOGI(TAG, "start report: requests of 64-128 KB %u, 128-256 KB %u, 256-512 KB %u, 512 KB-1 MB %u, 1 MB or "
+             "more %u; the largest below 1 MB %u", (unsigned)s_big_req[0], (unsigned)s_big_req[1],
+             (unsigned)s_big_req[2], (unsigned)s_big_req[3], (unsigned)s_big_req[4], (unsigned)s_big_req_max);
     ESP_LOGI(TAG, "start report: %s after %lld ms; Tor's heap at most %u.%u MB, C heap peak %u KB; PSRAM lowest "
              "largest block %u, lowest free %u; internal lowest free %u (minimum since boot %u)", what,
              (long long)ms, l->heap_half_mb == 0xFFFF ? 0 : l->heap_half_mb / 2,
@@ -718,6 +729,8 @@ static void ctl_task(void *arg)
         }
         s_mem_blocked = false;
         mem_retry_arm(false);
+        memset((void *)s_big_req, 0, sizeof(s_big_req));
+        s_big_req_max = 0;
         int rc = cold ? simplego_tor_start_cold() : simplego_tor_start();
         s_tor_started = rc == 0;
         if (cold && rc == 0) s_prov_check = true;
@@ -792,18 +805,24 @@ static bool tor_need(need_kind_t k, const char *why)
     static const size_t TOTAL[] = { NEED_COLD, NEED_WARM, NEED_REFRESH, NEED_IDENTITY };
     static const char *const KIND[] = { "cold", "warm", "refresh", "identity" };
     size_t have = 0;
-    if (k == NEED_K_REFRESH || k == NEED_K_IDENTITY || s_tor_started) {
+    if (k != NEED_K_REFRESH && k != NEED_K_IDENTITY && s_tor_started) {
         sg_tor_status_unlocked_v2_t u;
         simplego_tor_status_unlocked_v2(&u);
         if (u.tor_heap_half_mb != 0xFFFF) have = (size_t)u.tor_heap_half_mb * 512u * 1024u;
     }
     size_t need = TOTAL[k] > have ? TOTAL[k] - have : 0;
-    bool ok = p4_broker_need_tor(need, NEED_BLOCK, why, 2000);
+    /* a block of the region's threshold only for a start (the refresh's
+     * and a new identity's large blocks go to the region) */
+    size_t blk = k == NEED_K_REFRESH || k == NEED_K_IDENTITY ? 0 : NEED_BLOCK;
+    bool ok = p4_broker_need_tor(need, blk, why, 2000);
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    uint32_t nbig = 0;
+    size_t big = p4_broker_big_free(&nbig);
     s_mem_short_kb = ok ? 0 : (uint32_t)((need > f ? need - f : 0) / 1024);
-    ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB: %s%s",
+    ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB, "
+             "in blocks of 256 KB or more %u KB (%u): %s%s",
              why, KIND[k], (unsigned)(TOTAL[k] / 1024), (unsigned)(have / 1024), (unsigned)(NEED_BLOCK / 1024),
-             (unsigned)(f / 1024), (unsigned)(b / 1024), ok ? "met" : "SHORT",
+             (unsigned)(f / 1024), (unsigned)(b / 1024), (unsigned)(big / 1024), (unsigned)nbig, ok ? "met" : "SHORT",
              ok ? "" : b < NEED_BLOCK && f >= need ? " (no block large enough)" : "");
     if (!ok) ESP_LOGW(TAG, "memory for %s: short by %u KB", why, (unsigned)s_mem_short_kb);
     return ok;
@@ -890,6 +909,13 @@ static void memwatch_task(void *arg)
 extern void *__real_lab_alloc(size_t bytes, size_t alignment);
 extern void *__real_lab_realloc(void *p, size_t bytes);
 static volatile uint32_t s_rescue_n, s_rescue_ok;
+static void big_req(size_t bytes)
+{
+    if (bytes < 65536) return;
+    int k = bytes < 131072 ? 0 : bytes < 262144 ? 1 : bytes < 524288 ? 2 : bytes < 1048576 ? 3 : 4;
+    s_big_req[k]++;
+    if (k < 4 && bytes > s_big_req_max) s_big_req_max = bytes;
+}
 
 static bool rescue(size_t bytes, size_t align)
 {
@@ -903,6 +929,7 @@ static bool rescue(size_t bytes, size_t align)
 
 void *__wrap_lab_alloc(size_t bytes, size_t alignment)
 {
+    big_req(bytes);
     void *p = __real_lab_alloc(bytes, alignment);
     if (p || !bytes) return p;
     rescue(bytes, alignment);
@@ -914,6 +941,7 @@ void *__wrap_lab_alloc(size_t bytes, size_t alignment)
 
 void *__wrap_lab_realloc(void *old, size_t bytes)
 {
+    big_req(bytes);
     void *p = __real_lab_realloc(old, bytes);
     if (p || !bytes) return p;
     rescue(bytes, 16);

@@ -215,6 +215,18 @@ void sg_files_free(uint8_t *buf, size_t len);
 typedef bool (*sg_files_stop_t)(void *ctx);
 int sg_files_load_into(uint32_t id, uint8_t *dst, size_t cap, size_t *len, sg_files_stop_t stop, void *ctx);
 
+/** Phone 19u: a stored file read in order, never whole in memory (the
+ *  P4 decodes a photo from it in steps). size: the item's (may be NULL).
+ *  sg_files_reader_read gives up to cap bytes, *got 0 at the end, which comes
+ *  only after the last block verified; an error ends the reader (every
+ *  later read fails). sg_files_reader_rewind starts it again. Any task; close
+ *  every reader opened. */
+typedef struct sg_files_reader sg_files_reader_t;
+int sg_files_reader_open(uint32_t id, sg_files_reader_t **r, uint64_t *size);
+int sg_files_reader_read(sg_files_reader_t *r, uint8_t *buf, size_t cap, size_t *got);
+int sg_files_reader_rewind(sg_files_reader_t *r);
+void sg_files_reader_close(sg_files_reader_t *r);
+
 /* Notes (sg_vault.c): an item per note, in parent when it is new. */
 int sg_files_note_put(uint32_t note, const char *title, int64_t edited, uint32_t parent);
 void sg_files_note_gone(uint32_t note);
@@ -257,6 +269,8 @@ int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, 
 /** The same into the caller's buffer (see sg_files_load_into). */
 int sg_files_chat_load_into(int slot, const char *msg_id, uint8_t *dst, size_t cap, size_t *len,
                             sg_files_stop_t stop, void *ctx);
+/** A stored file's reader (see sg_files_reader_open). */
+int sg_files_chat_reader_open(int slot, const char *msg_id, sg_files_reader_t **r, uint64_t *size);
 /** The preview kept with it (pending or stored). */
 int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *len);
 /** Phone 18f: a file the device sent from the vault: the chat message's

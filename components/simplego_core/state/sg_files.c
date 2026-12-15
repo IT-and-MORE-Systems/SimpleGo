@@ -1910,6 +1910,73 @@ static int into_rc(int rc)
          : rc == SG_STORE_ERR_ARG ? SG_FILES_ERR_ARG : SG_FILES_ERR_IO;
 }
 
+/* ---- Phone 19u: a stored file read in order ---- */
+struct sg_files_reader {
+    uint64_t blob;
+    sg_store_r_t *r;
+    bool failed;
+};
+
+static int reader_new(uint64_t blob, sg_files_reader_t **out)
+{
+    sg_files_reader_t *x = calloc(1, sizeof(*x));
+    if (!x) return SG_FILES_ERR_NOMEM;
+    x->blob = blob;
+    int rc = into_rc(sg_store_open(blob, &x->r));
+    if (rc != SG_FILES_OK) {
+        free(x);
+        return rc;
+    }
+    *out = x;
+    return SG_FILES_OK;
+}
+
+int sg_files_reader_open(uint32_t id, sg_files_reader_t **r, uint64_t *size)
+{
+    if (!r) return SG_FILES_ERR_ARG;
+    *r = NULL;
+    if (size) *size = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    node_t *n = node_find(id);
+    uint64_t blob = n && !n->folder ? n->blob : 0;
+    uint64_t sz = blob ? n->size : 0;
+    mx_give();
+    if (!blob) return SG_FILES_ERR_NOT_FOUND;
+    int rc = reader_new(blob, r);
+    if (rc == SG_FILES_OK && size) *size = sz;
+    return rc;
+}
+
+int sg_files_reader_read(sg_files_reader_t *r, uint8_t *buf, size_t cap, size_t *got)
+{
+    if (!got) return SG_FILES_ERR_ARG;
+    *got = 0;
+    if (!r || !r->r || (!buf && cap)) return SG_FILES_ERR_ARG;
+    if (r->failed) return SG_FILES_ERR_AUTH;
+    int rc = into_rc(sg_store_read(r->r, buf, cap, got));
+    if (rc != SG_FILES_OK) r->failed = true;
+    return rc;
+}
+
+int sg_files_reader_rewind(sg_files_reader_t *r)
+{
+    if (!r) return SG_FILES_ERR_ARG;
+    sg_store_close(r->r);
+    r->r = NULL;
+    r->failed = false;
+    int rc = into_rc(sg_store_open(r->blob, &r->r));
+    if (rc != SG_FILES_OK) r->failed = true;
+    return rc;
+}
+
+void sg_files_reader_close(sg_files_reader_t *r)
+{
+    if (!r) return;
+    sg_store_close(r->r);
+    sodium_memzero(r, sizeof(*r));
+    free(r);
+}
+
 int sg_files_load_into(uint32_t id, uint8_t *dst, size_t cap, size_t *len, sg_files_stop_t stop, void *ctx)
 {
     if (!len) return SG_FILES_ERR_ARG;
@@ -2149,6 +2216,22 @@ int sg_files_chat_load(int slot, const char *msg_id, size_t max, uint8_t **buf, 
     int rc = sg_store_load(b, max, buf, len);
     return rc == SG_STORE_OK ? SG_FILES_OK : rc == SG_STORE_ERR_TOO_LARGE ? SG_FILES_ERR_TOO_LARGE
                                          : rc == SG_STORE_ERR_AUTH ? SG_FILES_ERR_AUTH : SG_FILES_ERR_IO;
+}
+
+int sg_files_chat_reader_open(int slot, const char *msg_id, sg_files_reader_t **r, uint64_t *size)
+{
+    if (!r) return SG_FILES_ERR_ARG;
+    *r = NULL;
+    if (size) *size = 0;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    cref_t *c = cref_find(slot, msg_id);
+    uint64_t b = c && c->state == SG_FILES_CHAT_STORED ? c->blob : 0;
+    uint64_t sz = b ? c->size : 0;
+    mx_give();
+    if (!b) return SG_FILES_ERR_NOT_FOUND;
+    int rc = reader_new(b, r);
+    if (rc == SG_FILES_OK && size) *size = sz;
+    return rc;
 }
 
 int sg_files_chat_load_into(int slot, const char *msg_id, uint8_t *dst, size_t cap, size_t *len,

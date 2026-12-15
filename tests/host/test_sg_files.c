@@ -570,6 +570,25 @@ static void test_files(void)
               "files into: stopped");
         CHECK(sg_files_chat_load_into(3, "nope", into, sizeof(into), &il, NULL, NULL) == SG_FILES_ERR_NOT_FOUND,
               "files into: an unknown message");
+        /* Phone 19u: read in order (a reader) */
+        sg_files_reader_t *rd = NULL;
+        uint64_t rsz = 0;
+        bool same = sg_files_chat_reader_open(3, "msgA", &rd, &rsz) == 0 && rsz == sizeof(pic);
+        for (int pass = 0; same && pass < 2; pass++) {
+            size_t at = 0, got = 0;
+            memset(into, 0, sizeof(into));
+            while (sg_files_reader_read(rd, into + at, 1000, &got) == 0 && got) at += got;
+            same = at == sizeof(pic) && !memcmp(into, pic, at) && sg_files_reader_read(rd, into, 10, &got) == 0 && !got;
+            if (same && pass == 0) same = sg_files_reader_rewind(rd) == 0;
+        }
+        sg_files_reader_close(rd);
+        CHECK(same, "files reader: the chat's file in 1000-byte steps, then again after a rewind");
+        rd = NULL;
+        CHECK(sg_files_reader_open(item.id, &rd, &rsz) == 0 && rsz == sizeof(pic), "files reader: the vault's item opens");
+        sg_files_reader_close(rd);
+        rd = NULL;
+        CHECK(sg_files_chat_reader_open(3, "nope", &rd, &rsz) == SG_FILES_ERR_NOT_FOUND && !rd,
+              "files reader: an unknown message");
         sodium_memzero(into, sizeof(into));
     }
     long bytes = 0;

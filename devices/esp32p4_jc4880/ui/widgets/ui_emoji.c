@@ -14,6 +14,7 @@
 #include <string.h>
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
+#include "p4_broker.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
@@ -447,6 +448,42 @@ static void verify_done(void *arg)
     warm_restart();
 }
 
+/* ---- Phone 19w: the texts' emoji as a holder of the memory broker ----
+ * Transparent: a text's emoji image is looked up whenever a glyph is drawn
+ * and made again from the partition if it is not there (the same pixels),
+ * so the texts' images and their blocks may go between two frames, shown
+ * or not. The block kept since the boot goes with them. */
+static size_t text_held(void)
+{
+    const arena_t *a = &s_arena[SZ_TEXT];
+    size_t n = (size_t)a->n * ARENA_CHUNK;
+    if (a->kept && !(a->n && a->chunk[0] == a->kept)) n += ARENA_CHUNK;
+    return n;
+}
+
+static size_t text_release(void)
+{
+    arena_t *a = &s_arena[SZ_TEXT];
+    size_t n = text_held();
+    if (!n) return 0;
+    if (s_img[SZ_TEXT]) memset(s_img[SZ_TEXT], 0, s_n * sizeof(lv_image_dsc_t *));
+    arena_wipe(a);                      /* zeroed; the kept block stays until here */
+    if (a->kept) {
+        heap_caps_free(a->kept);        /* zero already (wiped, or never used) */
+        a->kept = NULL;
+    }
+    s_img_bytes[SZ_TEXT] = 0;
+    s_img_count[SZ_TEXT] = 0;
+    return n;
+}
+
+static const p4_holder_t s_text_holder = {
+    .what = "emoji in texts",
+    .held = text_held,
+    .release = text_release,
+    .order = 30,
+};
+
 /* Phone 19u: the texts' first chunk at boot, right after the frame
  * buffers: taken later (the first emoji of a chat) it sat in the middle of
  * the free PSRAM and split its largest block. Zeroed at every lock, never
@@ -454,6 +491,11 @@ static void verify_done(void *arg)
 void ui_emoji_reserve(void)
 {
     arena_t *a = &s_arena[SZ_TEXT];
+    static bool added;
+    if (!added) {
+        p4_broker_add(&s_text_holder);  /* Phone 19w */
+        added = true;
+    }
     if (a->kept) return;
     a->kept = heap_caps_aligned_calloc(64, 1, ARENA_CHUNK, MALLOC_CAP_SPIRAM);
 }

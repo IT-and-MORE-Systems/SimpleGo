@@ -565,8 +565,9 @@ static void report_line(const char *what, int64_t ms, const report_low_t *l)
     tor_c_heap(c, 2);
     simplego_tor_arena_stats_t a = {0};
     simplego_tor_arena_stats(&a);
-    ESP_LOGI(TAG, "start report: region %u KB, peak %u, text peak %u, list peak %u, refused %u (busy %u)",
-             (unsigned)(a.len / 1024), (unsigned)a.peak, (unsigned)a.text_peak, (unsigned)a.list_peak,
+    unsigned bigp = (unsigned)a.text_peak;
+    ESP_LOGI(TAG, "start report: region %u KB, peak %u, big-place peak %u, list peak %u, refused %u (busy %u)",
+             (unsigned)(a.len / 1024), (unsigned)a.peak, bigp, (unsigned)a.list_peak,
              (unsigned)a.refused, (unsigned)a.busy_refused);
     ESP_LOGI(TAG, "start report: %s after %lld ms; Tor's heap at most %u.%u MB, C heap peak %u KB; PSRAM lowest "
              "largest block %u, lowest free %u; internal lowest free %u (minimum since boot %u)", what,
@@ -772,9 +773,10 @@ void p4_tor_arena_log(void)
         ESP_LOGI(TAG, "arena: none");
         return;
     }
-    ESP_LOGI(TAG, "arena: len %u, used %u, peak %u, largest free %u, text peak %u, list peak %u, refused %u (busy %u), "
+    unsigned bigp = (unsigned)a.text_peak;
+    ESP_LOGI(TAG, "arena: len %u, used %u, peak %u, largest free %u, big-place peak %u, list peak %u, refused %u (busy %u), "
              "biggest %u", (unsigned)a.len, (unsigned)a.used, (unsigned)a.peak, (unsigned)a.largest_free,
-             (unsigned)a.text_peak, (unsigned)a.list_peak, (unsigned)a.refused, (unsigned)a.busy_refused,
+             bigp, (unsigned)a.list_peak, (unsigned)a.refused, (unsigned)a.busy_refused,
              (unsigned)a.biggest);
 #else
     ESP_LOGI(TAG, "arena: not in this build");

@@ -99,6 +99,7 @@ typedef struct {
     uint8_t *chunk[ARENA_MAX];
     int n;
     size_t used;                /* of the last chunk */
+    uint8_t *kept;              /* Phone 19u: the first chunk, taken at boot, zeroed but kept by a wipe */
 } arena_t;
 
 static arena_t s_arena[SZ_N];
@@ -120,7 +121,7 @@ static void *arena_get(arena_t *a, size_t n)
     if (n > ARENA_CHUNK) return NULL;
     if (!a->n || a->used + n > ARENA_CHUNK) {
         if (a->n == ARENA_MAX) return NULL;
-        uint8_t *c = heap_caps_aligned_alloc(64, ARENA_CHUNK, MALLOC_CAP_SPIRAM);
+        uint8_t *c = !a->n && a->kept ? a->kept : heap_caps_aligned_alloc(64, ARENA_CHUNK, MALLOC_CAP_SPIRAM);
         if (!c) return NULL;
         a->chunk[a->n++] = c;
         a->used = 0;
@@ -135,7 +136,7 @@ static void arena_wipe(arena_t *a)
 {
     for (int i = 0; i < a->n; i++) {
         memset(a->chunk[i], 0, i == a->n - 1 ? a->used : ARENA_CHUNK);
-        heap_caps_free(a->chunk[i]);
+        if (a->chunk[i] != a->kept) heap_caps_free(a->chunk[i]);
         a->chunk[i] = NULL;
     }
     a->n = 0;
@@ -444,6 +445,17 @@ static void verify_done(void *arg)
     s_ok = true;
     ESP_LOGI(TAG, "emoji partition: %u emoji", (unsigned)s_n);
     warm_restart();
+}
+
+/* Phone 19u: the texts' first chunk at boot, right after the frame
+ * buffers: taken later (the first emoji of a chat) it sat in the middle of
+ * the free PSRAM and split its largest block. Zeroed at every lock, never
+ * freed. */
+void ui_emoji_reserve(void)
+{
+    arena_t *a = &s_arena[SZ_TEXT];
+    if (a->kept) return;
+    a->kept = heap_caps_aligned_calloc(64, 1, ARENA_CHUNK, MALLOC_CAP_SPIRAM);
 }
 
 void ui_emoji_init(void)

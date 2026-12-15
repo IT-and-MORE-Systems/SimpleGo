@@ -53,8 +53,12 @@ void ui_emoji_init(void);
 void ui_emoji_profile_open(void);
 
 /** The profile closes (the lock): Recent stored and wiped from memory, the
- *  images derived for texts freed */
+ *  images derived for texts freed (the first block zeroed, kept) */
 void ui_emoji_profile_close(void);
+
+/** Phone 19u: the first block of the texts' images, at boot right after
+ *  the frame buffers (any task, before the first emoji is drawn) */
+void ui_emoji_reserve(void);
 
 /** base with the emoji of the display text: a copy of base whose fallback
  *  draws U+F0000.. and UI_EMOJI_PH (20 px). NULL base: NULL. */

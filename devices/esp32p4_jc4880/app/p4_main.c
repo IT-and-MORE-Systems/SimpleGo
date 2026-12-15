@@ -46,6 +46,7 @@
 #include "ui_images.h"
 #include "ui_preview.h"
 #include "ui_img_cache.h"
+#include "widgets/ui_emoji.h"
 #include "esp_lvgl_port.h"
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
@@ -305,7 +306,11 @@ void app_main(void)
     /* with the calculator on, nothing shows SimpleGo: black until the
      * calculator is drawn */
     bool locked = sg_profile_calc_enabled();
-    if (p4_board_init(!locked) == ESP_OK && lvgl_port_lock(0)) {
+    bool board = p4_board_init(!locked) == ESP_OK;
+    /* Phone 19u: the texts' first emoji block right after the frame
+     * buffers, not later in the middle of the free PSRAM */
+    ui_emoji_reserve();
+    if (board && lvgl_port_lock(0)) {
         ui_images_start();          /* before anything draws an image */
         lvgl_port_unlock();
     }

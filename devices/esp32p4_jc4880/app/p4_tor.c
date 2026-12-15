@@ -771,9 +771,10 @@ static void ctl_stop_wait(void)
 
 /* ---- Phone 19w: Tor's memory through the broker ---- */
 
-/* the stored directory is on the card (a warm start); its age as Tor last
- * reported it (minutes, -1: not known) */
-static volatile int16_t s_dir_age_min = -1;
+/* the stored directory is on the card (a warm start; a stored one that is
+ * too old for a diff is found when the start begins to fetch a whole
+ * consensus: memwatch_task) */
+static volatile int16_t s_dir_age_min = -1;     /* as Tor last reported it (minutes, -1: not known) */
 
 static bool dir_stored(void)
 {
@@ -783,9 +784,7 @@ static bool dir_stored(void)
     bool any = false;
     while (!any && (e = readdir(d)) != NULL) any = e->d_type != DT_DIR;
     closedir(d);
-    /* a directory past its hour fetches a new consensus at the start: the
-     * cold start's need */
-    return any && s_dir_age_min < 60;
+    return any;
 }
 
 static bool tor_need(need_kind_t k, const char *why)

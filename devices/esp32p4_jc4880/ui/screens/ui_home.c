@@ -230,6 +230,28 @@ static void row_change(ui_page_t *p)
 #define CONTENT_Y0  UI_HEAD_H
 #define CONTENT_Y1  (UI_H - UI_DOCK_H)
 
+/* Phone 22a: the fold chevron over each composed frame, turned as
+ * open_apply() turns it when the row moves live (k: the bar band's
+ * progress, the stage spring) */
+static void fold_live(lv_layer_t *layer, int32_t k)
+{
+    home_t *h = &s_h;
+    if (!h->fold) return;
+    int32_t f = LV_CLAMP(0, k, 1024);
+    if (!h->open) f = 1024 - f;
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.base.layer = layer;
+    lv_obj_init_draw_image_dsc(h->fold, LV_PART_MAIN, &d);
+    d.opa = lv_obj_get_style_image_opa(h->fold, LV_PART_MAIN);  /* not the page's 0 while it slides */
+    d.src = &ui_img_fold_22;
+    lv_image_get_pivot(h->fold, &d.pivot);
+    d.rotation = 1800 * f / 1024;
+    d.antialias = lv_image_get_antialias(h->fold);
+    lv_obj_get_coords(h->fold, &d.image_area);
+    lv_draw_image(layer, &d, &d.image_area);
+}
+
 static bool row_slide(bool open)
 {
     home_t *h = &s_h;
@@ -244,9 +266,15 @@ static bool row_slide(bool open)
     int16_t rb = !open && h->active >= 0 ? y1 : r1;
     b[1] = (ui_band_t){ .y0 = y0, .y1 = rb, .dy0 = open ? -ROW_H : 0, .dy1 = open ? 0 : (int16_t)-(rb - y0),
                         .clip0 = y0, .clip1 = y1, .from_new = open, .curve = UI_BAND_STAGE };
-    /* the bar as it will be */
-    b[2] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .from_new = true, .curve = UI_BAND_STAGE };
-    return ui_nav_slide(h->page, row_change, b, 3, NULL, NULL, NULL, 0, ui_spring_ms(UI_SPRING_STAGE));
+    /* the bar: its colour turns over the motion, as when the row moves
+     * live; the fold chevron is not in either picture: it is drawn turning
+     * over every frame (Phone 22a) */
+    b[2] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .fade = true, .curve = UI_BAND_STAGE };
+    lv_obj_set_style_image_opa(h->fold, LV_OPA_TRANSP, 0);
+    ui_nav_slide_live(fold_live);
+    bool ok = ui_nav_slide(h->page, row_change, b, 3, NULL, NULL, NULL, 0, ui_spring_ms(UI_SPRING_STAGE));
+    lv_obj_remove_local_style_prop(h->fold, LV_STYLE_IMAGE_OPA, 0);
+    return ok;
 }
 
 void ui_home_row_open(bool open, bool anim)

@@ -253,6 +253,11 @@ typedef struct {
     /* template release 1: the band also moves sideways, dx0 to dx1 (a
      * level-2 page's panel slide) */
     int16_t dx0, dx1;
+    /* Phone 22a: rows [y0, y1) of the old picture with the same rows of the
+     * new one blended over them by the band's progress (clamped to 0..1):
+     * what changes only in colour over the motion; dy, veil, from_new
+     * unused */
+    bool fade;
 } ui_band_t;
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
@@ -287,6 +292,14 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
  *  change(). Without memory for it the bands with .layer copy the old
  *  picture instead (as before). */
 void ui_nav_slide_layer(lv_obj_t *obj);
+
+/** Phone 22a: for the next ui_nav_slide, what LVGL draws live over every
+ *  composed frame, in the frame's own layer (after the PPA is done with
+ *  it), with k the progress of the slide's .fade band (0..1024, a spring
+ *  may overshoot). The page is transparent while it slides: cb draws with
+ *  its own opacity. */
+typedef void (*ui_slide_live_cb_t)(lv_layer_t *layer, int32_t k);
+void ui_nav_slide_live(ui_slide_live_cb_t cb);
 
 /** Test builds: every frame of a slide with a layer compared with the
  *  picture before it, pixel by pixel, outside the rows (where they were

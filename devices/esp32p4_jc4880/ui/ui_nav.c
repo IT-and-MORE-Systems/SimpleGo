@@ -1097,6 +1097,7 @@ static void ppa_shadow(int32_t x, uint32_t opa, bool mirror)
 }
 
 static void tr_compose(int32_t v);
+static void slide_live_draw(lv_layer_t *l);
 static void fade_apply(int32_t v);
 static void slide_apply(int32_t v);
 static void slide_release(void);
@@ -1113,7 +1114,10 @@ static void layer_draw(lv_event_t *e)
     /* LVGL draws the frame in tiles (one per draw unit), each tile calls
      * this; their layers share the whole buffer: composed on the first */
     bool frame = l->draw_buf == lv_display_get_buf_active(lv_display_get_default());
-    if (frame && s_tr.composed) return;
+    if (frame && s_tr.composed) {
+        slide_live_draw(l);
+        return;
+    }
     s_tr.composed = frame;
     static bool warned;
     if (l->draw_task_head && !warned) {
@@ -1152,6 +1156,7 @@ static void layer_draw(lv_event_t *e)
         s_tr.slow[k].us = us;
     }
     memset(&s_tr.part, 0, sizeof(s_tr.part));
+    slide_live_draw(l);
 }
 
 static bool canvas_setup(void)
@@ -3158,7 +3163,62 @@ static struct {
     lv_obj_t *wait[UI_RISE_MAX];
     int n_wait, n_late, n_later;
     uint32_t take_frame;
+    /* Phone 22a: what LVGL draws live over each frame (ui_nav_slide_live)
+     * and the progress of the .fade band it goes with */
+    ui_slide_live_cb_t live;
+    int32_t live_k;
 } s_sl;
+
+static ui_slide_live_cb_t s_live_next;     /* ui_nav_slide_live */
+
+void ui_nav_slide_live(ui_slide_live_cb_t cb)
+{
+    s_live_next = cb;
+}
+
+/* the frame is composed (the PPA done with it): the live part over it */
+static void slide_live_draw(lv_layer_t *l)
+{
+    if (s_tr.tr == UI_TR_SLIDE && s_sl.live) s_sl.live(l, s_sl.live_k);
+}
+
+/* rows [sy, sy + h) of the new picture over the same rows of the old one at
+ * opa, into the frame at y (one blend) */
+static void ppa_cross(int32_t y, int32_t sy, int32_t h, uint32_t opa)
+{
+    int32_t x = 0, sx = 0, w = UI_W;
+    h = LV_MIN(h, (int32_t)s_tr.buf_under->header.h - sy);
+    if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
+    const lv_draw_buf_t *o = s_tr.buf_under, *n = s_tr.buf_over;
+    ppa_blend_oper_config_t c = {
+        .in_bg = {
+            .buffer = o->data,
+            .pic_w = o->header.stride / FB_PX,
+            .pic_h = o->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = FB_PPA,
+        },
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .bg_alpha_fix_val = 255,
+        .in_fg = {
+            .buffer = n->data,
+            .pic_w = n->header.stride / FB_PX,
+            .pic_h = n->header.h,
+            .block_w = (uint32_t)w,
+            .block_h = (uint32_t)h,
+            .block_offset_x = (uint32_t)sx,
+            .block_offset_y = (uint32_t)sy,
+            .blend_cm = FB_PPA,
+        },
+        .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .fg_alpha_fix_val = LV_MIN(opa, 255u),
+        .out = ppa_out(x, y),
+    };
+    blend_go(&c);
+}
 
 /* Phone 22a: an element rising from EL_LATER_MS on into the slide is not
  * needed for its first frames: its picture is taken in one of them, when
@@ -3430,6 +3490,7 @@ static void slide_release(void)
     s_sl.dock_back = false;
     slide_els_forget();
     s_sl.page = NULL;
+    s_sl.live = NULL;
 }
 
 /* at once, not later: what the press does comes after it */
@@ -3522,6 +3583,14 @@ static void slide_layers(int32_t v)
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
         s_row1 = LV_MIN(r1, b->clip1);
+        if (b->fade) {
+            /* Phone 22a: the old rows turn into the new ones over the
+             * motion (clamped: a spring's overshoot holds the end) */
+            int32_t f = LV_CLAMP(0, k, 1024);
+            s_sl.live_k = k;
+            if (s_row1 > s_row0 && b->y1 > b->y0) ppa_cross(b->y0, b->y0, b->y1 - b->y0, (uint32_t)(255 * f / 1024));
+            continue;
+        }
         if (b->layer && b->over) {
             /* Phone 18s: only the layer's rows, over what is drawn */
             if (s_row1 <= s_row0) continue;
@@ -3654,7 +3723,9 @@ static void slide_apply(int32_t v)
     slide_layers(v);
     s_row1 = INT32_MAX;
     s_q_on = false;
-    s_tr.q_flush = true;
+    /* LVGL draws over the frame (the fold chevron): the PPA first */
+    if (s_sl.live) q_wait();
+    else s_tr.q_flush = true;
     chk_frame(v);
 }
 
@@ -3680,6 +3751,8 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     live_stop();
     lv_obj_t *lo = s_lay_next;
     s_lay_next = NULL;
+    ui_slide_live_cb_t live = s_live_next;
+    s_live_next = NULL;
     bool can = p && p == ui_nav_top() && !s_tr.on && !wait_pending() && n > 0 && n <= UI_BAND_MAX &&
                n_els <= UI_SLIDE_EL_MAX && !lv_obj_is_hidden(p->root) && ppa_ready();
     int64_t t = esp_timer_get_time();
@@ -3788,6 +3861,8 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     memcpy(s_sl.band, bands, sizeof(ui_band_t) * (size_t)n);
     s_sl.n = n;
     s_sl.ms = ms;
+    s_sl.live = live;
+    s_sl.live_k = 0;
     /* where the time to the first frame goes */
     int64_t t_end = esp_timer_get_time();
     s_sl.t_old = (uint32_t)(t_old - t + (t_ch - t_old));

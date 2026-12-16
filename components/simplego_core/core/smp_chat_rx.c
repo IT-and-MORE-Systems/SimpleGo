@@ -238,8 +238,11 @@ void sg_info_format_en(const sg_info_t *info, char *out, size_t cap)
     }
 }
 
-/* A message or a device line: into the chat and the SD history */
-static void store_received(int idx, const char *text, const char *msg_id, uint8_t flags, int32_t ttl)
+/* A message or a device line: into the chat and the SD history. ev: the
+ * chat event of a message (Phone 23b: its quote and forwarded mark), NULL
+ * for a device line */
+static void store_received(int idx, const char *text, const char *msg_id, uint8_t flags, int32_t ttl,
+                           const chat_event_t *ev)
 {
     history_message_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
     if (!m) {
@@ -259,6 +262,13 @@ static void store_received(int idx, const char *text, const char *msg_id, uint8_
     /* Phone 18s: a disappearing message (with an id to find it again): its
      * timer starts when it is read */
     if (ttl > 0 && m->msg_id[0]) m->ttl = ttl;
+    if (ev && ev->forwarded) m->flags |= HISTORY_FLAG_FORWARDED;
+    if (ev && ev->quote_id && strlen(ev->quote_id) < HISTORY_MSG_ID_MAX) {
+        /* the quote as the sender wrote it; "sent" is the sender's view */
+        strcpy(m->quote_id, ev->quote_id);
+        m->quote_dir = ev->quote_sent ? HISTORY_DIR_RECEIVED : HISTORY_DIR_SENT;
+        copy_clean(m->quote_text, sizeof(m->quote_text), ev->quote_text);
+    }
     if (flags & HISTORY_FLAG_INFO_REC) {
         /* the event carries words: the English line */
         sg_info_t *info = heap_caps_malloc(sizeof(*info), MALLOC_CAP_SPIRAM);
@@ -294,8 +304,10 @@ typedef struct {
 static bool apply_update(history_message_t *m, void *ctx)
 {
     const change_t *c = ctx;
-    /* The peer edits only its own messages, and not deleted ones */
-    if (m->direction != HISTORY_DIR_RECEIVED || (m->flags & HISTORY_FLAG_DELETED)) return false;
+    /* The peer edits only its own messages, not deleted ones and (as
+     * simplex-chat) not forwarded ones */
+    if (m->direction != HISTORY_DIR_RECEIVED || (m->flags & (HISTORY_FLAG_DELETED | HISTORY_FLAG_FORWARDED)))
+        return false;
     size_t len = strlen(c->text);
     if (len > HISTORY_MAX_TEXT - 1) len = HISTORY_MAX_TEXT - 1;
     sodium_memzero(m->text, sizeof(m->text));
@@ -312,6 +324,9 @@ static bool apply_delete(history_message_t *m, void *ctx)
     sodium_memzero(m->text, sizeof(m->text));
     m->text_len = 0;
     m->reactions[0] = '\0';
+    m->own_reactions[0] = '\0';
+    sodium_memzero(m->quote_text, sizeof(m->quote_text));
+    m->quote_id[0] = '\0';
     m->flags = (uint8_t)((m->flags & HISTORY_FLAG_INFO) | HISTORY_FLAG_DELETED);
     return true;
 }
@@ -440,7 +455,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
         if (rx->handshake) break;
         unsigned n_bytes = (unsigned)strlen(ev->text);
         ESP_LOGI(TAG, "Message from contact [%d]: %u bytes (not logged)", idx, n_bytes);
-        store_received(idx, ev->text, ev->msg_id, 0, ev->ttl);
+        store_received(idx, ev->text, ev->msg_id, 0, ev->ttl, ev);
         break;
     }
 
@@ -466,7 +481,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
         n = info_param(line, n, HISTORY_MAX_TEXT, kind, false);
         info_param(line, n, HISTORY_MAX_TEXT, dur, false);
         ESP_LOGI(TAG, "File offered by contact [%d]", idx);
-        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, ev->ttl);
+        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, ev->ttl, ev);
         sodium_memzero(line, HISTORY_MAX_TEXT);
         heap_caps_free(line);
         /* an XFTP file: kept for a download (sg_xftp.h) */
@@ -503,7 +518,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
     case CHAT_EV_CALL:
         if (rx->handshake) break;
         ESP_LOGI(TAG, "Call from contact [%d]", idx);
-        store_received(idx, "C", ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0);
+        store_received(idx, "C", ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0, NULL);
         decline_call(idx, ev->call_id);
         break;
 
@@ -513,7 +528,7 @@ static void on_event(const chat_event_t *ev, void *vctx)
         line[0] = 'G';
         info_param(line, 1, sizeof(line), contacts_db.contacts[idx].name, false);
         ESP_LOGI(TAG, "Group invitation from contact [%d]", idx);
-        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0);
+        store_received(idx, line, ev->msg_id, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0, NULL);
         sodium_memzero(line, sizeof(line));
         break;
     }
@@ -558,26 +573,32 @@ void chat_rx_info(int contact_idx, sg_info_type_t type)
 {
     if (contact_idx < 0 || contact_idx >= MAX_CONTACTS) return;
     const char *rec = type == SG_INFO_RENEGOTIATED ? "R" : type == SG_INFO_RENEG_FAILED ? "N" : NULL;
-    if (rec) store_received(contact_idx, rec, NULL, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0);
+    if (rec) store_received(contact_idx, rec, NULL, HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC, 0, NULL);
 }
 
 /* ============================================================
  * Display
  * ============================================================ */
 
-void chat_rx_reactions_emoji(history_message_t *m)
+static void codes_to_emoji(char *r)
 {
     char out[HISTORY_REACT_MAX];
     size_t o = 0;
     out[0] = '\0';
-    for (const char *r = m->reactions; *r; r++) {
-        const char *e = smp_chat_reaction_emoji(*r);
+    for (const char *c = r; *c; c++) {
+        const char *e = smp_chat_reaction_emoji(*c);
         if (!e) e = "?";
         size_t n = strlen(e) + (o ? 1 : 0);
         if (o + n >= sizeof(out)) break;
         o += (size_t)snprintf(&out[o], sizeof(out) - o, "%s%s", o ? " " : "", e);
     }
-    memcpy(m->reactions, out, o + 1);
+    memcpy(r, out, o + 1);
+}
+
+void chat_rx_reactions_emoji(history_message_t *m)
+{
+    codes_to_emoji(m->reactions);
+    codes_to_emoji(m->own_reactions);       /* Phone 23b */
 }
 
 void chat_rx_display_text(history_message_t *m)
@@ -604,6 +625,9 @@ void chat_rx_display_text(history_message_t *m)
     char suffix[80];
     size_t s = 0;
     suffix[0] = '\0';
+    if (m->flags & HISTORY_FLAG_FORWARDED) {
+        s += (size_t)snprintf(&suffix[s], sizeof(suffix) - s, " (forwarded)");
+    }
     if (m->flags & HISTORY_FLAG_EDITED) {
         s += (size_t)snprintf(&suffix[s], sizeof(suffix) - s, " (edited)");
     }

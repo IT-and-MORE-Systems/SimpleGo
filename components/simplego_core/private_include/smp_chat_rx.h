@@ -32,14 +32,16 @@ void chat_rx_conn_info(int contact_idx, const uint8_t *info, size_t len);
 
 /**
  * Turn a stored message into the text the chat shows: "Message deleted",
- * the "(edited)" mark and the reaction marks. In place, for display only.
+ * the "(forwarded)" and "(edited)" marks and the reaction marks. In place,
+ * for display only.
  */
 void chat_rx_display_text(history_message_t *m);
 
 /**
- * The stored reactions (one code each, CHAT_REACT_*) as the batch carries
- * them to a UI without display marks: emoji, space separated, "?" for one
- * outside SimpleX's set (simplego_core.h, history_message_t). In place.
+ * The stored reactions, the peer's and (Phone 23b) the device's own (one
+ * code each, CHAT_REACT_*), as the batch carries them to a UI without
+ * display marks: emoji, space separated, "?" for one outside SimpleX's set
+ * (simplego_core.h, history_message_t). In place.
  */
 void chat_rx_reactions_emoji(history_message_t *m);
 

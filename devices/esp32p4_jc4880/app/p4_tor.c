@@ -135,13 +135,6 @@ static volatile bool s_strict;
  * aborted in run E, and Phone 19v saw one abort at 3.2 MB free) */
 #define NEED_REFRESH        MB_X10(45)
 #define NEED_IDENTITY       MB_X10(20)
-/* a start's larger requests (per start about 18 of 256 KB to 1 MB, the
- * largest 640 KB) need free blocks of that size, not only a free total: after
- * lock and unlock cycles with Tor the free PSRAM is in pieces (run lock10,
- * cycle 6: 12.1 MB free, the largest block 1 MB, an abort on 540 KB). The
- * free PSRAM in blocks of 256 KB or more, measured 7.3 to 8.1 MB after one to
- * three cycles that reached READY. */
-#define NEED_BIG            MB_X10(60)
 #ifndef CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB
 #define CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB 1024
 #endif
@@ -151,7 +144,6 @@ typedef enum { NEED_K_COLD = 0, NEED_K_WARM, NEED_K_REFRESH, NEED_K_IDENTITY } n
 static volatile bool s_mem_blocked;     /* Tor waits for memory (BLOCKED, reason MEMORY) */
 static volatile uint32_t s_mem_short_kb; /* how much the last need was short (free total) */
 static volatile bool s_need_cold;       /* stopped for a whole consensus: the next start needs NEED_COLD */
-static volatile bool s_mem_pieces;      /* the last start's need failed on the free memory's pieces */
 /* the archive's requests of 64 KB or more since the start (measure only):
  * 64-128 K, 128-256 K, 256-512 K, 512 K-1 M, 1 M or more; the largest below
  * 1 MiB */
@@ -1008,17 +1000,12 @@ static bool tor_need(need_kind_t k, const char *why)
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     uint32_t nbig = 0;
     size_t big = p4_broker_big_free(&nbig);
-    bool start = k == NEED_K_COLD || k == NEED_K_WARM;
-    bool pieces = ok && start && big < NEED_BIG;
-    if (pieces) ok = false;
-    s_mem_pieces = pieces;
     s_mem_short_kb = ok ? 0 : (uint32_t)((need > f ? need - f : 0) / 1024);
-    if (pieces) s_mem_short_kb = (uint32_t)((NEED_BIG - big) / 1024);
     ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB, "
              "in blocks of 256 KB or more %u KB (%u): %s%s",
              why, KIND[k], (unsigned)(TOTAL[k] / 1024), (unsigned)(have / 1024), (unsigned)(NEED_BLOCK / 1024),
              (unsigned)(f / 1024), (unsigned)(b / 1024), (unsigned)(big / 1024), (unsigned)nbig, ok ? "met" : "SHORT",
-             ok ? "" : pieces ? " (the free memory is in pieces)" : b < blk && f >= need ? " (no block large enough)" : "");
+             ok ? "" : b < blk && f >= need ? " (no block large enough)" : "");
     if (!ok) ESP_LOGW(TAG, "memory for %s: short by %u KB", why, (unsigned)s_mem_short_kb);
     return ok;
 }
@@ -1033,9 +1020,7 @@ static void mem_retry_cb(void *arg)
     (void)arg;
     if (!s_mem_blocked || s_tor_started || s_start_queued || s_offline || !s_strict) return;
     bool cold = !prov_get() || s_need_cold || !dir_stored();
-    /* the pieces of the free memory are known only by a walk of the heap:
-     * then only every 20th look */
-    if (++s_mem_tries % 20 != 0 && (s_mem_pieces || !p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK))) return;
+    if (++s_mem_tries % 20 != 0 && (!p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK))) return;
     ESP_LOGI(TAG, "Tor waits for memory: trying the start again (try %lu)", (unsigned long)s_mem_tries);
     ctl(CTL_START);
 }

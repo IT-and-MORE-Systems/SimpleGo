@@ -27,6 +27,7 @@
 #include "ui_bg.h"
 #include "ui_statusbar.h"
 #include "ui_globe.h"
+#include "ui_main.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,17 @@ typedef struct {
     ui_go_look_t look;
     const lv_image_dsc_t *glow_src[3];  /* the glow drawn */
     bool glow_off;              /* no glow (a conversation) */
+    /* template release 1, addendum 1: GO opens sideways (ui_go_open.c) */
+    int32_t chev_side[2];       /* 0..255: the chevrons of a side as GO opens into it */
+    float travel;               /* u of the sideways drag that count (the first 6 do not) */
+    float open_len, open_v;     /* the extension, u, and its speed while it springs back */
+    int open_dir;
+    bool armed;
+    lv_timer_t *open_spring;
+    int64_t open_last;
+    bool open_every;            /* ui_nav_every_frame taken while GO opens */
+    uint32_t open_f0;
+    int64_t open_t0;
 } go_t;
 
 static go_t s_go;
@@ -279,10 +291,15 @@ static void go_apply(void)
     int32_t w = GO_D + ext;
     if (w < 40) w = 40;
     int32_t out, inn, raw;
+    if (axis == 'x') {
+        /* template release 1: GO opens (ui_go_open.c); "GO" stays */
+        ext = 0;
+        w = GO_D;
+    }
     if (g->dragging) {
         raw = axis == 'y' ? LV_MAX(0, g->dy) : 0;
-        out = axis == 'x' ? clamp1024(ext * 1024 / 28) : axis == 'y' ? clamp1024(raw * 1024 / 12) : 0;
-        inn = axis == 'x' ? clamp1024((ext - 36) * 1024 / 64) : axis == 'y' ? clamp1024((raw - 14) * 1024 / 18) : 0;
+        out = axis == 'y' ? clamp1024(raw * 1024 / 12) : 0;
+        inn = axis == 'y' ? clamp1024((raw - 14) * 1024 / 18) : 0;
         g->out_r = out;
         g->inn_r = inn;
         g->raw_r = raw;
@@ -374,7 +391,8 @@ static void chev_paint(void)
 {
     static const lv_opa_t base[6] = { 51, 115, 204, 204, 115, 51 };
     for (int i = 0; i < 6; i++) {
-        lv_obj_set_style_image_opa(s_go.chev[i], (lv_opa_t)(base[i] * s_go.chev_opa / 255), 0);
+        int32_t side = s_go.chev_side[i < 3 ? 0 : 1];
+        lv_obj_set_style_image_opa(s_go.chev[i], (lv_opa_t)(base[i] * s_go.chev_opa / 255 * side / 255), 0);
     }
 }
 
@@ -551,11 +569,16 @@ static void press_mark(void)
     }
 }
 
+static void open_draw(void);
+static void open_stop(void);
+static void open_every(bool on);
+
 static void scale_exec(void *var, int32_t v)
 {
     (void)var;
     s_go.scale = v;
     press_paint();
+    if (ui_go_open_shown()) open_draw();     /* the drawn shape follows the scale */
 }
 
 static void scale_to(int32_t to)
@@ -637,6 +660,11 @@ void ui_go_rest(void)
     g->pressed = g->dragging = false;
     g->axis = g->axis_r = 0;
     g->ext = 0;
+    open_stop();
+    g->travel = g->open_len = 0;
+    g->armed = false;
+    open_draw();
+    open_every(false);
     g->fx = 0;
     g->out_r = g->inn_r = g->raw_r = 0;
     scale_exec(NULL, rest_scale());
@@ -911,6 +939,102 @@ ui_go_status_t ui_go_status(void)
     return s_go.st;
 }
 
+/* ---- template release 1, addendum 1: GO opens sideways ----
+ * The first 6 u of travel decide the side and count as zero; the
+ * extension is min(1.25 x travel, 104 u), with a rubber band past 70 u of
+ * travel (70 + (travel - 70)^0.6); past 70 u GO is armed and a release
+ * opens the scanner (right) or the one-time link (left). Only the side GO
+ * opens into clears: its chevrons fade over the first 36 u of travel and
+ * its handle slides out by up to 60 u. After the release the extension
+ * springs back (stiffness 320, damping ratio 0.72), never past the circle.
+ * One update per display frame: the finger's (PRESSING) or the spring's
+ * (a timer at the frame period); nothing is laid out or measured then. */
+#define OPEN_DEAD   6.0f
+#define OPEN_ARM    70.0f
+#define CHEV_CLEAR  36.0f
+#define HANDLE_OUT  60.0f
+#define GO_EXT_MAX    104.0f
+
+static float open_len_of(float travel)
+{
+    float t = travel <= OPEN_ARM ? travel : OPEN_ARM + powf(travel - OPEN_ARM, 0.6f);
+    float l = 1.25f * t;
+    return l > GO_EXT_MAX ? GO_EXT_MAX : l;
+}
+
+static void open_draw(void)
+{
+    go_t *g = &s_go;
+    if (!g->dock) return;
+    ui_go_open_set(g->open_dir, g->open_len, g->armed, g->scale);
+    bool open = ui_go_open_shown();
+    /* the pill's own body and glow give way to the drawn shape (and the
+     * pill's scaled picture follows) */
+    if (lv_obj_is_hidden(g->lbox) != open) {
+        lv_obj_set_hidden(g->lbox, open);
+        lv_obj_set_hidden(g->rbox, open);
+        press_mark();
+    }
+    float tr = g->dragging ? g->travel : g->open_len / 1.25f;
+    int side = g->open_dir > 0 ? 1 : 0;
+    g->chev_side[side] = open || g->dragging ? (int32_t)lroundf(255 * (1 - fminf(1, tr / CHEV_CLEAR))) : 255;
+    g->chev_side[1 - side] = 255;
+    chev_paint();
+    ui_dockbar_go_push(g->open_dir, (int32_t)lroundf(HANDLE_OUT * g->open_len / GO_EXT_MAX));
+}
+
+static void open_every(bool on)
+{
+    go_t *g = &s_go;
+    if (on == g->open_every) return;
+    g->open_every = on;
+    ui_nav_every_frame(on);
+    if (on) {
+        g->open_f0 = ui_fps_frames();
+        g->open_t0 = esp_timer_get_time();
+    } else {
+        int64_t ms = (esp_timer_get_time() - g->open_t0) / 1000;
+        uint32_t f = ui_fps_frames() - g->open_f0;
+        ESP_LOGI(TAG, "GO open: %lu frames in %lld ms (%lld fps)", (unsigned long)f, (long long)ms,
+                 ms > 0 ? (long long)f * 1000 / ms : 0);  // log-ok: frame counts
+    }
+}
+
+static void open_spring_cb(lv_timer_t *t)
+{
+    go_t *g = &s_go;
+    int64_t now = esp_timer_get_time();
+    float dt = fminf(0.032f, (now - g->open_last) / 1e6f);
+    g->open_last = now;
+    const float k = 320, c = 2 * 0.72f * sqrtf(320);
+    for (int i = 0; i < 4; i++) {
+        float h = dt / 4;
+        g->open_v += (-k * g->open_len - c * g->open_v) * h;
+        g->open_len += g->open_v * h;
+        if (g->open_len <= 0) {
+            g->open_len = 0;
+            g->open_v = 0;
+            break;
+        }
+    }
+    if (g->open_len <= 0.25f) {
+        g->open_len = 0;
+        g->open_v = 0;
+        lv_timer_pause(t);
+        open_draw();
+        if (!g->dragging) open_every(false);
+        return;
+    }
+    open_draw();
+}
+
+static void open_stop(void)
+{
+    go_t *g = &s_go;
+    if (g->open_spring) lv_timer_pause(g->open_spring);
+    g->open_v = 0;
+}
+
 /* ---- the gesture ---- */
 
 static void fire(ui_go_gesture_t gesture, int x, int y)
@@ -965,20 +1089,30 @@ static void btn_event(lv_event_t *e)
             g->axis = abs(dx) > abs(dy) ? 'x' : 'y';
             g->dragging = true;
             lv_timer_pause(g->hold_wait);
-            scale_to(rest_scale());
-            chev_fade(false);
+            if (g->axis == 'x') {
+                /* template release 1: GO keeps its press scale (0.92) while it opens */
+                open_stop();
+                open_every(true);
+            } else {
+                scale_to(rest_scale());
+                chev_fade(false);
+            }
         }
         if (g->axis == 'y') {
             g->dy = LV_MAX(0, dy);
             g->dx = 0;
             g->ext = 0;
         } else {
-            /* rubber band: 1:1 up to 160 px, then 0.3 */
-            int32_t a = abs(dx), v = a < 160 ? a : 160 + (a - 160) * 3 / 10;
-            g->dx = dx < 0 ? -v : v;
+            /* template release 1: GO opens; it never moves */
+            g->dx = dx;
             g->dy = 0;
             g->dir = dx < 0 ? -1 : 1;
-            g->ext = LV_MIN(v, 150);
+            g->ext = 0;
+            g->travel = fmaxf(0, (float)abs(dx) - OPEN_DEAD);
+            if (g->travel > 0) g->open_dir = g->dir;
+            g->open_len = open_len_of(g->travel);
+            g->armed = g->travel > OPEN_ARM;
+            open_draw();
         }
         go_apply();
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
@@ -986,6 +1120,7 @@ static void btn_event(lv_event_t *e)
         char axis = g->axis;
         int32_t dx = g->dx, dy = g->dy;
         bool held = g->held;
+        bool armed = g->armed;
         g->pressed = false;
         g->held = false;
         lv_timer_pause(g->hold_wait);
@@ -993,13 +1128,24 @@ static void btn_event(lv_event_t *e)
         if (was_drag) {
             snap_back();
             g->dragging = false;
-            if (chev_wanted()) chev_fade(true);
+            if (axis == 'x') {
+                /* the rim back to rest; the extension springs back */
+                g->armed = false;
+                g->open_v = 0;
+                g->open_last = esp_timer_get_time();
+                if (g->open_len > 0) lv_timer_resume(g->open_spring);
+                else open_every(false);
+                open_draw();
+            } else if (chev_wanted()) {
+                chev_fade(true);
+            }
         }
         if (code == LV_EVENT_PRESS_LOST || held) return;
         if (was_drag) {
             if (axis == 'y' && dy > DOWN_FIRE) fire(UI_GO_DOWN, UI_GO_CX, UI_GO_CY);
-            else if (axis == 'x' && dx > SIDE_FIRE) fire(UI_GO_RIGHT, UI_GO_CX + UI_GO_SIDE, UI_GO_CY);
-            else if (axis == 'x' && dx < -SIDE_FIRE) fire(UI_GO_LEFT, UI_GO_CX - UI_GO_SIDE, UI_GO_CY);
+            /* template release 1: the page opens as a circle from GO */
+            else if (axis == 'x' && armed && dx > 0) fire(UI_GO_RIGHT, UI_GO_CX, UI_GO_CY);
+            else if (axis == 'x' && armed && dx < 0) fire(UI_GO_LEFT, UI_GO_CX, UI_GO_CY);
             return;
         }
         /* a second tap within 280 ms is the double tap: it locks at once.
@@ -1157,6 +1303,13 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
         g->chev[3 + i] = img(midl, &ui_img_go_chev_r);
         lv_obj_set_pos(g->chev[3 + i], GO_HOME_X + GO_D + 10 + i * 12 - CHEV_M, CHEV_Y - CHEV_M);
     }
+
+    /* template release 1: GO open sideways, drawn under the pill */
+    ui_go_open_init(midl, GO_HOME_X, GO_TOP);
+    g->chev_side[0] = g->chev_side[1] = 255;
+    g->open_dir = 1;
+    g->open_spring = lv_timer_create(open_spring_cb, 16, NULL);
+    lv_timer_pause(g->open_spring);
 
     /* the button: the pill with its parts; the glow spills over the dock */
     lv_obj_t *pill = ui_box(midl);

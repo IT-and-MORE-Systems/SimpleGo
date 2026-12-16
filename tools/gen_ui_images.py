@@ -1567,6 +1567,10 @@ def main() -> int:
         ('ui_img_go_act_scan_de', action_label(font_dir, 'Code scannen', 'scan', False), 'GO right: "Code scannen"'),
         ('ui_img_go_act_link_en', action_label(font_dir, 'Create link', 'link', True), 'GO left: "Create link"'),
         ('ui_img_go_act_link_de', action_label(font_dir, 'Link erstellen', 'link', True), 'GO left: "Link erstellen"'),
+        # template release 1, addendum 1: the icons in GO's extension (16 u,
+        # stroke 2 of the 24 viewBox), A8 drawn #D4AF37 or, armed, #F0D77A
+        ('ui_img_go_ic_scan_16', plain_icon('scan', 16, GOLD, 2.0 * 16 / 24), 'GO opens right: Scan QR', 'A8'),
+        ('ui_img_go_ic_link_16', plain_icon('link', 16, GOLD, 2.0 * 16 / 24), 'GO opens left: Create link', 'A8'),
         ('ui_img_lr_scan_54', leuchtring(54, 2.5, 'scan', 24), 'Menu: scan tile'),
         ('ui_img_lr_chats_54', leuchtring(54, 2.5, 'chats', 24), 'Menu: chats tile (Phone 17b)'),
         ('ui_img_lr_camera_64', leuchtring(64, 2.5, 'camera', 28), 'Scan: camera not connected'),

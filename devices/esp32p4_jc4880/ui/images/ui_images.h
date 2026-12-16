@@ -135,6 +135,8 @@ extern lv_image_dsc_t ui_img_go_act_scan_en;   /* 132x40, GO right: "Scan code" 
 extern lv_image_dsc_t ui_img_go_act_scan_de;   /* 162x40, GO right: "Code scannen" (accent) */
 extern lv_image_dsc_t ui_img_go_act_link_en;   /* 134x40, GO left: "Create link" (accent) */
 extern lv_image_dsc_t ui_img_go_act_link_de;   /* 155x40, GO left: "Link erstellen" (accent) */
+LV_IMAGE_DECLARE(ui_img_go_ic_scan_16);   /* 16x16, GO opens right: Scan QR */
+LV_IMAGE_DECLARE(ui_img_go_ic_link_16);   /* 16x16, GO opens left: Create link */
 extern lv_image_dsc_t ui_img_lr_scan_54;   /* 82x82, Menu: scan tile (accent) */
 extern lv_image_dsc_t ui_img_lr_chats_54;   /* 82x82, Menu: chats tile (Phone 17b) (accent) */
 extern lv_image_dsc_t ui_img_lr_camera_64;   /* 92x92, Scan: camera not connected (accent) */

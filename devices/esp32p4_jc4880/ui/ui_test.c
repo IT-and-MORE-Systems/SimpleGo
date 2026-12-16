@@ -2015,6 +2015,10 @@ bool ui_test_line(const char *line)
         lvgl_port_unlock();
         ESP_LOGI(TAG, "frame buffers: %08lx %08lx %08lx, buffer %d on the panel", (unsigned long)h[0],
                  (unsigned long)h[1], (unsigned long)h[2], shown);
+    } else if (sscanf(line, "goopen %d %d", &a, &b) == 2) {
+        /* template release 1: GO drawn open, held (tests) */
+        ui_go_open_set(a, (float)b, false, 256);
+        ui_go_open_report();
     } else if (strncmp(line, "go down", 7) == 0) {
         if (sscanf(line, "go down %d", &a) != 1) a = 50;
         swipe(GO_CX, GO_CY - 6, GO_CX, GO_CY - 6 + a, 200);

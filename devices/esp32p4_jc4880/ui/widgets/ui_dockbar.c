@@ -782,12 +782,32 @@ lv_obj_t *ui_dockbar_handle(int side)
     return s_b.dock ? s_b.s[side].h : NULL;
 }
 
+/* the handles' offsets: sliding in, and pushed out while GO opens into
+ * their side (template release 1, addendum 1) */
+static int32_t s_in_off, s_push[2];
+
+static void handles_tx(bar_t *b)
+{
+    lv_obj_set_style_translate_x(b->s[L].h, -s_in_off - s_push[L], 0);
+    lv_obj_set_style_translate_x(b->s[R].h, s_in_off + s_push[R], 0);
+}
+
 static void in_exec(void *var, int32_t t)
 {
     bar_t *b = var;
-    int32_t off = ui_dockbar_in_off(t);
-    lv_obj_set_style_translate_x(b->s[L].h, -off, 0);
-    lv_obj_set_style_translate_x(b->s[R].h, off, 0);
+    s_in_off = ui_dockbar_in_off(t);
+    handles_tx(b);
+}
+
+void ui_dockbar_go_push(int dir, int32_t px)
+{
+    bar_t *b = &s_b;
+    if (!b->dock) return;
+    int32_t l = dir < 0 ? px : 0, r = dir > 0 ? px : 0;
+    if (l == s_push[L] && r == s_push[R]) return;
+    s_push[L] = l;
+    s_push[R] = r;
+    handles_tx(b);
 }
 
 void ui_dockbar_slide_in(int32_t t)

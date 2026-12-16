@@ -593,6 +593,8 @@ typedef enum {
     S_FILES_CAP_RECV, S_FILES_RECV_LINE, S_FILES_RECV_NOTE,
     S_CT_CAP_FILES, S_CT_SEG_INHERIT, S_CT_SEG_ON, S_CT_SEG_OFF, S_CT_ST_INH_ON, S_CT_ST_INH_OFF, S_CT_ST_ON,
     S_CT_ST_OFF, S_CT_NOTE,
+    /* Template release 1: GO opens sideways */
+    S_GO_SCAN_QR, S_GO_CREATE_LINK,
     S_COUNT
 } ui_str_t;
 

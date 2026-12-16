@@ -146,5 +146,18 @@ void ui_dockbar_shut(void);
 void ui_go_handles_sync(void);
 /** The status bar as Settings > GO says (on or off) */
 void ui_go_status_bar_sync(void);
+/** Template release 1, addendum 1: the handle of the side GO opens into
+ *  (dir 1 right, -1 left) slides out by px; the other side's is in */
+void ui_dockbar_go_push(int dir, int32_t px);
+
+/* ---- template release 1, addendum 1: GO opens sideways (ui_go_open.c) ---- */
+/** The open GO's picture in GO's layer, under the pill at (go_x, go_y) */
+void ui_go_open_init(lv_obj_t *layer, int32_t go_x, int32_t go_y);
+/** Drawn open towards dir by len u (0: gone), armed or not, at scale (256 = 1) */
+void ui_go_open_set(int dir, float len, bool armed, int32_t scale);
+bool ui_go_open_shown(void);
+float ui_go_open_len(void);
+/** Tests: the open GO's picture logged (place, a few pixels) */
+void ui_go_open_report(void);
 
 #endif /* UI_GO_H */

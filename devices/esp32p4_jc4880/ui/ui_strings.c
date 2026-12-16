@@ -1025,6 +1025,9 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_CT_ST_OFF]       = { "Off for %s", "Aus für %s" },
     [S_CT_NOTE]         = { "On or Off here counts for %s only, whatever Settings say.",
                             "An oder Aus gilt nur für %s, egal was in den Einstellungen steht." },
+    /* Template release 1: GO opens sideways */
+    [S_GO_SCAN_QR] = { "Scan QR", "QR scannen" },
+    [S_GO_CREATE_LINK] = { "Create link", "Link erstellen" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

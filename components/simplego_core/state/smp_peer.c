@@ -918,9 +918,14 @@ peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *mes
 }
 
 peer_send_result_t peer_send_chat_json(contact_t *contact, const char *json, size_t len) {
+    return peer_send_chat_json_as(contact, json, len, NULL);
+}
+
+peer_send_result_t peer_send_chat_json_as(contact_t *contact, const char *json, size_t len,
+                                          const char *msg_id) {
     if (!json || !len) return PEER_SEND_FAILED;
     handshake_use_chat_body(json, len);
-    peer_send_result_t r = peer_send_chat_message_ex(contact, "", NULL);
+    peer_send_result_t r = peer_send_chat_message_ex(contact, "", msg_id);
     handshake_use_chat_body(NULL, 0);   /* also when nothing was sent */
     return r;
 }

@@ -105,6 +105,12 @@ peer_send_result_t peer_send_chat_message_ex(contact_t *contact, const char *mes
  *  its description), sent as peer_send_chat_message_ex sends a text. */
 peer_send_result_t peer_send_chat_json(contact_t *contact, const char *json, size_t len);
 
+/** Phone 23b: the same for a body that carries its own chat message id
+ *  msg_id (16 characters): handshake_last_chat_msg_id() is then that id,
+ *  as for a text sent with it. */
+peer_send_result_t peer_send_chat_json_as(contact_t *contact, const char *json, size_t len,
+                                          const char *msg_id);
+
 // Auftrag 49b: Send delivery receipt to peer (enables checkmarks)
 bool peer_send_receipt(contact_t *contact, uint64_t peer_snd_msg_id, const uint8_t *msg_hash);
 

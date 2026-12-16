@@ -21,6 +21,7 @@
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_emoji_pal.h"
 #include "widgets/ui_statusbar.h"
+#include "ui_msg_menu.h"
 #include "widgets/ui_bcache.h"
 #include "widgets/ui_rich.h"
 #include "widgets/ui_clip.h"
@@ -1409,6 +1410,7 @@ static void render_rows(ui_page_t *p)
             } else {
                 bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
                        h->reactions, &row);
+                if (row) ui_msg_menu_attach(lv_obj_get_child(row, 0), c->idx, h);
             }
             if (!row) continue;
             rid_note(c, row, h->msg_id);
@@ -1446,6 +1448,7 @@ static void render_rows(ui_page_t *p)
     }
     state_note(c);
     scroll_bottom(c);
+    ui_msg_menu_rendered(p);
     memcpy(c->seen, seen, sizeof(seen_t) * (size_t)n_seen);
     c->n_seen = n_seen;
     c->newest_in = newest_in;
@@ -1810,6 +1813,7 @@ static void send_build(ui_page_t *p)
     empty_gone(c);
     lv_obj_t *row;
     lv_obj_t *meta = bubble(c, c->send_text, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, &row);
+    if (row) ui_msg_menu_attach_new(lv_obj_get_child(row, 0), c->idx, c->send_text, (int64_t)time(NULL));
     for (int i = 0; i < TRACK_MAX; i++) {
         if (!c->track[i].seq) {
             c->track[i].seq = c->send_seq;
@@ -2119,6 +2123,11 @@ void ui_conv_go(ui_page_t *p, ui_go_gesture_t g)
 {
     if (!p || p->def != &ui_pg_conv) return;
     conv_ctx_t *c = p->ctx;
+    /* a message's menu or the selection: GO puts it away, nothing is sent */
+    if (ui_msg_menu_shows()) {
+        if (g == UI_GO_TAP) ui_msg_menu_escape();
+        return;
+    }
     if (!c->can_send) return;
     bool text = has_text(c);
     if (g == UI_GO_TAP) {
@@ -2491,6 +2500,7 @@ static void conv_build(ui_page_t *p)
 static void conv_destroy(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
+    ui_msg_menu_drop();
     ui_bcache_view(NULL);               /* Phone 19i: every bubble picture freed and zeroed */
     p4_files_slots_close();             /* Phone 19u: their places given back once the pictures went */
     if (c->reload) lv_timer_delete(c->reload);
@@ -2539,6 +2549,11 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
             lv_label_set_text(t->meta, meta);
             ui_bcache_dirty(lv_obj_get_parent(t->meta));
             found = true;
+            /* stored by now: read again, the message gets its id (its menu
+             * needs it for Delete) */
+            if ((e->status == MSG_STATUS_SENT || e->status == MSG_STATUS_DELIVERED) && !ui_lock_standby_on() &&
+                !ui_msg_menu_shows())
+                reload_soon(c);
         }
         /* a reload since: the history has it with its state */
         if (!found && ui_nav_top() == p) {
@@ -2592,6 +2607,45 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
     }
 }
 
+static bool conv_back(ui_page_t *p)
+{
+    (void)p;
+    return ui_msg_menu_escape();
+}
+
+/* ---- Phone 23: for the messages' menu (ui_msg_menu.h) ---- */
+
+lv_obj_t *ui_conv_list(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    return c->list;
+}
+
+int32_t ui_conv_bottom(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    return c->alt ? UI_H : UI_H - DOCK_H;
+}
+
+void ui_conv_rest(ui_page_t *p)
+{
+    cs_set(p, CS_REST);
+}
+
+void ui_conv_remove_msg(ui_page_t *p, const char *id)
+{
+    conv_ctx_t *c = p->ctx;
+    uint32_t h = id_hash(id);
+    for (int i = 0; i < c->n_rid; i++) {
+        if (c->rid[i].id != h) continue;
+        lv_obj_t *row = c->rid[i].row;
+        c->n_rid--;
+        memmove(&c->rid[i], &c->rid[i + 1], (size_t)(c->n_rid - i) * sizeof(c->rid[0]));
+        if (row && lv_obj_is_valid(row)) ui_conv_remove_row(row);
+        return;
+    }
+}
+
 static void conv_tick(ui_page_t *p)
 {
     enc_paint(p->ctx);
@@ -2611,6 +2665,7 @@ const ui_page_def_t ui_pg_conv = {
     .build = conv_build,
     .destroy = conv_destroy,
     .shown = conv_shown,
+    .back = conv_back,
     .event = conv_event,
     .tick = conv_tick,
     .ctx_size = sizeof(conv_ctx_t),

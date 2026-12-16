@@ -1123,6 +1123,17 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_SP_FILEN] = { "%d files", "%d Dateien" },
     [S_MENU_MARK_READ]  = { "Mark as read", "Als gelesen markieren" },
     [S_MENU_CONTACT_INFO] = { "Contact info", "Kontaktinfo" },
+    [S_MENU_INFO]       = { "Info", "Info" },
+    [S_MSG_INFO_T]      = { "Message info", "Nachrichteninfo" },
+    [S_MSG_SENT_AT]     = { "Sent: %s", "Gesendet: %s" },
+    [S_MSG_RECV_AT]     = { "Received: %s", "Empfangen: %s" },
+    [S_MSG_DEL_ME]      = { "Delete for me", "Für mich löschen" },
+    [S_MSG_DEL_T]       = { "Delete message?", "Nachricht löschen?" },
+    [S_MSG_DEL_TEXT]    = { "It is removed from this device only.\nYour contact keeps it.",
+                            "Sie wird nur von diesem Gerät gelöscht.\nBeim Kontakt bleibt sie." },
+    [S_MSG_DEL_N_T]     = { "Delete %d messages?", "%d Nachrichten löschen?" },
+    [S_MSG_DEL_N_TEXT]  = { "They are removed from this device only.\nYour contact keeps them.",
+                            "Sie werden nur von diesem Gerät gelöscht.\nBeim Kontakt bleiben sie." },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

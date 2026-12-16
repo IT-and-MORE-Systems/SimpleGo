@@ -1,0 +1,891 @@
+/**
+ * SimpleGo - ui_msg_menu.c
+ * Phone 23: the long press on a message (see ui_msg_menu.h).
+ *
+ * The menu is a layer over the conversation: the chat dims as under the
+ * section row, a picture of the bubble lies over the dim where the bubble
+ * is, with the gold rim, and the actions come up beside it. It comes and
+ * goes composed (ui_nav_slide: the two pictures of the page blended with
+ * the stage spring, the actions rising in). An action runs once the menu
+ * has gone.
+ *
+ * Select puts a layer over the header (how many are chosen), one over the
+ * field (Copy, Delete) and a tappable mark over every message it can take.
+ *
+ * A message's text is held only with its bubble, in PSRAM, and zeroed when
+ * the bubble goes. Nothing of it is logged.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#include "ui_msg_menu.h"
+#include "ui_screens.h"
+#include "ui_spring.h"
+#include "ui_home.h"
+#include "ui_main.h"
+#include "widgets/ui_clip.h"
+#include "widgets/ui_statusbar.h"
+
+#include <stdio.h>
+#include <string.h>
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+
+static const char *TAG = "UI_MENU";
+
+#define C_GROUND        0x121214
+#define C_EDGE          0x1E1E21
+#define C_PRESSED       0x1A1A1D
+#define C_LABEL         0xE8E2CC
+#define C_DELETE        0xF2645A
+#define C_RIM           0xD4AF37
+#define DIM_OPA         128         /* as the section row dims the list */
+#define HEAD_H          76          /* the conversation's header */
+#define BAR_H           64
+#define BOX_W           220
+#define BOX_R           16
+#define ROW_H           48
+#define GAP             8
+#define SIDE            16
+#define SEL_MAX         64
+
+/* a message with a menu, held by its bubble */
+typedef struct {
+    int slot;
+    bool out, fresh;            /* fresh: just sent, no id yet */
+    uint8_t flags, status;
+    int64_t ts;
+    char id[HISTORY_MSG_ID_MAX];
+    char *text;                 /* PSRAM, zeroed on free */
+    size_t len;
+} msg_t;
+
+typedef enum { A_COPY, A_INFO, A_SELECT, A_DELETE } action_t;
+
+static struct {
+    ui_page_t *page;
+    lv_obj_t *ov, *box;
+    lv_draw_buf_t *pic;         /* the lifted bubble */
+    int action;                 /* runs once the menu is gone, -1 none */
+    lv_timer_t *after;
+    msg_t m;                    /* the message, its own copy */
+    bool tail_right;
+} s = { .action = -1 };
+
+static struct {
+    ui_page_t *page;            /* not NULL: selecting */
+    lv_obj_t *head, *count, *bar, *copy, *del;
+    int slot;
+    int n;
+    char id[SEL_MAX][HISTORY_MSG_ID_MAX];
+} s_sel;
+
+static void sel_start(ui_page_t *p, int slot, const char *first);
+static void sel_end(void);
+
+/* ---- texts, wiped ---- */
+
+static char *text_dup(const char *text, size_t len)
+{
+    char *t = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+    if (!t) return NULL;
+    memcpy(t, text, len);
+    t[len] = '\0';
+    return t;
+}
+
+static void text_free(msg_t *m)
+{
+    if (!m->text) return;
+    memset(m->text, 0, m->len);
+    heap_caps_free(m->text);
+    m->text = NULL;
+    m->len = 0;
+}
+
+/* ---- the menu's layer ---- */
+
+static void pic_free(void)
+{
+    if (!s.pic) return;
+    memset(s.pic->data, 0, s.pic->data_size);
+    lv_draw_buf_destroy(s.pic);
+    s.pic = NULL;
+}
+
+static void ov_deleted(lv_event_t *e)
+{
+    if (lv_event_get_target_obj(e) != s.ov) return;
+    s.ov = s.box = NULL;
+    s.page = NULL;
+    pic_free();
+    text_free(&s.m);
+}
+
+static void show_change(ui_page_t *p)
+{
+    (void)p;
+    lv_obj_set_hidden(s.ov, false);
+}
+
+static void hide_change(ui_page_t *p)
+{
+    (void)p;
+    lv_obj_set_hidden(s.ov, true);
+}
+
+static bool fade(ui_page_t *p, void (*change)(ui_page_t *p), lv_obj_t **el, int n_el, const char *what)
+{
+    int16_t y1 = (int16_t)ui_conv_bottom(p);
+    ui_band_t b = { .y0 = 0, .y1 = y1, .clip0 = 0, .clip1 = y1, .fade = true, .curve = UI_BAND_STAGE };
+    static const uint8_t kind[] = { UI_RISE_ITEM };
+    static const uint16_t delay[] = { 0 };
+    ui_home_fps(what, true);
+    bool ok = ui_nav_slide(p, change, &b, 1, n_el ? el : NULL, n_el ? delay : NULL, n_el ? kind : NULL, n_el,
+                           ui_spring_ms(UI_SPRING_STAGE));
+    if (!ok) ui_home_fps(NULL, false);
+    return ok;
+}
+
+/* ---- the actions ---- */
+
+static void delete_confirmed(void *user)
+{
+    (void)user;
+    ui_page_t *p = ui_nav_top();
+    if (!s.m.id[0] || !p || p->def != &ui_pg_conv) return;
+    if (smp_request_history_remove(s.m.slot, s.m.id)) {
+        ESP_LOGI(TAG, "a message of [%d] deleted for me", s.m.slot);
+        ui_conv_remove_msg(p, s.m.id);
+    } else {
+        ui_toast(ui_str(S_ST_FAILED));
+    }
+}
+
+static const char *status_word(uint8_t st)
+{
+    switch (st) {
+    case HISTORY_STATUS_SENT:      return ui_str(S_ST_SENT);
+    case HISTORY_STATUS_DELIVERED: return ui_str(S_ST_DELIVERED);
+    case HISTORY_STATUS_PENDING:   return ui_str(S_ST_SENDING);
+    default:                       return ui_str(S_ST_FAILED);
+    }
+}
+
+static void info_sheet(ui_page_t *p, const msg_t *m)
+{
+    char day[40] = "", clock[8] = "", when[56], t[320];
+    if (m->ts > 0) {
+        ui_time_day(m->ts, day, sizeof(day));
+        ui_time_clock(m->ts, clock, sizeof(clock));
+    }
+    snprintf(when, sizeof(when), "%s, %s", day, clock);
+    int n = snprintf(t, sizeof(t), ui_str(m->out ? S_MSG_SENT_AT : S_MSG_RECV_AT), when);
+    if (m->out && !m->fresh) n += snprintf(t + n, sizeof(t) - (size_t)n, "\n%s", status_word(m->status));
+    if (m->flags & HISTORY_FLAG_DELETED) n += snprintf(t + n, sizeof(t) - (size_t)n, "\n%s", ui_str(S_MSG_DELETED));
+    else if (m->flags & HISTORY_FLAG_EDITED) n += snprintf(t + n, sizeof(t) - (size_t)n, "\n%s", ui_str(S_EDITED));
+    snprintf(t + n, sizeof(t) - (size_t)n, "\n%s",
+             ui_str(sg_contact_pq_status(m->slot) == SG_PQ_ACTIVE ? S_E2E_PQ : S_E2E));
+    lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_info_44, ui_str(S_MSG_INFO_T), t, ui_str(S_OK), false, NULL, NULL);
+    ui_sheet_hide_cancel(sh);
+    ui_sheet_dim_closes(sh);
+}
+
+static void act(ui_page_t *p, int action)
+{
+    switch (action) {
+    case A_COPY:
+        if (s.m.text && ui_clip_set(s.m.text)) ui_toast(ui_str(S_LINK_COPIED));
+        else ui_toast(ui_str(S_ST_FAILED));
+        break;
+    case A_INFO:
+        info_sheet(p, &s.m);
+        break;
+    case A_SELECT:
+        sel_start(p, s.m.slot, s.m.id);
+        break;
+    case A_DELETE: {
+        lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, ui_str(S_MSG_DEL_T), ui_str(S_MSG_DEL_TEXT),
+                                ui_str(S_MSG_DEL_ME), true, delete_confirmed, NULL);
+        ui_sheet_dim_closes(sh);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* the layer goes; the message stays for a Delete that asks first */
+static void ov_remove(void)
+{
+    msg_t keep = s.m;
+    s.m.text = NULL;
+    lv_obj_delete(s.ov);
+    s.m = keep;
+}
+
+/* the way out has ended */
+static void after_cb(lv_timer_t *t)
+{
+    if (ui_nav_busy()) return;
+    lv_timer_delete(t);
+    s.after = NULL;
+    ui_home_fps(NULL, false);
+    int action = s.action;
+    ui_page_t *p = s.page;
+    s.action = -1;
+    if (s.ov) ov_remove();
+    if (action >= 0 && p && ui_nav_top() == p) act(p, action);
+    if (action != A_DELETE) {
+        text_free(&s.m);
+        memset(&s.m, 0, sizeof(s.m));
+    } else {
+        text_free(&s.m);        /* Delete needs the id only */
+    }
+}
+
+static void opened_cb(lv_timer_t *t)
+{
+    if (ui_nav_busy()) return;
+    lv_timer_delete(t);
+    s.after = NULL;
+    ui_home_fps(NULL, false);
+}
+
+static bool menu_shows(void)
+{
+    return s.ov && !lv_obj_is_hidden(s.ov);
+}
+
+static void down(int action)
+{
+    if (s.after) {
+        lv_timer_delete(s.after);
+        s.after = NULL;
+    }
+    ui_home_fps(NULL, false);
+    s.action = action;
+    if (ui_nav_top() == s.page && !ui_nav_busy()) fade(s.page, hide_change, NULL, 0, "message menu closes");
+    else lv_obj_set_hidden(s.ov, true);
+    s.after = lv_timer_create(after_cb, 30, NULL);
+}
+
+static void dim_tapped(lv_event_t *e)
+{
+    if (lv_event_get_target_obj(e) == s.box || !menu_shows()) return;
+    down(-1);
+}
+
+static void entry_tapped(lv_event_t *e)
+{
+    if (!menu_shows() || ui_nav_busy()) return;
+    down((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+/* ---- the panel of actions ---- */
+
+static void entry(lv_obj_t *box, action_t a, const lv_image_dsc_t *icon, ui_str_t text, uint32_t color)
+{
+    lv_obj_t *r = ui_box(box);
+    lv_obj_set_size(r, lv_pct(100), ROW_H);
+    lv_obj_set_style_radius(r, BOX_R - 4, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_left(r, 15, 0);
+    lv_obj_set_style_pad_column(r, 15, 0);
+    lv_obj_set_clickable(r, true);
+    ui_style_pressable(r, C_PRESSED);
+    lv_obj_add_event_cb(r, entry_tapped, LV_EVENT_CLICKED, (void *)(intptr_t)a);
+    ui_icon(r, icon, 20);
+    ui_label(r, UI_F_SUB, color, 20, ui_str(text));
+}
+
+/* the bubble's outline, 1 px outside it: 18 u corners, the tail's 6 */
+static void rim_draw(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_current_target(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    int32_t big = 19, tail = 7;
+    int32_t tl = big, tr = big, br = s.tail_right ? tail : big, bl = s.tail_right ? big : tail;
+    lv_draw_fill_dsc_t f;
+    lv_draw_fill_dsc_init(&f);
+    f.color = UI_COL(C_RIM);
+    lv_area_t edge[4] = {
+        { a.x1 + tl, a.y1, a.x2 - tr, a.y1 },
+        { a.x1 + bl, a.y2, a.x2 - br, a.y2 },
+        { a.x1, a.y1 + tl, a.x1, a.y2 - bl },
+        { a.x2, a.y1 + tr, a.x2, a.y2 - br },
+    };
+    for (int i = 0; i < 4; i++) {
+        if (edge[i].x2 >= edge[i].x1 && edge[i].y2 >= edge[i].y1) lv_draw_fill(layer, &f, &edge[i]);
+    }
+    lv_draw_arc_dsc_t d;
+    lv_draw_arc_dsc_init(&d);
+    d.color = UI_COL(C_RIM);
+    d.width = 1;
+    const struct {
+        int32_t x, y, r, from;
+    } arc[4] = {
+        { a.x1 + tl, a.y1 + tl, tl, 180 },
+        { a.x2 - tr, a.y1 + tr, tr, 270 },
+        { a.x2 - br, a.y2 - br, br, 0 },
+        { a.x1 + bl, a.y2 - bl, bl, 90 },
+    };
+    for (int i = 0; i < 4; i++) {
+        d.center.x = arc[i].x;
+        d.center.y = arc[i].y;
+        d.radius = (uint16_t)(arc[i].r + 1);
+        d.start_angle = arc[i].from;
+        d.end_angle = arc[i].from + 90;
+        lv_draw_arc(layer, &d);
+    }
+}
+
+static msg_t *msg_of(lv_obj_t *b);
+
+static void open_menu(lv_obj_t *b)
+{
+    msg_t *m = msg_of(b);
+    ui_page_t *p = ui_nav_top();
+    if (!m || !p || p->def != &ui_pg_conv || ui_nav_busy() || s.ov || s.after || s_sel.page) return;
+    lv_obj_t *list = ui_conv_list(p);
+    int32_t bottom = ui_conv_bottom(p);
+    lv_obj_update_layout(p->root);
+    lv_area_t ba, la;
+    lv_obj_get_coords(b, &ba);
+    lv_obj_get_coords(list, &la);
+
+    s.page = p;
+    s.action = -1;
+    s.m = *m;
+    s.m.text = text_dup(m->text ? m->text : "", m->len);
+    s.tail_right = m->out;
+    s.pic = lv_snapshot_take(b, LV_COLOR_FORMAT_ARGB8888);
+
+    lv_obj_t *ov = ui_box(p->root);
+    s.ov = ov;
+    lv_obj_set_ignore_layout(ov, true);
+    lv_obj_set_size(ov, UI_W, bottom);
+    lv_obj_set_pos(ov, 0, 0);
+    lv_obj_set_style_bg_color(ov, UI_COL(UI_C_DIM), 0);
+    lv_obj_set_style_bg_opa(ov, DIM_OPA, 0);
+    lv_obj_set_clickable(ov, true);
+    lv_obj_add_event_cb(ov, dim_tapped, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ov, ov_deleted, LV_EVENT_DELETE, NULL);
+
+    /* the bubble, as far as the list shows it */
+    lv_obj_t *clip = ui_box(ov);
+    int32_t cy0 = la.y1, cy1 = LV_MIN(la.y2, bottom - 1);
+    lv_obj_set_pos(clip, 0, cy0);
+    lv_obj_set_size(clip, UI_W, cy1 - cy0 + 1);
+    if (s.pic) {
+        lv_obj_t *im = lv_image_create(clip);
+        lv_image_set_src(im, s.pic);
+        lv_obj_set_pos(im, ba.x1, ba.y1 - cy0);
+    }
+    lv_obj_t *rim = ui_box(clip);
+    lv_obj_set_pos(rim, ba.x1 - 1, ba.y1 - 1 - cy0);
+    lv_obj_set_size(rim, lv_area_get_width(&ba) + 2, lv_area_get_height(&ba) + 2);
+    lv_obj_add_event_cb(rim, rim_draw, LV_EVENT_DRAW_POST, NULL);
+
+    lv_obj_t *box = ui_box(ov);
+    s.box = box;
+    lv_obj_set_size(box, BOX_W, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(box, BOX_R, 0);
+    lv_obj_set_style_bg_color(box, UI_COL(C_GROUND), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(box, 1, 0);
+    lv_obj_set_style_border_color(box, UI_COL(C_EDGE), 0);
+    lv_obj_set_style_pad_all(box, 4, 0);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_clickable(box, true);
+    bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
+    if (words) entry(box, A_COPY, &ui_img_m20_copy, S_COPY, C_LABEL);
+    entry(box, A_INFO, &ui_img_m20_info, S_MENU_INFO, C_LABEL);
+    if (m->id[0]) {
+        entry(box, A_SELECT, &ui_img_m20_select, S_SELECT, C_LABEL);
+        lv_obj_t *l = ui_box(box);
+        lv_obj_set_size(l, lv_pct(100), 1);
+        lv_obj_set_style_bg_color(l, UI_COL(C_EDGE), 0);
+        lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+        entry(box, A_DELETE, &ui_img_m20_trash, S_DELETE, C_DELETE);
+    }
+    lv_obj_update_layout(ov);
+    int32_t h = lv_obj_get_height(box);
+    int32_t low = bottom - ui_statusbar_over() - GAP;
+    int32_t top = LV_MAX(ba.y1, la.y1), end = LV_MIN(ba.y2 + 1, la.y2 + 1);
+    int32_t y = end + GAP;
+    if (y + h > low) y = top - GAP - h;
+    if (y < HEAD_H + GAP) y = low - h;          /* a bubble as tall as the chat: over it */
+    int32_t x = m->out ? ba.x2 + 1 - BOX_W : ba.x1;
+    lv_obj_set_pos(box, LV_CLAMP(SIDE, x, UI_W - SIDE - BOX_W), y);
+    lv_obj_update_layout(ov);
+    lv_obj_set_hidden(ov, true);
+    ESP_LOGI(TAG, "message menu [%d], %s", m->slot, m->out ? "own" : "received");
+    lv_obj_t *el[1] = { box };
+    if (!fade(p, show_change, el, 1, "message menu opens")) {
+        lv_obj_set_hidden(ov, false);
+        return;
+    }
+    s.after = lv_timer_create(opened_cb, 30, NULL);
+}
+
+/* ---- a bubble's events ---- */
+
+static void held(lv_event_t *e)
+{
+    lv_obj_t *b = lv_event_get_user_data(e);
+    lv_indev_t *in = lv_indev_active();
+    if (in) lv_indev_wait_release(in);      /* no tap with the lift: a link, a secret, "Tap to join" */
+    open_menu(b);
+}
+
+static void bubble_tapped(lv_event_t *e)
+{
+    (void)e;
+    ui_page_t *p = ui_nav_top();
+    if (p && p->def == &ui_pg_conv) ui_conv_rest(p);    /* as a tap beside the bubbles */
+}
+
+static void bubble_gone(lv_event_t *e)
+{
+    msg_t *m = lv_event_get_user_data(e);
+    text_free(m);
+    lv_free(m);
+}
+
+static msg_t *msg_of(lv_obj_t *b)
+{
+    uint32_t n = lv_obj_get_event_count(b);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_event_dsc_t *d = lv_obj_get_event_dsc(b, i);
+        if (lv_event_dsc_get_cb(d) == bubble_gone) return lv_event_dsc_get_user_data(d);
+    }
+    return NULL;
+}
+
+/* b and everything in it that takes a press: links and secrets too */
+static void hold_on(lv_obj_t *o, lv_obj_t *b)
+{
+    if (lv_obj_is_clickable(o)) lv_obj_add_event_cb(o, held, LV_EVENT_LONG_PRESSED, b);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) hold_on(lv_obj_get_child(o, (int32_t)i), b);
+}
+
+static msg_t *attach(lv_obj_t *b, int slot, const char *text, size_t len)
+{
+    msg_t *m = lv_malloc_zeroed(sizeof(*m));
+    if (!m) return NULL;
+    m->slot = slot;
+    m->text = text_dup(text, len);
+    m->len = m->text ? len : 0;
+    lv_obj_add_event_cb(b, bubble_gone, LV_EVENT_DELETE, m);
+    bool was = lv_obj_is_clickable(b);
+    lv_obj_set_clickable(b, true);
+    if (!was) lv_obj_add_event_cb(b, bubble_tapped, LV_EVENT_CLICKED, NULL);
+    hold_on(b, b);
+    return m;
+}
+
+void ui_msg_menu_attach(lv_obj_t *b, int slot, const history_message_t *h)
+{
+    if (!b || (h->flags & HISTORY_FLAG_INFO)) return;
+    msg_t *m = attach(b, slot, h->text, strnlen(h->text, sizeof(h->text)));
+    if (!m) return;
+    m->out = h->direction == HISTORY_DIR_SENT;
+    m->flags = h->flags;
+    m->status = h->delivery_status;
+    m->ts = h->timestamp;
+    memcpy(m->id, h->msg_id, sizeof(m->id));
+    m->id[sizeof(m->id) - 1] = '\0';
+}
+
+void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts)
+{
+    if (!b) return;
+    msg_t *m = attach(b, slot, text, strlen(text));
+    if (!m) return;
+    m->out = m->fresh = true;
+    m->status = HISTORY_STATUS_PENDING;
+    m->ts = ts;
+}
+
+/* ======================================================================
+ * Select: several messages
+ * ====================================================================*/
+
+static int sel_find(const char *id)
+{
+    for (int i = 0; i < s_sel.n; i++)
+        if (!strcmp(s_sel.id[i], id)) return i;
+    return -1;
+}
+
+static void mark_paint(lv_obj_t *mark, bool on)
+{
+    lv_obj_set_style_border_width(mark, on ? 2 : 1, 0);
+    lv_obj_set_style_border_color(mark, UI_COL(C_RIM), 0);
+    lv_obj_set_style_border_opa(mark, on ? LV_OPA_COVER : LV_OPA_30, 0);
+    lv_obj_set_style_bg_opa(mark, on ? LV_OPA_20 : LV_OPA_TRANSP, 0);
+}
+
+static void sel_paint(void)
+{
+    char t[48];
+    snprintf(t, sizeof(t), ui_str(S_N_SELECTED), s_sel.n);
+    lv_label_set_text(s_sel.count, t);
+    lv_opa_t opa = s_sel.n ? LV_OPA_COVER : LV_OPA_40;
+    lv_obj_set_style_opa(s_sel.copy, opa, 0);
+    lv_obj_set_style_opa(s_sel.del, opa, 0);
+}
+
+static void mark_tapped(lv_event_t *e)
+{
+    lv_obj_t *mark = lv_event_get_current_target(e);
+    msg_t *m = msg_of(lv_event_get_user_data(e));
+    if (!m || !s_sel.page || ui_nav_busy()) return;
+    int i = sel_find(m->id);
+    if (i >= 0) {
+        s_sel.n--;
+        memmove(s_sel.id[i], s_sel.id[i + 1], (size_t)(s_sel.n - i) * sizeof(s_sel.id[0]));
+    } else if (s_sel.n < SEL_MAX) {
+        memcpy(s_sel.id[s_sel.n++], m->id, sizeof(m->id));
+    }
+    mark_paint(mark, i < 0);
+    sel_paint();
+}
+
+/* the bubble of list child i, if it is a text message with an id */
+static lv_obj_t *bubble_at(lv_obj_t *list, int32_t i, lv_obj_t **row)
+{
+    lv_obj_t *r = lv_obj_get_child(list, i);
+    if (!r || !lv_obj_get_child_count(r)) return NULL;
+    lv_obj_t *b = lv_obj_get_child(r, 0);
+    if (row) *row = r;
+    return msg_of(b) ? b : NULL;
+}
+
+static bool is_mark(lv_obj_t *o)
+{
+    uint32_t n = lv_obj_get_event_count(o);
+    for (uint32_t i = 0; i < n; i++)
+        if (lv_event_dsc_get_cb(lv_obj_get_event_dsc(o, i)) == mark_tapped) return true;
+    return false;
+}
+
+static void marks_remove(lv_obj_t *list)
+{
+    for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(list); i++) {
+        lv_obj_t *r = lv_obj_get_child(list, i);
+        for (int32_t k = (int32_t)lv_obj_get_child_count(r) - 1; k >= 0; k--) {
+            lv_obj_t *o = lv_obj_get_child(r, k);
+            if (is_mark(o)) lv_obj_delete(o);
+        }
+    }
+}
+
+static void marks_put(ui_page_t *p)
+{
+    lv_obj_t *list = ui_conv_list(p);
+    lv_obj_update_layout(p->root);
+    for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(list); i++) {
+        lv_obj_t *r, *b = bubble_at(list, i, &r);
+        if (!b) continue;
+        msg_t *m = msg_of(b);
+        if (!m->id[0]) continue;
+        ui_overflow(r, 3);
+        lv_obj_t *mark = ui_box(r);
+        lv_obj_set_ignore_layout(mark, true);
+        /* its border lies around the bubble, on the dark chat: a gold border
+         * on a gold bubble would not show */
+        lv_obj_set_pos(mark, lv_obj_get_x(b) - 3, lv_obj_get_y(b) - 3);
+        lv_obj_set_size(mark, lv_obj_get_width(b) + 6, lv_obj_get_height(b) + 6);
+        lv_obj_set_style_radius(mark, 21, 0);
+        lv_obj_set_style_bg_color(mark, UI_COL(C_RIM), 0);
+        lv_obj_set_clickable(mark, true);
+        lv_obj_add_event_cb(mark, mark_tapped, LV_EVENT_CLICKED, b);
+        mark_paint(mark, sel_find(m->id) >= 0);
+    }
+}
+
+static void sel_layers_gone(void)
+{
+    if (s_sel.head) lv_obj_delete(s_sel.head);
+    if (s_sel.bar) lv_obj_delete(s_sel.bar);
+    s_sel.head = s_sel.bar = s_sel.count = s_sel.copy = s_sel.del = NULL;
+}
+
+static void sel_hide_change(ui_page_t *p)
+{
+    marks_remove(ui_conv_list(p));
+    sel_layers_gone();
+}
+
+static void sel_end(void)
+{
+    ui_page_t *p = s_sel.page;
+    if (!p) return;
+    if (ui_nav_top() == p && !ui_nav_busy()) {
+        if (fade(p, sel_hide_change, NULL, 0, "selection closes") && !s.after)
+            s.after = lv_timer_create(opened_cb, 30, NULL);
+    } else {
+        sel_hide_change(p);
+    }
+    s_sel.page = NULL;
+    s_sel.n = 0;
+}
+
+/* the chosen messages' words, oldest first, a blank line between them */
+static void sel_copy(lv_event_t *e)
+{
+    (void)e;
+    ui_page_t *p = s_sel.page;
+    if (!p || !s_sel.n || ui_nav_busy()) return;
+    lv_obj_t *list = ui_conv_list(p);
+    size_t cap = 1;
+    for (int pass = 0; pass < 2; pass++) {
+        char *out = pass ? heap_caps_malloc(cap, MALLOC_CAP_SPIRAM) : NULL;
+        if (pass && !out) break;
+        size_t at = 0;
+        for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(list); i++) {
+            lv_obj_t *b = bubble_at(list, i, NULL);
+            msg_t *m = b ? msg_of(b) : NULL;
+            if (!m || !m->id[0] || !m->text || !m->len || (m->flags & HISTORY_FLAG_DELETED) || sel_find(m->id) < 0)
+                continue;
+            if (!pass) {
+                cap += m->len + 2;
+            } else if (at + m->len + 3 <= cap) {
+                if (at) {
+                    out[at++] = '\n';
+                    out[at++] = '\n';
+                }
+                memcpy(out + at, m->text, m->len);
+                at += m->len;
+            }
+        }
+        if (pass) {
+            out[at] = '\0';
+            bool ok = at && ui_clip_set(out);
+            memset(out, 0, cap);
+            heap_caps_free(out);
+            ui_toast(ui_str(ok ? S_LINK_COPIED : S_ST_FAILED));
+        }
+    }
+    sel_end();
+}
+
+/* removals the core's queue has no room for yet */
+static struct {
+    lv_timer_t *t;
+    int slot, n, tries;
+    char id[SEL_MAX][HISTORY_MSG_ID_MAX];
+} s_rm;
+
+static void rm_cb(lv_timer_t *t)
+{
+    while (s_rm.n && smp_request_history_remove(s_rm.slot, s_rm.id[s_rm.n - 1])) {
+        s_rm.n--;
+        s_rm.tries = 0;
+    }
+    if (s_rm.n && ++s_rm.tries < 50) return;
+    if (s_rm.n) ui_toast(ui_str(S_ST_FAILED));
+    s_rm.n = 0;
+    lv_timer_delete(t);
+    s_rm.t = NULL;
+    /* the chat as it is stored now (date lines, the newest at the top of
+     * the batch) */
+    ui_page_t *p = ui_nav_top();
+    if (p && p->def == &ui_pg_conv) smp_request_load_history(s_rm.slot);
+}
+
+static void sel_delete_confirmed(void *user)
+{
+    (void)user;
+    ui_page_t *p = s_sel.page;
+    if (!p || !s_sel.n || s_rm.t) return;
+    s_rm.slot = s_sel.slot;
+    s_rm.n = s_sel.n;
+    s_rm.tries = 0;
+    memcpy(s_rm.id, s_sel.id, sizeof(s_rm.id[0]) * (size_t)s_sel.n);
+    ESP_LOGI(TAG, "%d message(s) of [%d] deleted for me", s_sel.n, s_sel.slot);
+    if (s_sel.n == 1) {
+        char id[HISTORY_MSG_ID_MAX];
+        memcpy(id, s_sel.id[0], sizeof(id));
+        sel_end();
+        if (smp_request_history_remove(s_rm.slot, id)) {
+            s_rm.n = 0;
+            ui_conv_remove_msg(p, id);
+            return;
+        }
+    } else {
+        sel_end();
+    }
+    /* several: their rows go when the history has been read again */
+    s_rm.t = lv_timer_create(rm_cb, 120, NULL);
+}
+
+static void sel_delete(lv_event_t *e)
+{
+    (void)e;
+    ui_page_t *p = s_sel.page;
+    if (!p || !s_sel.n || ui_nav_busy()) return;
+    char title[64];
+    if (s_sel.n == 1) snprintf(title, sizeof(title), "%s", ui_str(S_MSG_DEL_T));
+    else snprintf(title, sizeof(title), ui_str(S_MSG_DEL_N_T), s_sel.n);
+    lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, title, ui_str(s_sel.n == 1 ? S_MSG_DEL_TEXT : S_MSG_DEL_N_TEXT),
+                            ui_str(S_MSG_DEL_ME), true, sel_delete_confirmed, NULL);
+    ui_sheet_dim_closes(sh);
+}
+
+static void sel_cancel(lv_event_t *e)
+{
+    (void)e;
+    if (!ui_nav_busy()) sel_end();
+}
+
+static lv_obj_t *bar_button(lv_obj_t *bar, int32_t x, const lv_image_dsc_t *icon, ui_str_t text, uint32_t color,
+                            lv_event_cb_t cb)
+{
+    lv_obj_t *r = ui_box(bar);
+    lv_obj_set_pos(r, x, 0);
+    lv_obj_set_size(r, UI_W / 2, BAR_H);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 12, 0);
+    lv_obj_set_clickable(r, true);
+    ui_style_pressable(r, C_PRESSED);
+    lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, NULL);
+    ui_icon(r, icon, 20);
+    ui_label(r, UI_F_SUB, color, 20, ui_str(text));
+    return r;
+}
+
+static void sel_show_change(ui_page_t *p)
+{
+    lv_obj_t *h = ui_box(p->root);
+    s_sel.head = h;
+    lv_obj_set_ignore_layout(h, true);
+    lv_obj_set_pos(h, 0, 0);
+    lv_obj_set_size(h, UI_W, HEAD_H);
+    lv_obj_set_style_bg_color(h, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(h, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(h, 1, 0);
+    lv_obj_set_style_border_color(h, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_clickable(h, true);
+    lv_obj_t *x = ui_box(h);
+    lv_obj_set_size(x, 60, 60);
+    lv_obj_align(x, LV_ALIGN_LEFT_MID, 8, 0);
+    lv_obj_set_clickable(x, true);
+    lv_obj_add_event_cb(x, sel_cancel, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *xi = lv_image_create(x);
+    lv_image_set_src(xi, &ui_img_x_22);
+    lv_obj_center(xi);
+    ui_a11y_name(x, ui_str(S_CANCEL));
+    s_sel.count = ui_label(h, UI_F_HEAD, UI_C_TEXT, 22, "");
+    lv_obj_align(s_sel.count, LV_ALIGN_LEFT_MID, 76, 0);
+
+    lv_obj_t *bar = ui_box(p->root);
+    s_sel.bar = bar;
+    lv_obj_set_ignore_layout(bar, true);
+    lv_obj_set_pos(bar, 0, ui_conv_bottom(p) - ui_statusbar_lift() - BAR_H);
+    lv_obj_set_size(bar, UI_W, BAR_H);
+    lv_obj_set_style_bg_color(bar, UI_COL(C_GROUND), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_border_color(bar, UI_COL(C_EDGE), 0);
+    lv_obj_set_clickable(bar, true);
+    s_sel.copy = bar_button(bar, 0, &ui_img_m20_copy, S_COPY, C_LABEL, sel_copy);
+    s_sel.del = bar_button(bar, UI_W / 2, &ui_img_m20_trash, S_DELETE, C_DELETE, sel_delete);
+    sel_paint();
+    marks_put(p);
+}
+
+/* the keyboard goes down first; then the selection comes */
+static void sel_wait(lv_timer_t *t)
+{
+    ui_page_t *p = s_sel.page;
+    if (p && ui_nav_top() == p && ui_nav_busy()) return;
+    lv_timer_delete(t);
+    s.after = NULL;
+    if (!p || ui_nav_top() != p) {
+        s_sel.page = NULL;
+        s_sel.n = 0;
+        return;
+    }
+    if (!fade(p, sel_show_change, NULL, 0, "selection opens")) return;
+    s.after = lv_timer_create(opened_cb, 30, NULL);
+}
+
+static void sel_start(ui_page_t *p, int slot, const char *first)
+{
+    if (s_sel.page || !first[0]) return;
+    s_sel.page = p;
+    s_sel.slot = slot;
+    s_sel.n = 1;
+    memcpy(s_sel.id[0], first, sizeof(s_sel.id[0]));
+    ui_conv_rest(p);
+    s.after = lv_timer_create(sel_wait, 30, NULL);
+}
+
+void ui_msg_menu_rendered(ui_page_t *p)
+{
+    if (s_sel.page != p || !s_sel.head) return;
+    marks_put(p);
+}
+
+/* ---- out ---- */
+
+bool ui_msg_menu_shows(void)
+{
+    return s.ov || s_sel.page;
+}
+
+bool ui_msg_menu_escape(void)
+{
+    ui_page_t *top = ui_nav_top();
+    if (menu_shows() && top == s.page) {
+        down(-1);
+        return true;
+    }
+    if (s_sel.page && top == s_sel.page) {
+        if (!ui_nav_busy()) sel_end();
+        return true;
+    }
+    return false;
+}
+
+void ui_msg_menu_drop(void)
+{
+    if (s.after) lv_timer_delete(s.after);
+    s.after = NULL;
+    s.action = -1;
+    if (s.ov || s_sel.page) ui_home_fps(NULL, false);
+    if (s.ov) lv_obj_delete(s.ov);
+    text_free(&s.m);
+    memset(&s.m, 0, sizeof(s.m));
+    if (s_sel.page) {
+        ui_page_t *p = s_sel.page;
+        sel_hide_change(p);
+        s_sel.page = NULL;
+        s_sel.n = 0;
+    }
+}
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+bool ui_msg_menu_test(int k)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || k < 1) return false;
+    lv_obj_t *list = ui_conv_list(p);
+    for (int32_t i = (int32_t)lv_obj_get_child_count(list) - 1; i >= 0; i--) {
+        lv_obj_t *b = bubble_at(list, i, NULL);
+        if (!b || --k) continue;
+        open_menu(b);
+        return true;
+    }
+    return false;
+}
+#endif

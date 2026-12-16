@@ -1,0 +1,59 @@
+/**
+ * SimpleGo - ui_msg_menu.h
+ * Phone 23: the menu of a long press on a text message, and the
+ * selection of several messages it opens. Registry row ui.message_menu.
+ *
+ * The message stays where it is, lifted out of the dimmed chat with a
+ * 1 u gold rim; its actions come up under or over it. An entry is here
+ * only when the function behind it exists: Copy, Info, Select, and
+ * Delete (for me). A file's long press is ui_files.c's sheet.
+ *
+ * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
+ * SPDX-License-Identifier: AGPL-3.0
+ */
+#ifndef UI_MSG_MENU_H
+#define UI_MSG_MENU_H
+
+#include "ui_nav.h"
+#include "simplego_core.h"
+
+/** The bubble b of message m of contact slot answers a long press. Its
+ *  text is copied and wiped when b is deleted. */
+void ui_msg_menu_attach(lv_obj_t *b, int slot, const history_message_t *m);
+
+/** The same for an own message just sent: it has no id until the history
+ *  is loaded again, so no Delete yet */
+void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts);
+
+/** Back, or a GO tap: the menu or the selection goes away; false when
+ *  neither shows */
+bool ui_msg_menu_escape(void);
+
+/** The menu and the selection are gone without moving (the page goes, or
+ *  something else takes the screen) */
+void ui_msg_menu_drop(void);
+
+/** The menu or the selection shows */
+bool ui_msg_menu_shows(void);
+
+/** The conversation built its rows again: the selection marks them again */
+void ui_msg_menu_rendered(ui_page_t *p);
+
+/* ---- what the conversation (ui_conv.c) does for the menu ---- */
+
+/** The message list */
+lv_obj_t *ui_conv_list(ui_page_t *p);
+/** The page's lower edge: the Dock's top, or the screen's */
+int32_t ui_conv_bottom(ui_page_t *p);
+/** The keyboard, the palette or the tiles go down */
+void ui_conv_rest(ui_page_t *p);
+/** The row of message id leaves the list */
+void ui_conv_remove_msg(ui_page_t *p, const char *id);
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/** Tests: a long press on the k-th message with a menu from the bottom
+ *  (1: the newest); false when there is none */
+bool ui_msg_menu_test(int k);
+#endif
+
+#endif /* UI_MSG_MENU_H */

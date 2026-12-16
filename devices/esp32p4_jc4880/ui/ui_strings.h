@@ -609,6 +609,9 @@ typedef enum {
     S_SP_CHAT1, S_SP_CHATN, S_SP_FILE1, S_SP_FILEN,
     /* Phone 23: the long press on a chat */
     S_MENU_MARK_READ, S_MENU_CONTACT_INFO,
+    /* Phone 23: the long press on a message */
+    S_MENU_INFO, S_MSG_INFO_T, S_MSG_SENT_AT, S_MSG_RECV_AT,
+    S_MSG_DEL_ME, S_MSG_DEL_T, S_MSG_DEL_TEXT, S_MSG_DEL_N_T, S_MSG_DEL_N_TEXT,
     S_COUNT
 } ui_str_t;
 

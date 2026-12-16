@@ -81,6 +81,7 @@
 #include "ui_strings.h"
 #include "screens/ui_screens.h"
 #include "screens/ui_chat_menu.h"
+#include "screens/ui_msg_menu.h"
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
@@ -1323,6 +1324,8 @@ static bool do_open(const char *s)
         ui_chat_menu_open(ui_nav_top(), idx);
         return true;
     }
+    /* "open msg K": the long press on the open chat's K-th message from the bottom */
+    if (sscanf(s, "msg %d", &idx) == 1) return ui_msg_menu_test(idx);
     return false;
 }
 

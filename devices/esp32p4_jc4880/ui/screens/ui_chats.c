@@ -22,6 +22,7 @@
 #include "ui_apps.h"
 #include "ui_spaces.h"
 #include "ui_chat_menu.h"
+#include "ui_msg_menu.h"
 #include "sg_files.h"
 #include "sg_profile.h"
 
@@ -52,8 +53,9 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
     if (!top) return;
     /* the chat menu shows: a GO tap puts it away */
     if (gesture == UI_GO_TAP && ui_chat_menu_close()) return;
-    /* anything else takes the screen: without it */
+    /* anything else takes the screen: without the long-press menus */
     ui_chat_menu_drop();
+    if (!(top->go == UI_GO_CHAT && (gesture == UI_GO_TAP || gesture == UI_GO_HOLD))) ui_msg_menu_drop();
     if (gesture == UI_GO_DOUBLE) {
         /* the calculator lock: lock now (nothing without it) */
         if (sg_profile_calc_enabled()) ui_lock_now();

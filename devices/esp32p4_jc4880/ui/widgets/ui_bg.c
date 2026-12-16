@@ -63,6 +63,7 @@
 static const char *TAG = "UI_BG";
 
 #define FRAME_MS        33              /* about 30 frames a second */
+#define TPL_FRAME_MS    16              /* template release 1: the Dock's sky at 60 */
 #define SYNC_CHUNK      (8 * 1024)      /* bytes per cache write-back step */
 #define ALIGN           128             /* the PSRAM cache line */
 #define TWO_PI          6.2831853f
@@ -91,7 +92,8 @@ enum {
     SPR_STAR = 0,               /* 8 sizes without halo */
     SPR_HALO = 8,               /* 8 sizes with the halo */
     SPR_SPARK = 16,             /* 4 sizes of gold sparks with their glow */
-    SPR_N = 20,
+    SPR_TPL = 20,               /* template release 1: 8 sizes with the Dock's glow */
+    SPR_N = 28,
 };
 
 typedef struct {
@@ -103,6 +105,7 @@ static spr_t s_spr[SPR_N][16];
 
 static float spr_radius(int cls)
 {
+    if (cls >= SPR_TPL) return 0.35f + (cls - SPR_TPL) * (1.35f / 7.0f);
     if (cls >= SPR_SPARK) return 0.5f + (cls - SPR_SPARK) * 0.233f;   /* 1 to 2.4 px wide */
     return 0.35f + (cls % 8) * (1.35f / 7.0f);
 }
@@ -113,9 +116,11 @@ static const spr_t *spr_get(int cls, int q)
     if (s->a) return s;
     float r = spr_radius(cls);
     bool halo = cls >= SPR_HALO && cls < SPR_SPARK;
-    bool spark = cls >= SPR_SPARK;
+    bool spark = cls >= SPR_SPARK && cls < SPR_TPL;
+    bool tpl = cls >= SPR_TPL;
     float ext = r + 1.0f;
     if (halo) ext = 4.5f * r + 1.0f;      /* the halo under 2 levels beyond */
+    if (tpl) ext = 5.0f * r + 1.0f;
     if (spark) ext = r + 5.0f;
     int R = (int)ceilf(ext);
     int n = 2 * R + 2;          /* one more for the offset */
@@ -140,6 +145,12 @@ static const spr_t *spr_get(int cls, int q)
                 /* box-shadow 0 0 4r 0.4r at .35: a disc of 1.4 r blurred
                  * with sigma 2 r, its peak 1 - e^(-1.96/8) of .35 */
                 v += 0.076f * expf(-d * d / (8.98f * r * r));
+            }
+            if (tpl) {
+                /* template release 1: box-shadow 0 0 (2 x size) (0.4 x size)
+                 * at .35, size = 2r: a disc of 1.8 r blurred with sigma 2 r,
+                 * its peak 1 - e^(-3.24/8) of .35 */
+                v += 0.1166f * expf(-d * d / (9.62f * r * r));
             }
             if (spark) {
                 /* box-shadow 0 0 4px at .6: the disc blurred with sigma
@@ -175,6 +186,7 @@ typedef struct {
     float x, y, vx, vy;         /* px, px per ms */
     float life, max, len;       /* ms, ms, px */
     bool gold;
+    bool tpl;                   /* the Dock's (template release 1): a plain line */
 } meteor_t;
 
 typedef struct {
@@ -230,6 +242,14 @@ static inline uint8_t *ROW(const bg_view_t *v, int y)
 {
     if (v->nchunk) return v->chunk[y / STRIP_ROWS] + (size_t)(y % STRIP_ROWS) * v->stride;
     return v->px + (size_t)y * v->stride;
+}
+/* Template release 1, section 2: the Dock's starry sky has the template's
+ * own values (no nebula, no gold, 32 stars per 480 x 104, its sizes,
+ * colours, twinkle and shooting star) and moves at 60 frames a second. A
+ * conversation's sky and the previews stay as they were. */
+static inline bool tpl_sky(const bg_view_t *v)
+{
+    return v->role == ROLE_DOCK && v->kind == UI_BG_STARS;
 }
 static const p4_holder_t s_holder;      /* Phone 19w: the broker's holder (below) */
 struct bg_view;
@@ -369,6 +389,41 @@ static void spark_new(bg_view_t *v, spark_t *s, uint32_t *seed, bool anywhere)
     s->cls = (uint8_t)(SPR_SPARK + (rnd32(seed) & 3));
 }
 
+/* Template release 1, section 2: about 32 stars per 480 x 104 u; sizes
+ * (diameter) 75 % 0.7 to 1.3 u, 18 % 1.4 to 2.2 u, 7 % 2.4 to 3.2 u (these
+ * with their glow); white 50 %, #D6E2FF 30 %, #BED2FF 10 %, #FFECC8 10 %;
+ * alpha 0.45 to 0.98; twinkle 0.45 to 1, alternating, 2.4 to 6.4 s a way */
+static void tpl_stars(bg_view_t *v, uint32_t *seed)
+{
+    static const uint32_t T[4] = { 0xFFFFFF, 0xD6E2FF, 0xBED2FF, 0xFFECC8 };
+    v->kind = UI_BG_STARS;
+    v->n_stars = (int)lroundf((float)v->w * (float)v->h * 32.0f / (480.0f * 104.0f));
+    v->stars = heap_caps_malloc(sizeof(star_t) * v->n_stars, MALLOC_CAP_SPIRAM);
+    for (int i = 0; v->stars && i < v->n_stars; i++) {
+        star_t *s = &v->stars[i];
+        float c = rndf(seed, 0, 1), d;
+        bool glow = false;
+        if (c < 0.75f) {
+            d = rndf(seed, 0.7f, 1.3f);
+        } else if (c < 0.93f) {
+            d = rndf(seed, 1.4f, 2.2f);
+        } else {
+            d = rndf(seed, 2.4f, 3.2f);
+            glow = true;
+        }
+        s->x = rndf(seed, -6, v->w + 6.0f);
+        s->y = rndf(seed, -4, v->h + 4.0f);
+        s->a = (uint8_t)(rndf(seed, 0.45f, 0.98f) * 255);
+        s->w = 3.14159265f / rndf(seed, 2.4f, 6.4f);
+        s->ph = rndf(seed, 0, TWO_PI);
+        float t = rndf(seed, 0, 1);
+        bgr(T[t < 0.5f ? 0 : t < 0.8f ? 1 : t < 0.9f ? 2 : 3], s->col);
+        int k = (int)lroundf((d * 0.5f - 0.35f) / 1.35f * 7.0f);
+        k = k < 0 ? 0 : k > 7 ? 7 : k;
+        s->cls = (uint8_t)((glow ? SPR_TPL : SPR_STAR) + k);
+    }
+}
+
 static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
 {
     free_parts(v);
@@ -400,7 +455,9 @@ static bool build(bg_view_t *v, ui_bg_kind_t kind, int strength)
     v->row_set = heap_caps_calloc((size_t)v->h, 1, MALLOC_CAP_SPIRAM);
     v->set_next = 0;
     uint32_t seed = v->seed;
-    if (kind == UI_BG_STARS) {
+    if (kind == UI_BG_STARS && v->role == ROLE_DOCK) {
+        tpl_stars(v, &seed);
+    } else if (kind == UI_BG_STARS) {
         v->n_stars = (int)((v->w + 12) * (v->h + 8) / STAR_AREA[v->role]);
         v->stars = heap_caps_malloc(sizeof(star_t) * v->n_stars, MALLOC_CAP_SPIRAM);
         for (int i = 0; v->stars && i < v->n_stars; i++) {
@@ -497,6 +554,7 @@ static void motion_now(struct motion *m)
 static int blobs_of(const bg_view_t *v, const struct motion *m, blob_t *b)
 {
     float W = (float)v->w, H = (float)v->h;
+    if (tpl_sky(v)) return 0;          /* template release 1: no nebula */
     if (v->kind == UI_BG_STARS) {
         float k = 0.7f + 0.3f * swing(m->breath_u);
         b[0] = (blob_t){ 0.82f * W, 0.30f * H, 0.60f * W, 1.20f * H, { 0 }, 0.16f * k };
@@ -879,6 +937,25 @@ static void meteor_draw(bg_view_t *v, rect_t *out)
     float sp = sqrtf(m->vx * m->vx + m->vy * m->vy);
     float ux = m->vx / sp, uy = m->vy / sp;
     uint8_t col[3];
+    if (m->tpl) {
+        /* template release 1: 70 x 1 u, white at the head to nothing */
+        bgr(0xFFFFFF, col);
+        int steps = (int)(m->len / 0.5f);
+        for (int i = 0; i < steps; i++) {
+            float t = (float)i / steps;
+            int a = (int)(fade * (1.0f - t) * 0.5f * 256);
+            if (a > 0) dot(v, m->x - ux * i * 0.5f, m->y - uy * i * 0.5f, col, a);
+        }
+        float tx = m->x - ux * m->len, ty = m->y - uy * m->len;
+        int x0 = (int)floorf(fminf(m->x, tx)) - 2, x1 = (int)ceilf(fmaxf(m->x, tx)) + 3;
+        int y0 = (int)floorf(fminf(m->y, ty)) - 2, y1 = (int)ceilf(fmaxf(m->y, ty)) + 3;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > v->w) x1 = (int)v->w;
+        if (y1 > v->h) y1 = (int)v->h;
+        if (x0 < x1 && y0 < y1) *out = (rect_t){ (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1 };
+        return;
+    }
     bgr(m->gold ? 0xEACB6B : 0xEBF2FF, col);
     int str = v->strength;
     /* the tail: 0.9 at the head to nothing, 1.4 px wide */
@@ -981,6 +1058,23 @@ static void meteor_start(bg_view_t *v)
         if (H > v->h) H = (float)v->h;
         if (H < 40) return;
     }
+    if (tpl_sky(v)) {
+        /* template release 1: rotate(-155deg), the white head ahead: down
+         * and to the right at 25 degrees, 170 u in 1 s */
+        float a = 25.0f * TWO_PI / 360.0f;
+        m->tpl = true;
+        m->gold = false;
+        m->vx = cosf(a) * 0.17f;
+        m->vy = sinf(a) * 0.17f;
+        m->x = urand(0.05f, 0.65f) * v->w;
+        m->y = urand(-0.2f, 0.25f) * v->h;
+        m->life = 0;
+        m->max = 1000.0f;
+        m->len = 70;
+        m->on = true;
+        return;
+    }
+    m->tpl = false;
     bool left = urand(0, 1) < 0.5f;
     float ang = urand(0.35f, 0.6f), sp = urand(0.16f, 0.24f);
     m->x = left ? urand(-0.1f, 0.5f) * v->w : urand(0.5f, 1.1f) * v->w;
@@ -1001,14 +1095,30 @@ static void meteor_start(bg_view_t *v)
     }
 }
 
+/* template release 1: the Dock's shooting star, one every 18 to 28 s,
+ * only in an area larger than 20000 u^2 */
+static int64_t s_next_dock_us;
+static void dock_meteor_tick(int64_t now)
+{
+    if (!s_next_dock_us) s_next_dock_us = now + (int64_t)(urand(18000, 28000) * 1000.0f);
+    if (now < s_next_dock_us) return;
+    s_next_dock_us = now + (int64_t)(urand(18000, 28000) * 1000.0f);
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (!tpl_sky(v) || !v->px || v->met.on || !shown(v->obj) || v->w * v->h <= 20000) continue;
+        meteor_start(v);
+    }
+}
+
 static void meteor_tick(int64_t now)
 {
     const ui_bg_prefs_t *p = ui_bg_prefs();
     static uint8_t often = 0xFF;
     if (!p->meteors) {
         s_next_meteor_us = 0;
+        s_next_dock_us = 0;
         return;
     }
+    dock_meteor_tick(now);
     /* a new "how often" counts from now, not after the old wait */
     if (!s_next_meteor_us || p->often != often) meteor_plan(now);
     often = p->often;
@@ -1018,7 +1128,9 @@ static void meteor_tick(int64_t now)
     bg_view_t *pick = NULL;
     float total = 0;
     for (bg_view_t *v = s_views; v; v = v->next) {
-        if (v->role == ROLE_TILE || v->kind == UI_BG_OFF || !v->px || v->met.on || !shown(v->obj)) continue;
+        if (v->role == ROLE_TILE || tpl_sky(v) || v->kind == UI_BG_OFF || !v->px || v->met.on ||
+            !shown(v->obj))
+            continue;
         float a = (float)(v->w * v->h);
         total += a;
         if (urand(0, total) < a) pick = v;
@@ -1199,7 +1311,7 @@ static void light_put(bg_view_t *v, int i, const rect_t *clip)
     int str = v->strength;
     if (i < v->n_stars) {
         star_t *s = &v->stars[i];
-        float tw = 0.725f + 0.275f * sinf(s->ph);
+        float tw = 0.725f + 0.275f * sinf(s->ph);       /* 0.45 to 1 */
         put(v, s->cls, s->x + v->drift_x, s->y + v->drift_y, s->col, (int)(s->a * tw * str / 255.0f),
             clip ? &dummy : &v->last[i], clip);
     } else {
@@ -1388,10 +1500,23 @@ static void frame_cb(lv_timer_t *t)
     }
     if (s_drift_u >= 1) s_drift_u -= 1;
     if (s_breath_u >= 1) s_breath_u -= 1;
-    bool any = false;
+    bool any = false, fast = false;
     int64_t t0 = esp_timer_get_time();
     meteor_tick(now);
+    /* template release 1: the timer runs at 60 while the Dock's sky shows;
+     * every other layer keeps its 30 (its time adds up between its turns) */
+    static float s_slow_ms;
+    s_slow_ms += dt;
+    bool slow_turn = s_slow_ms >= FRAME_MS - 4;
+    float slow_dt = s_slow_ms;
+    if (slow_turn) s_slow_ms = 0;
     for (bg_view_t *v = s_views; v; v = v->next) {
+        bool tpl = tpl_sky(v);
+        if (!tpl && !slow_turn && !v->released) {
+            if (v->kind != UI_BG_OFF && v->px && shown(v->obj)) any = true;
+            continue;
+        }
+        float vdt = tpl ? dt : slow_dt;
         if (v->released) {
             /* Phone 19w: made again before it shows (p4_broker_before_show);
              * if that found no room, again here once a second */
@@ -1416,18 +1541,20 @@ static void frame_cb(lv_timer_t *t)
         }
         if (k == UI_BG_OFF || !v->px || !shown(v->obj)) continue;
         any = true;
+        fast = fast || tpl_sky(v);
         meteor_t *m = &v->met;
         /* it flies once it shows (an aurora's waits for its base) */
-        if (m->on && (m->life += dt) > 0) {
-            m->x += m->vx * dt;
-            m->y += m->vy * dt;
+        if (m->on && (m->life += vdt) > 0) {
+            m->x += m->vx * vdt;
+            m->y += m->vy * vdt;
         }
         if (v->role == ROLE_CHAT) {
-            chat_tick(v, dt);
+            chat_tick(v, vdt);
             continue;
         }
-        render(v, dt, false);
+        render(v, vdt, false);
     }
+    lv_timer_set_period(s_timer, fast ? TPL_FRAME_MS : FRAME_MS);
     if (s_m.on && any) {
         uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
         s_m.sky_us += us;

@@ -315,9 +315,11 @@ bool sl_find(const char *text, size_t *off, size_t *len);
                                       * records) and is shown as it is */
 #define HISTORY_FLAG_REMOVED  0x10   /* removed from the chat on this device ("Delete from
                                       * this chat"): text and reactions wiped, never loaded */
+#define HISTORY_FLAG_FORWARDED 0x20  /* Phone 23b: sent or received marked forwarded */
 
 #define HISTORY_MSG_ID_MAX    32     /* the chat message id (base64url text) + NUL */
 #define HISTORY_REACT_MAX     32     /* the peer's reactions: emoji, space separated + NUL */
+#define HISTORY_QUOTE_MAX     160    /* Phone 23b: a reply's quoted text, cut at a character + NUL */
 
 /**
  * One message, as loaded. text[] holds the full message (up to
@@ -334,6 +336,12 @@ typedef struct {
     int32_t   ttl;             // Phone 18s: a disappearing message's time to live (s), 0 none
     int64_t   delete_at;       // Phone 18s: when it goes (Unix s); 0 while its timer has not
                                // started (a received one starts when it is read)
+    /* Phone 23b: a reply quotes quote_id ("" none): the quoted message as
+     * this device sees it (quote_dir HISTORY_DIR_*) and its text, cut */
+    char      quote_id[HISTORY_MSG_ID_MAX];
+    uint8_t   quote_dir;
+    char      quote_text[HISTORY_QUOTE_MAX];
+    char      own_reactions[HISTORY_REACT_MAX];  // Phone 23b: the device's own reactions, as reactions
     char      text[HISTORY_MAX_TEXT];  // UTF-8 message text
 } history_message_t;
 

@@ -102,7 +102,10 @@ typedef struct __attribute__((packed)) {
  * Plaintext payload (v2 files and all v3 records):
  *   direction(1) + delivery_status(1) + timestamp(8) + text_len(2) + text(N)
  *   [extension, v3 records since Phone 07, only when a field is set:
- *    'E' flags(1) id_len(1) msg_id(id_len) react_len(1) reactions(react_len)]
+ *    'E' flags(1) id_len(1) msg_id(id_len) react_len(1) reactions(react_len)
+ *    then, each only when set: 'T' ttl(4) delete_at(8) (Phone 18s),
+ *    'Q' quote_dir(1) id_len(1) quote_id text_len(1) quote_text (Phone 23b),
+ *    'R' len(1) own_reactions (Phone 23b)]
  * Readers ignore bytes after the text they do not know, so older records
  * simply have no extension.
  *

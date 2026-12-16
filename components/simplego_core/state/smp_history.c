@@ -333,15 +333,27 @@ void smp_history_process_pending(void)
 /* Phone 18s, after the 'E' block: 'T' ttl (u32 BE) delete_at (i64 BE) */
 #define HISTORY_TIMED_TAG 'T'
 #define HISTORY_TIMED_LEN 13
+/* Phone 23b, after the 'E' block and 'T' (each only when set; older
+ * firmware stops reading at the first it does not know):
+ *   'Q' dir(1) id_len(1) quote_id text_len(1) quote_text   a reply's quote
+ *   'R' len(1) own_reactions                               the device's reactions */
+#define HISTORY_QUOTE_TAG 'Q'
+#define HISTORY_OWN_TAG   'R'
 
 static bool history_has_timed(const history_message_t *m)
 {
     return m->ttl > 0;
 }
 
+static bool history_has_quote(const history_message_t *m)
+{
+    return m->quote_id[0] != '\0';
+}
+
 static bool history_has_ext(const history_message_t *m)
 {
-    return m->flags != 0 || m->msg_id[0] != '\0' || m->reactions[0] != '\0' || history_has_timed(m);
+    return m->flags != 0 || m->msg_id[0] != '\0' || m->reactions[0] != '\0' || history_has_timed(m) ||
+           history_has_quote(m) || m->own_reactions[0] != '\0';
 }
 
 /* Plaintext of one record into a new buffer (caller wipes and frees). */
@@ -353,6 +365,11 @@ static uint8_t *history_pack(const history_message_t *m, size_t *out_len)
     size_t re_len = strnlen(m->reactions, HISTORY_REACT_MAX - 1);
     size_t ext_len = history_has_ext(m) ? 4 + id_len + re_len : 0;
     if (history_has_timed(m)) ext_len += HISTORY_TIMED_LEN;
+    size_t qid_len = strnlen(m->quote_id, HISTORY_MSG_ID_MAX - 1);
+    size_t qt_len = strnlen(m->quote_text, HISTORY_QUOTE_MAX - 1);
+    size_t own_len = strnlen(m->own_reactions, HISTORY_REACT_MAX - 1);
+    if (history_has_quote(m)) ext_len += 4 + qid_len + qt_len;
+    if (own_len) ext_len += 2 + own_len;
     size_t len = V2_PT_HEADER + text_len + ext_len;
 
     uint8_t *pt = malloc(len);
@@ -378,6 +395,22 @@ static uint8_t *history_pack(const history_message_t *m, size_t *out_len)
             pt[o++] = HISTORY_TIMED_TAG;
             for (int i = 3; i >= 0; i--) pt[o++] = (uint8_t)(((uint32_t)m->ttl >> (i * 8)) & 0xFF);
             for (int i = 7; i >= 0; i--) pt[o++] = (uint8_t)(((uint64_t)m->delete_at >> (i * 8)) & 0xFF);
+        }
+        if (history_has_quote(m)) {
+            pt[o++] = HISTORY_QUOTE_TAG;
+            pt[o++] = m->quote_dir;
+            pt[o++] = (uint8_t)qid_len;
+            memcpy(&pt[o], m->quote_id, qid_len);
+            o += qid_len;
+            pt[o++] = (uint8_t)qt_len;
+            memcpy(&pt[o], m->quote_text, qt_len);
+            o += qt_len;
+        }
+        if (own_len) {
+            pt[o++] = HISTORY_OWN_TAG;
+            pt[o++] = (uint8_t)own_len;
+            memcpy(&pt[o], m->own_reactions, own_len);
+            o += own_len;
         }
     }
     *out_len = o;
@@ -433,6 +466,31 @@ static bool history_unpack(const uint8_t *pt, size_t pt_len, bool has_status,
                     if (t > 0 && t < 0x80000000u) {
                         m->ttl = (int32_t)t;
                         m->delete_at = (int64_t)d;
+                    }
+                    q += HISTORY_TIMED_LEN;
+                }
+                /* Phone 23b: a reply's quote */
+                if (q + 4 <= pt_len && pt[q] == HISTORY_QUOTE_TAG) {
+                    uint8_t dir = pt[q + 1], il = pt[q + 2];
+                    size_t at = q + 3;
+                    if (il > 0 && il < HISTORY_MSG_ID_MAX && at + il + 1 <= pt_len) {
+                        uint8_t tl = pt[at + il];
+                        if (tl < HISTORY_QUOTE_MAX && at + il + 1 + tl <= pt_len) {
+                            memcpy(m->quote_id, &pt[at], il);
+                            m->quote_id[il] = '\0';
+                            m->quote_dir = dir == HISTORY_DIR_SENT ? HISTORY_DIR_SENT : HISTORY_DIR_RECEIVED;
+                            memcpy(m->quote_text, &pt[at + il + 1], tl);
+                            m->quote_text[tl] = '\0';
+                            q = at + il + 1 + tl;
+                        }
+                    }
+                }
+                /* Phone 23b: the device's own reactions */
+                if (q + 2 <= pt_len && pt[q] == HISTORY_OWN_TAG) {
+                    uint8_t ol = pt[q + 1];
+                    if (ol < HISTORY_REACT_MAX && q + 2 + ol <= pt_len) {
+                        memcpy(m->own_reactions, &pt[q + 2], ol);
+                        m->own_reactions[ol] = '\0';
                     }
                 }
             }

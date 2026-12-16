@@ -32,6 +32,7 @@ static const char *TAG = "P4_TOR";
 #include <dirent.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "esp_heap_caps.h"
 #include "freertos/idf_additions.h"
 #include "nvs.h"
@@ -1187,9 +1188,10 @@ void p4_tor_ip(bool up)
 }
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
-/* Test console "tor [cold|dirclear]": the real Tor's state (phase names
- * and numbers only); cold: the next start provisions an empty Guard state;
- * dirclear: the stored directory on the card goes (Tor stopped only) */
+/* Test console "tor [cold|dirclear|data]": the real Tor's state (phase
+ * names and numbers only); cold: the next start provisions an empty Guard
+ * state; dirclear: the stored directory on the card goes (Tor stopped
+ * only); data: what Tor keeps on the device, counted (Phone 22a) */
 void p4_tor_console(const char *arg)
 {
     while (*arg == ' ') arg++;
@@ -1228,6 +1230,38 @@ void p4_tor_console(const char *arg)
             closedir(d);
         }
         ESP_LOGI(TAG, "tor: stored directory cleared, %d file(s) removed, %d failed", n, failed);
+        return;
+    }
+    if (strcmp(arg, "data") == 0) {
+        /* Phone 22a: what Tor keeps on the device, counts only: the Guard
+         * state partition's bytes that are not erased (0xFF), the stored
+         * directory's files and bytes */
+        const esp_partition_t *part =
+            esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "tor_state");
+        uint32_t used = 0;
+        static uint8_t blk[512];
+        for (size_t off = 0; part && off < part->size; off += sizeof(blk)) {
+            if (esp_partition_read(part, off, blk, sizeof(blk)) != ESP_OK) break;
+            for (size_t i = 0; i < sizeof(blk); i++) used += blk[i] != 0xFF;
+        }
+        int files = 0;
+        long bytes = 0;
+        DIR *d = opendir("/sdcard/tor");
+        if (d) {
+            struct dirent *e;
+            char path[300];
+            struct stat st;
+            while ((e = readdir(d)) != NULL) {
+                if (e->d_type == DT_DIR) continue;
+                snprintf(path, sizeof(path), "/sdcard/tor/%s", e->d_name);
+                files++;
+                if (stat(path, &st) == 0) bytes += st.st_size;
+            }
+            closedir(d);
+        }
+        ESP_LOGI(TAG, "tor data: Guard state partition %s, %lu byte(s) not erased; /sdcard/tor %s, %d file(s), %ld "
+                 "byte(s); provisioned %d, removed %d", part ? "found" : "missing", (unsigned long)used,
+                 d ? "there" : "missing", files, bytes, prov_get(), p4_tor_app_removed());  // log-ok: counts only
         return;
     }
     sg_tor_status_public_v2_t p;

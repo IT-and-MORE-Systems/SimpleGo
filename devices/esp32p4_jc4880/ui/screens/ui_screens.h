@@ -101,6 +101,11 @@ void ui_vault_count(int area, int n, char *out, size_t cap);
 void ui_vault_count_in(int area, uint32_t folder, char *out, size_t cap);
 /* addendum 4: the items that show where they were taken, to choose and clean */
 void ui_vault_located_open(void);
+/** Template release 1: a Space's editor (ui_spaces.c) */
+extern const ui_page_def_t ui_pg_space_edit;
+/** Template release 1: the main view changed (Everything or a Space):
+ *  the list as it shows it now */
+void ui_chats_view_changed(void);
 /** Template release 1: the Vault page (its level-2 builder) */
 void ui_vault_page_init(void);
 /** Template release 1: a new folder at the top of an area */

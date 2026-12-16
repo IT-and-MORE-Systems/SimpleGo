@@ -18,6 +18,7 @@
 #include "sg_files.h"
 #include "sg_profile.h"
 #include "p4_tor.h"
+#include "ui_spaces.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -277,6 +278,7 @@ static void remove_yes(void *user)
         s_apps.active &= (uint8_t)~(1u << a);
         save();
     }
+    if (a == UI_APP_VAULT) ui_spaces_drop_file_links();    /* the links go with the files */
     ui_work_fn_t run = a == UI_APP_VAULT ? vault_wipe_run : a == UI_APP_TOR ? tor_remove_run : incognito_remove_run;
     ESP_LOGI(TAG, "App %d: remove", a);  // log-ok: an App number
     if (!ui_work(run, remove_done, NULL)) ui_toast(ui_str(S_APP_BUSY));

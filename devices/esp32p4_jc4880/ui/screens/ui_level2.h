@@ -54,6 +54,8 @@ typedef struct {
     const lv_image_dsc_t *ring;     /* the 40 u ring (ui_img_ring40_*) */
     const lv_image_dsc_t *icon;     /* its 18 u icon (with a 6 u glow box) */
     const char *name;
+    bool dot;                       /* a 7 u dot in dot_color before the name (a Space's accent) */
+    uint32_t dot_color;
     const char *tech;               /* the technical line, NULL: none */
     const char *status;             /* NULL: none */
     uint32_t status_color;

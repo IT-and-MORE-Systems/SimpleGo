@@ -20,6 +20,8 @@
 #include "ui_preview.h"
 #include "ui_home.h"
 #include "ui_apps.h"
+#include "ui_spaces.h"
+#include "sg_files.h"
 #include "sg_profile.h"
 
 #include <string.h>
@@ -163,6 +165,14 @@ static void row_preview(int idx, const sg_chat_summary_t *s, bool have, char *ou
     if (n >= 0 && (size_t)n < cap) ui_preview_words(s->preview, ui_str(S_SECRET), out + n, cap - (size_t)n);
 }
 
+/* template release 1: a long press on a chat: Add to Space */
+static void row_long(lv_event_t *e)
+{
+    lv_obj_t *row = lv_event_get_current_target(e);
+    if (ui_nav_busy()) return;
+    ui_spaces_add_chat_sheet((int)(intptr_t)lv_obj_get_user_data(row));
+}
+
 static void row_clicked(lv_event_t *e)
 {
     lv_obj_t *row = lv_event_get_current_target(e);
@@ -189,7 +199,8 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
     lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
     ui_style_pressable(r, UI_C_SURFACE);
     lv_obj_set_user_data(r, (void *)(intptr_t)idx);
-    lv_obj_add_event_cb(r, row_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(r, row_clicked, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(r, row_long, LV_EVENT_LONG_PRESSED, NULL);
 
     ui_initial(r, name, compact ? 48 : 52, compact ? &ui_font_sg_600_19 : &ui_font_sg_600_20);
     lv_obj_t *col = ui_box(r);
@@ -244,6 +255,7 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
 
 typedef struct {
     lv_obj_t *seg, *list;
+    lv_obj_t *filter, *ftab[3], *fline[3];     /* a Space's filter row (section 8) */
     int mode;                   /* 0 contacts, 1 unread, 2 the vault */
     ui_vault_home_t *home;      /* the Vault tab's content */
     bool refresh_due;
@@ -252,6 +264,141 @@ typedef struct {
 } chats_ctx_t;
 
 static bool s_sheen_done;
+static int s_filter;            /* a Space's filter: 0 All, 1 Chats, 2 Files */
+
+/* a file of a Space as a row: its icon, its name, its size */
+static void file_open(lv_event_t *e)
+{
+    if (!ui_nav_busy()) ui_vault_open_item((uint32_t)(uintptr_t)lv_event_get_user_data(e));
+}
+
+static void file_row(lv_obj_t *list, uint32_t id)
+{
+    sg_files_node_t n;
+    if (sg_files_get(id, &n) != SG_FILES_OK || n.folder) return;
+    static const lv_image_dsc_t *const ic[SG_AREA_COUNT] = {
+        [SG_AREA_PHOTOS] = &ui_img_c18_photo, [SG_AREA_NOTES] = &ui_img_c18_note, [SG_AREA_FILES] = &ui_img_c18_file,
+        [SG_AREA_VOICE] = &ui_img_c18_mic, [SG_AREA_VIDEOS] = &ui_img_c18_video,
+        [SG_AREA_DOCUMENTS] = &ui_img_c18_document, [SG_AREA_AUDIO] = &ui_img_c18_music,
+    };
+    lv_obj_t *r = ui_box(list);
+    lv_obj_set_size(r, lv_pct(100), 64);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 12, 0);
+    ui_style_pressable(r, UI_C_SURFACE);
+    lv_obj_set_clickable(r, true);
+    lv_obj_add_event_cb(r, file_open, LV_EVENT_CLICKED, (void *)(uintptr_t)id);
+    lv_obj_t *ring = ui_icon(r, &ui_img_ring40_on, 38);
+    lv_obj_t *im = lv_image_create(ring);
+    lv_image_set_src(im, ic[n.area < SG_AREA_COUNT ? n.area : SG_AREA_FILES]);
+    lv_obj_center(im);
+    lv_obj_t *col = ui_box(r);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_t *nm = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, n.name);
+    lv_obj_set_width(nm, lv_pct(100));
+    ui_label_one_line(nm);
+    char sz[24];
+    ui_size_text(n.size, sz, sizeof(sz));
+    ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, sz);
+}
+
+static void filter_paint(chats_ctx_t *c)
+{
+    int cur = ui_spaces_current();
+    lv_obj_set_hidden(c->filter, cur < 0);
+    if (cur < 0) return;
+    ui_accent_t a;
+    ui_accent_colours(ui_space_accent(cur), &a);
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *l = lv_obj_get_child(c->ftab[i], 0);
+        lv_obj_set_style_text_color(l, UI_COL(i == s_filter ? UI_C_TEXT : UI_C_TEXT_SECONDARY), 0);
+        lv_obj_set_style_bg_color(c->fline[i], UI_COL(a.base), 0);
+        lv_obj_set_hidden(c->fline[i], i != s_filter);
+    }
+}
+
+static void list_fill(ui_page_t *p);
+
+/* a filter: the list slides like a panel (section 6), in the order All,
+ * Chats, Files */
+static int s_filter_next;
+
+static void filter_change(ui_page_t *p)
+{
+    chats_ctx_t *c = p->ctx;
+    s_filter = s_filter_next;
+    filter_paint(c);
+    lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
+    list_fill(p);
+}
+
+static void filter_clicked(lv_event_t *e)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_chats);
+    int f = (int)(intptr_t)lv_event_get_user_data(e);
+    if (!p || f == s_filter || ui_nav_busy()) return;
+    s_filter_next = f;
+    int16_t d = f > s_filter ? -UI_W : UI_W;
+    const int16_t y0 = UI_HEAD_H + 44, y1 = UI_H - UI_DOCK_H;
+    ui_band_t b[3];
+    memset(b, 0, sizeof(b));
+    b[0] = (ui_band_t){ .y0 = y0, .y1 = y1, .dx0 = 0, .dx1 = d, .clip0 = y0, .clip1 = y1, .curve = UI_BAND_PAGE };
+    b[1] = (ui_band_t){ .y0 = y0, .y1 = y1, .dx0 = (int16_t)-d, .dx1 = 0, .clip0 = y0, .clip1 = y1, .from_new = true,
+                        .curve = UI_BAND_PAGE };
+    b[2] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .from_new = true, .curve = UI_BAND_PAGE };
+    ESP_LOGI(TAG, "a Space's filter: %d", f);  // log-ok: a filter number
+    ui_nav_slide(p, filter_change, b, 3, NULL, NULL, NULL, 0, ui_ms(560));
+}
+
+/* the filter row under the header bar: All · Chats · Files, 44 u, with
+ * dividers; the active one #F2F2F2 with a 2 u underline in the Space's
+ * colour */
+static void filter_build(chats_ctx_t *c, lv_obj_t *col)
+{
+    static const ui_str_t name[3] = { S_SP_ALL, S_SP_CHATS, S_SP_FILES };
+    c->filter = ui_box(col);
+    lv_obj_set_size(c->filter, lv_pct(100), 44);
+    lv_obj_set_style_border_side(c->filter, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(c->filter, 1, 0);
+    lv_obj_set_style_border_color(c->filter, UI_COL(UI_C_LINE), 0);
+    int32_t w = (UI_W - 48) / 3;
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *t = ui_box(c->filter);
+        c->ftab[i] = t;
+        lv_obj_set_size(t, w, 44);
+        lv_obj_set_pos(t, i * w, 0);
+        lv_obj_set_clickable(t, true);
+        lv_obj_add_event_cb(t, filter_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *l = ui_label(t, UI_F_LABEL_S, UI_C_TEXT_SECONDARY, 18, ui_str(name[i]));
+        lv_obj_center(l);
+        c->fline[i] = ui_box(t);
+        lv_obj_set_size(c->fline[i], 40, 2);
+        lv_obj_align(c->fline[i], LV_ALIGN_BOTTOM_MID, 0, 0);
+        lv_obj_set_style_bg_opa(c->fline[i], LV_OPA_COVER, 0);
+        if (i > 0) {
+            lv_obj_t *d = ui_box(t);
+            lv_obj_set_size(d, 1, 44 - 28);
+            lv_obj_set_pos(d, 0, 14);
+            lv_obj_set_style_bg_color(d, UI_COL(0x26262A), 0);
+            lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        }
+    }
+    filter_paint(c);
+}
+
+void ui_chats_view_changed(void)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_chats);
+    if (!p || !p->ctx) return;
+    chats_ctx_t *c = p->ctx;
+    s_filter = 0;
+    filter_paint(c);
+    lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
+    list_fill(p);
+}
 static int s_mode;              /* the segment survives the page */
 
 static void show_tab(ui_page_t *p, int mode);
@@ -278,11 +425,26 @@ static void list_fill(ui_page_t *p)
         lv_obj_scroll_to_y(c->list, sy, LV_ANIM_OFF);
         return;
     }
+    int space = ui_spaces_current();
+    if (space >= 0 && s_filter == 2) {
+        /* a Space's files */
+        uint32_t ids[96];
+        int nf = ui_space_files(space, ids, 96);
+        for (int i = 0; i < LV_MIN(nf, 96); i++) file_row(c->list, ids[i]);
+        if (nf == 0) {
+            lv_obj_t *l = ui_label_center(c->list, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48, ui_str(S_SP_NO_FILES));
+            lv_obj_set_style_pad_top(l, 48, 0);
+        }
+        lv_obj_update_layout(c->list);
+        ESP_LOGI(TAG, "list (a Space's files): %d", nf);  // log-ok: a count
+        return;
+    }
     entry_t *e = lv_malloc(sizeof(entry_t) * SG_MAX_CONTACTS);
     if (!e) return;
     int n = 0;
     for (int i = 0; i < SG_MAX_CONTACTS; i++) {
         if (!sg_contact_is_active(i)) continue;
+        if (space >= 0 && !ui_space_has_chat(space, i)) continue;
         sg_chat_summary_t s;
         bool has = sg_chat_summary(i, &s);
         if (c->mode == 1 && (!has || s.unread == 0)) continue;
@@ -295,9 +457,16 @@ static void list_fill(ui_page_t *p)
     qsort(e, n, sizeof(entry_t), az ? sort_name : by_time);
     for (int i = 0; i < n; i++) ui_chat_row(c->list, e[i].idx, false, true);
     lv_free(e);
+    if (space >= 0 && s_filter == 0) {
+        /* All: the chats, then the files */
+        uint32_t ids[96];
+        int nf = ui_space_files(space, ids, 96);
+        for (int i = 0; i < LV_MIN(nf, 96); i++) file_row(c->list, ids[i]);
+        n += nf;
+    }
     if (n == 0) {
         lv_obj_t *l = ui_label_center(c->list, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48,
-                                      ui_str(c->mode == 0 ? S_EMPTY_CHATS : S_EMPTY_UNREAD));
+                                      ui_str(space >= 0 ? S_SP_EMPTY : c->mode == 0 ? S_EMPTY_CHATS : S_EMPTY_UNREAD));
         lv_obj_set_style_pad_top(l, 48, 0);
         lv_obj_set_style_pad_bottom(l, 48, 0);
     }
@@ -400,6 +569,7 @@ static void chats_build(ui_page_t *p)
     lv_obj_set_size(col, UI_W, lv_pct(100));
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    filter_build(c, col);
 
     c->list = ui_box(col);
     lv_obj_set_width(c->list, lv_pct(100));

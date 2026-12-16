@@ -31,6 +31,7 @@
 #include "sg_ftype.h"
 #include "sg_meta.h"
 #include "sg_vault.h"
+#include "ui_spaces.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -415,6 +416,12 @@ static void ctx_copy_folders(void *u)
     copy_to_folders(s_ctx_item, s_ctx_page);
 }
 
+static void ctx_copy_space(void *u)
+{
+    (void)u;
+    ui_spaces_add_file_sheet(s_ctx_item);
+}
+
 static void ctx_several(void *u)
 {
     (void)u;
@@ -438,7 +445,7 @@ static void hold_node(lv_event_t *e)
         lv_obj_t *s = ui_sheet(p->root, NULL, ui_str(S_VF_FILE_T), NULL, ui_str(S_VF_COPY_FOLDERS), false,
                                ctx_copy_folders, NULL);
         ui_sheet_hide_text(s);
-        /* M10: Copy to Space */
+        ui_sheet_option(s, ui_str(S_VF_COPY_SPACE), UI_SHEET_OUTLINE, ctx_copy_space, NULL);
         ui_sheet_option(s, ui_str(S_VF_SEVERAL), UI_SHEET_TEXT, ctx_several, NULL);
         ui_sheet_dim_closes(s);
         ESP_LOGI(TAG, "vault: a file's long press");
@@ -456,6 +463,21 @@ static void hold_node(lv_event_t *e)
  * picture or icon (VaultSelectMeta) */
 static void mark_badge(lv_obj_t *parent, const sg_files_node_t *f, int32_t dx, int32_t dy)
 {
+    /* template release 1: a file linked into a Space shows a link mark
+     * at its top right */
+    if (!f->folder && ui_spaces_file_linked(f->id)) {
+        lv_obj_t *lk = ui_box(parent);
+        lv_obj_set_size(lk, 22, 22);
+        lv_obj_set_style_radius(lk, 11, 0);
+        lv_obj_set_style_bg_color(lk, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(lk, 170, 0);
+        lv_obj_set_ignore_layout(lk, true);
+        lv_obj_set_clickable(lk, false);
+        lv_obj_align(lk, LV_ALIGN_TOP_RIGHT, -dx, -dy);
+        lv_obj_t *im = lv_image_create(lk);
+        lv_image_set_src(im, &ui_img_link_14);
+        lv_obj_center(im);
+    }
     const lv_image_dsc_t *img = f->mark == SG_MARK_CLEAN ? &ui_img_shield_clean
                               : f->mark == SG_MARK_META ? &ui_img_shield_meta
                               : f->mark == SG_MARK_LOCATION ? &ui_img_shield_loc
@@ -1407,6 +1429,8 @@ static void sel_delete_yes(void *user)
     (void)user;
     op_t *o = lv_malloc_zeroed(sizeof(*o));
     if (!o) return;
+    /* template release 1: the files' links in Spaces go with them */
+    for (int i = 0; i < s_sel.n; i++) ui_spaces_drop_file(s_sel.ids[i]);
     o->kind = OP_DELETE;
     memcpy(o->ids, s_sel.ids, sizeof(uint32_t) * (size_t)s_sel.n);
     o->n = s_sel.n;
@@ -1423,7 +1447,15 @@ static void sel_delete(lv_event_t *e)
     if (!p || !s_sel.n || ui_nav_busy()) return;
     char t[64];
     snprintf(t, sizeof(t), ui_str(S_DEL_ITEMS), s_sel.n);
-    ui_sheet(p->root, &ui_img_lr_trash_56, t, NULL, ui_str(S_DELETE), true, sel_delete_yes, NULL);
+    /* template release 1: the warning names the Spaces they are linked into */
+    char names[160] = "", one[96], text[220] = "";
+    for (int i = 0; i < s_sel.n; i++) {
+        if (!ui_spaces_file_names(s_sel.ids[i], one, sizeof(one))) continue;
+        if (!strstr(names, one)) snprintf(names + strlen(names), sizeof(names) - strlen(names), "%s%s",
+                                          names[0] ? ", " : "", one);
+    }
+    if (names[0]) snprintf(text, sizeof(text), ui_str(S_VF_DEL_LINKED), names);
+    ui_sheet(p->root, &ui_img_lr_trash_56, t, text[0] ? text : NULL, ui_str(S_DELETE), true, sel_delete_yes, NULL);
 }
 
 /* Clean: every chosen item's details removed, with a progress line, then
@@ -1854,6 +1886,7 @@ static void fd_delete_yes(void *user)
     o->ids[0] = s_fd.item;
     o->n = 1;
     o->pops = 1;
+    ui_spaces_drop_file(s_fd.item);     /* its links in Spaces go with it */
     op_start(o);
 }
 
@@ -1862,7 +1895,15 @@ static void fd_delete(lv_event_t *e)
     (void)e;
     ui_page_t *p = ui_nav_top();
     if (!p || ui_nav_busy()) return;
-    ui_sheet(p->root, &ui_img_lr_trash_56, ui_str(S_DEL_ITEM_TITLE), ui_str(S_DEL_ITEM_TEXT), ui_str(S_DELETE), true,
+    /* template release 1: the warning names the Spaces it is linked into */
+    char names[160], text[260];
+    if (ui_spaces_file_names(s_fd.item, names, sizeof(names))) {
+        snprintf(text, sizeof(text), ui_str(S_VF_DEL_LINKED), names);
+        ESP_LOGI(TAG, "vault: delete a file linked into Spaces");
+    } else {
+        snprintf(text, sizeof(text), "%s", ui_str(S_DEL_ITEM_TEXT));
+    }
+    ui_sheet(p->root, &ui_img_lr_trash_56, ui_str(S_DEL_ITEM_TITLE), text, ui_str(S_DELETE), true,
              fd_delete_yes, NULL);
 }
 

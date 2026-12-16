@@ -50,6 +50,10 @@ void ui_home_open_section(int sec);
 /** The chat list shows again (its page's shown): a pending section opens */
 void ui_home_shown(void);
 
+/** A Space (i) or Everything (-1) as the main view: the title, the
+ *  list, the row and an open page closed; a panel slide */
+void ui_home_show_space(int i);
+
 /** Nothing is open over the list (no row, no level-2 page) */
 bool ui_home_at_rest(void);
 /** Everything over the list closed at once (GO's tap home) */

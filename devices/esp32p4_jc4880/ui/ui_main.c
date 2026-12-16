@@ -16,6 +16,7 @@
 #include "widgets/ui_emoji.h"
 #include "ui_dock.h"
 #include "ui_apps.h"
+#include "ui_spaces.h"
 #include "widgets/ui_statusbar.h"
 #include "p4_tor.h"
 
@@ -129,6 +130,7 @@ void ui_appear_load(void)
     ui_bg_dock_sync();
     ui_dock_load();                 /* Phone 19: the handles and Settings > GO */
     ui_apps_load();                 /* template release 1: the App records */
+    ui_spaces_load();               /* and the Spaces */
 }
 
 const ui_bg_prefs_t *ui_bg_prefs(void)
@@ -251,6 +253,7 @@ void ui_start(void)
         ui_go_init(scr, ui_go_gesture);
         ui_apps_init();
         ui_vault_page_init();
+        ui_spaces_init();
     }
     ui_appear_load();
     const ui_page_def_t *first = ui_setup_first();

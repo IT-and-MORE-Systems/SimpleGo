@@ -112,8 +112,22 @@ lv_obj_t *ui_l2_cell(ui_l2_t *l, const ui_l2_cell_t *d)
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_height(col, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_t *n = ui_label(col, UI_F_LABEL, UI_C_TEXT, 20, d->name);
-    lv_obj_set_width(n, lv_pct(100));
+    lv_obj_t *nrow = col;
+    if (d->dot) {
+        nrow = ui_box(col);
+        lv_obj_set_size(nrow, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(nrow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(nrow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(nrow, 6, 0);
+        lv_obj_t *dot = ui_box(nrow);
+        lv_obj_set_size(dot, 7, 7);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, UI_COL(d->dot_color), 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    }
+    lv_obj_t *n = ui_label(nrow, UI_F_LABEL, UI_C_TEXT, 20, d->name);
+    if (d->dot) lv_obj_set_flex_grow(n, 1);
+    else lv_obj_set_width(n, lv_pct(100));
     ui_label_one_line(n);
     if (d->tech) {
         lv_obj_t *t = ui_label(col, &ui_font_sg_500_11, C_TECH, 14, d->tech);

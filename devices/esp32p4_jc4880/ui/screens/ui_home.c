@@ -9,6 +9,7 @@
 #include "ui_home.h"
 #include "ui_level2.h"
 #include "ui_apps.h"
+#include "ui_spaces.h"
 #include "ui_screens.h"
 #include "ui_spring.h"
 #include "widgets/ui_go.h"
@@ -281,7 +282,7 @@ bool ui_home_row_is_open(void)
 
 bool ui_home_at_rest(void)
 {
-    return !s_h.open && s_h.active < 0;
+    return !s_h.open && s_h.active < 0 && ui_spaces_current() < 0;
 }
 
 static void l2_close_now(void)
@@ -326,6 +327,47 @@ void ui_home_shown(void)
     ui_l2_entrance(h->l2);
 }
 
+/* the main view: Messages (Everything) or a Space; it slides like a panel
+ * in the order Messages, the Spaces */
+static int s_view_next;
+
+static void view_change(ui_page_t *p)
+{
+    (void)p;
+    home_t *h = &s_h;
+    l2_close_now();
+    open_apply(0);
+    h->open = false;
+    ui_spaces_set_current(s_view_next);
+    int cur = ui_spaces_current();
+    ui_home_title(cur < 0 ? NULL : ui_space_name(cur), cur < 0 ? -1 : ui_space_accent(cur));
+    ui_chats_view_changed();
+}
+
+void ui_home_show_space(int i)
+{
+    home_t *h = &s_h;
+    if (!h->head) return;
+    int was = ui_spaces_current();
+    s_view_next = i;
+    ESP_LOGI(TAG, "main view: %d", i);  // log-ok: an index
+    int16_t d = i > was ? -UI_W : UI_W;
+    ui_band_t b[3];
+    memset(b, 0, sizeof(b));
+    b[0] = (ui_band_t){ .y0 = CONTENT_Y0, .y1 = CONTENT_Y1, .dx0 = 0, .dx1 = d, .clip0 = CONTENT_Y0,
+                        .clip1 = CONTENT_Y1, .curve = UI_BAND_PAGE };
+    b[1] = (ui_band_t){ .y0 = CONTENT_Y0, .y1 = CONTENT_Y1, .dx0 = (int16_t)-d, .dx1 = 0, .clip0 = CONTENT_Y0,
+                        .clip1 = CONTENT_Y1, .from_new = true, .curve = UI_BAND_PAGE };
+    b[2] = (ui_band_t){ .y0 = 0, .y1 = CONTENT_Y0, .clip0 = 0, .clip1 = CONTENT_Y0, .from_new = true,
+                        .curve = UI_BAND_PAGE };
+    if (i == was) {
+        /* the same view: the row and the page close as the row does */
+        ui_home_row_open(false, true);
+        return;
+    }
+    ui_nav_slide(h->page, view_change, b, 3, NULL, NULL, NULL, 0, ui_ms(560));
+}
+
 void ui_home_apps_changed(void)
 {
     home_t *h = &s_h;
@@ -343,6 +385,11 @@ void ui_home_apps_changed(void)
 
 void ui_home_reset(void)
 {
+    if (ui_spaces_current() >= 0) {
+        ui_spaces_set_current(-1);
+        ui_home_title(NULL, -1);
+        ui_chats_view_changed();
+    }
     l2_close_now();
     ui_home_row_open(false, false);
 }

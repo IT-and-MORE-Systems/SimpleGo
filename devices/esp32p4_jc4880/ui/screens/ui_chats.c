@@ -21,6 +21,7 @@
 #include "ui_home.h"
 #include "ui_apps.h"
 #include "ui_spaces.h"
+#include "ui_chat_menu.h"
 #include "sg_files.h"
 #include "sg_profile.h"
 
@@ -49,6 +50,10 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
 {
     ui_page_t *top = ui_nav_top();
     if (!top) return;
+    /* the chat menu shows: a GO tap puts it away */
+    if (gesture == UI_GO_TAP && ui_chat_menu_close()) return;
+    /* anything else takes the screen: without it */
+    ui_chat_menu_drop();
     if (gesture == UI_GO_DOUBLE) {
         /* the calculator lock: lock now (nothing without it) */
         if (sg_profile_calc_enabled()) ui_lock_now();
@@ -165,12 +170,17 @@ static void row_preview(int idx, const sg_chat_summary_t *s, bool have, char *ou
     if (n >= 0 && (size_t)n < cap) ui_preview_words(s->preview, ui_str(S_SECRET), out + n, cap - (size_t)n);
 }
 
-/* template release 1: a long press on a chat: Add to Space */
+/* a long press on a chat: its menu in the chat list (Phone 23), elsewhere
+ * (search) Add to Space */
 static void row_long(lv_event_t *e)
 {
     lv_obj_t *row = lv_event_get_current_target(e);
-    if (ui_nav_busy()) return;
-    ui_spaces_add_chat_sheet((int)(intptr_t)lv_obj_get_user_data(row));
+    ui_page_t *top = ui_nav_top();
+    if (ui_nav_busy() || !top) return;
+    lv_indev_wait_release(lv_indev_active());
+    int idx = (int)(intptr_t)lv_obj_get_user_data(row);
+    if (top->def == &ui_pg_chats) ui_chat_menu_open(top, idx);
+    else ui_spaces_add_chat_sheet(idx);
 }
 
 static void row_clicked(lv_event_t *e)
@@ -576,6 +586,18 @@ static void refresh_soon(chats_ctx_t *c)
     lv_timer_resume(c->refresh);
 }
 
+void ui_chats_refresh(void)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_chats);
+    if (p && p->ctx) refresh_soon(p->ctx);
+}
+
+static bool chats_back(ui_page_t *p)
+{
+    (void)p;
+    return ui_chat_menu_close();
+}
+
 static void chats_build(ui_page_t *p)
 {
     chats_ctx_t *c = p->ctx;
@@ -677,6 +699,7 @@ const ui_page_def_t ui_pg_chats = {
     .shown = chats_shown,
     .event = chats_event,
     .tick = chats_tick,
+    .back = chats_back,
     .ctx_size = sizeof(chats_ctx_t),
     .go = UI_GO_HOME,
     .go_hold = true,

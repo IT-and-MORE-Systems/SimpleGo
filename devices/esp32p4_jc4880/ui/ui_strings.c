@@ -1121,6 +1121,8 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_SP_CHATN] = { "%d chats", "%d Chats" },
     [S_SP_FILE1] = { "%d file", "%d Datei" },
     [S_SP_FILEN] = { "%d files", "%d Dateien" },
+    [S_MENU_MARK_READ]  = { "Mark as read", "Als gelesen markieren" },
+    [S_MENU_CONTACT_INFO] = { "Contact info", "Kontaktinfo" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

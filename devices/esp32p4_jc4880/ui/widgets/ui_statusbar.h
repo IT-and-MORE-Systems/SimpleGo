@@ -35,6 +35,9 @@ void ui_statusbar_sticky(const char *en, void (*tap)(void));
 /** The px the field of a conversation moves up for the bar (0 or 36) */
 int32_t ui_statusbar_lift(void);
 
+/** The px the bar covers above the dock now, on any page (0 or 36) */
+int32_t ui_statusbar_over(void);
+
 /** The bar and the dock in front of the pages */
 void ui_statusbar_front(void);
 

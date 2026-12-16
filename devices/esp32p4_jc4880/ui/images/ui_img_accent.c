@@ -221,5 +221,11 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_a18_folder,
     &ui_img_a18_sparkle,
     &ui_img_link_14,
+    &ui_img_m20_space,
+    &ui_img_m20_read,
+    &ui_img_m20_person,
+    &ui_img_m20_copy,
+    &ui_img_m20_info,
+    &ui_img_m20_select,
     &ui_img_sheen,
 };

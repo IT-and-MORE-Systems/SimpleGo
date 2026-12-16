@@ -80,6 +80,7 @@
 #include "ui_spring.h"
 #include "ui_strings.h"
 #include "screens/ui_screens.h"
+#include "screens/ui_chat_menu.h"
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
@@ -1315,6 +1316,11 @@ static bool do_open(const char *s)
     int idx;
     if (sscanf(s, "chat %d", &idx) == 1 && idx >= 0 && sg_contact_state(idx) != SG_CONTACT_NONE) {
         ui_nav_push(&ui_pg_conv, idx, UI_TR_PUSH);
+        return true;
+    }
+    /* Phone 23: "open menu N": the chat list's long press on contact slot N */
+    if (sscanf(s, "menu %d", &idx) == 1 && idx >= 0 && sg_contact_state(idx) != SG_CONTACT_NONE) {
+        ui_chat_menu_open(ui_nav_top(), idx);
         return true;
     }
     return false;

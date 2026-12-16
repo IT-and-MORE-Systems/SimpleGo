@@ -391,6 +391,12 @@ int32_t ui_statusbar_lift(void)
     return s->bar && s->up && ui_go_mode() == UI_GO_CHAT ? SB_H : 0;
 }
 
+int32_t ui_statusbar_over(void)
+{
+    sb_t *s = &s_sb;
+    return s->bar && s->up ? SB_H : 0;
+}
+
 void ui_statusbar_front(void)
 {
     sb_t *s = &s_sb;

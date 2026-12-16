@@ -203,6 +203,8 @@ void ui_chats_open_tab(int mode);
  *  as it starts; at_home: it shows so already */
 void ui_home(void);
 bool ui_chats_at_home(void);
+/** The chat list reads its summaries again, soon */
+void ui_chats_refresh(void);
 extern const ui_page_def_t ui_pg_note;
 extern const ui_page_def_t ui_pg_note_edit;
 

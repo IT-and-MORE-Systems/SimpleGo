@@ -91,6 +91,8 @@ NEUTRAL = {
     # Phone 18: the amber of the unknown file server is fixed, never the accent
     'ui_img_lr_amber_96', 'ui_img_eye_amber_16', 'ui_img_chevron_14', 'ui_img_check_dark_16',
     'ui_img_sec_refresh_dark',
+    # Phone 23: the menus' Delete is red on every accent
+    'ui_img_m20_trash',
 } | {f'ui_img_swatch_{i}_{px}' for px in (64, 56) for i in range(9)}
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
@@ -1130,7 +1132,10 @@ TPL_ICONS = {
     'heart': '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0112 7.3 4.3 4.3 0 0119.5 10c0 5.4-7.5 10-7.5 10z"/>',
     'briefcase': '<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V6a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 6v1.5M3.5 13h17"/>',
     'home': '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5"/>',
+    'm_read': '<path d="M2.5 12.5l4.5 4.5L17 7M12.5 16.5l.5.5L22 8"/>',
+    'm_person': '<circle cx="12" cy="8" r="3.8"/><path d="M5 20c.9-3.8 3.6-5.6 7-5.6s6.1 1.8 7 5.6"/>',
 }
+MENU_RED = (0xF2, 0x64, 0x5A)      # Phone 23: the long-press menus' Delete
 TPL_RING_BACK = (0x6B, 0x54, 0x18)
 TPL_RING_OFF = (0x4A, 0x3D, 0x16)
 
@@ -1196,6 +1201,13 @@ def tpl_images():
     for icon in ('sec_refresh', 'bag', 'settings', 'edit', 'plus', 'order', 'check', 'folder', 'sparkle'):
         out.append((f'ui_img_a18_{icon}', tpl_icon(icon, 18, GOLD_TOP, glow=False), f'Level-2 action: {icon}'))
     out.append(('ui_img_link_14', tpl_icon('link', 14, GOLD, glow=False), 'Vault: a file linked into a Space'))
+    # Phone 23: the long-press menus' entries, 20 u #EACB6B, Delete in #F2645A
+    for name, icon in (('space', 'spaces'), ('read', 'm_read'), ('person', 'm_person'), ('copy', 'copy'),
+                       ('info', 'info'), ('select', 'r_check')):
+        out.append((f'ui_img_m20_{name}', tpl_icon(icon, 20, GOLD_SOFT, glow=False, stroke=1.8 * 20 / 24),
+                    f'Long-press menu: {name}'))
+    out.append(('ui_img_m20_trash', tpl_icon('trash18', 20, MENU_RED, glow=False, stroke=1.8 * 20 / 24),
+                'Long-press menu: delete'))
     return out
 
 

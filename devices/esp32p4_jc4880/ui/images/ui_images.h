@@ -394,6 +394,13 @@ extern lv_image_dsc_t ui_img_a18_check;   /* 30x30, Level-2 action: check (accen
 extern lv_image_dsc_t ui_img_a18_folder;   /* 30x30, Level-2 action: folder (accent) */
 extern lv_image_dsc_t ui_img_a18_sparkle;   /* 30x30, Level-2 action: sparkle (accent) */
 extern lv_image_dsc_t ui_img_link_14;   /* 26x26, Vault: a file linked into a Space (accent) */
+extern lv_image_dsc_t ui_img_m20_space;   /* 32x32, Long-press menu: space (accent) */
+extern lv_image_dsc_t ui_img_m20_read;   /* 32x32, Long-press menu: read (accent) */
+extern lv_image_dsc_t ui_img_m20_person;   /* 32x32, Long-press menu: person (accent) */
+extern lv_image_dsc_t ui_img_m20_copy;   /* 32x32, Long-press menu: copy (accent) */
+extern lv_image_dsc_t ui_img_m20_info;   /* 32x32, Long-press menu: info (accent) */
+extern lv_image_dsc_t ui_img_m20_select;   /* 32x32, Long-press menu: select (accent) */
+extern lv_image_dsc_t ui_img_m20_trash;   /* 32x32, Long-press menu: delete */
 extern lv_image_dsc_t ui_img_setup_glow;   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 extern lv_image_dsc_t ui_img_setup_glow_420;   /* 480x166 A8 (gold), Setup3bPassword: background glow */
 extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
@@ -404,7 +411,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 317
+#define UI_IMG_PACKED_N 324
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -413,7 +420,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 219
+#define UI_IMG_ACCENT_N 225
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

@@ -1026,8 +1026,8 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_CT_NOTE]         = { "On or Off here counts for %s only, whatever Settings say.",
                             "An oder Aus gilt nur für %s, egal was in den Einstellungen steht." },
     /* Template release 1: GO opens sideways */
-    [S_GO_SCAN_QR] = { "Scan QR", "QR scannen" },
-    [S_GO_CREATE_LINK] = { "Create link", "Link erstellen" },
+    [S_GO_SCAN_QR] = { "Scan QR", "Scannen" },
+    [S_GO_CREATE_LINK] = { "Create link", "Einladen" },
     /* Template release 1: the header bar */
     [S_HOME_MESSAGES] = { "Messages", "Nachrichten" },
     [S_HEAD_TOR] = { "Connected over Tor", "Über Tor verbunden" },

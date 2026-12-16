@@ -1374,6 +1374,10 @@ static bool do_calm(const char *s)
     else if (strcmp(s, "framecheck off") == 0) ui_nav_check_frames(false);
     else if (strcmp(s, "layer on") == 0) ui_nav_layer_use(true);
     else if (strcmp(s, "layer off") == 0) ui_nav_layer_use(false);
+    else if (strcmp(s, "stilldock on") == 0) ui_nav_still_use(true);         /* Phone 22a */
+    else if (strcmp(s, "stilldock off") == 0) ui_nav_still_use(false);
+    else if (strcmp(s, "stillcheck on") == 0) ui_nav_still_check(true);
+    else if (strcmp(s, "stillcheck off") == 0) ui_nav_still_check(false);
     else if (strncmp(s, "rmrow ", 6) == 0) {      /* Phone 18s: "rmrow top|mid|bot text|pic" */
         const char *w = s + 6;
         int where = strncmp(w, "top", 3) == 0 ? 0 : strncmp(w, "mid", 3) == 0 ? 1 : 2;
@@ -2204,6 +2208,7 @@ bool ui_test_line(const char *line)
         ESP_LOGI(TAG, "accent%s", ok ? "" : ": in use, busy or no such accent");
     } else if (strncmp(line, "bgtime ", 7) == 0 || strncmp(line, "bgahead ", 8) == 0 ||
                strncmp(line, "framecheck ", 11) == 0 || strncmp(line, "layer ", 6) == 0 ||
+               strncmp(line, "stilldock ", 10) == 0 || strncmp(line, "stillcheck ", 11) == 0 ||
                strncmp(line, "layout ", 7) == 0 || strcmp(line, "vaultmeasure") == 0 ||
                strcmp(line, "secmeasure") == 0 || strcmp(line, "pagemeasure") == 0 || strcmp(line, "clip") == 0 ||
                strcmp(line, "clip set") == 0 ||

@@ -92,6 +92,7 @@ static struct {
     bool reverse;               /* closing */
     bool mirror;                /* PUSH from the left (UI_TR_PUSH_LEFT) */
     bool dock_live;             /* the GO dock stays above the moving pages */
+    bool dock_still;            /* Phone 22a: a slide redraws only the rows above the dock */
     lv_draw_buf_t *buf_under, *buf_over;
     bool wipe;                  /* the lock and unlock: buffers zeroed when freed */
     void (*done)(void);         /* the unlock push: after the end */
@@ -285,6 +286,84 @@ void ui_nav_plate(ui_page_t *p, lv_obj_t *plate)
 /* ---- frame rate, render mode ---- */
 
 static int s_every_frame;   /* ui_nav_every_frame() users */
+static bool s_still_off;    /* test: a slide draws the dock live (as before Phone 22a) */
+
+/* ---- test builds: the still dock against the frame before the slide and
+ * the dock drawn live after it (Phone 22a): its rows are kept when the
+ * slide starts, compared in every frame handed to the panel and once more
+ * after the slide, when LVGL has drawn the dock again. Counts only. ---- */
+static struct {
+    bool on;
+    uint8_t *kept;              /* rows dock_y .. UI_H - 1 of the shown frame */
+    int32_t y0;
+    uint32_t frames, bad_frames, bad_px;
+    lv_timer_t *after;
+} s_still;
+
+static uint32_t still_cmp(const uint8_t *fb)
+{
+    if (!s_still.kept || !fb) return 0;
+    uint32_t bad = 0;
+    const size_t row = (size_t)UI_W * FB_PX;
+    for (int32_t y = s_still.y0; y < UI_H; y++) {
+        const uint8_t *a = fb + (size_t)y * row, *b = s_still.kept + (size_t)(y - s_still.y0) * row;
+        if (memcmp(a, b, row) == 0) continue;
+        for (size_t i = 0; i < row; i += FB_PX) bad += a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2];
+    }
+    return bad;
+}
+
+static void still_after(lv_timer_t *t)
+{
+    lv_timer_delete(t);
+    s_still.after = NULL;
+    uint32_t bad = still_cmp(p4_board_fb_shown());
+    ESP_LOGI(TAG, "still dock: after the slide, drawn live: %lu pixels differ from the frame before",
+             (unsigned long)bad);  // log-ok: counts only
+    heap_caps_free(s_still.kept);
+    s_still.kept = NULL;
+}
+
+void ui_nav_still_check(bool on)
+{
+    s_still.on = on;
+    ESP_LOGI(TAG, "still dock check: %s", on ? "on" : "off");
+}
+
+void ui_nav_still_use(bool on)
+{
+    s_still_off = !on;
+    ESP_LOGI(TAG, "slides: the dock %s", on ? "still (only the rows above it drawn)" : "drawn live (test)");
+}
+
+static void still_start(void)
+{
+    if (!s_still.on || !s_tr.dock_still || s_still.after) return;
+    size_t n = (size_t)UI_W * FB_PX * (size_t)(UI_H - s_tr.dock_y);
+    if (!s_still.kept) s_still.kept = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (!s_still.kept) return;
+    s_still.y0 = s_tr.dock_y;
+    memcpy(s_still.kept, p4_board_fb_shown() + (size_t)s_still.y0 * UI_W * FB_PX, n);
+    s_still.frames = s_still.bad_frames = s_still.bad_px = 0;
+}
+
+static void still_frame(void)
+{
+    if (!s_still.kept || s_still.after || !s_tr.dock_still) return;
+    uint32_t bad = still_cmp(lv_display_get_buf_active(lv_display_get_default())->data);
+    s_still.frames++;
+    if (bad) s_still.bad_frames++;
+    s_still.bad_px += bad;
+}
+
+static void still_end(void)
+{
+    if (!s_still.kept || s_still.after || !s_tr.dock_still) return;
+    ESP_LOGI(TAG, "still dock: %lu frames, %lu with the dock's rows changed (%lu pixels)",
+             (unsigned long)s_still.frames, (unsigned long)s_still.bad_frames,
+             (unsigned long)s_still.bad_px);  // log-ok: counts only
+    s_still.after = lv_timer_create(still_after, 200, NULL);
+}
 
 static bool every_frame(void)
 {
@@ -383,6 +462,7 @@ static void frame_cb(lv_event_t *e)
 }
 
 static void wave_draw(lv_draw_buf_t *fb);
+static void slide_els_take(int32_t v);
 static void q_wait(void);
 static void chk_report(void);
 static void rows_draw(int32_t px, int32_t py, uint32_t page_opa);
@@ -400,6 +480,12 @@ static void render_cb(lv_event_t *e)
         s_tr.flush_t0 = 0;
     } else if (code == LV_EVENT_FLUSH_START) {
         if (s_tr.draw_t0 && !s_tr.flush_t0) {
+            /* Phone 22a: an element's picture while the PPA still composes
+             * this frame (the CPU would only wait for it) */
+            if (s_tr.tr == UI_TR_SLIDE) {
+                slide_els_take(s_tr.v);
+                now = esp_timer_get_time();
+            }
             /* the frame is drawn, the dock included: the wave above it */
             if (s_tr.q_flush) {
                 s_tr.q_flush = false;
@@ -411,6 +497,10 @@ static void render_cb(lv_event_t *e)
             if (s_tr.tr == UI_TR_REVEAL && !s_tr.flushed) {
                 s_tr.flushed = true;
                 wave_draw(lv_display_get_buf_active(lv_display_get_default()));
+                now = esp_timer_get_time();
+            }
+            if (s_still.on) {
+                still_frame();
                 now = esp_timer_get_time();
             }
             s_tr.flush_t0 = now;
@@ -430,14 +520,37 @@ static void render_cb(lv_event_t *e)
 
 /* While a transition runs every frame changes as a whole: LVGL draws the
  * full frame and the port swaps the buffers, instead of drawing it and
- * then copying the changed areas into the other buffer (direct mode). */
+ * then copying the changed areas into the other buffer (direct mode).
+ *
+ * Phone 22a: a slide with the dock still (s_tr.dock_still) stays in
+ * direct mode. Its layer covers only the rows above the dock's opaque
+ * ground, and only they are drawn again each frame: the dock's rows keep
+ * what the three frame buffers hold (LVGL copies an area drawn in one
+ * frame and not in the next into the other buffers), so the dock is a
+ * still picture that costs nothing. Whatever on the dock changes during
+ * the slide (GO's pulse, a press) invalidates its own area, and LVGL
+ * draws that area live as always; what the dock draws above its top (the
+ * GO glow) is in the layer's rows and is drawn live every frame, as
+ * before. The setup's own changes (the layer, the page's opacity, the
+ * dock to the front, the grounds) invalidate nothing: the first frame
+ * draws only the layer. */
 static void render_full(bool on)
 {
     /* a whole frame of the composer: a piece over the old screen ends */
     if (on) ui_nav_piece_stop(NULL);
     lv_display_t *d = lv_display_get_default();
-    lv_display_set_render_mode(d, on ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_DIRECT);
+    bool still = on && s_tr.dock_still;
+    lv_display_set_render_mode(d, on && !still ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_DIRECT);
     refr_period();
+    if (still) {
+        /* the grounds off without a redraw of the whole screen */
+        lv_display_enable_invalidation(d, false);
+        lv_obj_set_style_bg_opa(s_screen, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(lv_display_get_layer_bottom(d), LV_OPA_TRANSP, 0);
+        lv_display_enable_invalidation(d, true);
+        lv_obj_invalidate(s_tr.layer);
+        return;
+    }
     /* the transition's canvas covers the screen: its ground would be a
      * full-screen fill per frame for nothing */
     lv_obj_set_style_bg_opa(s_screen, on ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
@@ -987,6 +1100,7 @@ static void tr_compose(int32_t v);
 static void fade_apply(int32_t v);
 static void slide_apply(int32_t v);
 static void slide_release(void);
+static void slide_els_report(void);
 
 /* The layer's drawing: the frame composed straight into the buffer LVGL
  * draws (in full render mode the frame buffer itself), before anything
@@ -2868,6 +2982,8 @@ static void tr_done(lv_anim_t *a)
                  (unsigned long)s_tr.slow[i].cpu, (unsigned long)s_tr.slow[i].srm, (unsigned long)s_tr.slow[i].q);
     }
     if (s_tr.tr == UI_TR_SLIDE) chk_report();
+    if (s_tr.tr == UI_TR_SLIDE) slide_els_report();
+    still_end();
     void (*done)(void) = s_tr.done;
     /* rows still to come: the shown page's image (without them) goes on */
     lv_draw_buf_t *bare = NULL;
@@ -3035,7 +3151,76 @@ static struct {
     bool dock_back;             /* a sheet went: the page's dock shows when it ends */
     lv_draw_buf_t *lay;         /* the layer as it was (ARGB), at (lay_x, lay_y) */
     int32_t lay_x, lay_y;
+    uint32_t t_old, t_change, t_new, t_els;     /* us to the first frame, by step */
+    /* Phone 22a: elements whose pictures are taken while the slide runs
+     * (by s_tr.el index), how many, how many only when due, the frame of
+     * the last one taken */
+    lv_obj_t *wait[UI_RISE_MAX];
+    int n_wait, n_late, n_later;
+    uint32_t take_frame;
 } s_sl;
+
+/* Phone 22a: an element rising from EL_LATER_MS on into the slide is not
+ * needed for its first frames: its picture is taken in one of them, when
+ * LVGL has drawn the frame and the PPA still composes it (FLUSH_START), one
+ * every second frame, the one needed soonest first, at once when it is due
+ * within two frames; so the first frame comes that much sooner */
+#define EL_LATER_MS 100
+
+static void wait_gone(lv_event_t *e)
+{
+    lv_obj_t **slot = lv_event_get_user_data(e);
+    if (*slot) {
+        *slot = NULL;
+        s_sl.n_wait--;
+    }
+}
+
+static bool snap_el(lv_obj_t *obj, el_t *el);
+
+static void slide_els_take(int32_t v)
+{
+    if (s_tr.tr != UI_TR_SLIDE || s_sl.n_wait <= 0 || !s_sl.page) return;
+    uint32_t f = ui_fps_frames();
+    for (int i = 0; i < s_tr.n_el && s_sl.n_wait > 0; i++) {
+        lv_obj_t *o = s_sl.wait[i];
+        if (!o) continue;
+        el_t *el = &s_tr.el[i];
+        bool due = v + 34 >= (int32_t)ui_ms(el->delay);
+        if (!due && f < s_sl.take_frame + 2) return;
+        /* the page shows for the picture only (nothing is drawn meanwhile) */
+        lv_display_t *d = lv_display_get_default();
+        lv_display_enable_invalidation(d, false);
+        lv_obj_remove_local_style_prop(s_sl.page->root, LV_STYLE_OPA, 0);
+        if (!snap_el(o, el)) el->buf = NULL;
+        lv_obj_set_style_opa(s_sl.page->root, LV_OPA_TRANSP, 0);
+        lv_display_enable_invalidation(d, true);
+        lv_obj_remove_event_cb_with_user_data(o, wait_gone, &s_sl.wait[i]);
+        s_sl.wait[i] = NULL;
+        s_sl.n_wait--;
+        s_sl.n_later++;
+        s_sl.take_frame = f;
+        if (due) s_sl.n_late++;
+        else return;
+    }
+}
+
+static void slide_els_report(void)
+{
+    if (s_sl.n_later)
+        ESP_LOGI(TAG, "  elements taken while it ran: %d (%d only when due)", s_sl.n_later, s_sl.n_late);  // log-ok: counts
+}
+
+/* the slide ends: elements still waiting are forgotten */
+static void slide_els_forget(void)
+{
+    for (int i = 0; i < UI_RISE_MAX; i++) {
+        if (s_sl.wait[i]) lv_obj_remove_event_cb_with_user_data(s_sl.wait[i], wait_gone, &s_sl.wait[i]);
+        s_sl.wait[i] = NULL;
+    }
+    s_sl.n_wait = 0;
+    s_sl.n_later = s_sl.n_late = 0;
+}
 
 static lv_obj_t *s_lay_next;    /* ui_nav_slide_layer */
 static bool s_lay_off;          /* test: the layer's bands copy the old picture */
@@ -3243,6 +3428,7 @@ static void slide_release(void)
         if (s_sl.dock_back) ui_go_set_mode(go_of(s_sl.page));
     }
     s_sl.dock_back = false;
+    slide_els_forget();
     s_sl.page = NULL;
 }
 
@@ -3277,6 +3463,51 @@ static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, i
     *y += *panel_dy;
     *opa = (uint32_t)(255 * EASE(prog(v, el->delay, ROW_FADE)) / 1024);
     return *opa > 0;
+}
+
+/* Phone 22a: the screen rows [a, b) of band i that no later band covers
+ * whole (a plain band that does not move sideways: it writes every pixel
+ * of its rows over the full width), in up to RUNS_MAX runs: the PPA draws
+ * each row once instead of the old and the new page over each other */
+#define RUNS_MAX (UI_BAND_MAX + 2)
+static int band_runs(int i, int32_t v, int32_t a, int32_t b, int32_t *ra, int32_t *rb)
+{
+    int n = 0;
+    if (b > a) {
+        ra[0] = a;
+        rb[0] = b;
+        n = 1;
+    }
+    for (int j = i + 1; j < s_sl.n && n > 0; j++) {
+        const ui_band_t *c = &s_sl.band[j];
+        if (c->layer || c->over) continue;
+        int32_t k = band_k(c, v);
+        if (c->dx0 + (c->dx1 - c->dx0) * k / 1024 != 0) continue;
+        int32_t dy = c->dy0 + (c->dy1 - c->dy0) * k / 1024;
+        int32_t ca = LV_MAX(c->y0 + dy, c->clip0), cb = LV_MIN(c->y1 + dy, c->clip1);
+        if (cb <= ca) continue;
+        int32_t na[RUNS_MAX], nb[RUNS_MAX];
+        int m = 0;
+        for (int r = 0; r < n; r++) {
+            if (cb <= ra[r] || ca >= rb[r]) {
+                na[m] = ra[r];
+                nb[m++] = rb[r];
+                continue;
+            }
+            if (ra[r] < ca && m < RUNS_MAX) {
+                na[m] = ra[r];
+                nb[m++] = ca;
+            }
+            if (cb < rb[r] && m < RUNS_MAX) {
+                na[m] = cb;
+                nb[m++] = rb[r];
+            }
+        }
+        memcpy(ra, na, sizeof(int32_t) * (size_t)m);
+        memcpy(rb, nb, sizeof(int32_t) * (size_t)m);
+        n = m;
+    }
+    return n;
 }
 
 static void slide_layers(int32_t v)
@@ -3346,8 +3577,14 @@ static void slide_layers(int32_t v)
             if (ly1 < s_row1) ppa_page_c(s_tr.buf_over, 0, ly1, 0, ly1, UI_W, s_row1 - ly1, 0, UI_C_DIM);
             continue;
         }
-        if (s_row1 > s_row0 && b->y1 > b->y0)
-            ppa_page_c(src, dx, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0, (uint32_t)LV_CLAMP(0, veil, 255), UI_C_DIM);
+        if (s_row1 > s_row0 && b->y1 > b->y0) {
+            /* only its rows no later band draws over */
+            int32_t ra[RUNS_MAX], rb[RUNS_MAX];
+            int nr = band_runs(i, v, LV_MAX(b->y0 + dy, s_row0), LV_MIN(b->y1 + dy, s_row1), ra, rb);
+            for (int r = 0; r < nr; r++)
+                ppa_page_c(src, dx, ra[r], 0, ra[r] - dy, UI_W, rb[r] - ra[r], (uint32_t)LV_CLAMP(0, veil, 255),
+                           UI_C_DIM);
+        }
     }
     s_row0 = r0;
     s_row1 = r1;
@@ -3384,7 +3621,7 @@ static void slide_layers(int32_t v)
             continue;
         }
         int32_t q = SLIDE_E(prog(v, el->delay, TILE_MS));
-        if (q <= 0) continue;
+        if (q <= 0 || !el->buf) continue;
         int32_t d0 = el->kind == UI_RISE_DROP10 ? -10 : el->kind == UI_RISE_UP14 ? 14
                    : el->kind == UI_RISE_UP10 ? 10 : TILE_DY;
         int32_t dy = d0 * (1024 - q) / 1024;
@@ -3447,6 +3684,7 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
                n_els <= UI_SLIDE_EL_MAX && !lv_obj_is_hidden(p->root) && ppa_ready();
     int64_t t = esp_timer_get_time();
     lv_draw_buf_t *old = can ? snap_live(p) : NULL;
+    int64_t t_old = esp_timer_get_time();
     /* the layer as it was: its own pixels (addendum 3) */
     lv_draw_buf_t *lay = NULL;
     int32_t lay_x = 0, lay_y = 0;
@@ -3461,8 +3699,10 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
             cache_out(lay, 0, (int32_t)lay->header.h - 1);
         }
     }
+    int64_t t_ch = esp_timer_get_time();
     if (change) change(p);
     if (!old) return false;
+    int64_t t_new = esp_timer_get_time();
     /* bands change() laid out without the layer: the page as before */
     bool used = false;
     for (int i = 0; i < n; i++) used = used || bands[i].layer;
@@ -3490,15 +3730,30 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
         tr_free();
         return false;
     }
+    int64_t t_els = esp_timer_get_time();
     if (n_els) lv_obj_update_layout(p->root);
     uint32_t total = ms;
     bool msgs = false;
+    memset(s_sl.wait, 0, sizeof(s_sl.wait));
+    s_sl.n_wait = s_sl.n_late = s_sl.n_later = 0;
+    s_sl.take_frame = ui_fps_frames();
     for (int i = 0; i < n_els; i++) {
         el_t *el = &s_tr.el[s_tr.n_el];
         memset(el, 0, sizeof(*el));
-        if (!els[i] || lv_obj_is_hidden(els[i]) || !snap_el(els[i], el)) continue;
+        if (!els[i] || lv_obj_is_hidden(els[i])) continue;
         el->delay = delays ? delays[i] : 0;
         el->kind = kinds ? kinds[i] : UI_RISE_ITEM;
+        /* Phone 22a: an element that rises later than the first frames
+         * has its picture taken while the slide runs (slide_els_take) */
+        if (!el_is_msg(el) && el->delay >= EL_LATER_MS && !s_chk.on) {
+            s_sl.wait[s_tr.n_el] = els[i];
+            s_sl.n_wait++;
+            lv_obj_add_event_cb(els[i], wait_gone, LV_EVENT_DELETE, &s_sl.wait[s_tr.n_el]);
+            total = LV_MAX(total, (uint32_t)el->delay + TILE_MS);
+            s_tr.n_el++;
+            continue;
+        }
+        if (!snap_el(els[i], el)) continue;
         if (el_is_msg(el)) {
             /* transform-origin: 100% 100% for an own message, 0% 100% else */
             if (el->kind == UI_RISE_MSG_OUT) {
@@ -3533,6 +3788,12 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     memcpy(s_sl.band, bands, sizeof(ui_band_t) * (size_t)n);
     s_sl.n = n;
     s_sl.ms = ms;
+    /* where the time to the first frame goes */
+    int64_t t_end = esp_timer_get_time();
+    s_sl.t_old = (uint32_t)(t_old - t + (t_ch - t_old));
+    s_sl.t_change = (uint32_t)(t_new - t_ch);
+    s_sl.t_new = (uint32_t)(t_els - t_new);
+    s_sl.t_els = (uint32_t)(t_end - t_els);
     /* the check: the elements' paths (a message rises 28 px, a tile 9 px,
      * a little wider for the scaling's overshoot) */
     memset(&s_chk.el, 0, sizeof(s_chk.el));
@@ -3559,15 +3820,22 @@ static bool slide_go(ui_page_t *p, uint32_t total, int64_t t)
         s_tr.dock_y = UI_H;
         memset(s_tr.spill, 0, sizeof(s_tr.spill));
     }
+    /* Phone 22a: an opaque dock stays as the frame buffers hold it (see
+     * render_full); only the rows above it are drawn again */
+    s_tr.dock_still = s_tr.dock_y < UI_H && !s_still_off;
+    lv_display_t *d = lv_display_get_default();
+    if (s_tr.dock_still) lv_display_enable_invalidation(d, false);
     s_sl.page = p;
     s_tr.total = ui_ms(total);
     /* the layer draws the frame; the page under it takes the touches */
     s_tr.layer = ui_box(s_screen);
-    lv_obj_set_size(s_tr.layer, UI_W, UI_H);
+    lv_obj_set_size(s_tr.layer, UI_W, s_tr.dock_still ? s_tr.dock_y : UI_H);
     lv_obj_set_clickable(s_tr.layer, false);
     canvas_setup();
     lv_obj_set_style_opa(p->root, LV_OPA_TRANSP, 0);
     ui_go_front();
+    if (s_tr.dock_still) lv_display_enable_invalidation(d, true);
+    still_start();
     slide_hook(true);
     s_tr.on = true;
     render_full(true);
@@ -3583,8 +3851,10 @@ static bool slide_go(ui_page_t *p, uint32_t total, int64_t t)
     s_tr.frames0 = ui_fps_frames();
     s_tr.t0 = esp_timer_get_time();
     lv_anim_start(&a);
-    ESP_LOGI(TAG, "transition slide: snapshots %d ms, %d element(s)",
-             (int)((s_tr.t0 - t) / 1000), s_tr.n_el);
+    ESP_LOGI(TAG, "transition slide: snapshots %d ms (old %d, change %d, new %d, elements %d), %d element(s), "
+             "dock %s", (int)((s_tr.t0 - t) / 1000), (int)(s_sl.t_old / 1000), (int)(s_sl.t_change / 1000),
+             (int)(s_sl.t_new / 1000), (int)(s_sl.t_els / 1000), s_tr.n_el,
+             s_tr.dock_still ? "still" : s_tr.dock_y < UI_H ? "live" : "none");  // log-ok: timings only
     return true;
 }
 

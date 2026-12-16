@@ -295,6 +295,12 @@ void ui_nav_slide_layer(lv_obj_t *obj);
  *  as before addendum 3). */
 void ui_nav_check_frames(bool on);
 void ui_nav_layer_use(bool on);
+/** Phone 22a, tests: a slide with the dock still (on, the default) or
+ *  drawn live every frame (off, as before); and the check of the still
+ *  dock's rows in every frame against the frame before the slide and,
+ *  after it, against the dock drawn live (counts logged). */
+void ui_nav_still_use(bool on);
+void ui_nav_still_check(bool on);
 
 /** For a test: the transition running (ui_tr_t), -1 none */
 int ui_nav_tr_now(void);

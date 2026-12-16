@@ -387,6 +387,51 @@ typedef bool (*sg_preview_filter_t)(uint8_t flags, const char *text, size_t len,
 void sg_history_set_preview_filter(sg_preview_filter_t filter);
 
 /*============================================================================
+ * MESSAGE ACTIONS (Phone 23b)
+ *
+ * As simplex-chat does them in a direct chat:
+ * - a reply quotes a message of the chat; a forward is a new message
+ *   marked forwarded, to any contact. Both wait like a typed text when the
+ *   contact's relay is not reachable.
+ * - an own text message the contact got can be edited and deleted for
+ *   everyone for SG_MSG_EDIT_WINDOW_S after its time; a forwarded one
+ *   cannot be edited.
+ * - the device puts up to SG_MSG_REACT_MAX of SimpleX's eight reactions on
+ *   a message and can take them back.
+ * Edits, deletions and reactions are sent at once and stored only once the
+ * relay took them; then the open chat is read again (SG_EVT_HISTORY_BATCH).
+ *==========================================================================*/
+
+#define SG_MSG_EDIT_WINDOW_S  86400     /* simplex-chat: 24 hours from the message's time */
+#define SG_MSG_REACT_MAX      3         /* simplex-chat: reactions of one member on a message */
+
+/** Send text to contact slot (-1: the active contact, as
+ *  simplego_core_send_text) as a reply quoting quote_id (a message of that
+ *  chat; NULL or "": none), or marked forwarded (not both). The quote is
+ *  read from the history when the message goes; one that is gone by then is
+ *  left out. ui_seq as for simplego_core_send_text (0: not tracked).
+ *  Returns 0 if queued, -1 if the queue is full or an argument is wrong. */
+int simplego_core_send_msg(int slot, const char *text, uint32_t ui_seq, const char *quote_id, bool forwarded);
+
+/** What the menus offer for a message as a batch carries it (any task;
+ *  now: Unix s, as the history's times) */
+bool sg_msg_can_edit(const history_message_t *m, int64_t now);
+bool sg_msg_can_delete_for_all(const history_message_t *m, int64_t now);
+bool sg_msg_can_react(const history_message_t *m);
+
+/** Ask the App Task to change message msg_id of slot: edit an own message
+ *  to text, delete an own message for everyone, or add or take back the
+ *  device's reaction emoji (one of SimpleX's eight, UTF-8). The App Task
+ *  checks the stored message again (sg_msg_can_*, the reaction limit). With
+ *  ui_seq not 0 the result comes as SG_EVT_DELIVERY_STATUS with msg_seq
+ *  ui_seq: MSG_STATUS_SENT done, MSG_STATUS_FAILED not done (no connection,
+ *  refused, too late). Any task; nothing of the text is logged. False: the
+ *  queue (4) is full or an argument is wrong. */
+bool sg_msg_edit(int slot, const char *msg_id, const char *text, uint32_t ui_seq);
+bool sg_msg_delete_for_all(int slot, const char *msg_id, uint32_t ui_seq);
+bool sg_msg_react(int slot, const char *msg_id, const char *emoji, bool add, uint32_t ui_seq);
+
+/*============================================================================
  * INFO RECORDS
  *
  * The fixed notices the core writes into a chat (a file offered, a call

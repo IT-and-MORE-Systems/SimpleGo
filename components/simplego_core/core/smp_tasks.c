@@ -29,6 +29,7 @@
 #include "smp_ack.h"       // smp_send_ack()
 #include "smp_peer.h"      // peer_send_chat_message()
 #include "smp_outbox.h"    // messages that wait for their contact's relay
+#include "smp_msg_act.h"   // Phone 23b: replies, forwards, edits, deletions, reactions
 #include "sg_outfile.h"    // Phone 18f: files that wait to be sent
 #include "smp_handshake.h" // handshake_get_last_msg_id()
 #include "smp_ratchet.h"  // ratchet_set_active()
@@ -223,6 +224,8 @@ void smp_notify_boot_status(const char *text, int progress)
 // Text to send (UI -> App Task), created on first use
 typedef struct {
     uint32_t ui_seq;
+    int16_t slot;               /* Phone 23b: the contact, -1 the active one */
+    outbox_extra_t extra;       /* Phone 23b: a reply's quote, the forwarded mark */
     char text[256];
 } core_outgoing_t;
 static QueueHandle_t s_send_queue = NULL;
@@ -242,9 +245,17 @@ static QueueHandle_t send_queue(void)
 
 int simplego_core_send_text(const char *text, uint32_t ui_seq)
 {
+    return simplego_core_send_msg(-1, text, ui_seq, NULL, false);
+}
+
+int simplego_core_send_msg(int slot, const char *text, uint32_t ui_seq, const char *quote_id, bool forwarded)
+{
     QueueHandle_t q = send_queue();
-    if (!q || !text || text[0] == '\0') return -1;
-    core_outgoing_t m = { .ui_seq = ui_seq };
+    if (!q || !text || text[0] == '\0' || slot < -1 || slot >= SG_MAX_CONTACTS) return -1;
+    if (quote_id && (strlen(quote_id) >= OUTBOX_QUOTE_MAX || (quote_id[0] && forwarded))) return -1;
+    core_outgoing_t m = { .ui_seq = ui_seq, .slot = (int16_t)slot };
+    if (quote_id) memcpy(m.extra.quote_id, quote_id, strlen(quote_id) + 1);
+    m.extra.forwarded = forwarded;
     snprintf(m.text, sizeof(m.text), "%s", text);
     BaseType_t ok = xQueueSend(q, &m, 0);
     sodium_memzero(&m, sizeof(m));
@@ -2483,6 +2494,7 @@ static void app_send_queue_store(void);
 static void app_store_pending(void)
 {
     app_send_queue_store();          /* Phone 18t: typed, not yet sent: pending */
+    msg_act_drop();                  /* Phone 23b: edits, deletions, reactions not sent: nothing changed */
 #if CONFIG_SIMPLEGO_FILES
     sg_outfile_stop();               /* Phone 18f: the queued files stored, the RAM wiped */
 #endif
@@ -2608,21 +2620,27 @@ static void app_process_deferred_work(void)
 /* ---- Phone 18t: messages that wait for their contact's relay ---- */
 
 static void app_history_outgoing(int slot, const char *text, const char *msg_id,
-                                 uint8_t status, int64_t ts)
+                                 uint8_t status, int64_t ts, const outbox_extra_t *x)
 {
-    history_message_t hist_msg = {
-        .direction = HISTORY_DIR_SENT,
-        .delivery_status = status,
-        .timestamp = ts,
-        .text_len = (uint16_t)strlen(text),
-    };
-    if (msg_id) snprintf(hist_msg.msg_id, sizeof(hist_msg.msg_id), "%s", msg_id);
-    if (hist_msg.text_len > HISTORY_MAX_TEXT)
-        hist_msg.text_len = HISTORY_MAX_TEXT;
-    memcpy(hist_msg.text, text, hist_msg.text_len);
-    hist_msg.text[hist_msg.text_len] = '\0';
-    smp_history_append((uint8_t)slot, &hist_msg);
-    sodium_memzero(&hist_msg, sizeof(hist_msg));
+    /* Phone 23b: in PSRAM, not on the App Task's stack */
+    history_message_t *h = heap_caps_calloc(1, sizeof(*h), MALLOC_CAP_SPIRAM);
+    if (!h) {
+        ESP_LOGE(TAG_APP, "No memory for an own message of contact [%d]", slot);
+        return;
+    }
+    h->direction = HISTORY_DIR_SENT;
+    h->delivery_status = status;
+    h->timestamp = ts;
+    h->text_len = (uint16_t)strlen(text);
+    if (msg_id) snprintf(h->msg_id, sizeof(h->msg_id), "%s", msg_id);
+    if (h->text_len > HISTORY_MAX_TEXT - 1)
+        h->text_len = HISTORY_MAX_TEXT - 1;
+    memcpy(h->text, text, h->text_len);
+    h->text[h->text_len] = '\0';
+    msg_act_history_fields(slot, x, h);         /* a reply's quote, the forwarded mark */
+    smp_history_append((uint8_t)slot, h);
+    sodium_memzero(h, sizeof(*h));
+    heap_caps_free(h);
 }
 
 static bool hist_set_status(history_message_t *m, void *ctx)
@@ -2644,8 +2662,7 @@ static void app_history_set_status(int slot, const char *msg_id, uint8_t st)
 
 static outbox_send_t ob_send(int slot, const char *text, const char *msg_id, const outbox_extra_t *x)
 {
-    (void)x;
-    switch (peer_send_chat_message_ex(&contacts_db.contacts[slot], text, msg_id)) {
+    switch (msg_act_send_text(slot, text, msg_id, x)) {
     case PEER_SEND_OK:            return OUTBOX_SEND_OK;
     case PEER_SEND_NO_CONNECTION: return OUTBOX_SEND_NO_CONNECTION;
     default:                      return OUTBOX_SEND_FAILED;
@@ -2654,7 +2671,6 @@ static outbox_send_t ob_send(int slot, const char *text, const char *msg_id, con
 
 static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited_id, const outbox_extra_t *x)
 {
-    (void)x;
     ESP_LOGI(TAG_APP, "   [OK] Message sent! seq=%lu", (unsigned long)seq);
     if (seq) {
         smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT, slot);
@@ -2665,30 +2681,28 @@ static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited
     } else {
         /* The chat message id: the peer's reactions refer to it */
         app_history_outgoing(slot, text, handshake_last_chat_msg_id(), HISTORY_STATUS_SENT,
-                             time(NULL));
+                             time(NULL), x);
     }
 }
 
 static void ob_pending(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts,
                        const outbox_extra_t *x)
 {
-    (void)x;
     ESP_LOGI(TAG_APP, "   [WAIT] contact [%d]: message waits for its relay seq=%lu", slot,
              (unsigned long)seq);
     if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_SENDING, slot);
-    app_history_outgoing(slot, text, msg_id, HISTORY_STATUS_PENDING, ts);
+    app_history_outgoing(slot, text, msg_id, HISTORY_STATUS_PENDING, ts, x);
 }
 
 static void ob_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full,
                       const outbox_extra_t *x)
 {
-    (void)x;
     ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
     if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED, slot);
     if (full) smp_notify_ui_status("32 messages wait for this contact: not sent");
     // Persist failed message to SD - survives restart with red X
     if (waited_id) app_history_set_status(slot, waited_id, HISTORY_STATUS_FAILED);
-    else app_history_outgoing(slot, text, NULL, HISTORY_STATUS_FAILED, time(NULL));
+    else app_history_outgoing(slot, text, NULL, HISTORY_STATUS_FAILED, time(NULL), x);
 }
 
 static int64_t ob_now_ms(void) { return esp_timer_get_time() / 1000; }
@@ -2719,8 +2733,9 @@ static void app_process_send_queue(void)
         int send_bytes = (int)strnlen(kbd_msg, sizeof(out.text));
         ESP_LOGI(TAG_APP, "Sending: %d bytes", send_bytes);
         uint32_t seq = out.ui_seq;
-        /* Read once: the user may open another chat while this one sends */
-        int msg_idx = s_active_contact_idx;
+        /* Read once: the user may open another chat while this one sends
+         * (Phone 23b: a forward names its contact) */
+        int msg_idx = out.slot >= 0 ? out.slot : s_active_contact_idx;
 
         if (!ob_active(msg_idx)) {
             ESP_LOGE(TAG_APP, "   [FAIL] Active contact [%d] is not active!", msg_idx);
@@ -2729,7 +2744,7 @@ static void app_process_send_queue(void)
         }
         /* sent now, or it waits (no relay connection, nothing of it
          * encrypted), or refused (smp_outbox.h) */
-        outbox_submit(msg_idx, seq, kbd_msg, app_offline());
+        outbox_submit_ex(msg_idx, seq, kbd_msg, &out.extra, app_offline());
     }
     sodium_memzero(&out, sizeof(out));
 }
@@ -2740,7 +2755,8 @@ static void app_send_queue_store(void)
     static core_outgoing_t out;
     QueueHandle_t q = s_send_queue;
     while (q && xQueueReceive(q, &out, 0) == pdTRUE) {
-        if (ob_active(s_active_contact_idx)) outbox_store(s_active_contact_idx, out.ui_seq, out.text);
+        int slot = out.slot >= 0 ? out.slot : s_active_contact_idx;
+        if (ob_active(slot)) outbox_store_ex(slot, out.ui_seq, out.text, &out.extra);
     }
     sodium_memzero(&out, sizeof(out));
 }
@@ -2998,6 +3014,7 @@ void smp_app_run(void)
         /* Phone 18t: without a relay connection a message waits in the
          * outbox (stored), and is sent after the next connection */
         app_process_send_queue();
+        msg_act_process(app_offline());          /* Phone 23b: edits, deletions, reactions */
         outbox_flush(app_offline());
 #if CONFIG_SIMPLEGO_FILES
         sg_outfile_app_work(app_offline());     /* Phone 18f: files being sent */

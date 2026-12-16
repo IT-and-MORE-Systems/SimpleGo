@@ -304,7 +304,11 @@ static void go_apply(void)
                   : st_shows(UI_GO_ST_OFFLINE) ? (const void *)&ui_img_go_label_off : (const void *)s_label_img[blur0],
             .look = g->look, .st = g->st, .conn_on = g->conn_on, .line_opa = g->line_opa,
             .lab_scale = g->lab_scale, .lab_opa = g->lab_opa, .globe_ind = g->globe_ind, .tor = g->tor,
-            .glow_off = g->glow_off, .pad = body_pad(), .ext = g->ext, .fx = g->dragging ? 1024 : g->fx,
+            .glow_off = g->glow_off, .pad = body_pad(), .ext = g->ext,
+            /* Phone 23: the spring back after a sideways drag changes
+             * nothing either (no "GO" offset to take back), so GO is not
+             * pictured again in its frames */
+            .fx = g->dragging || (!g->out_r && !g->inn_r) ? 1024 : g->fx,
         };
         if (s_akey_ok && memcmp(&k, &s_akey, sizeof(k)) == 0) return;
         s_akey = k;
@@ -1152,6 +1156,7 @@ static void btn_event(lv_event_t *e)
         g->pressed = false;
         g->held = false;
         lv_timer_pause(g->hold_wait);
+        if (was_drag && axis == 'x') ui_go_open_released();
         scale_to(rest_scale());
         if (was_drag) {
             snap_back();
@@ -1161,9 +1166,17 @@ static void btn_event(lv_event_t *e)
                 g->armed = false;
                 g->open_v = 0;
                 g->open_last = esp_timer_get_time();
-                if (g->open_len > 0) lv_timer_resume(g->open_spring);
-                else open_every(false);
-                open_draw();
+                if (g->open_len > 0) {
+                    /* Phone 23: the spring's first frame period at once, so
+                     * the next frame LVGL draws already shows it move (it
+                     * waited for the spring's timer, over 20 ms) */
+                    g->open_last -= 16667;
+                    lv_timer_resume(g->open_spring);
+                    open_spring_cb(g->open_spring);
+                } else {
+                    open_every(false);
+                    open_draw();
+                }
             } else if (chev_wanted()) {
                 chev_fade(true);
             }

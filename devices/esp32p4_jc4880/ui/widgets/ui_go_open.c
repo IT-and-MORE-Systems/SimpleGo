@@ -102,6 +102,10 @@ typedef struct {
     int64_t fr_t0, fr_first, fr_last;
     uint32_t fr_gap, fr_late;
     int log_n;                  /* test: the areas of this many frames logged */
+    int64_t rel_t0;             /* the finger lifted: the spring back's first frames are timed */
+    int64_t rel_last;
+    int rel_n;
+    uint32_t rel_gap[4], rel_draw[4];
     uint32_t paint_n, paint_us, paint_max;  /* the pictures painted while GO was open */
 } open_t;
 
@@ -361,6 +365,19 @@ static void frame_ev(lv_event_t *e)
         int64_t now = esp_timer_get_time();
         uint32_t us = (uint32_t)(now - o->fr_t0);
         o->fr_t0 = 0;
+        if (o->rel_t0) {
+            o->rel_gap[o->rel_n] = (uint32_t)(now - (o->rel_n ? o->rel_last : o->rel_t0));
+            o->rel_draw[o->rel_n] = us;
+            o->rel_last = now;
+            if (++o->rel_n == 4) {
+                o->rel_t0 = 0;
+                ESP_LOGI(TAG, "GO open: spring back, first frame after %lu us, then every %lu, %lu, %lu us "
+                         "(LVGL %lu, %lu, %lu, %lu us)", (unsigned long)o->rel_gap[0], (unsigned long)o->rel_gap[1],
+                         (unsigned long)o->rel_gap[2], (unsigned long)o->rel_gap[3], (unsigned long)o->rel_draw[0],
+                         (unsigned long)o->rel_draw[1], (unsigned long)o->rel_draw[2],
+                         (unsigned long)o->rel_draw[3]);  // log-ok: times only
+            }
+        }
         if (!o->fr_first) o->fr_first = now;
         if (o->fr_last) {
             uint32_t gap = (uint32_t)(now - o->fr_last);
@@ -608,6 +625,13 @@ placed:;
 void ui_go_open_log(int frames)
 {
     s_o.log_n = frames;
+}
+
+void ui_go_open_released(void)
+{
+    if (!s_o.shown) return;
+    s_o.rel_n = 0;
+    s_o.rel_t0 = esp_timer_get_time();
 }
 
 bool ui_go_open_shown(void)

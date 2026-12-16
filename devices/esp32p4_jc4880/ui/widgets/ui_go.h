@@ -155,6 +155,8 @@ void ui_dockbar_go_push(int dir, int32_t px);
 void ui_go_open_init(lv_obj_t *layer, int32_t go_x, int32_t go_y);
 /** Drawn open towards dir by len u (0: gone), armed or not, at scale (256 = 1) */
 void ui_go_open_set(int dir, float len, bool armed, int32_t scale);
+/* the finger lifted: the time to the spring back's first frame is logged */
+void ui_go_open_released(void);
 bool ui_go_open_shown(void);
 float ui_go_open_len(void);
 /** Phone 22a, tests: the areas LVGL draws in the next frames while GO is open, logged */

@@ -20,6 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "simplego_core.h"
 #include "sg_transport.h"
 #include "simplego_tor_status.h"
@@ -227,7 +228,13 @@ void sgtor_status_history_print(void)
 int simplego_tor_status_init(void)
 {
     if (s_task) return 0;
+#if CONFIG_SIMPLEGO_TOR_STATUS_STACK_PSRAM
+    /* 0.118.0: the stack in PSRAM; the callback then must not write flash or NVS. */
+    return xTaskCreateWithCaps(phase_task, "torstat", 6144, NULL, 2, &s_task,
+                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS ? 0 : -1;
+#else
     return xTaskCreate(phase_task, "torstat", 6144, NULL, 2, &s_task) == pdPASS ? 0 : -1;
+#endif
 }
 
 void simplego_tor_status_set_callback(sg_tor_phase_cb_t cb, void *ctx)

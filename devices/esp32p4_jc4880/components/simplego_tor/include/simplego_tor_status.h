@@ -223,7 +223,9 @@ void simplego_tor_status_unlocked(sg_tor_status_unlocked_t *out);
  *  that the device is unlocked. */
 void simplego_tor_status_unlocked_v2(sg_tor_status_unlocked_v2_t *out);
 
-/** One callback for phase changes (NULL removes it). */
+/** One callback for phase changes (NULL removes it). With
+ * CONFIG_SIMPLEGO_TOR_STATUS_STACK_PSRAM (default off) it runs on a PSRAM stack and
+ * must not write flash or NVS. */
 void simplego_tor_status_set_callback(sg_tor_phase_cb_t cb, void *ctx);
 
 /** The device reports its link (PHY, cable) and its type. The address

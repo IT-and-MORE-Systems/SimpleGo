@@ -7,7 +7,7 @@
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
 CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
 
-# Phone 19t: the Tor component (components/simplego_tor, archive 0.115.0 since Phone 19v;
+# Phone 19t: the Tor component (components/simplego_tor, archive 0.122.0 since Phone 19x;
 # the root CMakeLists.txt adds it when this file is in the defaults). Its
 # profile (profiles/phone.defaults) merged with the Phone's own settings as
 # Sascha decided on 2026-12-14; the Phone's values stay where they differ:

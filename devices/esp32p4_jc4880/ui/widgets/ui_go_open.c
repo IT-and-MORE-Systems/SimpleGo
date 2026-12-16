@@ -16,6 +16,13 @@
  *           GO's 66 u box, one field for circle and extension
  *   glow    0 0 8 rgba(212,175,55,.22); armed 0 0 10 rgba(212,175,55,.5)
  *
+ * The word (icon, 6 u gap, label) never shows cut (Phone 22a): it shows
+ * only from the extension's length at which it fits whole between the
+ * circle's rim and the extension's inner end (its width plus the rim),
+ * fades in over the next 22 u (at most up to the 104 u end) and follows
+ * GO's press scale as the shape does. A word wider than the longest
+ * extension never shows.
+ *
  * The picture is 205 x 98 px (78 KB in PSRAM, made when GO first opens and
  * freed when it is closed again). Only the columns from GO's centre on
  * towards the open side change with the length; the other half is made
@@ -52,6 +59,8 @@ static const char *TAG = "UI_GO";
 #define CYB         (M + GO_D / 2)
 #define ARMED_RIM   0xF0D77A
 #define LUT_N       (M * 4 + 1)             /* the glow per quarter pixel outside the shape */
+#define WORD_FADE   22.0f                   /* u of extension the word fades in over */
+#define WORD_SPARE  0.5f                    /* u: no pixel of it at the inside's edge */
 
 typedef struct {
     lv_obj_t *img;              /* the picture, under GO's pill */
@@ -69,7 +78,9 @@ typedef struct {
     int back_dir;
     int clear_from;             /* columns from here on are clear (opening right) */
     uint8_t lut[2][LUT_N];      /* the glow's alpha: at rest, armed */
-    int word_w;
+    int word_w, word_h;
+    float word_fit, word_full;  /* u of extension: it fits from here, full from here */
+    int32_t word_scale;         /* the scale the word is drawn at */
     uint32_t paint_n, paint_us, paint_max;  /* the pictures painted while GO was open */
 } open_t;
 
@@ -290,6 +301,7 @@ void ui_go_open_init(lv_obj_t *layer, int32_t go_x, int32_t go_y)
     if (o->img) return;
     lut_init();
     o->scale = 256;
+    o->word_scale = 256;
     o->x0 = go_x - M;
     o->img = lv_image_create(layer);
     lv_obj_set_clickable(o->img, false);
@@ -325,7 +337,30 @@ static void word_set(int dir)
     lv_obj_set_style_text_color(o->label, UI_COL(UI_C_ACC_LIGHT), 0);
     lv_obj_update_layout(o->word);
     o->word_w = lv_obj_get_width(o->word);
-    ESP_LOGI(TAG, "GO open: the word is %d px wide", o->word_w);  // log-ok: a width
+    o->word_h = lv_obj_get_height(o->word);
+    /* it fits whole once the inside beyond the circle (the length less
+     * the rim at the end) is as wide as the word: the word is scaled with
+     * GO, so this holds at every press scale */
+    o->word_fit = (float)o->word_w + RIM + WORD_SPARE;
+    o->word_full = fminf(o->word_fit + WORD_FADE, EXT_MAX);
+    lv_obj_set_style_transform_pivot_x(o->word, o->word_w / 2, 0);
+    lv_obj_set_style_transform_pivot_y(o->word, o->word_h / 2, 0);
+    if (o->word_fit < EXT_MAX)
+        ESP_LOGI(TAG, "GO open: the word is %d px wide, fits from %.1f u, fades in up to %.1f u", o->word_w,
+                 (double)o->word_fit, (double)o->word_full);  // log-ok: widths and lengths
+    else
+        ESP_LOGI(TAG, "GO open: the word is %d px wide, needs %.1f u: never shown (at most %d u)", o->word_w,
+                 (double)o->word_fit, (int)EXT_MAX);  // log-ok: widths and lengths
+}
+
+/* 0..1: how far the word has faded in at an extension of len u; 0 below
+ * the length at which it fits whole */
+static float word_opa(float len)
+{
+    open_t *o = &s_o;
+    if (o->word_fit >= EXT_MAX || len < o->word_fit) return 0;
+    if (o->word_full <= o->word_fit) return 1;
+    return clamp01((len - o->word_fit) / (o->word_full - o->word_fit));
 }
 
 void ui_go_open_set(int dir, float len, bool armed, int32_t scale)
@@ -413,12 +448,12 @@ placed:
         lv_obj_set_hidden(o->img, false);
     }
     lv_obj_invalidate(o->img);
-    /* the word fades in between 70 and 92 u of extension, centred in what
-     * shows of it (the picture's own x: mirrored for the left side) */
-    float f = clamp01((len - 70.0f) / 22.0f);
+    /* the word: only once it fits whole (Phone 22a), centred in the inside
+     * of the extension beyond the circle (the picture's own x: mirrored
+     * for the left side), scaled with GO */
+    float f = word_opa(len);
     lv_obj_set_hidden(o->clip, f <= 0.001f);
     if (f > 0.001f) {
-        /* the inside of the extension beyond the circle */
         float a = CXB + GO_R * s, b = CXB + (GO_R + len - RIM) * s;
         float h = (EXT_H - 2 * RIM) * s;
         if (dir < 0) {
@@ -426,10 +461,18 @@ placed:
             b = BW - a;
             a = t;
         }
-        int32_t ai = (int32_t)lroundf(a), bi = (int32_t)lroundf(b);
-        lv_obj_set_pos(o->clip, ai, (int32_t)lroundf(CYB - h / 2));
-        lv_obj_set_size(o->clip, bi - ai, (int32_t)lroundf(h));
-        lv_obj_set_pos(o->word, (int32_t)lroundf((bi - ai - o->word_w) / 2.0f), (int32_t)lroundf(h / 2 - 9));
+        /* rounded outwards: the clip never takes a pixel of the word */
+        int32_t ai = (int32_t)floorf(a), bi = (int32_t)ceilf(b);
+        int32_t hy = (int32_t)floorf(CYB - h / 2), hh = (int32_t)ceilf(CYB + h / 2) - hy;
+        lv_obj_set_pos(o->clip, ai, hy);
+        lv_obj_set_size(o->clip, bi - ai, hh);
+        /* the word's centre on the inside's centre; scaled about it */
+        float cx = (a + b) / 2 - ai, cy = CYB - hy;
+        lv_obj_set_pos(o->word, (int32_t)lroundf(cx - o->word_w / 2.0f), (int32_t)lroundf(cy - o->word_h / 2.0f));
+        if (o->word_scale != scale) {
+            o->word_scale = scale;
+            lv_obj_set_style_transform_scale(o->word, scale, 0);
+        }
         lv_obj_set_style_opa(o->clip, (lv_opa_t)lroundf(f * 255), 0);
         lv_obj_set_style_image_recolor(o->icon, armed ? UI_COL(ARMED_RIM) : UI_COL(UI_C_ACC), 0);
     }

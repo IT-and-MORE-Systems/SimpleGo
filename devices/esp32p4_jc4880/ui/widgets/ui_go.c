@@ -283,10 +283,35 @@ static const lv_image_dsc_t *const s_label_img[4] = {
 };
 
 /* everything of the current state, as renderVals() */
+/* Phone 22a: what go_apply() draws GO with while it opens sideways (the
+ * pill and "GO" do not move then): the same again changes nothing, so
+ * nothing is set, drawn or pictured again */
+typedef struct {
+    const void *lsrc;
+    int32_t look, st, conn_on, line_opa, lab_scale, lab_opa, globe_ind, tor, glow_off, pad, ext, fx;
+} apply_key_t;
+static apply_key_t s_akey;
+static bool s_akey_ok;
+
 static void go_apply(void)
 {
     go_t *g = &s_go;
     char axis = g->dragging ? g->axis : g->axis_r;
+    if (axis == 'x') {
+        int blur0 = 0;
+        apply_key_t k = {
+            .lsrc = g->look != UI_GO_LOOK_REST ? (const void *)(intptr_t)g->look
+                  : st_shows(UI_GO_ST_OFFLINE) ? (const void *)&ui_img_go_label_off : (const void *)s_label_img[blur0],
+            .look = g->look, .st = g->st, .conn_on = g->conn_on, .line_opa = g->line_opa,
+            .lab_scale = g->lab_scale, .lab_opa = g->lab_opa, .globe_ind = g->globe_ind, .tor = g->tor,
+            .glow_off = g->glow_off, .pad = body_pad(), .ext = g->ext, .fx = g->dragging ? 1024 : g->fx,
+        };
+        if (s_akey_ok && memcmp(&k, &s_akey, sizeof(k)) == 0) return;
+        s_akey = k;
+        s_akey_ok = true;
+    } else {
+        s_akey_ok = false;
+    }
     int32_t ext = g->ext;
     int32_t w = GO_D + ext;
     if (w < 40) w = 40;
@@ -392,7 +417,10 @@ static void chev_paint(void)
     static const lv_opa_t base[6] = { 51, 115, 204, 204, 115, 51 };
     for (int i = 0; i < 6; i++) {
         int32_t side = s_go.chev_side[i < 3 ? 0 : 1];
-        lv_obj_set_style_image_opa(s_go.chev[i], (lv_opa_t)(base[i] * s_go.chev_opa / 255 * side / 255), 0);
+        lv_opa_t o = (lv_opa_t)(base[i] * s_go.chev_opa / 255 * side / 255);
+        /* Phone 22a: a chevron whose opacity stays is not drawn again */
+        if (lv_obj_get_style_image_opa(s_go.chev[i], LV_PART_MAIN) == o) continue;
+        lv_obj_set_style_image_opa(s_go.chev[i], o, 0);
     }
 }
 

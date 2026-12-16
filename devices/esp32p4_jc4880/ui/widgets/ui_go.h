@@ -157,6 +157,8 @@ void ui_go_open_init(lv_obj_t *layer, int32_t go_x, int32_t go_y);
 void ui_go_open_set(int dir, float len, bool armed, int32_t scale);
 bool ui_go_open_shown(void);
 float ui_go_open_len(void);
+/** Phone 22a, tests: the areas LVGL draws in the next frames while GO is open, logged */
+void ui_go_open_log(int frames);
 /** Tests: the open GO's picture logged (place, a few pixels) */
 void ui_go_open_report(void);
 

@@ -804,10 +804,15 @@ void ui_dockbar_go_push(int dir, int32_t px)
     bar_t *b = &s_b;
     if (!b->dock) return;
     int32_t l = dir < 0 ? px : 0, r = dir > 0 ? px : 0;
-    if (l == s_push[L] && r == s_push[R]) return;
-    s_push[L] = l;
-    s_push[R] = r;
-    handles_tx(b);
+    /* Phone 22a: only the handle that moves is drawn again */
+    if (l != s_push[L]) {
+        s_push[L] = l;
+        lv_obj_set_style_translate_x(b->s[L].h, -s_in_off - s_push[L], 0);
+    }
+    if (r != s_push[R]) {
+        s_push[R] = r;
+        lv_obj_set_style_translate_x(b->s[R].h, s_in_off + s_push[R], 0);
+    }
 }
 
 void ui_dockbar_slide_in(int32_t t)

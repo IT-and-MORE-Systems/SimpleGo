@@ -28,6 +28,12 @@
  * towards the open side change with the length; the other half is made
  * again only when the scale or the armed state changes.
  *
+ * Phone 22a: the shape is painted at GO's press scale itself (the field
+ * is exact at any scale; the glow follows the scale), so LVGL draws the
+ * picture as it is, never scaled, and only the rectangle of the pixels
+ * that really changed is drawn again on the screen: the extension's end,
+ * the junction while it is short. The rest of the Dock stays as it is.
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -44,6 +50,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "misc/cache/instance/lv_image_cache.h"    /* lv_image_cache_drop */
+#include "display/lv_display_private.h"         /* the areas a frame draws (the measure) */
 
 static const char *TAG = "UI_GO";
 
@@ -81,6 +88,20 @@ typedef struct {
     int word_w, word_h;
     float word_fit, word_full;  /* u of extension: it fits from here, full from here */
     int32_t word_scale;         /* the scale the word is drawn at */
+    int32_t back_scale;         /* the scale the other half was painted at */
+    /* what the next frame shows (ui_go_open_set), painted when it starts */
+    int w_dir;
+    float w_len;
+    bool w_armed, pending;
+    int32_t w_scale;
+    int bx0, by0, bx1, by1;     /* the pixels changed by this paint (in memory; bx1 < bx0: none) */
+    /* the frames while GO is open: LVGL's drawing and the pixels it drew */
+    uint32_t fr_n;
+    uint64_t fr_us, fr_px;
+    uint32_t fr_max;
+    int64_t fr_t0, fr_first, fr_last;
+    uint32_t fr_gap, fr_late;
+    int log_n;                  /* test: the areas of this many frames logged */
     uint32_t paint_n, paint_us, paint_max;  /* the pictures painted while GO was open */
 } open_t;
 
@@ -117,6 +138,7 @@ typedef struct {
     float R, r, rim, E, rx, ry;
     float tr, tg, tb, br, bg, bb, rr, rg, rb, gr, gg, gb;
     const uint8_t *lut;
+    float gs;                   /* the glow table's steps per pixel at this scale */
 } paint_t;
 
 static void paint_ctx(paint_t *c, float L, bool armed, float s)
@@ -139,6 +161,7 @@ static void paint_ctx(paint_t *c, float L, bool armed, float s)
     c->rr = (rimc >> 16) & 0xFF, c->rg = (rimc >> 8) & 0xFF, c->rb = rimc & 0xFF;
     c->gr = (UI_C_ACC >> 16) & 0xFF, c->gg = (UI_C_ACC >> 8) & 0xFF, c->gb = UI_C_ACC & 0xFF;
     c->lut = s_o.lut[armed];
+    c->gs = 4.0f / s;
 }
 
 /* one pixel at (X, Y) from GO's centre, B G R A. Only pixels near an edge
@@ -168,7 +191,8 @@ static inline uint32_t shade(const paint_t *c, float X, float Y)
         return B | (G << 8) | (Rr << 16) | 0xFF000000u;
     }
     float cov = clamp01(0.5f - d), inn = clamp01(0.5f - (d + c->rim));
-    float ga = d > -0.5f ? c->lut[d <= 0 ? 0 : (int)(d * 4.0f)] * (1.0f / 255.0f) : 0;
+    int gi = d <= 0 ? 0 : (int)(d * c->gs);
+    float ga = d > -0.5f && gi < LUT_N ? c->lut[gi] * (1.0f / 255.0f) : 0;
     float pr = 0, pg = 0, pb = 0;
     if (inn > 0) {
         float u = X / c->rx, v = (Y + c->R) / c->ry;
@@ -197,6 +221,21 @@ static inline uint32_t *px_at(int x, int y)
     open_t *o = &s_o;
     int px = o->dir > 0 ? x : BW - 1 - x;
     return (uint32_t *)(o->buf->data + (size_t)y * o->buf->header.stride) + px;
+}
+
+/* pixel (x, y) of the picture (as drawn opening right) to v; the changed
+ * ones make the rectangle drawn again */
+static inline void put(int x, int y, uint32_t v)
+{
+    open_t *o = &s_o;
+    uint32_t *p = px_at(x, y);
+    if (*p == v) return;
+    *p = v;
+    int px = o->dir > 0 ? x : BW - 1 - x;
+    if (px < o->bx0) o->bx0 = px;
+    if (px > o->bx1) o->bx1 = px;
+    if (y < o->by0) o->by0 = y;
+    if (y > o->by1) o->by1 = y;
 }
 
 /* the ground alone at (X, Y) */
@@ -232,17 +271,16 @@ static void paint_rect(const paint_t *c, int xa, int xb, int ya, int yb)
         if (aY < ri) ei = c->E;
         for (int x = xa; x < xb; x++) {
             float X = x + 0.5f - CXB, aX = fabsf(X);
-            uint32_t *p = px_at(x, y);
             bool out_c = aX >= co, out_e = X <= 0 || X >= eo;
             if (out_c && out_e) {
-                *p = 0;
+                put(x, y, 0);
                 continue;
             }
             if (aX < ci || (X > 0 && X < ei)) {
-                *p = ground(c, X, Y);
+                put(x, y, ground(c, X, Y));
                 continue;
             }
-            *p = shade(c, X, Y);
+            put(x, y, shade(c, X, Y));
         }
     }
 }
@@ -255,8 +293,7 @@ static void paint_straight(const paint_t *c, int xa, int xb, int ya, int yb)
     if (xa >= xb) return;
     for (int y = ya; y < yb; y++) {
         uint32_t v = shade(c, c->E, y + 0.5f - CYB);     /* a column of the straight part */
-        uint32_t *p = px_at(o_min(xa, xb - 1, s_o.dir), y);
-        for (int k = 0; k < xb - xa; k++) p[k] = v;
+        for (int x = xa; x < xb; x++) put(x, y, v);
     }
 }
 
@@ -264,7 +301,9 @@ static void clear_rect(int xa, int xb, int ya, int yb)
 {
     if (xb > BW) xb = BW;
     if (xa >= xb) return;
-    for (int y = ya; y < yb; y++) memset(px_at(o_min(xa, xb - 1, s_o.dir), y), 0, (size_t)(xb - xa) * 4);
+    for (int y = ya; y < yb; y++) {
+        for (int x = xa; x < xb; x++) put(x, y, 0);
+    }
 }
 
 static bool buf_take(void)
@@ -295,6 +334,46 @@ static void buf_drop(void)
     o->buf = NULL;
 }
 
+static void open_paint(void);
+
+/* while GO is open: the picture for the frame LVGL starts; how long LVGL
+ * draws it and how many pixels */
+static void frame_ev(lv_event_t *e)
+{
+    open_t *o = &s_o;
+    if (!o->shown) return;
+    if (lv_event_get_code(e) == LV_EVENT_REFR_START) {
+        if (o->pending && o->buf) open_paint();
+    } else if (lv_event_get_code(e) == LV_EVENT_RENDER_START) {
+        o->fr_t0 = esp_timer_get_time();
+        lv_display_t *d = lv_event_get_target(e);
+        for (uint32_t i = 0; i < d->inv_p; i++) {
+            if (d->inv_area_joined[i]) continue;
+            o->fr_px += lv_area_get_size(&d->inv_areas[i]);
+            if (o->log_n > 0) {
+                const lv_area_t *a = &d->inv_areas[i];
+                ESP_LOGI(TAG, "GO open: frame %lu area %d,%d %dx%d", (unsigned long)o->fr_n, (int)a->x1, (int)a->y1,
+                         (int)lv_area_get_width(a), (int)lv_area_get_height(a));  // log-ok: test, areas only
+            }
+        }
+        if (o->log_n > 0) o->log_n--;
+    } else if (o->fr_t0) {
+        int64_t now = esp_timer_get_time();
+        uint32_t us = (uint32_t)(now - o->fr_t0);
+        o->fr_t0 = 0;
+        if (!o->fr_first) o->fr_first = now;
+        if (o->fr_last) {
+            uint32_t gap = (uint32_t)(now - o->fr_last);
+            if (gap > o->fr_gap) o->fr_gap = gap;
+            if (gap > 20000) o->fr_late++;
+        }
+        o->fr_last = now;
+        o->fr_n++;
+        o->fr_us += us;
+        if (us > o->fr_max) o->fr_max = us;
+    }
+}
+
 void ui_go_open_init(lv_obj_t *layer, int32_t go_x, int32_t go_y)
 {
     open_t *o = &s_o;
@@ -302,6 +381,10 @@ void ui_go_open_init(lv_obj_t *layer, int32_t go_x, int32_t go_y)
     lut_init();
     o->scale = 256;
     o->word_scale = 256;
+    o->back_scale = 256;
+    lv_display_add_event_cb(lv_display_get_default(), frame_ev, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(lv_display_get_default(), frame_ev, LV_EVENT_RENDER_START, NULL);
+    lv_display_add_event_cb(lv_display_get_default(), frame_ev, LV_EVENT_RENDER_READY, NULL);
     o->x0 = go_x - M;
     o->img = lv_image_create(layer);
     lv_obj_set_clickable(o->img, false);
@@ -374,15 +457,51 @@ void ui_go_open_set(int dir, float len, bool armed, int32_t scale)
             o->shown = false;
             lv_obj_set_hidden(o->img, true);
             buf_drop();
-            ESP_LOGI(TAG, "GO open: %lu pictures, %lu us each, longest %lu us", (unsigned long)o->paint_n,
-                     (unsigned long)(o->paint_n ? o->paint_us / o->paint_n : 0),
-                     (unsigned long)o->paint_max);  // log-ok: times only
+            uint32_t ms = (uint32_t)((o->fr_last - o->fr_first) / 1000);
+            ESP_LOGI(TAG, "GO open: %lu pictures, %lu us each, longest %lu us; LVGL drew %lu frames, %lu us "
+                     "each (longest %lu), %lu px each", (unsigned long)o->paint_n,
+                     (unsigned long)(o->paint_n ? o->paint_us / o->paint_n : 0), (unsigned long)o->paint_max,
+                     (unsigned long)o->fr_n, (unsigned long)(o->fr_n ? o->fr_us / o->fr_n : 0),
+                     (unsigned long)o->fr_max, (unsigned long)(o->fr_n ? o->fr_px / o->fr_n : 0));  // log-ok: times only
+            ESP_LOGI(TAG, "GO open: drawn %lu frames in %lu ms (%lu fps), longest gap %lu us, %lu later than 20 ms",
+                     (unsigned long)o->fr_n, (unsigned long)ms,
+                     (unsigned long)(ms ? (o->fr_n - 1) * 1000 / ms : 0), (unsigned long)o->fr_gap,
+                     (unsigned long)o->fr_late);  // log-ok: frame counts
             o->paint_n = o->paint_us = o->paint_max = 0;
+            o->fr_n = o->fr_us = o->fr_px = o->fr_max = 0;
+            o->fr_first = o->fr_last = 0;
+            o->fr_gap = o->fr_late = 0;
         }
         o->len = 0;
+        o->pending = false;
         return;
     }
     if (!buf_take()) return;
+    /* Phone 22a: painted once per frame, when LVGL starts it (the finger,
+     * the press scale and the spring may each set it in one frame); the
+     * first picture at once */
+    o->w_dir = dir;
+    o->w_len = len;
+    o->w_armed = armed;
+    o->w_scale = scale;
+    o->pending = true;
+    if (!o->shown) {
+        open_paint();
+        return;
+    }
+    /* the frame comes even when nothing else changed */
+    lv_timer_t *rt = lv_display_get_refr_timer(lv_display_get_default());
+    if (rt) lv_timer_resume(rt);
+}
+
+static void open_paint(void)
+{
+    open_t *o = &s_o;
+    o->pending = false;
+    int dir = o->w_dir;
+    float len = o->w_len;
+    bool armed = o->w_armed;
+    int32_t scale = o->w_scale;
     if (dir != o->dir) {
         o->dir = dir;
         o->back_valid = false;
@@ -392,22 +511,25 @@ void ui_go_open_set(int dir, float len, bool armed, int32_t scale)
         lv_obj_set_x(o->img, dir > 0 ? o->x0 : o->x0 + GO_D + 2 * M - BW);
     }
     if (!o->shown) word_set(dir);
-    /* painted at scale 1; GO's press scale is the picture's, drawn scaled
-     * by LVGL about GO's centre (a new scale paints nothing) */
+    /* painted at GO's press scale about its centre (Phone 22a): LVGL draws
+     * the picture unscaled */
     float s = scale / 256.0f;
     paint_t c;
-    paint_ctx(&c, len, armed, 1.0f);
+    paint_ctx(&c, len, armed, s);
     int64_t t0 = esp_timer_get_time();
-    if (o->shown && len == o->len && armed == o->armed) goto placed;   /* only the scale moved */
-    int reach = CXB + (int)ceilf(GO_R + len) + M + 1;
+    o->bx0 = o->by0 = INT32_MAX;
+    o->bx1 = o->by1 = -1;
+    if (o->shown && len == o->len && armed == o->armed && scale == o->scale) goto placed;    /* nothing moved */
+    int reach = CXB + (int)ceilf((GO_R + len) * s) + M + 1;
     if (reach > BW) reach = BW;
     int y0 = 0, y1 = BH;
-    if (!o->back_valid || o->back_armed != armed) {
+    if (!o->back_valid || o->back_armed != armed || o->back_scale != scale) {
         /* a new scale or look: all of it */
         paint_rect(&c, 0, reach, 0, BH);
         clear_rect(reach, BW, 0, BH);
         o->back_valid = true;
         o->back_armed = armed;
+        o->back_scale = scale;
     } else {
         /* only the rows the extension and its glow reach change; there the
          * junction (while the extension is short), the straight part (one
@@ -430,24 +552,29 @@ void ui_go_open_set(int dir, float len, bool armed, int32_t scale)
     o->len = len;
     o->armed = armed;
     o->scale = scale;
-    uint32_t stride = o->buf->header.stride;
-    esp_cache_msync(o->buf->data + (size_t)y0 * stride, (size_t)(y1 - y0) * stride,
-                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
-    lv_image_cache_drop(o->buf);
-placed:
-    if (lv_image_get_scale(o->img) != (uint32_t)scale) {
-        lv_image_set_pivot(o->img, dir > 0 ? CXB : BW - CXB, CYB);
-        lv_image_set_scale(o->img, (uint32_t)scale);
+    if (o->bx1 >= o->bx0) {
+        uint32_t stride = o->buf->header.stride;
+        esp_cache_msync(o->buf->data + (size_t)o->by0 * stride, (size_t)(o->by1 - o->by0 + 1) * stride,
+                        ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        lv_image_cache_drop(o->buf);
     }
+    (void)y0;
+    (void)y1;
+placed:;
     uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
     o->paint_n++;
     o->paint_us += us;
     if (us > o->paint_max) o->paint_max = us;
     if (!o->shown) {
         o->shown = true;
-        lv_obj_set_hidden(o->img, false);
+        lv_obj_set_hidden(o->img, false);       /* all of it drawn once */
+    } else if (o->bx1 >= o->bx0) {
+        /* only the pixels that changed */
+        lv_area_t a;
+        lv_obj_get_coords(o->img, &a);
+        lv_area_t ch = { a.x1 + o->bx0, a.y1 + o->by0, a.x1 + o->bx1, a.y1 + o->by1 };
+        lv_obj_invalidate_area(o->img, &ch);
     }
-    lv_obj_invalidate(o->img);
     /* the word: only once it fits whole (Phone 22a), centred in the inside
      * of the extension beyond the circle (the picture's own x: mirrored
      * for the left side), scaled with GO */
@@ -478,6 +605,11 @@ placed:
     }
 }
 
+void ui_go_open_log(int frames)
+{
+    s_o.log_n = frames;
+}
+
 bool ui_go_open_shown(void)
 {
     return s_o.shown;
@@ -485,7 +617,7 @@ bool ui_go_open_shown(void)
 
 float ui_go_open_len(void)
 {
-    return s_o.len;
+    return s_o.pending ? s_o.w_len : s_o.len;
 }
 
 void ui_go_open_report(void)
@@ -493,6 +625,7 @@ void ui_go_open_report(void)
     open_t *o = &s_o;
     lv_area_t a;
     if (!o->img) return;
+    if (o->pending && o->buf) open_paint();
     lv_obj_get_coords(o->img, &a);
     ESP_LOGI(TAG, "GO open: shown %d hidden %d at %d,%d..%d,%d len %d buf %p src %p", o->shown,
              lv_obj_is_hidden(o->img), (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2, (int)o->len, (void *)o->buf,

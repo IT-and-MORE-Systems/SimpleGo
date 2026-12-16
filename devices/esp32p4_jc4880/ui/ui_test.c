@@ -2058,6 +2058,9 @@ bool ui_test_line(const char *line)
         /* template release 1: section a's level-2 page with b demo cells (tests) */
         if (sscanf(line, "l2demo %d %d", &a, &b) != 2) b = 10;
         l2demo_set(a, b);
+    } else if (sscanf(line, "golog %d", &a) == 1) {
+        /* Phone 22a: the areas of the next a frames while GO is open */
+        ui_go_open_log(a);
     } else if (sscanf(line, "goopen %d %d", &a, &b) == 2) {
         /* template release 1: GO drawn open, held (tests) */
         ui_go_open_set(a, (float)b, false, 256);

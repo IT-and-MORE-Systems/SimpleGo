@@ -95,6 +95,10 @@ CONFIG_LV_DRAW_BUF_ALIGN=128
 # own messages are a three-stop gradient (Phone 17: top 0, base 55 %,
 # bottom 100 %)
 CONFIG_LV_GRADIENT_MAX_STOPS=3
+# Phone 22a: the last box shadow's blurred corner is kept (40 x 40 bytes):
+# the Dock's handle (shadow 14, radius 22) moving out while GO opens drew
+# its blur again in every frame; the kept corner is the same bytes
+CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=40
 
 # Wi-Fi through the ESP32-C6 (esp_hosted 3.1, SDIO on SDMMC slot 1). The
 # host defaults match the board: 4-bit, 40 MHz, CLK 18, CMD 19, D0-D3

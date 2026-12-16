@@ -121,16 +121,15 @@ static volatile bool s_strict;
  * Asked of the memory broker (p4_broker.h) before a start and a new
  * identity, when a start begins to fetch a whole consensus and when the
  * directory refresh begins: the free PSRAM plus what Tor holds already must
- * reach the total. The totals: Native Tor's budget (phone-tor-comm-038,
- * section 1: refresh 11.1 MB), raised where the device measured more on
- * archive 0.115.0 (Phone 19w): a warm start took 11.0 MB outside the region
- * (runs B, Tor's heap 9.5 MB, the chat state after READY included; budget
- * 10.4), a cold start (whole consensus) took more than 11.9 MB and aborted
- * at 12.6 MB free (run A1; budget 12.1). The block: every request of 1 MiB
- * or more goes to the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB). */
+ * reach the total (MiB). Measured on the Phone with archive 0.122.0 (Phone
+ * 19x), as the fall of the free PSRAM from Tor's start to its lowest point,
+ * Tor's stacks and the chat state loaded at READY included: a cold start
+ * 8.5, 9.5 and 9.7 MiB, a warm start 7.4 and 7.4 MiB. The totals are the
+ * highest of these plus 0.8 MiB. The block: every request of 1 MiB or more
+ * goes to the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB). */
 #define MB_X10(n)           ((size_t)(n) * 1024u * 1024u / 10u)
-#define NEED_COLD           MB_X10(135)
-#define NEED_WARM           MB_X10(115)
+#define NEED_COLD           MB_X10(105)
+#define NEED_WARM           MB_X10(83)
 /* Tor running: the free PSRAM itself (Tor's own heap figure does not add up
  * with the budget: a refresh admitted at 1.7 MB free with 10 MB "held"
  * aborted in run E, and Phone 19v saw one abort at 3.2 MB free) */

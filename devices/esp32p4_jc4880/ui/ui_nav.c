@@ -3385,7 +3385,9 @@ static void slide_layers(int32_t v)
         }
         int32_t q = SLIDE_E(prog(v, el->delay, TILE_MS));
         if (q <= 0) continue;
-        int32_t dy = TILE_DY * (1024 - q) / 1024;
+        int32_t d0 = el->kind == UI_RISE_DROP10 ? -10 : el->kind == UI_RISE_UP14 ? 14
+                   : el->kind == UI_RISE_UP10 ? 10 : TILE_DY;
+        int32_t dy = d0 * (1024 - q) / 1024;
         ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->y + dy, (uint32_t)(255 * LV_MIN(q, 1024) / 1024));
     }
 }

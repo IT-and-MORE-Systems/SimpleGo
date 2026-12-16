@@ -130,6 +130,35 @@ static const char *TAG = "UI_TEST";
 #define GO_CX   (UI_W / 2)
 #define GO_CY   UI_GO_CY
 
+/* ---- template release 1: a level-2 page with demo cells ---- */
+#include "screens/ui_level2.h"
+#include "screens/ui_home.h"
+static int s_l2demo_n;
+static void l2demo_build(ui_l2_t *l)
+{
+    static const lv_image_dsc_t *const ic[4] = { &ui_img_c18_star, &ui_img_c18_people, &ui_img_c18_folder,
+                                                 &ui_img_c18_heart };
+    ui_l2_summary(l, 0, s_l2demo_n, NULL, "Cells");
+    ui_l2_summary(l, 1, 12, "MB", "Storage");
+    ui_l2_summary(l, 2, 3, NULL, "Active");
+    for (int i = 0; i < s_l2demo_n; i++) {
+        char n[24];
+        snprintf(n, sizeof(n), "Demo %d", i + 1);
+        ui_l2_cell_t c = { .ring = i % 3 ? &ui_img_ring40_on : &ui_img_ring40_off, .icon = ic[i % 4], .name = n,
+                           .tech = "v1.3.0 · SimpleGo", .status = "Active", .status_color = 0x8FD9A8,
+                           .active = i % 3 != 0 };
+        ui_l2_cell(l, &c);
+    }
+    ui_l2_action(l, 0, &ui_img_a18_sec_refresh, "Updates", NULL, NULL);
+    ui_l2_action(l, 1, &ui_img_a18_bag, "Store", NULL, NULL);
+    ui_l2_action(l, 2, &ui_img_a18_settings, "Manage", NULL, NULL);
+}
+static void l2demo_set(int sec, int n)
+{
+    s_l2demo_n = n;
+    ui_l2_register(sec, l2demo_build);
+}
+
 /* ---- a virtual finger ---- */
 
 static volatile struct {
@@ -2015,6 +2044,10 @@ bool ui_test_line(const char *line)
         lvgl_port_unlock();
         ESP_LOGI(TAG, "frame buffers: %08lx %08lx %08lx, buffer %d on the panel", (unsigned long)h[0],
                  (unsigned long)h[1], (unsigned long)h[2], shown);
+    } else if (sscanf(line, "l2demo %d", &a) == 1) {
+        /* template release 1: section a's level-2 page with b demo cells (tests) */
+        if (sscanf(line, "l2demo %d %d", &a, &b) != 2) b = 10;
+        l2demo_set(a, b);
     } else if (sscanf(line, "goopen %d %d", &a, &b) == 2) {
         /* template release 1: GO drawn open, held (tests) */
         ui_go_open_set(a, (float)b, false, 256);

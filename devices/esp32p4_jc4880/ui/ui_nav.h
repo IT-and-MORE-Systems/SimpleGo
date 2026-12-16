@@ -103,6 +103,11 @@ typedef enum {
                                  * opacity 200 ms ease */
     UI_RISE_FADE,               /* opacity only: 200 ms ease (the date line) */
     UI_RISE_MSG_OUT,            /* UI_RISE_MSG about the bottom right (own message) */
+    /* template release 1, a level-2 page's entrance (ui_nav_slide only):
+     * as UI_RISE_ITEM there, from -10 u, +14 u or +10 u */
+    UI_RISE_DROP10,
+    UI_RISE_UP14,
+    UI_RISE_UP10,
 } ui_rise_kind_t;
 
 typedef struct {
@@ -222,7 +227,7 @@ void ui_nav_fade(void (*change)(void));
 /* ---- Phone 17: part of the top page moves (a conversation's field) ---- */
 
 #define UI_BAND_MAX     8
-#define UI_SLIDE_EL_MAX 4
+#define UI_SLIDE_EL_MAX 8
 
 /** A band of rows that moves: rows [y0, y1) of the page as it was (old)
  *  or as change() laid it out (new), drawn at row + dy with dy going from

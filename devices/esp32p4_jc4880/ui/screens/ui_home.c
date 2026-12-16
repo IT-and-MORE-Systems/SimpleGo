@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_home.h"
+#include "ui_level2.h"
 #include "ui_screens.h"
 #include "ui_spring.h"
 #include "widgets/ui_go.h"
@@ -46,6 +47,8 @@ typedef struct {
      * no Groups) */
     lv_obj_t *row, *ring[UI_SEC_COUNT], *icon[UI_SEC_COUNT], *label[UI_SEC_COUNT];
     int active;                 /* the section whose level-2 page is open, -1 none */
+    lv_obj_t *l2;               /* the level-2 page (section 6) */
+    lv_timer_t *ent;            /* its entrance's live part, after the slide */
     int32_t open_t;             /* 0 closed .. 1024 open (the stage spring) */
     bool open;
     bool pulled;                /* this press opened the row by pulling */
@@ -192,9 +195,12 @@ static void open_done(lv_anim_t *a)
 /* the row's motion composed from two pictures of the page (ui_nav_slide):
  * the content dims (or brightens) under the row, which slides out from
  * under the bar (or back), with the stage spring; the bar as it ends */
+static void l2_close_now(void);
+
 static void row_change(ui_page_t *p)
 {
     (void)p;
+    if (!s_h.open) l2_close_now();
     open_apply(s_h.open ? 1024 : 0);
 }
 
@@ -210,9 +216,11 @@ static bool row_slide(bool open)
     /* the content: the old picture dims, or the new one brightens */
     b[0] = (ui_band_t){ .y0 = y0, .y1 = y1, .clip0 = y0, .clip1 = y1, .veil0 = open ? 0 : 128,
                         .veil1 = open ? 128 : 0, .from_new = !open, .curve = UI_BAND_STAGE };
-    /* the row: the new one comes down, the old one goes up */
-    b[1] = (ui_band_t){ .y0 = y0, .y1 = r1, .dy0 = open ? -ROW_H : 0, .dy1 = open ? 0 : -ROW_H, .clip0 = y0,
-                        .clip1 = y1, .from_new = open, .curve = UI_BAND_STAGE };
+    /* the row: the new one comes down, the old one goes up (with the
+     * level-2 page under it, if one was open) */
+    int16_t rb = !open && h->active >= 0 ? y1 : r1;
+    b[1] = (ui_band_t){ .y0 = y0, .y1 = rb, .dy0 = open ? -ROW_H : 0, .dy1 = open ? 0 : (int16_t)-(rb - y0),
+                        .clip0 = y0, .clip1 = y1, .from_new = open, .curve = UI_BAND_STAGE };
     /* the bar as it will be */
     b[2] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .from_new = true, .curve = UI_BAND_STAGE };
     return ui_nav_slide(h->page, row_change, b, 3, NULL, NULL, NULL, 0, ui_spring_ms(UI_SPRING_STAGE));
@@ -232,6 +240,7 @@ void ui_home_row_open(bool open, bool anim)
     /* composed at the panel's rate; live (LVGL draws every frame) only if
      * the composer cannot run now */
     if (row_slide(open)) return;
+    if (!open) l2_close_now();
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, h);
@@ -250,22 +259,108 @@ bool ui_home_row_is_open(void)
 
 bool ui_home_at_rest(void)
 {
-    return !s_h.open;
+    return !s_h.open && s_h.active < 0;
+}
+
+static void l2_close_now(void)
+{
+    home_t *h = &s_h;
+    if (!h->l2) return;
+    lv_obj_set_hidden(h->l2, true);
+    lv_obj_clean(h->l2);
+    ui_home_section_mark(-1);
 }
 
 void ui_home_reset(void)
 {
-    ui_home_section_mark(-1);
+    l2_close_now();
     ui_home_row_open(false, false);
 }
 
-/* a section's tile: its level-2 page (template release 1, section 6) */
+/* ---- the level-2 page (section 6) ---- */
+
+#define L2_Y0       (UI_HEAD_H + ROW_H)
+#define L2_Y1       (UI_H - UI_DOCK_H)
+#define L2_OPEN_MS  560
+#define L2_CLOSE_MS 420
+
+static int s_next;                  /* the section change() puts in place, -1 none */
+static lv_obj_t *s_els[UI_SLIDE_EL_MAX];
+static uint8_t s_kinds[UI_SLIDE_EL_MAX];
+static uint16_t s_delays[UI_SLIDE_EL_MAX];
+static int s_n_els;
+
+static void l2_change(ui_page_t *p)
+{
+    (void)p;
+    home_t *h = &s_h;
+    if (s_next < 0) {
+        l2_close_now();
+        return;
+    }
+    lv_obj_set_hidden(h->l2, false);
+    s_n_els = ui_l2_build(s_next, h->l2, s_els, s_kinds, s_delays, UI_SLIDE_EL_MAX);
+    ui_home_section_mark(s_next);
+    lv_obj_update_layout(h->l2);
+}
+
+static void ent_cb(lv_timer_t *t)
+{
+    lv_timer_pause(t);
+    if (s_h.l2 && !lv_obj_is_hidden(s_h.l2)) ui_l2_entrance(s_h.l2);
+}
+
+/* a section's tile: its level-2 page opens (sliding down from under the
+ * row), closes (its tile again: sliding up) or replaces the open one
+ * (sliding sideways in the order Vault, Apps, Spaces) */
 void ui_home_section(int sec)
 {
     home_t *h = &s_h;
     if (!h->row || sec < 0 || sec >= UI_SEC_COUNT) return;
-    ESP_LOGI(TAG, "section %d", sec);  // log-ok: a section number
-    ui_home_section_mark(sec == h->active ? -1 : sec);
+    int was = h->active;
+    s_next = sec == was ? -1 : sec;
+    s_n_els = 0;
+    ESP_LOGI(TAG, "section %d: %s", sec, s_next < 0 ? "close" : was < 0 ? "open" : "switch");  // log-ok: numbers
+    ui_band_t b[4];
+    memset(b, 0, sizeof(b));
+    const int16_t y0 = L2_Y0, y1 = L2_Y1;
+    int n = 0;
+    uint32_t ms;
+    bool entrance = false;
+    if (s_next < 0) {
+        /* closes: the page goes up, what was under it stays */
+        b[n++] = (ui_band_t){ .y0 = y0, .y1 = y1, .clip0 = y0, .clip1 = y1, .from_new = true, .curve = UI_BAND_PAGE };
+        b[n++] = (ui_band_t){ .y0 = y0, .y1 = y1, .dy0 = 0, .dy1 = -(y1 - y0), .clip0 = y0, .clip1 = y1,
+                              .curve = UI_BAND_PAGE };
+        ms = L2_CLOSE_MS;
+    } else if (was < 0) {
+        /* opens: the page comes down from under the row */
+        b[n++] = (ui_band_t){ .y0 = y0, .y1 = y1, .clip0 = y0, .clip1 = y1, .curve = UI_BAND_PAGE };
+        b[n++] = (ui_band_t){ .y0 = y0, .y1 = y1, .dy0 = -(y1 - y0), .dy1 = 0, .clip0 = y0, .clip1 = y1,
+                              .from_new = true, .curve = UI_BAND_PAGE };
+        ms = L2_OPEN_MS;
+        entrance = true;
+    } else {
+        /* another section: the old page leaves to one side, the new one
+         * comes in from the other */
+        int16_t d = s_next > was ? -UI_W : UI_W;
+        b[n++] = (ui_band_t){ .y0 = y0, .y1 = y1, .dx0 = 0, .dx1 = d, .clip0 = y0, .clip1 = y1, .curve = UI_BAND_PAGE };
+        b[n++] = (ui_band_t){ .y0 = y0, .y1 = y1, .dx0 = (int16_t)-d, .dx1 = 0, .clip0 = y0, .clip1 = y1,
+                              .from_new = true, .curve = UI_BAND_PAGE };
+        ms = L2_OPEN_MS;
+    }
+    /* the bar and the row as they will be */
+    b[n++] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .from_new = true, .curve = UI_BAND_PAGE };
+    /* the parts that come in on the entrance are known after change()
+     * (ui_nav_slide reads them then; the unused ones stay NULL) */
+    memset(s_els, 0, sizeof(s_els));
+    if (!ui_nav_slide(h->page, l2_change, b, n, s_els, s_delays, s_kinds, entrance ? UI_SLIDE_EL_MAX : 0, ui_ms(ms)))
+        entrance = entrance && s_next >= 0;     /* not composed: shown at once */
+    if (entrance) {
+        lv_timer_set_period(h->ent, ui_ms(ms) + 80);
+        lv_timer_reset(h->ent);
+        lv_timer_resume(h->ent);
+    }
 }
 
 /* the bar: a tap opens or closes the row, a pull down opens it */
@@ -375,6 +470,14 @@ lv_obj_t *ui_home_build(ui_page_t *p, lv_obj_t *root)
     lv_obj_set_clickable(h->dim, true);
     lv_obj_set_hidden(h->dim, true);
     lv_obj_add_event_cb(h->dim, dim_clicked, LV_EVENT_CLICKED, NULL);
+    /* the level-2 page, over the content, under the row */
+    h->l2 = ui_box(root);
+    lv_obj_set_pos(h->l2, 0, L2_Y0);
+    lv_obj_set_size(h->l2, UI_W, L2_Y1 - L2_Y0);
+    lv_obj_set_hidden(h->l2, true);
+    lv_obj_set_clickable(h->l2, true);
+    h->ent = lv_timer_create(ent_cb, 600, NULL);
+    lv_timer_pause(h->ent);
     /* the section row under the bar: it slides out from under it */
     row_build(root);
 
@@ -445,6 +548,7 @@ lv_obj_t *ui_home_build(ui_page_t *p, lv_obj_t *root)
 void ui_home_gone(void)
 {
     lv_anim_delete(&s_h, open_exec);
+    if (s_h.ent) lv_timer_delete(s_h.ent);
     ui_home_fps(NULL, false);
     memset(&s_h, 0, sizeof(s_h));
 }

@@ -181,34 +181,50 @@ static void row_clicked(lv_event_t *e)
     ui_nav_push(&ui_pg_conv, idx, UI_TR_PUSH);
 }
 
-/* One row of Main.dc.html (80 px; search: 76 px, initial 48) */
+/* One row of Main.dc.html (search: 76 px, initial 48); the main list's
+ * (template release 1, section 8): 64 u, the 38 u avatar, the name
+ * (16/22 u 600), the preview (14/20 u #9C9CA3), the time (12 u #9C9CA3)
+ * and the 20 u gold badge, a soft line in the middle of the 8 u gap
+ * above it (but the first) */
 lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
 {
     sg_chat_summary_t s;
     bool have = sg_chat_summary(idx, &s);
     char name[40];
     ui_contact_name(idx, name, sizeof(name));
+    bool tpl = !compact && with_time;
 
+    bool first = lv_obj_get_child_count(list) == 0;
     lv_obj_t *r = ui_box(list);
-    lv_obj_set_size(r, lv_pct(100), compact ? 76 : 80);
+    lv_obj_set_size(r, lv_pct(100), compact ? 76 : tpl ? 64 : 80);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(r, UI_SPACE_4, 0);
-    lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_set_style_border_width(r, 1, 0);
-    lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_style_pad_column(r, tpl ? 12 : UI_SPACE_4, 0);
+    if (tpl) {
+        lv_obj_set_style_radius(r, 12, 0);
+        lv_obj_set_style_pad_hor(r, 4, 0);
+        if (!first) {
+            ui_overflow(r, 6);
+            lv_obj_t *ln = ui_soft_line(r, 12 - 4, -5, UI_W - 48);
+            lv_obj_set_ignore_layout(ln, true);
+        }
+    } else {
+        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+        lv_obj_set_style_border_width(r, 1, 0);
+        lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
+    }
     ui_style_pressable(r, UI_C_SURFACE);
     lv_obj_set_user_data(r, (void *)(intptr_t)idx);
     lv_obj_add_event_cb(r, row_clicked, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_event_cb(r, row_long, LV_EVENT_LONG_PRESSED, NULL);
 
-    ui_initial(r, name, compact ? 48 : 52, compact ? &ui_font_sg_600_19 : &ui_font_sg_600_20);
+    ui_initial(r, name, compact ? 48 : tpl ? 38 : 52, compact ? &ui_font_sg_600_19 : tpl ? &ui_font_sg_600_15 : &ui_font_sg_600_20);
     lv_obj_t *col = ui_box(r);
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_height(col, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, compact ? 3 : 4, 0);
-    lv_obj_t *n = ui_label(col, UI_F_HEAD, UI_C_TEXT, 22, name);
+    lv_obj_set_style_pad_row(col, compact ? 3 : tpl ? 0 : 4, 0);
+    lv_obj_t *n = ui_label(col, tpl ? UI_F_ROW : UI_F_HEAD, UI_C_TEXT, 22, name);
     lv_obj_set_width(n, lv_pct(100));
     ui_label_one_line(n);
     char pv[SG_CHAT_PREVIEW_MAX + 16];
@@ -217,8 +233,8 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
     /* emoji as Fluent images (their text images made now, before the
      * rows move in) */
     char *disp = ui_emoji_display_dup(pv);
-    lv_obj_t *t = ui_label(col, ui_emoji_font(UI_F_BODY_S), accent ? UI_C_WARNING : UI_C_TEXT_SECONDARY, 20,
-                           disp ? disp : pv);
+    lv_obj_t *t = ui_label(col, ui_emoji_font(tpl ? UI_F_SUB : UI_F_BODY_S), accent ? UI_C_WARNING : UI_C_TEXT_SECONDARY,
+                           20, disp ? disp : pv);
     if (disp) lv_free(disp);
     lv_obj_set_width(t, lv_pct(100));
     ui_label_one_line(t);
@@ -231,13 +247,15 @@ lv_obj_t *ui_chat_row(lv_obj_t *list, int idx, bool compact, bool with_time)
         lv_obj_set_style_pad_row(right, 7, 0);
         char tm[24] = "";
         if (have && s.timestamp > 0) ui_time_list(s.timestamp, tm, sizeof(tm));
-        ui_label(right, UI_F_SMALL, UI_C_TEXT_SECONDARY, 0, tm);
+        ui_label(right, tpl ? UI_F_CAPTION : UI_F_SMALL, UI_C_TEXT_SECONDARY, 0, tm);
+        if (tpl) lv_obj_set_style_pad_row(right, 4, 0);
         if (s.unread) {
+            int32_t bh = tpl ? 20 : 22;
             lv_obj_t *b = ui_box(right);
-            lv_obj_set_size(b, LV_SIZE_CONTENT, 22);
-            lv_obj_set_style_min_width(b, 22, 0);
+            lv_obj_set_size(b, LV_SIZE_CONTENT, bh);
+            lv_obj_set_style_min_width(b, bh, 0);
             lv_obj_set_style_pad_hor(b, 6, 0);
-            lv_obj_set_style_radius(b, 11, 0);
+            lv_obj_set_style_radius(b, bh / 2, 0);
             lv_obj_set_style_bg_color(b, UI_COL(UI_C_ACC), 0);
             lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
             char u[8];
@@ -364,7 +382,7 @@ static void filter_build(chats_ctx_t *c, lv_obj_t *col)
     lv_obj_set_style_border_side(c->filter, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(c->filter, 1, 0);
     lv_obj_set_style_border_color(c->filter, UI_COL(UI_C_LINE), 0);
-    int32_t w = (UI_W - 48) / 3;
+    int32_t w = (UI_W - 24) / 3;
     for (int i = 0; i < 3; i++) {
         lv_obj_t *t = ui_box(c->filter);
         c->ftab[i] = t;
@@ -413,11 +431,11 @@ static void list_fill(ui_page_t *p)
     ui_vault_home_free(c->home);
     c->home = NULL;
     lv_obj_clean(c->list);
-    lv_obj_set_style_pad_row(c->list, c->mode == 2 ? 12 : 0, 0);
+    lv_obj_set_style_pad_row(c->list, c->mode == 2 ? 12 : 8, 0);
     /* the vault page (Vault8-B): 16 px from the screen's edges; the
      * segment bar keeps its 24 */
     lv_obj_t *col = lv_obj_get_parent(c->list);
-    lv_obj_set_style_pad_hor(col, c->mode == 2 ? 16 : 24, 0);
+    lv_obj_set_style_pad_hor(col, c->mode == 2 ? 16 : 12, 0);
     if (c->mode == 2) {
         /* the Vault segment: VaultHome itself */
         c->home = ui_vault_home_build(c->list);
@@ -567,7 +585,8 @@ static void chats_build(ui_page_t *p)
     lv_obj_t *content = ui_home_build(p, p->root);
     lv_obj_t *col = ui_box(content);
     lv_obj_set_size(col, UI_W, lv_pct(100));
-    lv_obj_set_style_pad_hor(col, 24, 0);
+    lv_obj_set_style_pad_hor(col, 12, 0);
+    lv_obj_set_style_pad_top(col, 4, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     filter_build(c, col);
 

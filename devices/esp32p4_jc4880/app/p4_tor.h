@@ -53,6 +53,19 @@ bool p4_tor_region_reserve(void);
 bool p4_tor_region(void **base, size_t *len);
 /** Test builds: the region's figures (simplego_tor_arena_stats), numbers only */
 void p4_tor_arena_log(void);
+/* ---- template release 1: Tor is the Tor App (simplego.tor, comm-036) ----
+ * Compiled in or not (linked); active while the stored mode is TOR_STRICT;
+ * removed: its region is never reserved, and its Guard state (the
+ * "tor_state" partition) and its directory (/sdcard/tor) are wiped. The
+ * removal is noted in the plain NVS (the device's, not a profile's). */
+bool p4_tor_linked(void);
+bool p4_tor_app_removed(void);
+/** Wipe the Tor App's data and note it removed; Tor must be stopped
+ *  (DIRECT): -1 otherwise. Not on the LVGL task (it writes the flash). */
+int p4_tor_app_remove(void);
+/** Tests: the Tor App installed again (its data stays wiped) */
+void p4_tor_app_restore(void);
+
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);
 /** The core's transport mode (sg_platform_t.transport_mode_changed):

@@ -132,6 +132,7 @@ static const char *TAG = "UI_TEST";
 
 /* ---- template release 1: a level-2 page with demo cells ---- */
 #include "screens/ui_level2.h"
+#include "ui_apps.h"
 #include "screens/ui_home.h"
 static int s_l2demo_n;
 static void l2demo_build(ui_l2_t *l)
@@ -2044,6 +2045,11 @@ bool ui_test_line(const char *line)
         lvgl_port_unlock();
         ESP_LOGI(TAG, "frame buffers: %08lx %08lx %08lx, buffer %d on the panel", (unsigned long)h[0],
                  (unsigned long)h[1], (unsigned long)h[2], shown);
+    } else if (sscanf(line, "appinstall %d", &a) == 1) {
+        /* template release 1: an App installed again (0 Vault, 1 Tor, 2 Incognito) */
+        ui_app_test_install((ui_app_t)a);
+    } else if (sscanf(line, "apprequired %d %d", &a, &b) == 2) {
+        ui_app_test_required((ui_app_t)a, b != 0);
     } else if (sscanf(line, "l2demo %d", &a) == 1) {
         /* template release 1: section a's level-2 page with b demo cells (tests) */
         if (sscanf(line, "l2demo %d %d", &a, &b) != 2) b = 10;

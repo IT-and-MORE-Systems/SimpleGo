@@ -18,6 +18,8 @@
 #include "sg_transport.h"
 #include "ui_img_cache.h"
 #include "p4_broker.h"
+#include "nvs.h"
+#include "esp_partition.h"
 
 static const char *TAG = "P4_TOR";
 
@@ -1019,12 +1021,85 @@ static bool region_take(void)
 
 /* At boot, before anything fragments the PSRAM: only when Tor is to run
  * (the stored mode is TOR_STRICT; with the Tor App: "the App is active") */
+/* ---- template release 1: the Tor App ---- */
+
+#define APP_NS      "p4_tor"
+#define APP_REMOVED "removed"
+
+bool p4_tor_linked(void)
+{
+    return P4_TOR_LINKED;
+}
+
+bool p4_tor_app_removed(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open(APP_NS, NVS_READONLY, &h) != ESP_OK) return false;
+    esp_err_t e = nvs_get_u8(h, APP_REMOVED, &v);
+    nvs_close(h);
+    return e == ESP_OK && v == 1;
+}
+
+static void app_removed_set(bool on)
+{
+    nvs_handle_t h;
+    if (nvs_open(APP_NS, NVS_READWRITE, &h) != ESP_OK) return;
+    if (on) nvs_set_u8(h, APP_REMOVED, 1);
+    else nvs_erase_key(h, APP_REMOVED);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+int p4_tor_app_remove(void)
+{
+#if P4_TOR_LINKED
+    if (s_tor_started || simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) {
+        ESP_LOGW(TAG, "Tor App: not removed, Tor still runs");
+        return -1;
+    }
+    /* the Guard state: the whole partition, and the note that it exists */
+    const esp_partition_t *part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "tor_state");
+    esp_err_t e = part ? esp_partition_erase_range(part, 0, part->size) : ESP_ERR_NOT_FOUND;
+    prov_set(false);
+    /* the stored directory */
+    int n = 0, failed = 0;
+    DIR *d = opendir("/sdcard/tor");
+    if (d) {
+        struct dirent *de;
+        char path[300];
+        while ((de = readdir(d)) != NULL) {
+            if (de->d_type == DT_DIR) continue;
+            snprintf(path, sizeof(path), "/sdcard/tor/%s", de->d_name);
+            if (unlink(path) == 0) n++;
+            else failed++;
+        }
+        closedir(d);
+    }
+    ESP_LOGI(TAG, "Tor App removed: Guard state %s, directory %d file(s) removed, %d failed",
+             e == ESP_OK ? "erased" : e == ESP_ERR_NOT_FOUND ? "not on this device" : "NOT erased", n, failed);
+#else
+    ESP_LOGI(TAG, "Tor App removed (not in this build: no data)");
+#endif
+    app_removed_set(true);
+    return 0;
+}
+
+void p4_tor_app_restore(void)
+{
+    app_removed_set(false);
+    ESP_LOGI(TAG, "Tor App installed again");
+}
+
 bool p4_tor_region_reserve(void)
 {
 #if P4_TOR_LINKED
     if (s_region) return true;
     nvs_flash_init();           /* the stored mode is in plain NVS; a no-op if already up */
-    if (!simplego_core_stored_tor_strict()) return false;
+    /* template release 1: only while the Tor App is active (TOR_STRICT)
+     * and not removed */
+    if (p4_tor_app_removed() || !simplego_core_stored_tor_strict()) return false;
     return region_take();
 #else
     return false;

@@ -8,6 +8,7 @@
  */
 #include "ui_home.h"
 #include "ui_level2.h"
+#include "ui_apps.h"
 #include "ui_screens.h"
 #include "ui_spring.h"
 #include "widgets/ui_go.h"
@@ -45,7 +46,7 @@ typedef struct {
     lv_obj_t *content, *dim;
     /* the section row: Vault, Apps, Spaces (the Phone has no Channels and
      * no Groups) */
-    lv_obj_t *row, *ring[UI_SEC_COUNT], *icon[UI_SEC_COUNT], *label[UI_SEC_COUNT];
+    lv_obj_t *row, *tile[UI_SEC_COUNT], *ring[UI_SEC_COUNT], *icon[UI_SEC_COUNT], *label[UI_SEC_COUNT];
     int active;                 /* the section whose level-2 page is open, -1 none */
     lv_obj_t *l2;               /* the level-2 page (section 6) */
     lv_timer_t *ent;            /* its entrance's live part, after the slide */
@@ -105,6 +106,27 @@ void ui_home_title(const char *name, int dot)
 }
 
 /* ---- open and closed: one value, the stage spring (260, 1.0) ---- */
+
+/* the tiles that show (the Vault's only while its App is active), equal
+ * cells across the full width */
+static void tiles_place(void)
+{
+    home_t *h = &s_h;
+    bool show[UI_SEC_COUNT] = { ui_app_active(UI_APP_VAULT), true, true };
+    int n = 0;
+    for (int i = 0; i < UI_SEC_COUNT; i++) n += show[i];
+    int32_t w = UI_W / LV_MAX(n, 1), k = 0;
+    for (int i = 0; i < UI_SEC_COUNT; i++) {
+        lv_obj_set_hidden(h->tile[i], !show[i]);
+        if (!show[i]) continue;
+        lv_obj_set_size(h->tile[i], w, ROW_H);
+        lv_obj_set_pos(h->tile[i], k * w, 0);
+        lv_obj_set_width(h->label[i], w);
+        /* the divider (child 0 of every tile but the first) only between two */
+        if (i > 0) lv_obj_set_hidden(lv_obj_get_child(h->tile[i], 0), k == 0);
+        k++;
+    }
+}
 
 /* the tiles as the open page says: the active one gold, the others
  * stepped back (not grey); none active: all at rest */
@@ -271,6 +293,21 @@ static void l2_close_now(void)
     ui_home_section_mark(-1);
 }
 
+void ui_home_apps_changed(void)
+{
+    home_t *h = &s_h;
+    if (!h->row) return;
+    /* the Vault's page goes with its App */
+    if (h->active == UI_SEC_VAULT && !ui_app_active(UI_APP_VAULT)) l2_close_now();
+    tiles_place();
+    if (h->active >= 0 && h->l2 && !lv_obj_is_hidden(h->l2)) {
+        lv_obj_t *els[UI_SLIDE_EL_MAX];
+        uint8_t k[UI_SLIDE_EL_MAX];
+        uint16_t d[UI_SLIDE_EL_MAX];
+        ui_l2_build(h->active, h->l2, els, k, d, UI_SLIDE_EL_MAX);
+    }
+}
+
 void ui_home_reset(void)
 {
     l2_close_now();
@@ -317,6 +354,7 @@ void ui_home_section(int sec)
 {
     home_t *h = &s_h;
     if (!h->row || sec < 0 || sec >= UI_SEC_COUNT) return;
+    if (sec == UI_SEC_VAULT && !ui_app_active(UI_APP_VAULT)) return;    /* hidden with its App */
     int was = h->active;
     s_next = sec == was ? -1 : sec;
     s_n_els = 0;
@@ -421,6 +459,7 @@ static void row_build(lv_obj_t *root)
     int32_t w = UI_W / UI_SEC_COUNT;
     for (int i = 0; i < UI_SEC_COUNT; i++) {
         lv_obj_t *t = ui_box(row);
+        h->tile[i] = t;
         lv_obj_set_size(t, w, ROW_H);
         lv_obj_set_pos(t, i * w, 0);
         lv_obj_set_clickable(t, true);
@@ -446,6 +485,7 @@ static void row_build(lv_obj_t *root)
     }
     h->active = -1;
     tiles_paint();
+    tiles_place();
 }
 
 /* ---- building ---- */

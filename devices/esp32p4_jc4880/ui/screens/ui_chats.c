@@ -19,6 +19,7 @@
 #include "widgets/ui_emoji.h"
 #include "ui_preview.h"
 #include "ui_home.h"
+#include "ui_apps.h"
 #include "sg_profile.h"
 
 #include <string.h>
@@ -632,7 +633,9 @@ static void menu_build(ui_page_t *p)
     ui_nav_rise(p, tile(grid, &ui_img_lr_scan_54, ui_str(S_TILE_SCAN), menu_scan), delay[1], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[2],
                 UI_RISE_ITEM);
-    ui_nav_rise(p, tile(grid, &ui_img_lr_vault_54, ui_str(S_VAULT), menu_vault), delay[3], UI_RISE_ITEM);
+    /* template release 1: the Vault's tile only while its App is active */
+    if (ui_app_active(UI_APP_VAULT))
+        ui_nav_rise(p, tile(grid, &ui_img_lr_vault_54, ui_str(S_VAULT), menu_vault), delay[3], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_chats_54, ui_str(S_TILE_CHATS), menu_chats), delay[4], UI_RISE_ITEM);
 
     /* the double tap only with the calculator on */

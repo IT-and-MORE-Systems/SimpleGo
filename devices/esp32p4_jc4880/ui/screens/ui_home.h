@@ -51,6 +51,10 @@ void ui_home_reset(void);
 /** A motion of the frame runs (every frame) or ended (its frame rate logged) */
 void ui_home_fps(const char *what, bool on);
 
+/** An App changed (activated, deactivated, removed): the section row's
+ *  tiles and an open Apps page follow */
+void ui_home_apps_changed(void);
+
 /** The connection lines as they are now (once a second, and on changes) */
 void ui_home_status_sync(void);
 

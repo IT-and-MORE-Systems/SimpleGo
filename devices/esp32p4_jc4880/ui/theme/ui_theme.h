@@ -142,6 +142,8 @@ void ui_initial_of(const char *name, char *out, size_t cap);
 
 /** A 1 px separator line of width w */
 lv_obj_t *ui_hline(lv_obj_t *parent, int w);
+/** Template release 1: a soft line (1 u, #26262A fading out at both ends) */
+lv_obj_t *ui_soft_line(lv_obj_t *parent, int32_t x, int32_t y, int32_t w);
 
 /** A pressed-state darkening shared by tappable rows */
 void ui_style_pressable(lv_obj_t *obj, uint32_t pressed_bg);

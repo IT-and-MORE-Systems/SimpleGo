@@ -1028,6 +1028,15 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     /* Template release 1: GO opens sideways */
     [S_GO_SCAN_QR] = { "Scan QR", "QR scannen" },
     [S_GO_CREATE_LINK] = { "Create link", "Link erstellen" },
+    /* Template release 1: the header bar */
+    [S_HOME_MESSAGES] = { "Messages", "Nachrichten" },
+    [S_HEAD_TOR] = { "Connected over Tor", "Über Tor verbunden" },
+    [S_HEAD_DIRECT] = { "Connected directly", "Direkt verbunden" },
+    [S_HEAD_TOR_WAIT] = { "Connecting over Tor", "Verbinde über Tor" },
+    [S_HEAD_WAIT] = { "Connecting", "Verbinde" },
+    [S_HEAD_OFFLINE] = { "Offline", "Offline" },
+    [S_HEAD_E2EE] = { "E2EE quantum resistant", "E2EE quantensicher" },
+    [S_HEAD_A11Y] = { "Sections", "Bereiche" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

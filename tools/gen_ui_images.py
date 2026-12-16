@@ -69,6 +69,10 @@ WARNING_LIGHT = (0xFF, 0xE2, 0xB0)  # its icon stroke (the amber's, template rel
 
 # images without gold: never recoloured for an accent
 NEUTRAL = {
+    # template release 1: icons drawn dark on a gold tile
+    'ui_img_sr_vault_dark', 'ui_img_sr_apps_dark', 'ui_img_sr_spaces_dark',
+    'ui_img_c18_spaces_dark', 'ui_img_c18_star_dark', 'ui_img_c18_people_dark', 'ui_img_c18_folder_dark',
+    'ui_img_c18_heart_dark', 'ui_img_c18_briefcase_dark', 'ui_img_c18_home_dark', 'ui_img_c18_chats_dark',
     'ui_img_play', 'ui_img_play_32',
     'ui_img_shield_dark_20', 'ui_img_timer_14', 'ui_img_free_slot_40',
     # Phone 19: the Dock's red X, its amber mute bell, the dashed free slot
@@ -1114,6 +1118,87 @@ def dock_images(font_dir):
     ]
 
 
+# ---------------------------------------------------------------------------
+# Template release 1 (Phone 22): header bar, section row, level-2 pages
+# ---------------------------------------------------------------------------
+
+TPL_ICONS = {
+    'fold': '<path d="M6 9l6 6 6-6"/>',
+    'spaces': '<path d="M12 3.5l8.5 4.5-8.5 4.5-8.5-4.5z"/><path d="M3.5 12l8.5 4.5 8.5-4.5"/><path d="M3.5 16l8.5 4.5 8.5-4.5"/>',
+    'bag': '<path d="M5.5 8h13l-1.2 12H6.7z"/><path d="M9 8V7a3 3 0 016 0v1"/>',
+    'order': '<path d="M8 20V4M4.5 7.5L8 4l3.5 3.5M16 4v16M12.5 16.5L16 20l3.5-3.5"/>',
+    'heart': '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0112 7.3 4.3 4.3 0 0119.5 10c0 5.4-7.5 10-7.5 10z"/>',
+    'briefcase': '<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V6a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 6v1.5M3.5 13h17"/>',
+    'home': '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5"/>',
+}
+TPL_RING_BACK = (0x6B, 0x54, 0x18)
+TPL_RING_OFF = (0x4A, 0x3D, 0x16)
+
+
+def tpl_icon(icon, px, rgb, glow=True, stroke=None, alpha=1.0):
+    """A stroke icon px x px with 6 px around it for the glow: the
+    Leuchtring's icon (#FFF3C4, drop-shadow 0 0 4px gold .8) or, without
+    glow, a plain one in rgb."""
+    m6 = 6
+    box = px + 2 * m6
+    sc = px / 24
+    strokes, fills = parse_icon(TPL_ICONS.get(icon) or ICONS[icon])
+    m = stroke_mask(box, strokes, sc, m6, m6, stroke if stroke else 1.9 * sc * 24 / 24)
+    if fills:
+        m = ImageChops.lighter(m, fill_mask(box, fills, sc, m6, m6))
+    m = down(m, box)
+    img = Image.new('RGBA', (box, box), (0, 0, 0, 0))
+    if glow:
+        img = over(img, layer(GOLD, scale_alpha(blur(m, 2), 0.8 * alpha)))
+    return over(img, layer(rgb, scale_alpha(m, alpha)))
+
+
+def tpl_ring(d, look):
+    """A Leuchtring of d without icon: 'on' 2 px gold on #14120C with 0 0
+    12px .28; 'gold' the gold gradient with 0 0 18px .55; 'back' #6B5418 on
+    #0F0F11 without glow (a section tile while another one is open); 'off'
+    #4A3D16 on #14120C without glow (an App switched off)."""
+    if look in ('on', 'gold'):
+        return dock_ring(d, look == 'gold')
+    m = 14
+    size = d + 2 * m
+    disc = disc_mask(size, size / 2, size / 2, d / 2)
+    img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    ground = SHEET if look == 'back' else (0x14, 0x12, 0x0C)
+    img = over(img, layer(ground, down(disc, size)))
+    ring = ImageChops.subtract(disc, disc_mask(size, size / 2, size / 2, d / 2 - 2))
+    return over(img, layer(TPL_RING_BACK if look == 'back' else TPL_RING_OFF, down(ring, size)))
+
+
+def tpl_images():
+    L, D = GOLD_LIGHT, DOCK_DARK
+    out = [
+        ('ui_img_fold_22', tpl_icon('fold', 22, GOLD, glow=False, stroke=2.2 * 22 / 24), 'Header bar: the fold chevron'),
+        ('ui_img_ring50_back', tpl_ring(50, 'back'), 'Section row: a tile that steps back'),
+        ('ui_img_ring40_on', tpl_ring(40, 'on'), 'Level-2 cell: Leuchtring 40'),
+        ('ui_img_ring40_gold', tpl_ring(40, 'gold'), 'Level-2 cell: the current Space'),
+        ('ui_img_ring40_off', tpl_ring(40, 'off'), 'Level-2 cell: an App switched off'),
+    ]
+    # the section row's icons, 24 u, light and dark (on the gold tile)
+    for name, icon in (('vault', 'vault'), ('apps', 'view_grid'), ('spaces', 'spaces')):
+        out.append((f'ui_img_sr_{name}', tpl_icon(icon, 24, L), f'Section row: {name}'))
+        out.append((f'ui_img_sr_{name}_dark', tpl_icon(icon, 24, D, glow=False), f'Section row: {name}, open'))
+    # the cells' icons, 18 u: light, dark (current), and dim (an App off, 45 %)
+    cells = ['vault', 'sec_tor', 'calculator', 'spaces', 'star', 'people', 'folder', 'heart', 'briefcase',
+             'home', 'photo', 'video', 'music', 'mic', 'document', 'file', 'note', 'chats']
+    for icon in cells:
+        out.append((f'ui_img_c18_{icon}', tpl_icon(icon, 18, L), f'Level-2 cell icon: {icon}'))
+    for icon in ('spaces', 'star', 'people', 'folder', 'heart', 'briefcase', 'home', 'chats'):
+        out.append((f'ui_img_c18_{icon}_dark', tpl_icon(icon, 18, D, glow=False), f'Level-2 cell icon: {icon}, current'))
+    for icon in ('vault', 'sec_tor', 'calculator'):
+        out.append((f'ui_img_c18_{icon}_off', tpl_icon(icon, 18, L, glow=False, alpha=0.45), f'Level-2 cell icon: {icon}, off'))
+    # the actions row: 18 u #EACB6B, no glow
+    for icon in ('sec_refresh', 'bag', 'settings', 'edit', 'plus', 'order', 'check', 'folder', 'sparkle'):
+        out.append((f'ui_img_a18_{icon}', tpl_icon(icon, 18, GOLD_TOP, glow=False), f'Level-2 action: {icon}'))
+    out.append(('ui_img_link_14', tpl_icon('link', 14, GOLD, glow=False), 'Vault: a file linked into a Space'))
+    return out
+
+
 def action_label(font_dir, text, icon, icon_first):
     """The label that wipes into the stretched GO pill (GoReference: Inter
     600 16 px, letter-spacing .2px, #F7E7A6, text-shadow 0 0 10px gold .6;
@@ -1729,7 +1814,7 @@ def main() -> int:
     ] + [
         (f'ui_img_swatch_{i}_{px}', swatch(px, c), f'accent swatch {i}, {px} px')
         for px in (64, 56) for i, c in enumerate(ACCENTS)
-    ] + fx_images() + dock_images(font_dir)
+    ] + fx_images() + dock_images(font_dir) + tpl_images()
     hdr = ['/**', ' * SimpleGo - ui_images.h', ' * Pre-rendered icons and effects of the P4 UI.', ' *',
            ' * GENERATED by tools/gen_ui_images.py: do not edit.', ' *',
            ' * SPDX-License-Identifier: AGPL-3.0', ' */',

@@ -265,6 +265,56 @@ extern const uint8_t ui_img_dk_count_dark_z[289];
 extern const uint8_t ui_img_dk_ring_z[2361];
 extern const uint8_t ui_img_dk_ring_sel_z[3214];
 extern const uint8_t ui_img_dk_free_50_z[583];
+extern const uint8_t ui_img_fold_22_z[109];
+extern const uint8_t ui_img_ring50_back_z[1220];
+extern const uint8_t ui_img_ring40_on_z[1954];
+extern const uint8_t ui_img_ring40_gold_z[2737];
+extern const uint8_t ui_img_ring40_off_z[957];
+extern const uint8_t ui_img_sr_vault_z[645];
+extern const uint8_t ui_img_sr_vault_dark_z[178];
+extern const uint8_t ui_img_sr_apps_z[572];
+extern const uint8_t ui_img_sr_apps_dark_z[182];
+extern const uint8_t ui_img_sr_spaces_z[1060];
+extern const uint8_t ui_img_sr_spaces_dark_z[188];
+extern const uint8_t ui_img_c18_vault_z[539];
+extern const uint8_t ui_img_c18_sec_tor_z[548];
+extern const uint8_t ui_img_c18_calculator_z[759];
+extern const uint8_t ui_img_c18_spaces_z[788];
+extern const uint8_t ui_img_c18_star_z[724];
+extern const uint8_t ui_img_c18_people_z[873];
+extern const uint8_t ui_img_c18_folder_z[757];
+extern const uint8_t ui_img_c18_heart_z[700];
+extern const uint8_t ui_img_c18_briefcase_z[756];
+extern const uint8_t ui_img_c18_home_z[713];
+extern const uint8_t ui_img_c18_photo_z[849];
+extern const uint8_t ui_img_c18_video_z[486];
+extern const uint8_t ui_img_c18_music_z[819];
+extern const uint8_t ui_img_c18_mic_z[651];
+extern const uint8_t ui_img_c18_document_z[748];
+extern const uint8_t ui_img_c18_file_z[672];
+extern const uint8_t ui_img_c18_note_z[812];
+extern const uint8_t ui_img_c18_chats_z[774];
+extern const uint8_t ui_img_c18_spaces_dark_z[144];
+extern const uint8_t ui_img_c18_star_dark_z[234];
+extern const uint8_t ui_img_c18_people_dark_z[248];
+extern const uint8_t ui_img_c18_folder_dark_z[140];
+extern const uint8_t ui_img_c18_heart_dark_z[217];
+extern const uint8_t ui_img_c18_briefcase_dark_z[155];
+extern const uint8_t ui_img_c18_home_dark_z[143];
+extern const uint8_t ui_img_c18_chats_dark_z[148];
+extern const uint8_t ui_img_c18_vault_off_z[132];
+extern const uint8_t ui_img_c18_sec_tor_off_z[214];
+extern const uint8_t ui_img_c18_calculator_off_z[188];
+extern const uint8_t ui_img_a18_sec_refresh_z[222];
+extern const uint8_t ui_img_a18_bag_z[189];
+extern const uint8_t ui_img_a18_settings_z[147];
+extern const uint8_t ui_img_a18_edit_z[120];
+extern const uint8_t ui_img_a18_plus_z[58];
+extern const uint8_t ui_img_a18_order_z[118];
+extern const uint8_t ui_img_a18_check_z[93];
+extern const uint8_t ui_img_a18_folder_z[140];
+extern const uint8_t ui_img_a18_sparkle_z[156];
+extern const uint8_t ui_img_link_14_z[179];
 extern const uint8_t ui_img_setup_glow_z[4462];
 extern const uint8_t ui_img_setup_glow_420_z[2715];
 extern const uint8_t ui_img_sheen_z[359];
@@ -534,6 +584,56 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_dk_ring, ui_img_dk_ring_z, 2361 },
     { &ui_img_dk_ring_sel, ui_img_dk_ring_sel_z, 3214 },
     { &ui_img_dk_free_50, ui_img_dk_free_50_z, 583 },
+    { &ui_img_fold_22, ui_img_fold_22_z, 109 },
+    { &ui_img_ring50_back, ui_img_ring50_back_z, 1220 },
+    { &ui_img_ring40_on, ui_img_ring40_on_z, 1954 },
+    { &ui_img_ring40_gold, ui_img_ring40_gold_z, 2737 },
+    { &ui_img_ring40_off, ui_img_ring40_off_z, 957 },
+    { &ui_img_sr_vault, ui_img_sr_vault_z, 645 },
+    { &ui_img_sr_vault_dark, ui_img_sr_vault_dark_z, 178 },
+    { &ui_img_sr_apps, ui_img_sr_apps_z, 572 },
+    { &ui_img_sr_apps_dark, ui_img_sr_apps_dark_z, 182 },
+    { &ui_img_sr_spaces, ui_img_sr_spaces_z, 1060 },
+    { &ui_img_sr_spaces_dark, ui_img_sr_spaces_dark_z, 188 },
+    { &ui_img_c18_vault, ui_img_c18_vault_z, 539 },
+    { &ui_img_c18_sec_tor, ui_img_c18_sec_tor_z, 548 },
+    { &ui_img_c18_calculator, ui_img_c18_calculator_z, 759 },
+    { &ui_img_c18_spaces, ui_img_c18_spaces_z, 788 },
+    { &ui_img_c18_star, ui_img_c18_star_z, 724 },
+    { &ui_img_c18_people, ui_img_c18_people_z, 873 },
+    { &ui_img_c18_folder, ui_img_c18_folder_z, 757 },
+    { &ui_img_c18_heart, ui_img_c18_heart_z, 700 },
+    { &ui_img_c18_briefcase, ui_img_c18_briefcase_z, 756 },
+    { &ui_img_c18_home, ui_img_c18_home_z, 713 },
+    { &ui_img_c18_photo, ui_img_c18_photo_z, 849 },
+    { &ui_img_c18_video, ui_img_c18_video_z, 486 },
+    { &ui_img_c18_music, ui_img_c18_music_z, 819 },
+    { &ui_img_c18_mic, ui_img_c18_mic_z, 651 },
+    { &ui_img_c18_document, ui_img_c18_document_z, 748 },
+    { &ui_img_c18_file, ui_img_c18_file_z, 672 },
+    { &ui_img_c18_note, ui_img_c18_note_z, 812 },
+    { &ui_img_c18_chats, ui_img_c18_chats_z, 774 },
+    { &ui_img_c18_spaces_dark, ui_img_c18_spaces_dark_z, 144 },
+    { &ui_img_c18_star_dark, ui_img_c18_star_dark_z, 234 },
+    { &ui_img_c18_people_dark, ui_img_c18_people_dark_z, 248 },
+    { &ui_img_c18_folder_dark, ui_img_c18_folder_dark_z, 140 },
+    { &ui_img_c18_heart_dark, ui_img_c18_heart_dark_z, 217 },
+    { &ui_img_c18_briefcase_dark, ui_img_c18_briefcase_dark_z, 155 },
+    { &ui_img_c18_home_dark, ui_img_c18_home_dark_z, 143 },
+    { &ui_img_c18_chats_dark, ui_img_c18_chats_dark_z, 148 },
+    { &ui_img_c18_vault_off, ui_img_c18_vault_off_z, 132 },
+    { &ui_img_c18_sec_tor_off, ui_img_c18_sec_tor_off_z, 214 },
+    { &ui_img_c18_calculator_off, ui_img_c18_calculator_off_z, 188 },
+    { &ui_img_a18_sec_refresh, ui_img_a18_sec_refresh_z, 222 },
+    { &ui_img_a18_bag, ui_img_a18_bag_z, 189 },
+    { &ui_img_a18_settings, ui_img_a18_settings_z, 147 },
+    { &ui_img_a18_edit, ui_img_a18_edit_z, 120 },
+    { &ui_img_a18_plus, ui_img_a18_plus_z, 58 },
+    { &ui_img_a18_order, ui_img_a18_order_z, 118 },
+    { &ui_img_a18_check, ui_img_a18_check_z, 93 },
+    { &ui_img_a18_folder, ui_img_a18_folder_z, 140 },
+    { &ui_img_a18_sparkle, ui_img_a18_sparkle_z, 156 },
+    { &ui_img_link_14, ui_img_link_14_z, 179 },
     { &ui_img_setup_glow, ui_img_setup_glow_z, 4462 },
     { &ui_img_setup_glow_420, ui_img_setup_glow_420_z, 2715 },
     { &ui_img_sheen, ui_img_sheen_z, 359 },

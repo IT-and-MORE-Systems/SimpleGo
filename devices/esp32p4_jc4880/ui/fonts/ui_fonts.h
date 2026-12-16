@@ -11,6 +11,7 @@
 
 #include "lvgl.h"
 
+LV_FONT_DECLARE(ui_font_inter_400_11)
 LV_FONT_DECLARE(ui_font_inter_400_12)
 LV_FONT_DECLARE(ui_font_inter_400_13)
 LV_FONT_DECLARE(ui_font_inter_400_14)
@@ -46,6 +47,7 @@ LV_FONT_DECLARE(ui_font_sg_400_34)
 LV_FONT_DECLARE(ui_font_sg_400_44)
 LV_FONT_DECLARE(ui_font_sg_400_64)
 LV_FONT_DECLARE(ui_font_sg_400_100)
+LV_FONT_DECLARE(ui_font_sg_500_11)
 LV_FONT_DECLARE(ui_font_sg_600_15)
 LV_FONT_DECLARE(ui_font_sg_600_18)
 LV_FONT_DECLARE(ui_font_sg_600_19)

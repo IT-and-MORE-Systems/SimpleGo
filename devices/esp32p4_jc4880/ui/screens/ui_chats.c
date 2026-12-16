@@ -18,6 +18,7 @@
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
 #include "ui_preview.h"
+#include "ui_home.h"
 #include "sg_profile.h"
 
 #include <string.h>
@@ -269,9 +270,6 @@ static void list_fill(ui_page_t *p)
      * segment bar keeps its 24 */
     lv_obj_t *col = lv_obj_get_parent(c->list);
     lv_obj_set_style_pad_hor(col, c->mode == 2 ? 16 : 24, 0);
-    lv_obj_set_style_margin_left(c->seg, c->mode == 2 ? 8 : 0, 0);
-    if (c->mode == 2) lv_obj_set_width(c->seg, UI_W - 48);
-    else lv_obj_set_width(c->seg, lv_pct(100));
     if (c->mode == 2) {
         /* the Vault segment: VaultHome itself */
         c->home = ui_vault_home_build(c->list);
@@ -314,31 +312,25 @@ static void show_tab(ui_page_t *p, int mode)
 {
     chats_ctx_t *c = p->ctx;
     c->mode = s_mode = mode;
-    if (ui_segment_get(c->seg) != mode) ui_segment_set(c->seg, mode);
     lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
     list_fill(p);
     ui_nav_rows_play(p, c->list);
 }
 
-static void seg_changed(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    show_tab(p, ui_segment_get(lv_event_get_current_target(e)));
-}
 
 /* the chat list as it starts: Messages, nothing open over it */
 bool ui_chats_at_home(void)
 {
-    return s_mode == 0;
+    return s_mode == 0 && ui_home_at_rest();
 }
 
 void ui_home(void)
 {
+    ui_home_reset();
     ui_page_t *p = ui_nav_find(&ui_pg_chats);
     if (p && p->ctx && s_mode != 0) {
         chats_ctx_t *c = p->ctx;
         c->mode = s_mode = 0;
-        ui_segment_set(c->seg, 0);
         lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
         list_fill(p);
     }
@@ -355,7 +347,6 @@ void ui_chats_open_tab(int mode)
         chats_ctx_t *c = p->ctx;
         if (c->mode != mode) {
             c->mode = mode;
-            ui_segment_set(c->seg, mode);
             lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
             list_fill(p);
         }
@@ -401,18 +392,13 @@ static void chats_build(ui_page_t *p)
 {
     chats_ctx_t *c = p->ctx;
     c->mode = s_mode;
-    /* MainNoTitle.dc.html: no title and no status line, the segment
-     * bar 20 px from the top (the connection shows in the GO), gap 18 */
-    lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_size(col, UI_W, UI_H - UI_DOCK_H);
-    lv_obj_set_style_pad_top(col, 20, 0);
+    /* Template release 1: the header bar (section 4) over the list; the
+     * segments are gone (the views are Messages and the Spaces) */
+    lv_obj_t *content = ui_home_build(p, p->root);
+    lv_obj_t *col = ui_box(content);
+    lv_obj_set_size(col, UI_W, lv_pct(100));
     lv_obj_set_style_pad_hor(col, 24, 0);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, 18, 0);
-
-    const char *segs[3] = { ui_str(S_SEG_CONTACTS), ui_str(S_SEG_UNREAD), ui_str(S_VAULT) };
-    c->seg = ui_segment(col, segs, 3, c->mode, seg_changed, p);
-    lv_obj_set_width(c->seg, lv_pct(100));
 
     c->list = ui_box(col);
     lv_obj_set_width(c->list, lv_pct(100));
@@ -435,6 +421,14 @@ static void chats_destroy(ui_page_t *p)
     c->refresh = NULL;
     ui_vault_home_free(c->home);
     c->home = NULL;
+    ui_home_gone();
+}
+
+/* once a second while on top: the header's connection lines */
+static void chats_tick(ui_page_t *p)
+{
+    (void)p;
+    ui_home_status_sync();
 }
 
 static void chats_shown(ui_page_t *p)
@@ -491,6 +485,7 @@ const ui_page_def_t ui_pg_chats = {
     .destroy = chats_destroy,
     .shown = chats_shown,
     .event = chats_event,
+    .tick = chats_tick,
     .ctx_size = sizeof(chats_ctx_t),
     .go = UI_GO_HOME,
     .go_hold = true,

@@ -344,6 +344,56 @@ extern lv_image_dsc_t ui_img_dk_count_dark;   /* 40x40, Dock: Count, chosen */
 extern lv_image_dsc_t ui_img_dk_ring;   /* 78x78, Dock: a tile (accent) */
 extern lv_image_dsc_t ui_img_dk_ring_sel;   /* 90x90, Dock: the chosen tile (accent) */
 extern lv_image_dsc_t ui_img_dk_free_50;   /* 50x50, Dock: a free slot */
+extern lv_image_dsc_t ui_img_fold_22;   /* 34x34, Header bar: the fold chevron (accent) */
+extern lv_image_dsc_t ui_img_ring50_back;   /* 78x78, Section row: a tile that steps back (accent) */
+extern lv_image_dsc_t ui_img_ring40_on;   /* 68x68, Level-2 cell: Leuchtring 40 (accent) */
+extern lv_image_dsc_t ui_img_ring40_gold;   /* 80x80, Level-2 cell: the current Space (accent) */
+extern lv_image_dsc_t ui_img_ring40_off;   /* 68x68, Level-2 cell: an App switched off (accent) */
+extern lv_image_dsc_t ui_img_sr_vault;   /* 36x36, Section row: vault (accent) */
+extern lv_image_dsc_t ui_img_sr_vault_dark;   /* 36x36, Section row: vault, open */
+extern lv_image_dsc_t ui_img_sr_apps;   /* 36x36, Section row: apps (accent) */
+extern lv_image_dsc_t ui_img_sr_apps_dark;   /* 36x36, Section row: apps, open */
+extern lv_image_dsc_t ui_img_sr_spaces;   /* 36x36, Section row: spaces (accent) */
+extern lv_image_dsc_t ui_img_sr_spaces_dark;   /* 36x36, Section row: spaces, open */
+extern lv_image_dsc_t ui_img_c18_vault;   /* 30x30, Level-2 cell icon: vault (accent) */
+extern lv_image_dsc_t ui_img_c18_sec_tor;   /* 30x30, Level-2 cell icon: sec_tor (accent) */
+extern lv_image_dsc_t ui_img_c18_calculator;   /* 30x30, Level-2 cell icon: calculator (accent) */
+extern lv_image_dsc_t ui_img_c18_spaces;   /* 30x30, Level-2 cell icon: spaces (accent) */
+extern lv_image_dsc_t ui_img_c18_star;   /* 30x30, Level-2 cell icon: star (accent) */
+extern lv_image_dsc_t ui_img_c18_people;   /* 30x30, Level-2 cell icon: people (accent) */
+extern lv_image_dsc_t ui_img_c18_folder;   /* 30x30, Level-2 cell icon: folder (accent) */
+extern lv_image_dsc_t ui_img_c18_heart;   /* 30x30, Level-2 cell icon: heart (accent) */
+extern lv_image_dsc_t ui_img_c18_briefcase;   /* 30x30, Level-2 cell icon: briefcase (accent) */
+extern lv_image_dsc_t ui_img_c18_home;   /* 30x30, Level-2 cell icon: home (accent) */
+extern lv_image_dsc_t ui_img_c18_photo;   /* 30x30, Level-2 cell icon: photo (accent) */
+extern lv_image_dsc_t ui_img_c18_video;   /* 30x30, Level-2 cell icon: video (accent) */
+extern lv_image_dsc_t ui_img_c18_music;   /* 30x30, Level-2 cell icon: music (accent) */
+extern lv_image_dsc_t ui_img_c18_mic;   /* 30x30, Level-2 cell icon: mic (accent) */
+extern lv_image_dsc_t ui_img_c18_document;   /* 30x30, Level-2 cell icon: document (accent) */
+extern lv_image_dsc_t ui_img_c18_file;   /* 30x30, Level-2 cell icon: file (accent) */
+extern lv_image_dsc_t ui_img_c18_note;   /* 30x30, Level-2 cell icon: note (accent) */
+extern lv_image_dsc_t ui_img_c18_chats;   /* 30x30, Level-2 cell icon: chats (accent) */
+extern lv_image_dsc_t ui_img_c18_spaces_dark;   /* 30x30, Level-2 cell icon: spaces, current */
+extern lv_image_dsc_t ui_img_c18_star_dark;   /* 30x30, Level-2 cell icon: star, current */
+extern lv_image_dsc_t ui_img_c18_people_dark;   /* 30x30, Level-2 cell icon: people, current */
+extern lv_image_dsc_t ui_img_c18_folder_dark;   /* 30x30, Level-2 cell icon: folder, current */
+extern lv_image_dsc_t ui_img_c18_heart_dark;   /* 30x30, Level-2 cell icon: heart, current */
+extern lv_image_dsc_t ui_img_c18_briefcase_dark;   /* 30x30, Level-2 cell icon: briefcase, current */
+extern lv_image_dsc_t ui_img_c18_home_dark;   /* 30x30, Level-2 cell icon: home, current */
+extern lv_image_dsc_t ui_img_c18_chats_dark;   /* 30x30, Level-2 cell icon: chats, current */
+extern lv_image_dsc_t ui_img_c18_vault_off;   /* 30x30, Level-2 cell icon: vault, off (accent) */
+extern lv_image_dsc_t ui_img_c18_sec_tor_off;   /* 30x30, Level-2 cell icon: sec_tor, off (accent) */
+extern lv_image_dsc_t ui_img_c18_calculator_off;   /* 30x30, Level-2 cell icon: calculator, off (accent) */
+extern lv_image_dsc_t ui_img_a18_sec_refresh;   /* 30x30, Level-2 action: sec_refresh (accent) */
+extern lv_image_dsc_t ui_img_a18_bag;   /* 30x30, Level-2 action: bag (accent) */
+extern lv_image_dsc_t ui_img_a18_settings;   /* 30x30, Level-2 action: settings (accent) */
+extern lv_image_dsc_t ui_img_a18_edit;   /* 30x30, Level-2 action: edit (accent) */
+extern lv_image_dsc_t ui_img_a18_plus;   /* 30x30, Level-2 action: plus (accent) */
+extern lv_image_dsc_t ui_img_a18_order;   /* 30x30, Level-2 action: order (accent) */
+extern lv_image_dsc_t ui_img_a18_check;   /* 30x30, Level-2 action: check (accent) */
+extern lv_image_dsc_t ui_img_a18_folder;   /* 30x30, Level-2 action: folder (accent) */
+extern lv_image_dsc_t ui_img_a18_sparkle;   /* 30x30, Level-2 action: sparkle (accent) */
+extern lv_image_dsc_t ui_img_link_14;   /* 26x26, Vault: a file linked into a Space (accent) */
 extern lv_image_dsc_t ui_img_setup_glow;   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 extern lv_image_dsc_t ui_img_setup_glow_420;   /* 480x166 A8 (gold), Setup3bPassword: background glow */
 extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
@@ -354,7 +404,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 267
+#define UI_IMG_PACKED_N 317
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -363,7 +413,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 180
+#define UI_IMG_ACCENT_N 219
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

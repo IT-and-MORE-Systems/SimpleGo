@@ -595,6 +595,8 @@ typedef enum {
     S_CT_ST_OFF, S_CT_NOTE,
     /* Template release 1: GO opens sideways */
     S_GO_SCAN_QR, S_GO_CREATE_LINK,
+    /* Template release 1: the header bar */
+    S_HOME_MESSAGES, S_HEAD_TOR, S_HEAD_DIRECT, S_HEAD_TOR_WAIT, S_HEAD_WAIT, S_HEAD_OFFLINE, S_HEAD_E2EE, S_HEAD_A11Y,
     S_COUNT
 } ui_str_t;
 

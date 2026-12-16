@@ -20,6 +20,9 @@
 #   SpaceGrotesk-Regular.ttf
 #       the instance at wght 400, made the same way (wght=400), for the
 #       calculator's display
+#   SpaceGrotesk-Medium.ttf
+#       the instance at wght 500 (wght=500), template release 1: the
+#       technical lines and the list's counts
 #   SpaceGrotesk-Bold.ttf
 #       Space Grotesk 2.0.0, ttf/static
 #   Inter-Italic.ttf
@@ -75,13 +78,15 @@ FAMILIES = {
     'inter_400i': 'Inter-Italic.ttf',
     'mono_400': 'DejaVuSansMono.ttf',
     'sg_400': 'SpaceGrotesk-Regular.ttf',
+    'sg_500': 'SpaceGrotesk-Medium.ttf',
     'sg_600': 'SpaceGrotesk-SemiBold.ttf',
     'sg_700': 'SpaceGrotesk-Bold.ttf',
 }
 
 # family: [(size, ranges)]
 SIZES = {
-    'inter_400': [(12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),
+    'inter_400': [(11, TEXT_RANGES),                       # template release 1: the header's second line
+                  (12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES), (15, TEXT_RANGES),
                   (16, TEXT_RANGES), (17, TEXT_RANGES), (18, TEXT_RANGES), (19, TEXT_RANGES),
                   (20, TEXT_RANGES),                    # 17: the message field (Phone 17)
                   (22, CALC_SCI_RANGES), (28, CALC_SCI_RANGES),     # Phone 19: the calculator's
@@ -98,6 +103,7 @@ SIZES = {
     'mono_400': [(14, TEXT_RANGES)],                        # Phone 19j: code in bubbles
     'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES),
                (100, TOR_CLOCK_RANGES)],                    # Phone 19d: the Tor start screen's countdown
+    'sg_500': [(11, TEXT_RANGES)],                         # template release 1: technical lines, counts
     'sg_600': [(15, TEXT_RANGES), (18, INITIAL_RANGES), (19, TEXT_RANGES),       # 19: initials, note titles
                (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),
                (28, TEXT_RANGES),                                  # 28: UnknownServerFull (Phone 18)

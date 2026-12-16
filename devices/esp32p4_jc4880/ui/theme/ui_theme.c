@@ -631,6 +631,33 @@ lv_obj_t *ui_hline(lv_obj_t *parent, int w)
     return l;
 }
 
+/* Template release 1, section 1: a soft line, 1 u,
+ * linear-gradient(90deg, transparent, #26262A 20%, #26262A 80%, transparent) */
+lv_obj_t *ui_soft_line(lv_obj_t *parent, int32_t x, int32_t y, int32_t w)
+{
+    /* three parts: fading in over 20 %, solid, fading out over 20 % */
+    lv_obj_t *l = ui_box(parent);
+    lv_obj_set_size(l, w, 1);
+    lv_obj_set_pos(l, x, y);
+    lv_obj_set_clickable(l, false);
+    int32_t f = w / 5;
+    int32_t xs[3] = { 0, f, w - f }, ws[3] = { f, w - 2 * f, f };
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *p = ui_box(l);
+        lv_obj_set_size(p, ws[i], 1);
+        lv_obj_set_pos(p, xs[i], 0);
+        lv_obj_set_style_bg_color(p, UI_COL(0x26262A), 0);
+        lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+        if (i != 1) {
+            lv_obj_set_style_bg_grad_color(p, UI_COL(0x26262A), 0);
+            lv_obj_set_style_bg_grad_dir(p, LV_GRAD_DIR_HOR, 0);
+            lv_obj_set_style_bg_main_opa(p, i == 0 ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_grad_opa(p, i == 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        }
+    }
+    return l;
+}
+
 /* ---- toast ---- */
 
 static lv_obj_t *s_toast;

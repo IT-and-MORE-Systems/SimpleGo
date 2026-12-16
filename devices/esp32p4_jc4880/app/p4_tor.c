@@ -132,8 +132,11 @@ static volatile bool s_strict;
 #define NEED_WARM           MB_X10(83)
 /* Tor running: the free PSRAM itself (Tor's own heap figure does not add up
  * with the budget: a refresh admitted at 1.7 MB free with 10 MB "held"
- * aborted in run E, and Phone 19v saw one abort at 3.2 MB free) */
-#define NEED_REFRESH        MB_X10(45)
+ * aborted in run E, and Phone 19v saw one abort at 3.2 MB free). With
+ * archive 0.122.0 a refresh took 2.3 and 2.4 MiB (Phone 19x, two runs);
+ * the value is the higher one plus 1.1 MiB. NEED_IDENTITY is not measured
+ * again. */
+#define NEED_REFRESH        MB_X10(35)
 #define NEED_IDENTITY       MB_X10(20)
 #ifndef CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB
 #define CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB 1024

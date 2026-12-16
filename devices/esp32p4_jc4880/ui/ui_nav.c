@@ -3129,16 +3129,27 @@ static uint32_t chk_compare(const uint8_t *fb, uint32_t stride, uint32_t fh, int
     return bad;
 }
 
+/* a band's progress at v ms (1024 = there) */
+static int32_t band_k(const ui_band_t *b, int32_t v)
+{
+    switch (b->curve) {
+    case UI_BAND_MSG: return ui_spring_at(UI_SPRING_MSG, v);
+    case UI_BAND_OUT: return SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
+    case UI_BAND_ITEM: return ui_spring_at(UI_SPRING_ITEM, v);
+    case UI_BAND_STAGE: return ui_spring_at(UI_SPRING_STAGE, v);
+    case UI_BAND_PAGE: return ui_bezier(prog(v, 0, (int32_t)s_sl.ms), 0.32f, 0.72f, 0.0f, 1.0f);
+    default: return SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
+    }
+}
+
 /* the bands with .layer: their rows and offsets at v; false if none */
 static bool chk_bands(int32_t v, chk_bands_t *cb)
 {
     memset(cb, 0, sizeof(*cb));
-    int32_t km = ui_spring_at(UI_SPRING_MSG, v), ki = ui_spring_at(UI_SPRING_ITEM, v);
-    int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms)), ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
     for (int i = 0; i < s_sl.n && cb->n < CHK_BANDS; i++) {
         const ui_band_t *b = &s_sl.band[i];
         if (!b->layer) continue;
-        int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : b->curve == UI_BAND_ITEM ? ki : ks;
+        int32_t k = band_k(b, v);
         if (!cb->n || b->clip0 < cb->clip0) cb->clip0 = b->clip0;
         if (!cb->n || b->clip1 > cb->clip1) cb->clip1 = b->clip1;
         cb->y0[cb->n] = b->y0;
@@ -3270,16 +3281,13 @@ static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, i
 
 static void slide_layers(int32_t v)
 {
-    int32_t ks = SLIDE_E(prog(v, 0, (int32_t)s_sl.ms));
-    int32_t ko = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
-    int32_t km = ui_spring_at(UI_SPRING_MSG, v);
-    int32_t ki = ui_spring_at(UI_SPRING_ITEM, v);
     int32_t r0 = s_row0, r1 = s_row1;
     for (int i = 0; i < s_sl.n; i++) {
         const ui_band_t *b = &s_sl.band[i];
         const lv_draw_buf_t *src = b->from_new && !b->layer ? s_tr.buf_over : s_tr.buf_under;
-        int32_t k = b->curve == UI_BAND_MSG ? km : b->curve == UI_BAND_OUT ? ko : b->curve == UI_BAND_ITEM ? ki : ks;
+        int32_t k = band_k(b, v);
         int32_t dy = b->dy0 + (b->dy1 - b->dy0) * k / 1024;
+        int32_t dx = b->dx0 + (b->dx1 - b->dx0) * k / 1024;
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
         s_row1 = LV_MIN(r1, b->clip1);
@@ -3339,7 +3347,7 @@ static void slide_layers(int32_t v)
             continue;
         }
         if (s_row1 > s_row0 && b->y1 > b->y0)
-            ppa_page_c(src, 0, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0, (uint32_t)LV_CLAMP(0, veil, 255), UI_C_DIM);
+            ppa_page_c(src, dx, b->y0 + dy, 0, b->y0, UI_W, b->y1 - b->y0, (uint32_t)LV_CLAMP(0, veil, 255), UI_C_DIM);
     }
     s_row0 = r0;
     s_row1 = r1;
@@ -3506,6 +3514,7 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
     for (int i = 0; i < n; i++) {
         if (bands[i].curve == UI_BAND_MSG) total = LV_MAX(total, ui_spring_ms(UI_SPRING_MSG));
         if (bands[i].curve == UI_BAND_ITEM) total = LV_MAX(total, ui_spring_ms(UI_SPRING_ITEM));
+        if (bands[i].curve == UI_BAND_STAGE) total = LV_MAX(total, ui_spring_ms(UI_SPRING_STAGE));
     }
     /* queued blends, so the CPU scales the messages and LVGL draws the
      * dock while they run */

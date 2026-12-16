@@ -1037,6 +1037,10 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_HEAD_OFFLINE] = { "Offline", "Offline" },
     [S_HEAD_E2EE] = { "E2EE quantum resistant", "E2EE quantensicher" },
     [S_HEAD_A11Y] = { "Sections", "Bereiche" },
+    /* Template release 1: the section row */
+    [S_SEC_VAULT] = { "Vault", "Tresor" },
+    [S_SEC_APPS] = { "Apps", "Apps" },
+    [S_SEC_SPACES] = { "Spaces", "Spaces" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

@@ -597,6 +597,8 @@ typedef enum {
     S_GO_SCAN_QR, S_GO_CREATE_LINK,
     /* Template release 1: the header bar */
     S_HOME_MESSAGES, S_HEAD_TOR, S_HEAD_DIRECT, S_HEAD_TOR_WAIT, S_HEAD_WAIT, S_HEAD_OFFLINE, S_HEAD_E2EE, S_HEAD_A11Y,
+    /* Template release 1: the section row */
+    S_SEC_VAULT, S_SEC_APPS, S_SEC_SPACES,
     S_COUNT
 } ui_str_t;
 

@@ -245,12 +245,17 @@ typedef struct {
      * what the bands before drew (no background of its own: several such
      * bands can move over one background band), faded by veil (255: gone) */
     bool over;
+    /* template release 1: the band also moves sideways, dx0 to dx1 (a
+     * level-2 page's panel slide) */
+    int16_t dx0, dx1;
 } ui_band_t;
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
 #define UI_BAND_MSG     1       /* the message spring (220 / 0.78) */
 #define UI_BAND_OUT     2       /* ease-out over the slide's ms (a sheet's dim) */
 #define UI_BAND_ITEM    3       /* the item spring (150 / 0.86): a row that goes */
+#define UI_BAND_STAGE   4       /* the stage spring (260 / 1.0): the section row (template release 1) */
+#define UI_BAND_PAGE    5       /* cubic-bezier(.32,.72,0,1) over the slide's ms: a level-2 page */
 
 /** Part of the top page p moves (the keyboard, the emoji palette and the
  *  attachment tiles of a conversation, a message coming in): the page as

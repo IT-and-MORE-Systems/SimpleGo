@@ -22,6 +22,9 @@
 
 #define UI_HEAD_H       72      /* the header bar */
 
+/* the section row's tiles (section 5, the Phone's three) */
+enum { UI_SEC_VAULT = 0, UI_SEC_APPS, UI_SEC_SPACES, UI_SEC_COUNT };
+
 typedef struct ui_page ui_page_t;
 
 /** The frame on the chat list's page root; returns the content area
@@ -34,10 +37,19 @@ void ui_home_gone(void);
 void ui_home_row_open(bool open, bool anim);
 bool ui_home_row_is_open(void);
 
+/** A section's tile was tapped: its level-2 page opens (or closes) */
+void ui_home_section(int sec);
+/** The tiles' look: sec's open (gold, the others step back); -1 none */
+void ui_home_section_mark(int sec);
+int ui_home_section_active(void);
+
 /** Nothing is open over the list (no row, no level-2 page) */
 bool ui_home_at_rest(void);
 /** Everything over the list closed at once (GO's tap home) */
 void ui_home_reset(void);
+
+/** A motion of the frame runs (every frame) or ended (its frame rate logged) */
+void ui_home_fps(const char *what, bool on);
 
 /** The connection lines as they are now (once a second, and on changes) */
 void ui_home_status_sync(void);

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "UI_HOME";
 
@@ -28,12 +29,23 @@ static const char *TAG = "UI_HOME";
 #define C_WAIT_DOT      0xF2A23A
 #define C_OFF_DOT       0x6E6E75
 #define PULL_OPEN       14          /* px pulled down that open the row */
+#define ROW_H           104         /* the section row */
+#define RING            50
+#define C_ROW_TOP       0x121214
+#define C_ROW_BOT       0x0C0C0E
+#define C_TILE_TEXT     0xE8E2CC
+#define C_TILE_BACK     0x8A8578
+#define C_DIVIDER       0x26262A
 
 typedef struct {
     ui_page_t *page;
     lv_obj_t *head, *fold, *dot_title, *title;
     lv_obj_t *st_dot, *st_line1, *st_line2;
     lv_obj_t *content, *dim;
+    /* the section row: Vault, Apps, Spaces (the Phone has no Channels and
+     * no Groups) */
+    lv_obj_t *row, *ring[UI_SEC_COUNT], *icon[UI_SEC_COUNT], *label[UI_SEC_COUNT];
+    int active;                 /* the section whose level-2 page is open, -1 none */
     int32_t open_t;             /* 0 closed .. 1024 open (the stage spring) */
     bool open;
     bool pulled;                /* this press opened the row by pulling */
@@ -91,11 +103,48 @@ void ui_home_title(const char *name, int dot)
 
 /* ---- open and closed: one value, the stage spring (260, 1.0) ---- */
 
+/* the tiles as the open page says: the active one gold, the others
+ * stepped back (not grey); none active: all at rest */
+static void tiles_paint(void)
+{
+    home_t *h = &s_h;
+    static const lv_image_dsc_t *const icon[UI_SEC_COUNT][2] = {
+        { &ui_img_sr_vault, &ui_img_sr_vault_dark },
+        { &ui_img_sr_apps, &ui_img_sr_apps_dark },
+        { &ui_img_sr_spaces, &ui_img_sr_spaces_dark },
+    };
+    for (int i = 0; i < UI_SEC_COUNT; i++) {
+        bool act = h->active == i, back = h->active >= 0 && !act;
+        const lv_image_dsc_t *ring = act ? &ui_img_dk_ring_sel : back ? &ui_img_ring50_back : &ui_img_dk_ring;
+        lv_image_set_src(h->ring[i], ring);
+        lv_obj_align(h->ring[i], LV_ALIGN_TOP_MID, 0, (ROW_H - RING - 7 - 16) / 2 + RING / 2 - (int32_t)ring->header.h / 2);
+        lv_image_set_src(h->icon[i], icon[i][act]);
+        lv_obj_set_style_image_opa(h->icon[i], back ? 153 : LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(h->label[i], UI_COL(act ? UI_C_GOLD_LIGHT : back ? C_TILE_BACK : C_TILE_TEXT), 0);
+    }
+}
+
+void ui_home_section_mark(int sec)
+{
+    home_t *h = &s_h;
+    if (!h->row || sec == h->active) return;
+    h->active = sec;
+    tiles_paint();
+}
+
+int ui_home_section_active(void)
+{
+    return s_h.active;
+}
+
 static void open_apply(int32_t v)
 {
     home_t *h = &s_h;
     h->open_t = v;
     int32_t f = LV_CLAMP(0, v, 1024);
+    /* the row slides out from under the bar (with the spring's overshoot) */
+    lv_obj_set_y(h->row, UI_HEAD_H - ROW_H + ROW_H * v / 1024);
+    lv_obj_set_hidden(h->row, v <= 0);
     lv_image_set_rotation(h->fold, (int32_t)(1800 * f / 1024));
     lv_obj_set_style_bg_color(h->head, lv_color_mix(UI_COL(C_HEAD_OPEN), UI_COL(UI_C_BACKGROUND),
                                                     (uint8_t)(255 * f / 1024)), 0);
@@ -109,6 +158,66 @@ static void open_exec(void *var, int32_t v)
     open_apply(v);
 }
 
+/* a motion's frame rate, logged when it ends (every frame while it runs) */
+static struct {
+    bool on;
+    const char *what;
+    uint32_t f0;
+    int64_t t0;
+} s_fps;
+
+void ui_home_fps(const char *what, bool on)
+{
+    if (on == s_fps.on) return;
+    s_fps.on = on;
+    ui_nav_every_frame(on);
+    if (on) {
+        s_fps.what = what;
+        s_fps.f0 = ui_fps_frames();
+        s_fps.t0 = esp_timer_get_time();
+    } else {
+        int64_t ms = (esp_timer_get_time() - s_fps.t0) / 1000;
+        uint32_t f = ui_fps_frames() - s_fps.f0;
+        ESP_LOGI(TAG, "%s: %lu frames in %lld ms (%lld fps)", s_fps.what, (unsigned long)f, (long long)ms,
+                 ms > 0 ? (long long)f * 1000 / ms : 0);  // log-ok: frame counts
+    }
+}
+
+static void open_done(lv_anim_t *a)
+{
+    (void)a;
+    ui_home_fps(NULL, false);
+}
+
+/* the row's motion composed from two pictures of the page (ui_nav_slide):
+ * the content dims (or brightens) under the row, which slides out from
+ * under the bar (or back), with the stage spring; the bar as it ends */
+static void row_change(ui_page_t *p)
+{
+    (void)p;
+    open_apply(s_h.open ? 1024 : 0);
+}
+
+#define CONTENT_Y0  UI_HEAD_H
+#define CONTENT_Y1  (UI_H - UI_DOCK_H)
+
+static bool row_slide(bool open)
+{
+    home_t *h = &s_h;
+    const int16_t y0 = CONTENT_Y0, y1 = CONTENT_Y1, r1 = CONTENT_Y0 + ROW_H;
+    ui_band_t b[3];
+    memset(b, 0, sizeof(b));
+    /* the content: the old picture dims, or the new one brightens */
+    b[0] = (ui_band_t){ .y0 = y0, .y1 = y1, .clip0 = y0, .clip1 = y1, .veil0 = open ? 0 : 128,
+                        .veil1 = open ? 128 : 0, .from_new = !open, .curve = UI_BAND_STAGE };
+    /* the row: the new one comes down, the old one goes up */
+    b[1] = (ui_band_t){ .y0 = y0, .y1 = r1, .dy0 = open ? -ROW_H : 0, .dy1 = open ? 0 : -ROW_H, .clip0 = y0,
+                        .clip1 = y1, .from_new = open, .curve = UI_BAND_STAGE };
+    /* the bar as it will be */
+    b[2] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .from_new = true, .curve = UI_BAND_STAGE };
+    return ui_nav_slide(h->page, row_change, b, 3, NULL, NULL, NULL, 0, ui_spring_ms(UI_SPRING_STAGE));
+}
+
 void ui_home_row_open(bool open, bool anim)
 {
     home_t *h = &s_h;
@@ -120,12 +229,17 @@ void ui_home_row_open(bool open, bool anim)
         open_apply(to);
         return;
     }
+    /* composed at the panel's rate; live (LVGL draws every frame) only if
+     * the composer cannot run now */
+    if (row_slide(open)) return;
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, h);
     lv_anim_set_values(&a, h->open_t, to);
     lv_anim_set_exec_cb(&a, open_exec);
+    lv_anim_set_completed_cb(&a, open_done);
     ui_spring_anim(&a, UI_SPRING_STAGE);
+    ui_home_fps("section row", true);
     lv_anim_start(&a);
 }
 
@@ -141,7 +255,17 @@ bool ui_home_at_rest(void)
 
 void ui_home_reset(void)
 {
+    ui_home_section_mark(-1);
     ui_home_row_open(false, false);
+}
+
+/* a section's tile: its level-2 page (template release 1, section 6) */
+void ui_home_section(int sec)
+{
+    home_t *h = &s_h;
+    if (!h->row || sec < 0 || sec >= UI_SEC_COUNT) return;
+    ESP_LOGI(TAG, "section %d", sec);  // log-ok: a section number
+    ui_home_section_mark(sec == h->active ? -1 : sec);
 }
 
 /* the bar: a tap opens or closes the row, a pull down opens it */
@@ -172,6 +296,63 @@ static void dim_clicked(lv_event_t *e)
     ui_home_row_open(false, true);
 }
 
+static void tile_clicked(lv_event_t *e)
+{
+    int sec = (int)(intptr_t)lv_event_get_user_data(e);
+    if (ui_nav_busy()) return;
+    ui_home_section(sec);
+}
+
+/* Template release 1, section 5, with the Phone's decisions: three equal
+ * cells across the full width (Vault, Apps, Spaces), each a Leuchtring of
+ * 50 u with a 24 u icon and a label (Inter 600 13/16 #E8E2CC) 7 u below
+ * it; dividers 1 u #26262A, 14 u short of both ends; 104 u high on
+ * linear-gradient(180deg, #121214, #0C0C0E) with a #1E1E21 line below. */
+static void row_build(lv_obj_t *root)
+{
+    home_t *h = &s_h;
+    static const ui_str_t name[UI_SEC_COUNT] = { S_SEC_VAULT, S_SEC_APPS, S_SEC_SPACES };
+    lv_obj_t *row = ui_box(root);
+    h->row = row;
+    lv_obj_set_size(row, UI_W, ROW_H);
+    lv_obj_set_style_bg_color(row, UI_COL(C_ROW_TOP), 0);
+    lv_obj_set_style_bg_grad_color(row, UI_COL(C_ROW_BOT), 0);
+    lv_obj_set_style_bg_grad_dir(row, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(row, 1, 0);
+    lv_obj_set_style_border_color(row, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_clickable(row, true);        /* touches stay on the row */
+    int32_t w = UI_W / UI_SEC_COUNT;
+    for (int i = 0; i < UI_SEC_COUNT; i++) {
+        lv_obj_t *t = ui_box(row);
+        lv_obj_set_size(t, w, ROW_H);
+        lv_obj_set_pos(t, i * w, 0);
+        lv_obj_set_clickable(t, true);
+        ui_overflow(t, 20);
+        ui_style_pressable(t, 0x16161A);
+        lv_obj_add_event_cb(t, tile_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        if (i > 0) {
+            lv_obj_t *d = ui_box(t);
+            lv_obj_set_size(d, 1, ROW_H - 28);
+            lv_obj_set_pos(d, 0, 14);
+            lv_obj_set_style_bg_color(d, UI_COL(C_DIVIDER), 0);
+            lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        }
+        int32_t ring_y = (ROW_H - RING - 7 - 16) / 2;
+        h->ring[i] = lv_image_create(t);
+        h->icon[i] = lv_image_create(t);
+        lv_obj_set_align(h->icon[i], LV_ALIGN_TOP_MID);
+        lv_obj_set_y(h->icon[i], ring_y + RING / 2 - (24 + 12) / 2);
+        h->label[i] = ui_label(t, &ui_font_inter_600_13, C_TILE_TEXT, 16, ui_str(name[i]));
+        lv_obj_set_width(h->label[i], w);
+        lv_obj_set_style_text_align(h->label[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(h->label[i], 0, ring_y + RING + 7);
+    }
+    h->active = -1;
+    tiles_paint();
+}
+
 /* ---- building ---- */
 
 lv_obj_t *ui_home_build(ui_page_t *p, lv_obj_t *root)
@@ -194,6 +375,8 @@ lv_obj_t *ui_home_build(ui_page_t *p, lv_obj_t *root)
     lv_obj_set_clickable(h->dim, true);
     lv_obj_set_hidden(h->dim, true);
     lv_obj_add_event_cb(h->dim, dim_clicked, LV_EVENT_CLICKED, NULL);
+    /* the section row under the bar: it slides out from under it */
+    row_build(root);
 
     /* the bar: 72 u, #0A0A0B, padding 0 24, a soft line along its bottom */
     lv_obj_t *b = ui_box(root);
@@ -262,5 +445,6 @@ lv_obj_t *ui_home_build(ui_page_t *p, lv_obj_t *root)
 void ui_home_gone(void)
 {
     lv_anim_delete(&s_h, open_exec);
+    ui_home_fps(NULL, false);
     memset(&s_h, 0, sizeof(s_h));
 }

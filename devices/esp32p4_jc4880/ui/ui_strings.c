@@ -1076,6 +1076,17 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_APPS_ORDER_T] = { "Order", "Reihenfolge" },
     [S_APPS_ORDER] = { "Tap an App to put it first.", "Tippe auf eine App, um sie nach vorn zu setzen." },
     [S_APPS_SETTINGS_OF] = { "%s settings", "Einstellungen: %s" },
+    /* Template release 1: the Vault page */
+    [S_VF_FILE_T] = { "File", "Datei" },
+    [S_VF_COPY_FOLDERS] = { "Copy to my folders", "In meine Ordner kopieren" },
+    [S_VF_SEVERAL] = { "Choose several", "Mehrere auswählen" },
+    [S_VP_ITEMS] = { "Items", "Einträge" },
+    [S_VP_LOCATED] = { "With location", "Mit Standort" },
+    [S_VP_FREE] = { "Free slot", "Freier Platz" },
+    [S_VP_SELECT] = { "Select", "Auswählen" },
+    [S_VP_NEW_FOLDER] = { "New folder", "Neuer Ordner" },
+    [S_VP_CLEAN] = { "Clean", "Bereinigen" },
+    [S_VP_PICK_AREA] = { "Choose an area.", "Wähle einen Bereich." },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

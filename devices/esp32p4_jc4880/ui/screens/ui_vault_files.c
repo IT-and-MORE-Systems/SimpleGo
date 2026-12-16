@@ -401,12 +401,49 @@ static void hold_async(void *arg)
 
 /* a long press on an item in an area or folder: choosing several starts
  * with it (VaultSelectMeta) */
+static void copy_to_folders(uint32_t item, const ui_page_def_t *origin);
+
+/* template release 1, section 10: a long press on a file offers "Copy to
+ * my folders" and "Copy to Space" (both make links: the main copy stays
+ * where it is), and choosing several as before */
+static uint32_t s_ctx_item;
+static const ui_page_def_t *s_ctx_page;
+
+static void ctx_copy_folders(void *u)
+{
+    (void)u;
+    copy_to_folders(s_ctx_item, s_ctx_page);
+}
+
+static void ctx_several(void *u)
+{
+    (void)u;
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != s_ctx_page) return;
+    s_hold_page = p;
+    s_hold_id = s_ctx_item;
+    lv_async_call(hold_async, NULL);
+}
+
 static void hold_node(lv_event_t *e)
 {
     uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
     ui_page_t *p = ui_nav_top();
     if (!p || ui_nav_busy() || p->def == &ui_pg_vault_select || s_sel.inplace == p) return;
     if (p->def != &ui_pg_vault_area && p->def != &ui_pg_vault_folder) return;
+    sg_files_node_t n;
+    if (sg_files_get(id, &n) == SG_FILES_OK && !n.folder) {
+        s_ctx_item = id;
+        s_ctx_page = p->def;
+        lv_obj_t *s = ui_sheet(p->root, NULL, ui_str(S_VF_FILE_T), NULL, ui_str(S_VF_COPY_FOLDERS), false,
+                               ctx_copy_folders, NULL);
+        ui_sheet_hide_text(s);
+        /* M10: Copy to Space */
+        ui_sheet_option(s, ui_str(S_VF_SEVERAL), UI_SHEET_TEXT, ctx_several, NULL);
+        ui_sheet_dim_closes(s);
+        ESP_LOGI(TAG, "vault: a file's long press");
+        return;
+    }
     ESP_LOGI(TAG, "vault: choosing several, from a long press");
     /* after this event: the rebuild deletes the pressed item (no click
      * follows it then) */
@@ -2114,6 +2151,26 @@ static void open_item(uint32_t id)
 void ui_vault_open_item(uint32_t id)
 {
     open_item(id);
+}
+
+/* template release 1: one file copied (a link, no new file) into a folder
+ * the picker shows, from the top of its area */
+static void copy_to_folders(uint32_t item, const ui_page_def_t *origin)
+{
+    sg_files_node_t n;
+    if (sg_files_get(item, &n) != SG_FILES_OK) return;
+    memset(&s_sel, 0, sizeof(s_sel));
+    s_sel.ids[s_sel.n++] = item;
+    s_sel.origin = origin;
+    move_open(OP_COPY, n.area, 0, NULL);
+}
+
+/* template release 1: a new folder at the top of an area (the Vault page's
+ * New folder) */
+void ui_vault_new_folder(int area)
+{
+    if (area < 0 || area >= SG_AREA_COUNT || ui_nav_busy()) return;
+    name_open(OP_NEW_FOLDER, area, 0, "");
 }
 
 void ui_vault_located_open(void)

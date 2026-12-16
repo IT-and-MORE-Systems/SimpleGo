@@ -434,6 +434,7 @@ static void chats_tick(ui_page_t *p)
 
 static void chats_shown(ui_page_t *p)
 {
+    ui_home_shown();
     if (!s_sheen_done) {
         s_sheen_done = true;
         ui_go_sheen();
@@ -539,11 +540,11 @@ static void menu_settings(lv_event_t *e)
     if (!tile_back(&ui_pg_settings)) ui_nav_push(&ui_pg_settings, 0, UI_TR_PUSH);
 }
 
-/* Phone 18: the vault is the chat list's Vault tab */
+/* template release 1: the Vault is a level-2 page under the section row */
 static void menu_vault(lv_event_t *e)
 {
     (void)e;
-    ui_chats_open_tab(2);
+    ui_home_open_section(UI_SEC_VAULT);
 }
 
 /* Phone 17b: the way from the menu to the chat list, from any page */

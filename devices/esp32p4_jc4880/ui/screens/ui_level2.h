@@ -66,6 +66,9 @@ typedef struct {
 /** The summary's cell i (0..2): number (counts up), its unit (may be
  *  NULL) and label */
 void ui_l2_summary(ui_l2_t *l, int i, int32_t number, const char *unit, const char *label);
+/** The summary cell i's number and label in color (the Vault's "With
+ *  location" in red) */
+void ui_l2_summary_color(ui_l2_t *l, int i, uint32_t color);
 /** A cell of the grid; returns it. The element on the right goes into
  *  ui_l2_cell_right(cell). */
 lv_obj_t *ui_l2_cell(ui_l2_t *l, const ui_l2_cell_t *c);

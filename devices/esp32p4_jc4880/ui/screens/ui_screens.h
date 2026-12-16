@@ -101,6 +101,11 @@ void ui_vault_count(int area, int n, char *out, size_t cap);
 void ui_vault_count_in(int area, uint32_t folder, char *out, size_t cap);
 /* addendum 4: the items that show where they were taken, to choose and clean */
 void ui_vault_located_open(void);
+/** Template release 1: the Vault page (its level-2 builder) */
+void ui_vault_page_init(void);
+/** Template release 1: a new folder at the top of an area */
+void ui_vault_new_folder(int area);
+
 /* "Save to another folder": the folder picker for an attachment */
 void ui_vault_save_chat(int slot, const char *msg_id, int area);
 /* a file's page: a vault item, or an attachment only in the chat (item 0) */

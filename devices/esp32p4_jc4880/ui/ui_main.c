@@ -250,6 +250,7 @@ void ui_start(void)
         ui_nav_init(scr);
         ui_go_init(scr, ui_go_gesture);
         ui_apps_init();
+        ui_vault_page_init();
     }
     ui_appear_load();
     const ui_page_def_t *first = ui_setup_first();

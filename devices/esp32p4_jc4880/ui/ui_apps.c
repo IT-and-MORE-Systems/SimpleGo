@@ -145,7 +145,7 @@ static const char *version(void)
 }
 
 /* the Vault's files, in bytes (the index is in RAM) */
-static uint64_t vault_bytes(void)
+uint64_t ui_apps_vault_bytes(void)
 {
     if (!sg_files_ready()) return 0;
     enum { CAP = 512, QMAX = 256 };
@@ -320,7 +320,7 @@ static void app_info(ui_app_t a)
     ui_page_t *top = ui_nav_top();
     if (!top) return;
     char t[200], sz[24] = "";
-    if (a == UI_APP_VAULT) ui_size_text(vault_bytes(), sz, sizeof(sz));
+    if (a == UI_APP_VAULT) ui_size_text(ui_apps_vault_bytes(), sz, sizeof(sz));
     snprintf(t, sizeof(t), ui_str(S_APP_INFO_TEXT), APP[a].id, version(),
              ui_str(!ui_app_active(a) ? S_APP_ST_OFF : ui_app_required(a) ? S_APP_ST_REQUIRED : S_APP_ST_ACTIVE),
              sz[0] ? sz : "-");
@@ -474,7 +474,7 @@ static void apps_build(ui_l2_t *l)
         active += ui_app_active((ui_app_t)i);
     }
     /* Storage: the Vault's files, in the unit they need */
-    uint64_t b = vault_bytes();
+    uint64_t b = ui_apps_vault_bytes();
     int32_t num;
     const char *unit;
     if (b >= 1000ull * 1000 * 1000) {

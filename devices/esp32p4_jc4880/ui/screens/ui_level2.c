@@ -74,6 +74,16 @@ void ui_l2_summary(ui_l2_t *l, int i, int32_t number, const char *unit, const ch
     s_ent.target[i] = number;
 }
 
+void ui_l2_summary_color(ui_l2_t *l, int i, uint32_t color)
+{
+    if (i < 0 || i > 2) return;
+    lv_obj_set_style_text_color(l->sum[i], UI_COL(color), 0);
+    lv_obj_t *top = lv_obj_get_child(l->sum[i], 0);
+    if (top) lv_obj_set_style_text_color(lv_obj_get_child(top, 0), UI_COL(color), 0);
+    lv_obj_t *lab = lv_obj_get_child(l->sum[i], 1);
+    if (lab) lv_obj_set_style_text_color(lab, UI_COL(color), 0);
+}
+
 /* ---- cells ---- */
 
 lv_obj_t *ui_l2_cell(ui_l2_t *l, const ui_l2_cell_t *d)

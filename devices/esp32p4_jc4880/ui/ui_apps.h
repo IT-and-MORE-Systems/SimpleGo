@@ -38,6 +38,10 @@ bool ui_app_installed(ui_app_t a);
 bool ui_app_active(ui_app_t a);         /* installed and switched on */
 bool ui_app_required(ui_app_t a);
 
+/** The Vault's files in bytes (its index, in RAM) */
+#include <stdint.h>
+uint64_t ui_apps_vault_bytes(void);
+
 /** The Apps page (registers its level-2 builder) */
 void ui_apps_init(void);
 

@@ -293,6 +293,39 @@ static void l2_close_now(void)
     ui_home_section_mark(-1);
 }
 
+/* a section to open once the chat list shows again */
+static int s_pending = -1;
+
+void ui_home_open_section(int sec)
+{
+    home_t *h = &s_h;
+    if (!h->head) return;
+    if (ui_nav_top() != h->page) {
+        s_pending = sec;
+        ui_nav_pop_to(&ui_pg_chats);
+        return;
+    }
+    if (!h->open) ui_home_row_open(true, false);
+    if (h->active != sec) ui_home_section(sec);
+}
+
+void ui_home_shown(void)
+{
+    home_t *h = &s_h;
+    if (s_pending < 0 || !h->head) return;
+    int sec = s_pending;
+    s_pending = -1;
+    l2_close_now();
+    ui_home_row_open(true, false);
+    lv_obj_set_hidden(h->l2, false);
+    lv_obj_t *els[UI_SLIDE_EL_MAX];
+    uint8_t k[UI_SLIDE_EL_MAX];
+    uint16_t d[UI_SLIDE_EL_MAX];
+    ui_l2_build(sec, h->l2, els, k, d, UI_SLIDE_EL_MAX);
+    ui_home_section_mark(sec);
+    ui_l2_entrance(h->l2);
+}
+
 void ui_home_apps_changed(void)
 {
     home_t *h = &s_h;

@@ -43,6 +43,13 @@ void ui_home_section(int sec);
 void ui_home_section_mark(int sec);
 int ui_home_section_active(void);
 
+/** From any page: back to the chat list, the row open and sec's page
+ *  shown (the GO menu's Vault) */
+void ui_home_open_section(int sec);
+
+/** The chat list shows again (its page's shown): a pending section opens */
+void ui_home_shown(void);
+
 /** Nothing is open over the list (no row, no level-2 page) */
 bool ui_home_at_rest(void);
 /** Everything over the list closed at once (GO's tap home) */

@@ -77,11 +77,10 @@ static struct {
     lv_obj_t *head, *count, *bar, *copy, *del;
     int slot;
     int n;
-    char id[SEL_MAX][HISTORY_MSG_ID_MAX];
+    char (*id)[HISTORY_MSG_ID_MAX];     /* SEL_MAX of them, in PSRAM from the first selection on */
 } s_sel;
 
 static void sel_start(ui_page_t *p, int slot, const char *first);
-static void sel_end(void);
 
 /* ---- texts, wiped ---- */
 
@@ -616,6 +615,8 @@ static void sel_layers_gone(void)
     s_sel.head = s_sel.bar = s_sel.count = s_sel.copy = s_sel.del = NULL;
 }
 
+static void sel_end(void);
+
 static void sel_hide_change(ui_page_t *p)
 {
     marks_remove(ui_conv_list(p));
@@ -679,7 +680,7 @@ static void sel_copy(lv_event_t *e)
 static struct {
     lv_timer_t *t;
     int slot, n, tries;
-    char id[SEL_MAX][HISTORY_MSG_ID_MAX];
+    char (*id)[HISTORY_MSG_ID_MAX];     /* as s_sel.id */
 } s_rm;
 
 static void rm_cb(lv_timer_t *t)
@@ -707,7 +708,7 @@ static void sel_delete_confirmed(void *user)
     s_rm.slot = s_sel.slot;
     s_rm.n = s_sel.n;
     s_rm.tries = 0;
-    memcpy(s_rm.id, s_sel.id, sizeof(s_rm.id[0]) * (size_t)s_sel.n);
+    memcpy(s_rm.id, s_sel.id, sizeof(s_sel.id[0]) * (size_t)s_sel.n);
     ESP_LOGI(TAG, "%d message(s) of [%d] deleted for me", s_sel.n, s_sel.slot);
     if (s_sel.n == 1) {
         char id[HISTORY_MSG_ID_MAX];
@@ -822,6 +823,12 @@ static void sel_wait(lv_timer_t *t)
 static void sel_start(ui_page_t *p, int slot, const char *first)
 {
     if (s_sel.page || !first[0]) return;
+    if (!s_sel.id) s_sel.id = heap_caps_calloc(SEL_MAX, sizeof(s_sel.id[0]), MALLOC_CAP_SPIRAM);
+    if (!s_rm.id) s_rm.id = heap_caps_calloc(SEL_MAX, sizeof(s_rm.id[0]), MALLOC_CAP_SPIRAM);
+    if (!s_sel.id || !s_rm.id) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
     s_sel.page = p;
     s_sel.slot = slot;
     s_sel.n = 1;

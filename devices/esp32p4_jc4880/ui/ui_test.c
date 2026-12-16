@@ -1326,6 +1326,8 @@ static bool do_open(const char *s)
     }
     /* "open msg K": the long press on the open chat's K-th message from the bottom */
     if (sscanf(s, "msg %d", &idx) == 1) return ui_msg_menu_test(idx);
+    /* Phone 23b: "open fwd N": on "Forward to", the row of contact slot N */
+    if (sscanf(s, "fwd %d", &idx) == 1) return ui_forward_test(idx);
     return false;
 }
 

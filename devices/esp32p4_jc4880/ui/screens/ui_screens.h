@@ -131,6 +131,7 @@ extern const ui_page_def_t ui_pg_set_tz;
 extern const ui_page_def_t ui_pg_set_storage;
 extern const ui_page_def_t ui_pg_set_files;      /* Phone 18f: Settings > Files */
 extern const ui_page_def_t ui_pg_contact;        /* Phone 18f: the contact's page (arg: its slot) */
+extern const ui_page_def_t ui_pg_forward;        /* Phone 23b: "Forward to" (ui_forward_open) */
 extern const ui_page_def_t ui_pg_pick;           /* Phone 18f: the picker (arg: slot | tab << 8) */
 extern const ui_page_def_t ui_pg_set_about;
 extern const ui_page_def_t ui_pg_set_appear;   /* Phone 17: Appearance */

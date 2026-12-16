@@ -24,10 +24,12 @@
 #include "ui_home.h"
 #include "ui_main.h"
 #include "widgets/ui_clip.h"
+#include "widgets/ui_emoji.h"
 #include "widgets/ui_statusbar.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -48,6 +50,10 @@ static const char *TAG = "UI_MENU";
 #define GAP             8
 #define SIDE            16
 #define SEL_MAX         64
+#define RBAR_CELL       44          /* Phone 23b: the reaction bar's cells */
+#define RBAR_PAD        6
+#define RBAR_H          (RBAR_CELL + 2 * RBAR_PAD)
+#define RBAR_IMG_SCALE  358         /* the 20 u emoji at 28 u */
 
 /* a message with a menu, held by its bubble */
 typedef struct {
@@ -58,13 +64,19 @@ typedef struct {
     char id[HISTORY_MSG_ID_MAX];
     char *text;                 /* PSRAM, zeroed on free */
     size_t len;
+    /* Phone 23b: what the core allows for it (sg_msg_can_*, the time
+     * aside: that is checked when the menu opens) */
+    bool quotable, can_edit, can_del_all;
+    char own[HISTORY_REACT_MAX];        /* the device's reactions (emoji) */
 } msg_t;
 
-typedef enum { A_COPY, A_INFO, A_SELECT, A_DELETE } action_t;
+/* in the order of the menu (the Phone 23 briefing); A_REACT + i: the
+ * reaction bar's i-th */
+typedef enum { A_REPLY, A_COPY, A_EDIT, A_FORWARD, A_INFO, A_SELECT, A_DELETE, A_REACT } action_t;
 
 static struct {
     ui_page_t *page;
-    lv_obj_t *ov, *box;
+    lv_obj_t *ov, *box, *rbar;
     lv_draw_buf_t *pic;         /* the lifted bubble */
     int action;                 /* runs once the menu is gone, -1 none */
     lv_timer_t *after;
@@ -115,7 +127,7 @@ static void pic_free(void)
 static void ov_deleted(lv_event_t *e)
 {
     if (lv_event_get_target_obj(e) != s.ov) return;
-    s.ov = s.box = NULL;
+    s.ov = s.box = s.rbar = NULL;
     s.page = NULL;
     pic_free();
     text_free(&s.m);
@@ -137,8 +149,8 @@ static bool fade(ui_page_t *p, void (*change)(ui_page_t *p), lv_obj_t **el, int 
 {
     int16_t y1 = (int16_t)ui_conv_bottom(p);
     ui_band_t b = { .y0 = 0, .y1 = y1, .clip0 = 0, .clip1 = y1, .fade = true, .curve = UI_BAND_STAGE };
-    static const uint8_t kind[] = { UI_RISE_ITEM };
-    static const uint16_t delay[] = { 0 };
+    static const uint8_t kind[] = { UI_RISE_ITEM, UI_RISE_ITEM };
+    static const uint16_t delay[] = { 0, 40 };
     ui_home_fps(what, true);
     bool ok = ui_nav_slide(p, change, &b, 1, n_el ? el : NULL, n_el ? delay : NULL, n_el ? kind : NULL, n_el,
                            ui_spring_ms(UI_SPRING_STAGE));
@@ -159,6 +171,49 @@ static void delete_confirmed(void *user)
     } else {
         ui_toast(ui_str(S_ST_FAILED));
     }
+}
+
+/* Phone 23b: delete for everyone (the contact's copy shows it deleted) */
+static void delete_all_confirmed(void *user)
+{
+    (void)user;
+    ui_page_t *p = ui_nav_top();
+    if (!s.m.id[0] || !p || p->def != &ui_pg_conv) return;
+    if (sg_msg_delete_for_all(s.m.slot, s.m.id, ui_conv_act_seq(p))) {
+        ESP_LOGI(TAG, "a message of [%d]: delete for everyone asked", s.m.slot);
+    } else {
+        ui_toast(ui_str(S_ST_FAILED));
+    }
+}
+
+static bool in_window(const msg_t *m)
+{
+    int64_t d = (int64_t)time(NULL) - m->ts;
+    return m->ts > 0 && d > -300 && d < SG_MSG_EDIT_WINDOW_S;
+}
+
+static bool contact_ready(int slot)
+{
+    return sg_contact_state(slot) == SG_CONTACT_READY;
+}
+
+/* Phone 23b: the i-th of SimpleX's reactions put or taken back */
+static void react(ui_page_t *p, int i)
+{
+    const char *e = ui_conv_react_utf8((size_t)i);
+    if (!e || !s.m.id[0]) return;
+    bool has = strstr(s.m.own, e) != NULL;
+    int n = 0;
+    for (size_t k = 0; k < 8; k++) {
+        const char *o = ui_conv_react_utf8(k);
+        if (o && strstr(s.m.own, o)) n++;
+    }
+    if (!has && n >= SG_MSG_REACT_MAX) {
+        ui_toast(ui_str(S_REACT_MAX));
+        return;
+    }
+    if (!sg_msg_react(s.m.slot, s.m.id, e, !has, ui_conv_act_seq(p))) ui_toast(ui_str(S_ST_FAILED));
+    else ESP_LOGI(TAG, "a message of [%d]: reaction %d %s", s.m.slot, i, has ? "taken back" : "put");
 }
 
 static const char *status_word(uint8_t st)
@@ -192,7 +247,21 @@ static void info_sheet(ui_page_t *p, const msg_t *m)
 
 static void act(ui_page_t *p, int action)
 {
+    if (action >= A_REACT) {
+        react(p, action - A_REACT);
+        return;
+    }
     switch (action) {
+    case A_REPLY:
+        if (s.m.text) ui_conv_reply(p, s.m.id, s.m.text, s.m.out);
+        break;
+    case A_EDIT:
+        if (s.m.text && in_window(&s.m)) ui_conv_edit(p, s.m.id, s.m.text);
+        else ui_toast(ui_str(S_ST_FAILED));
+        break;
+    case A_FORWARD:
+        if (s.m.text) ui_forward_open(s.m.slot, s.m.text);
+        break;
     case A_COPY:
         if (s.m.text && ui_clip_set(s.m.text)) ui_toast(ui_str(S_LINK_COPIED));
         else ui_toast(ui_str(S_ST_FAILED));
@@ -204,8 +273,14 @@ static void act(ui_page_t *p, int action)
         sel_start(p, s.m.slot, s.m.id);
         break;
     case A_DELETE: {
-        lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, ui_str(S_MSG_DEL_T), ui_str(S_MSG_DEL_TEXT),
-                                ui_str(S_MSG_DEL_ME), true, delete_confirmed, NULL);
+        /* Phone 23b: an own message the contact got, in its 24 hours: for
+         * me, or for everyone */
+        bool all = s.m.can_del_all && in_window(&s.m) && contact_ready(s.m.slot);
+        lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, ui_str(S_MSG_DEL_T),
+                                ui_str(all ? S_MSG_DEL_CHOOSE : S_MSG_DEL_TEXT),
+                                ui_str(all ? S_MSG_DEL_ALL : S_MSG_DEL_ME), true,
+                                all ? delete_all_confirmed : delete_confirmed, NULL);
+        if (all) ui_sheet_option(sh, ui_str(S_MSG_DEL_ME), UI_SHEET_OUTLINE, delete_confirmed, NULL);
         ui_sheet_dim_closes(sh);
         break;
     }
@@ -239,7 +314,7 @@ static void after_cb(lv_timer_t *t)
         text_free(&s.m);
         memset(&s.m, 0, sizeof(s.m));
     } else {
-        text_free(&s.m);        /* Delete needs the id only */
+        text_free(&s.m);        /* Delete needs the id (and its time) only */
     }
 }
 
@@ -271,7 +346,8 @@ static void down(int action)
 
 static void dim_tapped(lv_event_t *e)
 {
-    if (lv_event_get_target_obj(e) == s.box || !menu_shows()) return;
+    lv_obj_t *t = lv_event_get_target_obj(e);
+    if (t == s.box || (s.rbar && t == s.rbar) || !menu_shows()) return;
     down(-1);
 }
 
@@ -344,6 +420,48 @@ static void rim_draw(lv_event_t *e)
 
 static msg_t *msg_of(lv_obj_t *b);
 
+/* Phone 23b: SimpleX's eight reactions as Fluent emoji, the device's own
+ * ones in a gold ring; a tap puts one or takes it back */
+static lv_obj_t *rbar_new(lv_obj_t *ov, const msg_t *m)
+{
+    lv_obj_t *rb = ui_box(ov);
+    s.rbar = rb;
+    lv_obj_set_size(rb, LV_SIZE_CONTENT, RBAR_H);
+    lv_obj_set_style_radius(rb, RBAR_H / 2, 0);
+    lv_obj_set_style_bg_color(rb, UI_COL(C_GROUND), 0);
+    lv_obj_set_style_bg_opa(rb, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(rb, 1, 0);
+    lv_obj_set_style_border_color(rb, UI_COL(C_EDGE), 0);
+    lv_obj_set_style_pad_hor(rb, RBAR_PAD, 0);
+    lv_obj_set_style_pad_column(rb, 2, 0);
+    lv_obj_set_flex_flow(rb, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(rb, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_clickable(rb, true);
+    for (int i = 0; i < 8; i++) {
+        const char *e = ui_conv_react_utf8((size_t)i);
+        bool mine = e && strstr(m->own, e);
+        lv_obj_t *c = ui_box(rb);
+        lv_obj_set_size(c, RBAR_CELL, RBAR_CELL);
+        lv_obj_set_style_radius(c, RBAR_CELL / 2, 0);
+        lv_obj_set_clickable(c, true);
+        ui_style_pressable(c, C_PRESSED);
+        if (mine) {
+            lv_obj_set_style_border_width(c, 2, 0);
+            lv_obj_set_style_border_color(c, UI_COL(C_RIM), 0);
+            lv_obj_set_style_bg_color(c, UI_COL(0x2A2416), 0);
+            lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+        }
+        lv_obj_add_event_cb(c, entry_tapped, LV_EVENT_CLICKED, (void *)(intptr_t)(A_REACT + i));
+        lv_obj_t *im = lv_image_create(c);
+        lv_image_set_src(im, ui_conv_react_img((size_t)i, UI_EMOJI_PX_TEXT));
+        lv_image_set_scale(im, RBAR_IMG_SCALE);
+        lv_obj_center(im);
+        lv_obj_set_clickable(im, false);
+    }
+    lv_obj_update_layout(rb);
+    return rb;
+}
+
 static void open_menu(lv_obj_t *b)
 {
     msg_t *m = msg_of(b);
@@ -379,8 +497,9 @@ static void open_menu(lv_obj_t *b)
     int32_t cy0 = la.y1, cy1 = LV_MIN(la.y2, bottom - 1);
     lv_obj_set_pos(clip, 0, cy0);
     lv_obj_set_size(clip, UI_W, cy1 - cy0 + 1);
+    lv_obj_t *im = NULL;
     if (s.pic) {
-        lv_obj_t *im = lv_image_create(clip);
+        im = lv_image_create(clip);
         lv_image_set_src(im, s.pic);
         lv_obj_set_pos(im, ba.x1, ba.y1 - cy0);
     }
@@ -401,7 +520,13 @@ static void open_menu(lv_obj_t *b)
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_clickable(box, true);
     bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
+    bool ready = contact_ready(m->slot);
+    if (words && m->quotable && ready) entry(box, A_REPLY, &ui_img_m20_reply, S_MENU_REPLY, C_LABEL);
     if (words) entry(box, A_COPY, &ui_img_m20_copy, S_COPY, C_LABEL);
+    if (words && m->out && m->can_edit && in_window(m) && ready)
+        entry(box, A_EDIT, &ui_img_m20_edit, S_MENU_EDIT, C_LABEL);
+    /* a forward goes as a typed text does: up to the core's 255 bytes */
+    if (words && m->len < 256) entry(box, A_FORWARD, &ui_img_m20_forward, S_MENU_FORWARD, C_LABEL);
     entry(box, A_INFO, &ui_img_m20_info, S_MENU_INFO, C_LABEL);
     if (m->id[0]) {
         entry(box, A_SELECT, &ui_img_m20_select, S_SELECT, C_LABEL);
@@ -414,17 +539,47 @@ static void open_menu(lv_obj_t *b)
     lv_obj_update_layout(ov);
     int32_t h = lv_obj_get_height(box);
     int32_t low = bottom - ui_statusbar_over() - GAP;
-    int32_t top = LV_MAX(ba.y1, la.y1), end = LV_MIN(ba.y2 + 1, la.y2 + 1);
-    int32_t y = end + GAP;
-    if (y + h > low) y = top - GAP - h;
-    if (y < HEAD_H + GAP) y = low - h;          /* a bubble as tall as the chat: over it */
+    int32_t hi0 = HEAD_H + GAP;
+    bool bar = m->quotable && words && ready;
+    /* Phone 23b: top to bottom the reaction bar, the message, the actions.
+     * Where that does not fit around the message as it lies, the message
+     * moves up or down (its picture; the chat stays); only a message about
+     * as tall as the chat keeps the old way: the actions over it, the bar
+     * over them */
+    int32_t bh = lv_area_get_height(&ba), rbh = bar ? RBAR_H + GAP : 0;
+    int32_t y, ry = 0, shift = 0;
+    if (rbh + bh + GAP + h <= low - hi0) {
+        if (ba.y1 - rbh < hi0) shift = hi0 - (ba.y1 - rbh);
+        if (ba.y2 + 1 + shift + GAP + h > low) shift = low - (ba.y2 + 1 + GAP + h);
+        y = ba.y2 + 1 + shift + GAP;
+        ry = ba.y1 + shift - GAP - RBAR_H;
+    } else {
+        int32_t top = LV_MAX(ba.y1, la.y1), end = LV_MIN(ba.y2 + 1, la.y2 + 1);
+        y = end + GAP;
+        if (y + h > low) y = top - GAP - h;
+        if (y < hi0) y = low - h;               /* a bubble as tall as the chat: over it */
+        ry = LV_MAX(hi0, y - GAP - RBAR_H);
+    }
+    if (shift) {
+        if (im) lv_obj_set_y(im, ba.y1 + shift - cy0);
+        lv_obj_set_y(rim, ba.y1 + shift - 1 - cy0);
+    }
     int32_t x = m->out ? ba.x2 + 1 - BOX_W : ba.x1;
     lv_obj_set_pos(box, LV_CLAMP(SIDE, x, UI_W - SIDE - BOX_W), y);
+    if (bar) {
+        lv_obj_t *rb = rbar_new(ov, m);
+        int32_t w = lv_obj_get_width(rb);
+        int32_t rx = m->out ? ba.x2 + 1 - w : ba.x1;
+        lv_obj_set_pos(rb, LV_CLAMP(SIDE, rx, UI_W - SIDE - w), ry);
+        /* for the tests: where the cells are (nothing of the message) */
+        ESP_LOGI(TAG, "reaction bar at %ld %ld, cells %d from x %ld", (long)lv_obj_get_x(rb), (long)ry, RBAR_CELL + 2,
+                 (long)(lv_obj_get_x(rb) + RBAR_PAD + 1));
+    }
     lv_obj_update_layout(ov);
     lv_obj_set_hidden(ov, true);
     ESP_LOGI(TAG, "message menu [%d], %s", m->slot, m->out ? "own" : "received");
-    lv_obj_t *el[1] = { box };
-    if (!fade(p, show_change, el, 1, "message menu opens")) {
+    lv_obj_t *el[2] = { box, s.rbar };
+    if (!fade(p, show_change, el, s.rbar ? 2 : 1, "message menu opens")) {
         lv_obj_set_hidden(ov, false);
         return;
     }
@@ -498,6 +653,13 @@ void ui_msg_menu_attach(lv_obj_t *b, int slot, const history_message_t *h)
     m->ts = h->timestamp;
     memcpy(m->id, h->msg_id, sizeof(m->id));
     m->id[sizeof(m->id) - 1] = '\0';
+    /* Phone 23b: the rules without the time (its 24 hours are checked
+     * when the menu opens) */
+    m->quotable = sg_msg_can_react(h);
+    m->can_edit = sg_msg_can_edit(h, h->timestamp);
+    m->can_del_all = sg_msg_can_delete_for_all(h, h->timestamp);
+    memcpy(m->own, h->own_reactions, sizeof(m->own));
+    m->own[sizeof(m->own) - 1] = '\0';
 }
 
 void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts)

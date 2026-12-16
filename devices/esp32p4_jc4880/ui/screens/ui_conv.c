@@ -70,6 +70,18 @@ static const char *TAG = "UI_CONV";
 
 typedef enum { CS_REST = 0, CS_KB, CS_EMOJI, CS_TRAY } cs_t;
 
+/* Phone 23b: what a bubble shows besides its text */
+typedef struct {
+    const char *quote;          /* a reply's quoted text, NULL: none */
+    bool quote_mine;            /* the quoted message is the device's */
+    const char *own;            /* the device's reactions (emoji, as the batch has them) */
+} bubble_x_t;
+
+/* Phone 23b: the field writes a reply or an edit */
+typedef enum { MODE_NONE = 0, MODE_REPLY, MODE_EDIT } conv_mode_t;
+#define STRIP_H         56      /* the line over the field: whom it answers, what it edits */
+#define ACT_SEQ_MAX     4
+
 typedef struct {
     uint32_t seq;
     lv_obj_t *meta;
@@ -137,6 +149,15 @@ typedef struct {
     } reveal[REVEAL_MAX];
     int n_reveal;
     char *link_url;             /* the address of the link sheet */
+    /* Phone 23b: a reply or an edit in the field, the line over it */
+    conv_mode_t mode;
+    char mode_id[HISTORY_MSG_ID_MAX];
+    bool mode_mine;
+    char *mode_quote;           /* PSRAM, HISTORY_QUOTE_MAX: the quoted text (zeroed when it goes) */
+    lv_obj_t *strip, *strip_title, *strip_text;
+    const bubble_x_t *send_x;   /* send_build's reply */
+    uint32_t act_seq[ACT_SEQ_MAX];  /* actions whose failure is shown */
+    int act_n;
 } conv_ctx_t;
 
 /* top-level rows of the list, for the fly-in (lv_obj user data) */
@@ -470,12 +491,46 @@ static const struct {
     { "\xF0\x9F\x9A\x80", &ui_img_r_launch }, { "\xE2\x9C\x85", &ui_img_r_check },
 };
 
-static uint32_t react_hash(const char *r)
+/* the peer's reactions and (Phone 23b) the device's own, as one hash */
+static uint32_t react_hash2(const char *r, const char *own)
 {
-    if (!r || !r[0]) return 0;
+    if ((!r || !r[0]) && (!own || !own[0])) return 0;
     uint32_t h = 2166136261u;
-    for (; *r; r++) h = (h ^ (uint8_t)*r) * 16777619u;
+    for (; r && *r; r++) h = (h ^ (uint8_t)*r) * 16777619u;
+    h = (h ^ '|') * 16777619u;
+    for (; own && *own; own++) h = (h ^ (uint8_t)*own) * 16777619u;
     return h ? h : 1;
+}
+
+/* Phone 23b: SimpleX's eight reactions as Fluent emoji (the partition's
+ * index of each, found once; UI_EMOJI_NONE without the partition) */
+static uint16_t react_emoji(size_t i)
+{
+    static uint16_t idx[8];
+    static bool done;
+    if (!done && ui_emoji_count() > 0) {
+        for (size_t k = 0; k < 8; k++) {
+            const unsigned char *u = (const unsigned char *)s_react[k].e;
+            uint32_t cp = u[0] >= 0xF0 ? ((uint32_t)(u[0] & 7) << 18) | ((uint32_t)(u[1] & 63) << 12) |
+                                             ((uint32_t)(u[2] & 63) << 6) | (u[3] & 63)
+                                       : ((uint32_t)(u[0] & 15) << 12) | ((uint32_t)(u[1] & 63) << 6) | (u[2] & 63);
+            idx[k] = ui_emoji_find(&cp, 1);
+        }
+        done = true;
+    }
+    return done && i < 8 ? idx[i] : UI_EMOJI_NONE;
+}
+
+const lv_image_dsc_t *ui_conv_react_img(size_t i, int px)
+{
+    uint16_t e = react_emoji(i);
+    if (e != UI_EMOJI_NONE) return ui_emoji_img(e, px);
+    return i < sizeof(s_react) / sizeof(s_react[0]) ? s_react[i].img : &ui_img_r_up;
+}
+
+const char *ui_conv_react_utf8(size_t i)
+{
+    return i < sizeof(s_react) / sizeof(s_react[0]) ? s_react[i].e : NULL;
 }
 
 /* the reactions of s_react in r as bits (in its order, the order of
@@ -835,13 +890,85 @@ static const char *without_link(const char *text, size_t off, size_t len, char *
     return p;
 }
 
-/* One message. Returns the meta label (for delivery updates). */
+/* Phone 23b: a reply's quote at the bubble's top: a gold bar, whose
+ * message it is, its text on at most two lines */
+static void quote_block(conv_ctx_t *c, lv_obj_t *b, const bubble_x_t *x, bool out, int row)
+{
+    lv_obj_t *q = ui_box(b);
+    lv_obj_set_size(q, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(q, BUBBLE_MAX_W - 28, 0);
+    lv_obj_set_style_min_width(q, 120, 0);
+    lv_obj_set_style_radius(q, 10, 0);
+    lv_obj_set_style_bg_color(q, UI_COL(out ? 0x0A0A0B : 0x000000), 0);
+    lv_obj_set_style_bg_opa(q, out ? 38 : 64, 0);
+    lv_obj_set_style_border_side(q, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_set_style_border_width(q, 3, 0);
+    lv_obj_set_style_border_color(q, UI_COL(out ? UI_C_ON_GOLD : UI_C_ACC), 0);
+    lv_obj_set_style_pad_left(q, 10, 0);
+    lv_obj_set_style_pad_right(q, 10, 0);
+    lv_obj_set_style_pad_ver(q, 6, 0);
+    lv_obj_set_style_margin_bottom(q, 6, 0);
+    lv_obj_set_flex_flow(q, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(q, 2, 0);
+    ui_label(q, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_ACC, 16, x->quote_mine ? ui_str(S_YOU) : c->name);
+    char *disp = ui_emoji_display_dup(x->quote);
+    lv_obj_t *t = ui_label(q, ui_emoji_font(UI_F_SMALL), out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16,
+                           disp ? disp : x->quote);
+    if (disp) lv_free(disp);
+    lv_obj_set_style_max_width(t, BUBBLE_MAX_W - 51, 0);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_max_height(t, 2 * lv_font_get_line_height(UI_F_SMALL), 0);
+    if (out) lv_obj_set_style_text_opa(t, 191, 0);
+    lv_obj_set_grid_cell(q, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, row, 1);
+}
+
+/* Phone 23b: the reactions under a bubble: each once as its Fluent emoji,
+ * "2" after it when the contact and the device both put it */
+static void react_pill(lv_obj_t *row, bool out, const char *peer, const char *own)
+{
+    /* margin: -6px 10px 2px; padding: 3px 8px; gap 4; #161618 with a
+     * 2 px #3A321C border */
+    lv_obj_t *pill = ui_box(row);
+    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(pill, 4, 0);
+    lv_obj_set_style_pad_hor(pill, 8, 0);
+    lv_obj_set_style_pad_ver(pill, 3, 0);
+    lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
+    lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pill, 2, 0);
+    lv_obj_set_style_border_color(pill, UI_COL(UI_C_ACC_BORDER), 0);
+    /* the pill overlaps the bubble by 6 px (LVGL has no negative margin:
+     * the row's gap goes, the pill moves up), 10 px in from the bubble's
+     * side */
+    lv_obj_set_style_pad_row(row, 0, 0);
+    lv_obj_set_style_translate_y(pill, -6, 0);
+    lv_obj_set_style_translate_x(pill, out ? -10 : 10, 0);
+    lv_obj_set_style_pad_bottom(row, 2 - 6, 0);
+    int n_img = 0;
+    for (size_t i = 0; i < sizeof(s_react) / sizeof(s_react[0]); i++) {
+        int n = (peer && strstr(peer, s_react[i].e) ? 1 : 0) + (own && strstr(own, s_react[i].e) ? 1 : 0);
+        if (!n) continue;
+        lv_obj_t *im = lv_image_create(pill);
+        lv_image_set_src(im, ui_conv_react_img(i, UI_EMOJI_PX_TEXT));
+        if (n > 1) ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY_STRONG, 16, "2");
+        n_img++;
+    }
+    /* a reaction outside SimpleX's set: the thumbs up stands for it */
+    if (!n_img) lv_image_set_src(lv_image_create(pill), ui_conv_react_img(0, UI_EMOJI_PX_TEXT));
+}
+
+/* One message. Returns the meta label (for delivery updates). x: a reply's
+ * quote, the forwarded mark, the device's own reactions (NULL: none). */
 static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, const char *status,
-                        uint8_t flags, const char *reactions, lv_obj_t **row_out)
+                        uint8_t flags, const char *reactions, const bubble_x_t *x, lv_obj_t **row_out)
 {
     if (row_out) *row_out = NULL;
     static const int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
-    static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+    static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT,
+                                    LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
     if (ts > 0) day_separator(c, ts);
     if (flags & HISTORY_FLAG_INFO) {
         /* an info record in the UI's language; an older line as it is */
@@ -875,13 +1002,21 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     lv_obj_t *corner = bubble_corner(b, bg, out);
     lv_obj_set_grid_dsc_array(b, cols, rows);
     int r = 0;
+    bool deleted = flags & HISTORY_FLAG_DELETED;
+    /* Phone 23b: "Forwarded", then a reply's quote, over the text */
+    if ((flags & HISTORY_FLAG_FORWARDED) && !deleted) {
+        lv_obj_t *f = ui_label(b, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, ui_str(S_FORWARDED));
+        lv_obj_set_style_text_opa(f, out ? 166 : LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_bottom(f, 4, 0);
+        lv_obj_set_grid_cell(f, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+    }
+    if (x && x->quote && !deleted) quote_block(c, b, x, out, r++);
 
     char shown[HISTORY_DISPLAY_TEXT + 8];
     const char *body_txt = text;
     char *cut = NULL;           /* the text without its SimpleX link */
     size_t cut_n = strlen(text) + 1;
     join_ud_t *ud = NULL;
-    bool deleted = flags & HISTORY_FLAG_DELETED;
     size_t off = 0, len = 0;
     if (!deleted && sl_find(text, &off, &len)) {
         /* the words around the link; the link itself becomes "Tap to join" */
@@ -976,39 +1111,8 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     /* Phone 19i: drawn from finished pictures while it is near the view */
     ui_bcache_attach(b, corner);
 
-    if (reactions && reactions[0]) {
-        /* margin: -6px 10px 2px; padding: 3px 8px; gap 4; #161618 with a
-         * 2 px #3A321C border; the icons, then who reacted */
-        lv_obj_t *pill = ui_box(row);
-        lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(pill, 4, 0);
-        lv_obj_set_style_pad_hor(pill, 8, 0);
-        lv_obj_set_style_pad_ver(pill, 3, 0);
-        lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
-        lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
-        lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(pill, 2, 0);
-        lv_obj_set_style_border_color(pill, UI_COL(UI_C_ACC_BORDER), 0);
-        /* the pill overlaps the bubble by 6 px (LVGL has no negative
-         * margin: the row's gap goes, the pill moves up), 10 px in from
-         * the bubble's side */
-        lv_obj_set_style_pad_row(row, 0, 0);
-        lv_obj_set_style_translate_y(pill, -6, 0);
-        lv_obj_set_style_translate_x(pill, out ? -10 : 10, 0);
-        lv_obj_set_style_pad_bottom(row, 2 - 6, 0);
-        int n_img = 0;
-        for (size_t i = 0; i < sizeof(s_react) / sizeof(s_react[0]); i++) {
-            if (!strstr(reactions, s_react[i].e)) continue;
-            lv_obj_t *im = lv_image_create(pill);
-            lv_image_set_src(im, s_react[i].img);
-            n_img++;
-        }
-        /* a reaction outside SimpleX's set: the thumbs up stands for it */
-        if (!n_img) lv_image_set_src(lv_image_create(pill), &ui_img_r_up);
-        ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY_STRONG, 16, c->name);
-    }
+    const char *own = x ? x->own : NULL;
+    if ((reactions && reactions[0]) || (own && own[0])) react_pill(row, out, reactions, own);
     lv_obj_set_user_data(row, out ? ROW_MSG_OUT : ROW_MSG);
     return m;
 }
@@ -1408,15 +1512,19 @@ static void render_rows(ui_page_t *p)
                                          : status_text(h->delivery_status, false));
                 if (row) lv_obj_set_user_data(row, ROW_FILE);
             } else {
+                bubble_x_t x = {
+                    .quote = h->quote_id[0] ? h->quote_text : NULL, .quote_mine = h->quote_dir == HISTORY_DIR_SENT,
+                    .own = h->own_reactions,
+                };
                 bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
-                       h->reactions, &row);
+                       h->reactions, &x, &row);
                 if (row) ui_msg_menu_attach(lv_obj_get_child(row, 0), c->idx, h);
             }
             if (!row) continue;
             rid_note(c, row, h->msg_id);
             /* what is new since the last batch: a received message enters
              * (own ones entered when they were sent), a reaction pops in */
-            uint32_t rh = react_hash(h->reactions);
+            uint32_t rh = react_hash2(h->reactions, h->own_reactions);
             uint16_t rs = react_set(h->reactions);
             if (c->rendered) {
                 if (!out && h->timestamp > c->newest_in && n_enter < 4) {
@@ -1602,7 +1710,13 @@ static void lay_out(ui_page_t *p)
     lv_obj_set_height(c->ta, c->lines * line_h(c));
     if (c->kb) lv_obj_set_hidden(c->kb, c->cs != CS_KB);
     if (c->pal) lv_obj_set_hidden(c->pal, c->cs != CS_EMOJI);
-    lv_obj_set_height(c->list, g.list_b - HEAD_H);
+    /* Phone 23b: the reply's or the edit's line over the field */
+    int32_t strip = c->mode != MODE_NONE && c->strip && c->cs != CS_TRAY && c->cs != CS_EMOJI ? STRIP_H : 0;
+    if (c->strip) {
+        lv_obj_set_hidden(c->strip, !strip);
+        if (strip) lv_obj_set_y(c->strip, g.list_b - STRIP_H);
+    }
+    lv_obj_set_height(c->list, g.list_b - HEAD_H - strip);
     /* Phone 19: the tray's slide moves the sky up with the list; it stays
      * there while the tray is open (it jumped back down) */
     if (c->sky) {
@@ -1812,7 +1926,7 @@ static void send_build(ui_page_t *p)
     conv_ctx_t *c = p->ctx;
     empty_gone(c);
     lv_obj_t *row;
-    lv_obj_t *meta = bubble(c, c->send_text, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, &row);
+    lv_obj_t *meta = bubble(c, c->send_text, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, c->send_x, &row);
     if (row) ui_msg_menu_attach_new(lv_obj_get_child(row, 0), c->idx, c->send_text, (int64_t)time(NULL));
     for (int i = 0; i < TRACK_MAX; i++) {
         if (!c->track[i].seq) {
@@ -1865,7 +1979,8 @@ static void test_build(ui_page_t *p)
     conv_ctx_t *c = p->ctx;
     empty_gone(c);
     lv_obj_t *row;
-    bubble(c, s_test_text, s_test_out, (int64_t)time(NULL), s_test_out ? ui_str(S_ST_SENDING) : NULL, 0, NULL, &row);
+    bubble(c, s_test_text, s_test_out, (int64_t)time(NULL), s_test_out ? ui_str(S_ST_SENDING) : NULL, 0, NULL, NULL,
+           &row);
     scroll_bottom(c);
     in_add(c, row, s_test_out);
 }
@@ -1939,6 +2054,10 @@ bool ui_conv_test_parts(int mask)
 
 /* t is sent and rises out of the field (clear: the field's text, it
  * empties); false: not sent */
+static void mode_clear(ui_page_t *p);
+
+/* t is sent and rises out of the field (clear: the field's text, it
+ * empties, and a reply written there quotes its message); false: not sent */
 static bool send_now(ui_page_t *p, const char *t, bool clear)
 {
     conv_ctx_t *c = p->ctx;
@@ -1947,18 +2066,175 @@ static bool send_now(ui_page_t *p, const char *t, bool clear)
         ui_toast(ui_str(S_ST_FAILED));
         return false;
     }
+    bool reply = clear && c->mode == MODE_REPLY && c->mode_id[0];
     uint32_t seq = ++s_seq;
-    if (simplego_core_send_text(t, seq) != 0) {
+    if (simplego_core_send_msg(-1, t, seq, reply ? c->mode_id : NULL, false) != 0) {
         ui_toast(ui_str(S_ST_FAILED));
         return false;
     }
+    /* the quote for the new bubble: the line (and its copy) goes before
+     * the page is taken */
+    char q[HISTORY_QUOTE_MAX] = "";
+    if (reply && c->mode_quote) memcpy(q, c->mode_quote, sizeof(q));
+    bubble_x_t x = { .quote = reply ? q : NULL, .quote_mine = c->mode_mine };
     c->send_text = t;
     c->send_seq = seq;
     c->send_clear = clear;
+    c->send_x = reply ? &x : NULL;
+    if (reply) mode_clear(p);
     empty_gone(p->ctx);         /* before the page as it was is taken */
     in_slide(p, send_build);
     c->send_text = NULL;
+    c->send_x = NULL;
+    memset(q, 0, sizeof(q));
     return true;
+}
+
+/* ---- Phone 23b: the line over the field (a reply, an edit) ---- */
+
+static void act_note(conv_ctx_t *c, uint32_t seq)
+{
+    c->act_seq[c->act_n++ % ACT_SEQ_MAX] = seq;
+}
+
+uint32_t ui_conv_act_seq(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    uint32_t seq = ++s_seq;
+    act_note(c, seq);
+    return seq;
+}
+
+static void strip_x_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    if (ui_nav_busy()) return;
+    conv_ctx_t *c = p->ctx;
+    bool edit = c->mode == MODE_EDIT;
+    mode_clear(p);
+    if (edit) lv_textarea_set_text(c->ta, "");
+}
+
+static void strip_new(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    lv_obj_t *st = ui_box(p->root);
+    c->strip = st;
+    lv_obj_set_ignore_layout(st, true);
+    lv_obj_set_size(st, UI_W, STRIP_H);
+    lv_obj_set_pos(st, 0, 0);
+    lv_obj_set_style_bg_color(st, UI_COL(0x141416), 0);
+    lv_obj_set_style_bg_opa(st, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(st, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(st, 1, 0);
+    lv_obj_set_style_border_color(st, UI_COL(UI_C_LINE), 0);
+    lv_obj_set_style_pad_left(st, 16, 0);
+    lv_obj_set_style_pad_right(st, 6, 0);
+    lv_obj_set_style_pad_column(st, 12, 0);
+    lv_obj_set_flex_flow(st, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(st, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_clickable(st, true);             /* a press on it is not the list's */
+    lv_obj_t *bar = ui_box(st);
+    lv_obj_set_size(bar, 3, 36);
+    lv_obj_set_style_radius(bar, 2, 0);
+    lv_obj_set_style_bg_color(bar, UI_COL(UI_C_ACC), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_t *col = ui_box(st);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 2, 0);
+    c->strip_title = ui_label(col, UI_F_CAPTION, UI_C_ACC, 16, "");
+    lv_obj_set_width(c->strip_title, lv_pct(100));
+    ui_label_one_line(c->strip_title);
+    c->strip_text = ui_label(col, ui_emoji_font(UI_F_SMALL), UI_C_TEXT_SECONDARY, 16, "");
+    lv_obj_set_width(c->strip_text, lv_pct(100));
+    ui_label_one_line(c->strip_text);
+    lv_obj_t *x = ui_box(st);
+    lv_obj_set_size(x, 44, 44);
+    lv_obj_set_clickable(x, true);
+    lv_obj_set_style_radius(x, 22, 0);
+    lv_obj_set_style_bg_color(x, UI_COL(UI_C_SURFACE), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(x, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(x, strip_x_tapped, LV_EVENT_CLICKED, p);
+    lv_obj_t *xi = lv_image_create(x);
+    lv_image_set_src(xi, &ui_img_x_22);
+    lv_obj_center(xi);
+    ui_a11y_name(x, ui_str(S_CANCEL));
+}
+
+static void mode_clear(ui_page_t *p)
+{
+    conv_ctx_t *c = p->ctx;
+    c->mode = MODE_NONE;
+    c->mode_id[0] = '\0';
+    if (c->mode_quote) memset(c->mode_quote, 0, HISTORY_QUOTE_MAX);
+    if (c->strip_text) lv_label_set_text(c->strip_text, "");
+    lay_out(p);
+}
+
+/* the line shows whom the field answers or that it edits; text: the
+ * message's words (cut to one line) */
+static bool mode_set(ui_page_t *p, conv_mode_t mode, const char *id, const char *text, bool mine)
+{
+    conv_ctx_t *c = p->ctx;
+    if (!c->can_send || !id || !id[0] || strlen(id) >= sizeof(c->mode_id)) return false;
+    if (!c->mode_quote) c->mode_quote = heap_caps_calloc(1, HISTORY_QUOTE_MAX, MALLOC_CAP_SPIRAM);
+    if (!c->mode_quote) return false;
+    if (!c->strip) strip_new(p);
+    c->mode = mode;
+    c->mode_mine = mine;
+    memcpy(c->mode_id, id, strlen(id) + 1);
+    /* the quote as the history keeps it: one line, cut at a character */
+    size_t n = strlen(text ? text : "");
+    if (n > HISTORY_QUOTE_MAX - 1) {
+        n = HISTORY_QUOTE_MAX - 1;
+        while (n && ((uint8_t)text[n] & 0xC0) == 0x80) n--;
+    }
+    memset(c->mode_quote, 0, HISTORY_QUOTE_MAX);
+    for (size_t i = 0; i < n; i++) c->mode_quote[i] = (uint8_t)text[i] < 0x20 ? ' ' : text[i];
+    char t[64];
+    if (mode == MODE_REPLY) snprintf(t, sizeof(t), ui_str(S_REPLY_TO), mine ? ui_str(S_YOU) : c->name);
+    else snprintf(t, sizeof(t), "%s", ui_str(S_EDITING));
+    lv_label_set_text(c->strip_title, t);
+    char *disp = ui_emoji_display_dup(c->mode_quote);
+    lv_label_set_text(c->strip_text, disp ? disp : c->mode_quote);
+    if (disp) lv_free(disp);
+    lay_out(p);
+    scroll_bottom(c);
+    return true;
+}
+
+void ui_conv_reply(ui_page_t *p, const char *id, const char *text, bool mine)
+{
+    conv_ctx_t *c = p->ctx;
+    if (c->mode == MODE_EDIT) lv_textarea_set_text(c->ta, "");
+    if (!mode_set(p, MODE_REPLY, id, text, mine)) return;
+    cs_set(p, CS_KB);
+}
+
+void ui_conv_edit(ui_page_t *p, const char *id, const char *text)
+{
+    conv_ctx_t *c = p->ctx;
+    if (!mode_set(p, MODE_EDIT, id, text, true)) return;
+    char *disp = ui_emoji_display_dup(text);
+    lv_textarea_set_text(c->ta, disp ? disp : text);
+    if (disp) lv_free(disp);
+    cs_set(p, CS_KB);
+}
+
+/* the field's text replaces the edited message's */
+static void edit_send(ui_page_t *p, const char *t)
+{
+    conv_ctx_t *c = p->ctx;
+    uint32_t seq = ++s_seq;
+    if (!sg_msg_edit(c->idx, c->mode_id, t, seq)) {
+        ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    act_note(c, seq);
+    lv_textarea_set_text(c->ta, "");
+    mode_clear(p);
 }
 
 static void send_field(ui_page_t *p)
@@ -1971,7 +2247,8 @@ static void send_field(ui_page_t *p)
         return;
     }
     if (!t[0]) return;
-    send_now(p, t, true);
+    if (c->mode == MODE_EDIT) edit_send(p, t);
+    else send_now(p, t, true);
 }
 
 static void ta_changed(lv_event_t *e)
@@ -2517,6 +2794,11 @@ static void conv_destroy(ui_page_t *p)
     link_url_drop(c);
     memset(c->reveal, 0, sizeof(c->reveal));
     c->n_reveal = 0;
+    if (c->mode_quote) {
+        memset(c->mode_quote, 0, HISTORY_QUOTE_MAX);
+        heap_caps_free(c->mode_quote);
+        c->mode_quote = NULL;
+    }
 }
 
 static void conv_event(ui_page_t *p, const sg_event_t *e)
@@ -2540,6 +2822,12 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
         break;
     case SG_EVT_DELIVERY_STATUS: {
         bool found = false;
+        /* Phone 23b: an edit, a deletion or a reaction that did not go */
+        for (int i = 0; i < ACT_SEQ_MAX; i++) {
+            if (!c->act_seq[i] || c->act_seq[i] != e->msg_seq) continue;
+            c->act_seq[i] = 0;
+            if (e->status == MSG_STATUS_FAILED && ui_nav_top() == p) ui_toast(ui_str(S_ACT_FAILED));
+        }
         for (int i = 0; i < TRACK_MAX; i++) {
             track_t *t = &c->track[i];
             if (t->seq != e->msg_seq || !t->meta) continue;

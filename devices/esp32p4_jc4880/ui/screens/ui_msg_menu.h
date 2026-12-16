@@ -5,8 +5,10 @@
  *
  * The message stays where it is, lifted out of the dimmed chat with a
  * 1 u gold rim; its actions come up under or over it. An entry is here
- * only when the function behind it exists: Copy, Info, Select, and
- * Delete (for me). A file's long press is ui_files.c's sheet.
+ * only when the function behind it exists: Reply, Copy, Edit (an own
+ * message in its 24 hours), Forward, Info, Select, and Delete (for me, or
+ * for everyone where SimpleX allows it); over them the bar of SimpleX's
+ * eight reactions (Phone 23b). A file's long press is ui_files.c's sheet.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -50,10 +52,28 @@ void ui_conv_rest(ui_page_t *p);
 /** The row of message id leaves the list */
 void ui_conv_remove_msg(ui_page_t *p, const char *id);
 
+/* Phone 23b */
+/** The field answers message id (text: its words; mine: the device's) */
+void ui_conv_reply(ui_page_t *p, const char *id, const char *text, bool mine);
+/** The field edits the device's message id (text: its words) */
+void ui_conv_edit(ui_page_t *p, const char *id, const char *text);
+/** A number for an action (sg_msg_*) whose failure the chat shows */
+uint32_t ui_conv_act_seq(ui_page_t *p);
+/** SimpleX's i-th reaction (0..7): its Fluent image at px, its UTF-8 */
+const lv_image_dsc_t *ui_conv_react_img(size_t i, int px);
+const char *ui_conv_react_utf8(size_t i);
+
+/** Phone 23b (ui_forward.c): the page "Forward to": text goes to the
+ *  contact tapped, marked forwarded; from: the chat it comes from */
+void ui_forward_open(int from, const char *text);
+
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /** Tests: a long press on the k-th message with a menu from the bottom
  *  (1: the newest); false when there is none */
 bool ui_msg_menu_test(int k);
+/** Tests (Phone 23b): on "Forward to", as a tap on contact slot's row
+ *  (the tests never tap the list of names) */
+bool ui_forward_test(int slot);
 #endif
 
 #endif /* UI_MSG_MENU_H */

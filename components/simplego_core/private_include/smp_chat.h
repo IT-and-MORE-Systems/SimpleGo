@@ -82,6 +82,14 @@ typedef struct {
     const char *descr_text;   /* the YAML part, "" if none */
     int32_t descr_part_no;    /* -1 if missing or not a number */
     bool descr_complete;
+
+    /* Phone 23b, x.msg.new (CHAT_EV_TEXT, CHAT_EV_FILE): a reply's quote
+     * {"msgRef":{"msgId","sentAt","sent"},"content":{...}} and the
+     * forwarded mark "forward":true */
+    const char *quote_id;     /* the quoted message's id, NULL if no quote */
+    bool quote_sent;          /* the quoted message is one the sender sent */
+    const char *quote_text;   /* the quoted content's text, "" if none */
+    bool forwarded;
 } chat_event_t;
 
 typedef void (*chat_event_cb)(const chat_event_t *ev, void *ctx);
@@ -137,6 +145,44 @@ int smp_chat_file_msg_json(char *out, size_t cap, const chat_file_msg_t *m);
  *  file_msg_id the file message's. Returns the length, or -1. */
 int smp_chat_file_descr_json(char *out, size_t cap, const char *msg_id, const char *file_msg_id,
                              const char *part, size_t part_len, int part_no, bool complete);
+
+/* ---- Phone 23b: what the device sends about its messages ----
+ *
+ * As simplex-chat (checked against the lab CLI 7.1.5 and the stable
+ * sources, Protocol.hs) writes them:
+ *   x.msg.new     params {"content":{"type":"text","text":..}} plus
+ *                 "quote":{"msgRef":{"msgId":..,"sentAt":"YYYY-MM-DDTHH:MM:SSZ",
+ *                 "sent":bool},"content":{"type":"text","text":..}} for a
+ *                 reply, or "forward":true for a forwarded message
+ *   x.msg.update  params {"msgId":<ref>,"content":{"type":"text","text":..}}
+ *   x.msg.del     params {"msgId":<ref>}
+ *   x.msg.react   params {"msgId":<ref>,"reaction":{"type":"emoji","emoji":..},"add":bool}
+ * msg_id is the event's own id, ref_id the id of the message it changes
+ * (as that message carried it). Each returns the length, or -1 if it does
+ * not fit or an argument is missing (out is then empty). */
+
+typedef struct {
+    const char *msg_id;    /* the quoted message's id */
+    bool sent;             /* the device sent the quoted message */
+    int64_t sent_at;       /* its time (Unix s) */
+    const char *text;      /* its text, NULL: "" */
+} chat_quote_t;
+
+/** A text message; quote: a reply (NULL none); forward: marked forwarded */
+int smp_chat_text_msg_json(char *out, size_t cap, const char *msg_id, const char *text,
+                           const chat_quote_t *quote, bool forward);
+
+/** The edit of ref_id to text */
+int smp_chat_update_json(char *out, size_t cap, const char *msg_id, const char *ref_id, const char *text);
+
+/** The deletion of ref_id for everyone */
+int smp_chat_delete_json(char *out, size_t cap, const char *msg_id, const char *ref_id);
+
+/** A reaction (CHAT_REACT_*, not OTHER) added to or taken from ref_id */
+int smp_chat_react_json(char *out, size_t cap, const char *msg_id, const char *ref_id, char reaction, bool add);
+
+/** Unix seconds as simplex-chat's UTCTime: "2026-12-16T11:42:40Z" (21 bytes with the NUL) */
+void smp_chat_utc_time(int64_t t, char out[21]);
 
 /**
  * The device's connInfo: an x.info chat message with its profile

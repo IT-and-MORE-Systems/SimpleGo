@@ -222,6 +222,115 @@ int smp_chat_file_descr_json(char *out, size_t cap, const char *msg_id, const ch
     return jb_end(&j);
 }
 
+/* ---- Phone 23b: replies, edits, deletions, reactions, forwards ---- */
+
+void smp_chat_utc_time(int64_t t, char out[21])
+{
+    /* days since 1970-01-01 to the civil date (H. Hinnant's algorithm) */
+    int64_t days = t / 86400, sec = t % 86400;
+    if (sec < 0) { sec += 86400; days--; }
+    int64_t z = days + 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t y = yoe + era * 400;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    int64_t d = doy - (153 * mp + 2) / 5 + 1;
+    int64_t m = mp < 10 ? mp + 3 : mp - 9;
+    if (m <= 2) y++;
+    if (y < 0 || y > 9999) { y = 1970; m = 1; d = 1; sec = 0; }
+    snprintf(out, 21, "%04d-%02d-%02dT%02d:%02d:%02dZ", (int)y, (int)m, (int)d, (int)(sec / 3600),
+             (int)(sec / 60 % 60), (int)(sec % 60));
+}
+
+static void jb_head(jbuf_t *j, const char *msg_id, const char *event)
+{
+    jb_raw(j, "{\"v\":\"1-16\",\"msgId\":");
+    jb_str(j, msg_id);
+    jb_raw(j, ",\"event\":\"");
+    jb_raw(j, event);
+    jb_raw(j, "\",\"params\":{");
+}
+
+static void jb_text_content(jbuf_t *j, const char *text)
+{
+    jb_raw(j, "{\"type\":\"text\",\"text\":");
+    jb_str(j, text ? text : "");
+    jb_raw(j, "}");
+}
+
+int smp_chat_text_msg_json(char *out, size_t cap, const char *msg_id, const char *text,
+                           const chat_quote_t *quote, bool forward)
+{
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    if (!msg_id || !msg_id[0] || !text || (quote && (!quote->msg_id || !quote->msg_id[0])) || (quote && forward))
+        return -1;
+    jbuf_t j = { out, 0, cap, false };
+    jb_head(&j, msg_id, "x.msg.new");
+    jb_raw(&j, "\"content\":");
+    jb_text_content(&j, text);
+    if (quote) {
+        char at[21];
+        smp_chat_utc_time(quote->sent_at, at);
+        jb_raw(&j, ",\"quote\":{\"msgRef\":{\"msgId\":");
+        jb_str(&j, quote->msg_id);
+        jb_raw(&j, ",\"sentAt\":\"");
+        jb_raw(&j, at);
+        jb_raw(&j, quote->sent ? "\",\"sent\":true},\"content\":" : "\",\"sent\":false},\"content\":");
+        jb_text_content(&j, quote->text);
+        jb_raw(&j, "}");
+    }
+    if (forward) jb_raw(&j, ",\"forward\":true");
+    jb_raw(&j, "}}");
+    return jb_end(&j);
+}
+
+int smp_chat_update_json(char *out, size_t cap, const char *msg_id, const char *ref_id, const char *text)
+{
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    if (!msg_id || !msg_id[0] || !ref_id || !ref_id[0] || !text) return -1;
+    jbuf_t j = { out, 0, cap, false };
+    jb_head(&j, msg_id, "x.msg.update");
+    jb_raw(&j, "\"msgId\":");
+    jb_str(&j, ref_id);
+    jb_raw(&j, ",\"content\":");
+    jb_text_content(&j, text);
+    jb_raw(&j, "}}");
+    return jb_end(&j);
+}
+
+int smp_chat_delete_json(char *out, size_t cap, const char *msg_id, const char *ref_id)
+{
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    if (!msg_id || !msg_id[0] || !ref_id || !ref_id[0]) return -1;
+    jbuf_t j = { out, 0, cap, false };
+    jb_head(&j, msg_id, "x.msg.del");
+    jb_raw(&j, "\"msgId\":");
+    jb_str(&j, ref_id);
+    jb_raw(&j, "}}");
+    return jb_end(&j);
+}
+
+int smp_chat_react_json(char *out, size_t cap, const char *msg_id, const char *ref_id, char reaction, bool add)
+{
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    const char *emoji = smp_chat_reaction_emoji(reaction);
+    if (!msg_id || !msg_id[0] || !ref_id || !ref_id[0] || !emoji) return -1;
+    jbuf_t j = { out, 0, cap, false };
+    jb_head(&j, msg_id, "x.msg.react");
+    jb_raw(&j, "\"msgId\":");
+    jb_str(&j, ref_id);
+    jb_raw(&j, ",\"reaction\":{\"type\":\"emoji\",\"emoji\":");
+    jb_str(&j, emoji);
+    jb_raw(&j, add ? "},\"add\":true}}" : "},\"add\":false}}");
+    return jb_end(&j);
+}
+
 int smp_chat_conn_info_json(char *out, size_t cap, const char *display_name)
 {
     static const char pre[] = "{\"v\":\"1-16\",\"event\":\"x.info\",\"params\":"
@@ -356,6 +465,7 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
         .duration = -1,
         .descr_text = "",
         .descr_part_no = -1,
+        .quote_text = "",
     };
     if (!cJSON_IsObject(msg)) {
         cb(&ev, ctx);
@@ -381,6 +491,19 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
         const cJSON *ttl = cJSON_GetObjectItemCaseSensitive(params, "ttl");
         if (cJSON_IsNumber(ttl) && ttl->valuedouble > 0 && ttl->valuedouble < 2147483647.0)
             ev.ttl = (int32_t)ttl->valuedouble;
+        /* Phone 23b: a reply's quote (a direct chat's msgRef has an id;
+         * one without is kept as no quote) and the forwarded mark */
+        const cJSON *quote = jobj(params, "quote");
+        const cJSON *ref = quote ? jobj(quote, "msgRef") : NULL;
+        const char *qid = ref ? jstr(ref, "msgId") : NULL;
+        if (qid && qid[0]) {
+            const cJSON *qc = jobj(quote, "content");
+            const char *qt = qc ? jstr(qc, "text") : NULL;
+            ev.quote_id = qid;
+            ev.quote_sent = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ref, "sent"));
+            ev.quote_text = qt ? qt : "";
+        }
+        ev.forwarded = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(params, "forward"));
         if (file) {
             const char *fname = jstr(file, "fileName");
             const cJSON *fsize = cJSON_GetObjectItemCaseSensitive(file, "fileSize");
@@ -528,7 +651,7 @@ static int decode_plain(const uint8_t *s, size_t n, decode_t *d)
             {
                 chat_event_t ev = {
                     .type = CHAT_EV_IGNORED, .event = "", .text = "", .name = "",
-                    .reaction = CHAT_REACT_OTHER,
+                    .reaction = CHAT_REACT_OTHER, .quote_text = "",
                 };
                 d->cb(&ev, d->ctx);
             }

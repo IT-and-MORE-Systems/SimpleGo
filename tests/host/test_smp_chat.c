@@ -37,6 +37,9 @@ typedef struct {
     char ctype[16];
     int has_descr, part_no, complete, duration, has_image;
     char descr[200];
+    /* Phone 23b: a reply's quote, the forwarded mark */
+    int has_quote, quote_sent, forwarded;
+    char quote_id[40], quote_text[128];
 } ev_t;
 static ev_t g_ev[MAXEV];
 static int g_n;
@@ -71,6 +74,11 @@ static void cb(const chat_event_t *e, void *ctx)
     v->duration = e->duration;
     v->has_image = e->image != NULL;
     cpy(v->descr, sizeof(v->descr), e->descr_text);
+    v->has_quote = e->quote_id != NULL;
+    cpy(v->quote_id, sizeof(v->quote_id), e->quote_id);
+    v->quote_sent = e->quote_sent;
+    cpy(v->quote_text, sizeof(v->quote_text), e->quote_text);
+    v->forwarded = e->forwarded;
 }
 
 static int dec(const void *b, size_t n)
@@ -349,6 +357,117 @@ int main(void)
         char e[8];
         CHECK(smp_chat_json_escape("ab\"", e, 4) == -1 && smp_chat_json_escape("ab", e, 3) == 2,
               "escape bounds");
+    }
+
+    /* 13. Phone 23b: replies, edits, deletions, reactions and forwards.
+     * a) The lab CLI (simplex-chat 7.1.5) sent these bodies to the device
+     *    (from its database, messages.msg_body, 2026-12-16): read as the
+     *    device reads them. */
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"K3NpaWRQenNKazR0YWsxRA==\",\"event\":\"x.msg.new\",\"params\":"
+              "{\"content\":{\"text\":\"p23b cli reply to phone\",\"type\":\"text\"},\"quote\":{\"content\":"
+              "{\"text\":\"p23 del one\",\"type\":\"text\"},\"msgRef\":{\"msgId\":\"ilsCws5GfoWowc5n\","
+              "\"sent\":false,\"sentAt\":\"2026-12-16T11:42:40Z\"}}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_TEXT && strcmp(g_ev[0].text, "p23b cli reply to phone") == 0 &&
+          g_ev[0].has_quote && strcmp(g_ev[0].quote_id, "ilsCws5GfoWowc5n") == 0 && !g_ev[0].quote_sent &&
+          strcmp(g_ev[0].quote_text, "p23 del one") == 0 && !g_ev[0].forwarded,
+          "CLI: reply quoting the device's message (sent false)");
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"UDhBN1A5VFpSbnBxUnNzSA==\",\"event\":\"x.msg.new\",\"params\":"
+              "{\"content\":{\"text\":\"p23b cli reply to own\",\"type\":\"text\"},\"quote\":{\"content\":"
+              "{\"text\":\"p23 shot message\",\"type\":\"text\"},\"msgRef\":{\"msgId\":\"RFNuN2tKVi81U2pSVE1jZw==\","
+              "\"sent\":true,\"sentAt\":\"2026-12-16T11:52:10Z\"}}}}");
+    CHECK(r == 1 && g_ev[0].has_quote && g_ev[0].quote_sent &&
+          strcmp(g_ev[0].quote_id, "RFNuN2tKVi81U2pSVE1jZw==") == 0 &&
+          strcmp(g_ev[0].quote_text, "p23 shot message") == 0, "CLI: reply quoting its own message (sent true)");
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"bWFTUTI5UHpuMVN2RkZncw==\",\"event\":\"x.msg.new\",\"params\":"
+              "{\"content\":{\"text\":\"p23 shot message\",\"type\":\"text\"},\"forward\":true}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_TEXT && g_ev[0].forwarded && !g_ev[0].has_quote &&
+          strcmp(g_ev[0].text, "p23 shot message") == 0, "CLI: forwarded message");
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"V3l5VS9GdUFxMHJLQ0c3eQ==\",\"event\":\"x.msg.update\",\"params\":"
+              "{\"content\":{\"text\":\"p23 rx one, changed\",\"type\":\"text\"},\"msgId\":\"MUY2OUF5M1UrQWJ4TTFsaw==\"}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_UPDATE && strcmp(g_ev[0].ref_id, "MUY2OUF5M1UrQWJ4TTFsaw==") == 0 &&
+          strcmp(g_ev[0].text, "p23 rx one, changed") == 0, "CLI: edit");
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"OHY0OVVQcWdWZFJjaUFhaQ==\",\"event\":\"x.msg.del\",\"params\":"
+              "{\"msgId\":\"MUY2OUF5M1UrQWJ4TTFsaw==\"}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_DELETE && strcmp(g_ev[0].ref_id, "MUY2OUF5M1UrQWJ4TTFsaw==") == 0,
+          "CLI: delete for everyone");
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"NUxYWUMzL3IzbVhUQ0toVQ==\",\"event\":\"x.msg.react\",\"params\":"
+              "{\"add\":true,\"msgId\":\"ilsCws5GfoWowc5n\",\"reaction\":{\"emoji\":\"\xF0\x9F\x91\x8D\",\"type\":\"emoji\"}}}");
+    CHECK(r == 1 && g_ev[0].type == CHAT_EV_REACT && g_ev[0].add && g_ev[0].reaction == CHAT_REACT_THUMBS_UP &&
+          strcmp(g_ev[0].ref_id, "ilsCws5GfoWowc5n") == 0, "CLI: reaction");
+    r = dec_s("{\"v\":\"9-22\",\"msgId\":\"x1\",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"text\":\"a\","
+              "\"type\":\"text\"},\"quote\":{\"content\":{\"text\":\"q\",\"type\":\"text\"},\"msgRef\":"
+              "{\"sent\":true,\"sentAt\":\"2026-12-16T11:52:10Z\"}},\"forward\":false}}");
+    CHECK(r == 1 && !g_ev[0].has_quote && !g_ev[0].forwarded, "a quote without an id, forward false: neither");
+
+    /* b) What the device sends, byte for byte (the field order of the
+     *    device's other bodies; the CLI reads any order), and read back */
+    {
+        static char j[1200];
+        chat_quote_t q = { .msg_id = "RFNuN2tKVi81U2pSVE1jZw==", .sent = false, .sent_at = 1797421930,
+                           .text = "p23 \"shot\"\nmessage" };
+        int n = smp_chat_text_msg_json(j, sizeof(j), "AAECAwQFBgcICQoL", "a reply", &q, false);
+        CHECK(n > 0 && strcmp(j, "{\"v\":\"1-16\",\"msgId\":\"AAECAwQFBgcICQoL\",\"event\":\"x.msg.new\",\"params\":"
+              "{\"content\":{\"type\":\"text\",\"text\":\"a reply\"},\"quote\":{\"msgRef\":{\"msgId\":"
+              "\"RFNuN2tKVi81U2pSVE1jZw==\",\"sentAt\":\"2026-12-16T11:52:10Z\",\"sent\":false},\"content\":"
+              "{\"type\":\"text\",\"text\":\"p23 \\\"shot\\\"\\nmessage\"}}}}") == 0, "device: reply");
+        r = n > 0 ? dec((const uint8_t *)j, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].has_quote && !g_ev[0].quote_sent && strcmp(g_ev[0].quote_text, "p23 \"shot\"\nmessage") == 0 &&
+              strcmp(g_ev[0].text, "a reply") == 0, "device: reply read back");
+        q.sent = true;
+        n = smp_chat_text_msg_json(j, sizeof(j), "AAECAwQFBgcICQoL", "x", &q, false);
+        CHECK(n > 0 && strstr(j, "\"sent\":true}") != NULL, "device: reply to its own message");
+        n = smp_chat_text_msg_json(j, sizeof(j), "AAECAwQFBgcICQoM", "fwd \xF0\x9F\x9A\x80", NULL, true);
+        CHECK(n > 0 && strcmp(j, "{\"v\":\"1-16\",\"msgId\":\"AAECAwQFBgcICQoM\",\"event\":\"x.msg.new\",\"params\":"
+              "{\"content\":{\"type\":\"text\",\"text\":\"fwd \xF0\x9F\x9A\x80\"},\"forward\":true}}") == 0,
+              "device: forward");
+        r = n > 0 ? dec((const uint8_t *)j, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].forwarded && !g_ev[0].has_quote, "device: forward read back");
+        n = smp_chat_text_msg_json(j, sizeof(j), "AAECAwQFBgcICQoN", "plain", NULL, false);
+        CHECK(n > 0 && strcmp(j, "{\"v\":\"1-16\",\"msgId\":\"AAECAwQFBgcICQoN\",\"event\":\"x.msg.new\",\"params\":"
+              "{\"content\":{\"type\":\"text\",\"text\":\"plain\"}}}") == 0, "device: plain text as the handshake writes it");
+        CHECK(smp_chat_text_msg_json(j, sizeof(j), "id", "x", &q, true) == -1 && j[0] == '\0',
+              "device: a reply cannot be a forward");
+        n = smp_chat_update_json(j, sizeof(j), "AAECAwQFBgcICQoO", "ilsCws5GfoWowc5n", "new \"text\"");
+        CHECK(n > 0 && strcmp(j, "{\"v\":\"1-16\",\"msgId\":\"AAECAwQFBgcICQoO\",\"event\":\"x.msg.update\",\"params\":"
+              "{\"msgId\":\"ilsCws5GfoWowc5n\",\"content\":{\"type\":\"text\",\"text\":\"new \\\"text\\\"\"}}}") == 0,
+              "device: edit");
+        r = n > 0 ? dec((const uint8_t *)j, (size_t)n) : -1;
+        CHECK(r == 1 && g_ev[0].type == CHAT_EV_UPDATE && strcmp(g_ev[0].text, "new \"text\"") == 0, "device: edit read back");
+        n = smp_chat_delete_json(j, sizeof(j), "AAECAwQFBgcICQoP", "ilsCws5GfoWowc5n");
+        CHECK(n > 0 && strcmp(j, "{\"v\":\"1-16\",\"msgId\":\"AAECAwQFBgcICQoP\",\"event\":\"x.msg.del\",\"params\":"
+              "{\"msgId\":\"ilsCws5GfoWowc5n\"}}") == 0, "device: delete for everyone");
+        static const char codes[] = { CHAT_REACT_THUMBS_UP, CHAT_REACT_THUMBS_DOWN, CHAT_REACT_SMILE, CHAT_REACT_LAUGH,
+                                      CHAT_REACT_CRY, CHAT_REACT_HEART, CHAT_REACT_ROCKET, CHAT_REACT_CHECK };
+        int ok = 0;
+        for (int i = 0; i < 8; i++) {
+            for (int add = 0; add < 2; add++) {
+                n = smp_chat_react_json(j, sizeof(j), "AAECAwQFBgcICQoQ", "MUY2OUF5M1UrQWJ4TTFsaw==", codes[i], add);
+                r = n > 0 ? dec((const uint8_t *)j, (size_t)n) : -1;
+                if (r == 1 && g_ev[0].type == CHAT_EV_REACT && g_ev[0].reaction == codes[i] && g_ev[0].add == add &&
+                    strcmp(g_ev[0].ref_id, "MUY2OUF5M1UrQWJ4TTFsaw==") == 0) ok++;
+            }
+        }
+        CHECK(ok == 16, "device: the 8 reactions added and removed, read back");
+        n = smp_chat_react_json(j, sizeof(j), "AAECAwQFBgcICQoQ", "ilsCws5GfoWowc5n", CHAT_REACT_THUMBS_UP, true);
+        CHECK(n > 0 && strcmp(j, "{\"v\":\"1-16\",\"msgId\":\"AAECAwQFBgcICQoQ\",\"event\":\"x.msg.react\",\"params\":"
+              "{\"msgId\":\"ilsCws5GfoWowc5n\",\"reaction\":{\"type\":\"emoji\",\"emoji\":\"\xF0\x9F\x91\x8D\"},"
+              "\"add\":true}}") == 0, "device: reaction");
+        CHECK(smp_chat_react_json(j, sizeof(j), "a", "b", CHAT_REACT_OTHER, true) == -1 && j[0] == '\0',
+              "device: no reaction outside the set");
+        CHECK(smp_chat_update_json(j, 60, "AAECAwQFBgcICQoO", "ilsCws5GfoWowc5n", "a long text") == -1 && j[0] == '\0',
+              "device: edit too long for the buffer refused");
+        CHECK(smp_chat_delete_json(j, sizeof(j), "a", "") == -1 && smp_chat_update_json(j, sizeof(j), NULL, "b", "c") == -1,
+              "device: missing ids refused");
+        char t[21];
+        smp_chat_utc_time(0, t);
+        int okt = strcmp(t, "1970-01-01T00:00:00Z") == 0;
+        smp_chat_utc_time(951782400, t);                /* a leap day */
+        okt &= strcmp(t, "2000-02-29T00:00:00Z") == 0;
+        smp_chat_utc_time(1797421930, t);
+        okt &= strcmp(t, "2026-12-16T11:52:10Z") == 0;
+        smp_chat_utc_time(4102444799LL, t);
+        okt &= strcmp(t, "2099-12-31T23:59:59Z") == 0;
+        CHECK(okt, "UTC time as simplex-chat writes it");
     }
 
     printf("%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);

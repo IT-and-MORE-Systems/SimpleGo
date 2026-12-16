@@ -61,11 +61,11 @@ SHEET = (0x0F, 0x0F, 0x11)
 TEXT = (0xF2, 0xF2, 0xF2)
 SECONDARY = (0x9C, 0x9C, 0xA3)
 CHEVRON = (0x5C, 0x5C, 0x62)
-WARNING = (0xFB, 0x92, 0x3C)       # tokens.json "warning" (dark)
+WARNING = (0xF2, 0xA2, 0x3A)       # tokens.json "warning" (dark; template release 1: #F2A23A)
 GOLD_SOFT = (0xEA, 0xCB, 0x6B)     # the file icons' stroke (ConvFiles)
 AMBER = (0xF2, 0xA2, 0x3A)         # Phone 18 addendum: the fixed warning amber
 AMBER_LIGHT = (0xFF, 0xE2, 0xB0)   # its icon stroke
-WARNING_LIGHT = (0xFE, 0xD7, 0xAA)  # its icon stroke, as GOLD_LIGHT is gold's
+WARNING_LIGHT = (0xFF, 0xE2, 0xB0)  # its icon stroke (the amber's, template release 1)
 
 # images without gold: never recoloured for an accent
 NEUTRAL = {
@@ -1264,8 +1264,8 @@ PLATE_ARROW = '<path d="M5 12h13M13 6l6 6-6 6"/>'
 
 
 def gold_plate(h=PLATE_H):
-    """The setup plate (PushReference: linear-gradient(180deg, #E2C25A 0%,
-    #D4AF37 55%, #BE9A2C 100%), inset 0 1px 0 rgba(255,243,196,.6), pill
+    """The setup plate (PushReference: linear-gradient(180deg, #EACB6B 0%,
+    #D4AF37 55%, #B8952A 100%), inset 0 1px 0 rgba(255,243,196,.6), pill
     radius). Its outer shadow is LVGL's. The pill is cut into the left cap,
     a 4 px centre tile (repeated) and the right cap.
     Pressed, the plate is scale(.97): 56 px high, drawn from its own set
@@ -1279,7 +1279,7 @@ def gold_plate(h=PLATE_H):
     hl = ImageChops.subtract(pill, lower)
     pill = pill.resize((w, h), Image.BOX)
     hl = hl.resize((w, h), Image.BOX)
-    stops = ((0.0, (0xE2, 0xC2, 0x5A)), (0.55, (0xD4, 0xAF, 0x37)), (1.0, (0xBE, 0x9A, 0x2C)))
+    stops = ((0.0, (0xEA, 0xCB, 0x6B)), (0.55, (0xD4, 0xAF, 0x37)), (1.0, (0xB8, 0x95, 0x2A)))
     im = Image.new('RGBA', (w, h))
     px, pp, hp = im.load(), pill.load(), hl.load()
     for y in range(h):

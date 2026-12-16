@@ -352,7 +352,7 @@ static void free_parts(bg_view_t *v)
 
 static void tint(uint32_t *seed, uint8_t col[3])
 {
-    static const uint32_t T[5] = { 0xFFFFFF, 0xD6E2FF, 0xBED2FF, 0xFFECC8, 0xE2C25A };
+    static const uint32_t T[5] = { 0xFFFFFF, 0xD6E2FF, 0xBED2FF, 0xFFECC8, 0xEACB6B };
     float r = rndf(seed, 0, 1);
     int k = r < 0.55f ? 0 : r < 0.75f ? 1 : r < 0.85f ? 2 : r < 0.94f ? 3 : 4;
     bgr(T[k], col);
@@ -879,7 +879,7 @@ static void meteor_draw(bg_view_t *v, rect_t *out)
     float sp = sqrtf(m->vx * m->vx + m->vy * m->vy);
     float ux = m->vx / sp, uy = m->vy / sp;
     uint8_t col[3];
-    bgr(m->gold ? 0xE2C25A : 0xEBF2FF, col);
+    bgr(m->gold ? 0xEACB6B : 0xEBF2FF, col);
     int str = v->strength;
     /* the tail: 0.9 at the head to nothing, 1.4 px wide */
     int steps = (int)(m->len / 0.5f);

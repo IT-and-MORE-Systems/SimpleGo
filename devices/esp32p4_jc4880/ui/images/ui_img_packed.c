@@ -73,10 +73,10 @@ extern const uint8_t ui_img_go_pglow_8_r_z[2181];
 extern const uint8_t ui_img_go_flash_l_z[3145];
 extern const uint8_t ui_img_go_flash_r_z[3138];
 extern const uint8_t ui_img_go_label_0_z[1806];
-extern const uint8_t ui_img_plate_l_z[759];
-extern const uint8_t ui_img_plate_r_z[768];
-extern const uint8_t ui_img_plate_p_l_z[768];
-extern const uint8_t ui_img_plate_p_r_z[768];
+extern const uint8_t ui_img_plate_l_z[767];
+extern const uint8_t ui_img_plate_r_z[798];
+extern const uint8_t ui_img_plate_p_l_z[778];
+extern const uint8_t ui_img_plate_p_r_z[806];
 extern const uint8_t ui_img_plate_arrow_z[67];
 extern const uint8_t ui_img_plate_arrow_off_z[67];
 extern const uint8_t ui_img_go_label_1_z[3243];
@@ -101,7 +101,7 @@ extern const uint8_t ui_img_go_act_link_de_z[3957];
 extern const uint8_t ui_img_lr_scan_54_z[4490];
 extern const uint8_t ui_img_lr_chats_54_z[4451];
 extern const uint8_t ui_img_lr_camera_64_z[5253];
-extern const uint8_t ui_img_lr_warning_72_z[5995];
+extern const uint8_t ui_img_lr_warning_72_z[5967];
 extern const uint8_t ui_img_lr_calc_72_z[5959];
 extern const uint8_t ui_img_lr_calc_46_z[4066];
 extern const uint8_t ui_img_lr_lock_open_46_z[3997];
@@ -342,10 +342,10 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_flash_l, ui_img_go_flash_l_z, 3145 },
     { &ui_img_go_flash_r, ui_img_go_flash_r_z, 3138 },
     { &ui_img_go_label_0, ui_img_go_label_0_z, 1806 },
-    { &ui_img_plate_l, ui_img_plate_l_z, 759 },
-    { &ui_img_plate_r, ui_img_plate_r_z, 768 },
-    { &ui_img_plate_p_l, ui_img_plate_p_l_z, 768 },
-    { &ui_img_plate_p_r, ui_img_plate_p_r_z, 768 },
+    { &ui_img_plate_l, ui_img_plate_l_z, 767 },
+    { &ui_img_plate_r, ui_img_plate_r_z, 798 },
+    { &ui_img_plate_p_l, ui_img_plate_p_l_z, 778 },
+    { &ui_img_plate_p_r, ui_img_plate_p_r_z, 806 },
     { &ui_img_plate_arrow, ui_img_plate_arrow_z, 67 },
     { &ui_img_plate_arrow_off, ui_img_plate_arrow_off_z, 67 },
     { &ui_img_go_label_1, ui_img_go_label_1_z, 3243 },
@@ -370,7 +370,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_scan_54, ui_img_lr_scan_54_z, 4490 },
     { &ui_img_lr_chats_54, ui_img_lr_chats_54_z, 4451 },
     { &ui_img_lr_camera_64, ui_img_lr_camera_64_z, 5253 },
-    { &ui_img_lr_warning_72, ui_img_lr_warning_72_z, 5995 },
+    { &ui_img_lr_warning_72, ui_img_lr_warning_72_z, 5967 },
     { &ui_img_lr_calc_72, ui_img_lr_calc_72_z, 5959 },
     { &ui_img_lr_calc_46, ui_img_lr_calc_46_z, 4066 },
     { &ui_img_lr_lock_open_46, ui_img_lr_lock_open_46_z, 3997 },

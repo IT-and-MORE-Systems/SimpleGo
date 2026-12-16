@@ -15,21 +15,20 @@
 #define UI_C_SURFACE                0x161618
 #define UI_C_SHEET                  0x0F0F11
 #define UI_C_LINE                   0x1E1E21
-#define UI_C_TILE_BORDER            0x232326
+#define UI_C_TILE_BORDER            0x232327
 #define UI_C_DISC                   0x2A2416
 #define UI_C_ROUTE_LINE             0x3A321C
 #define UI_C_GOLD                   0xD4AF37
 #define UI_C_GOLD_FILL              0xD4AF37
-#define UI_C_GOLD_TOP               0xE2C25A
-#define UI_C_GOLD_BOTTOM            0xBE9A2C
+#define UI_C_GOLD_TOP               0xEACB6B
+#define UI_C_GOLD_BOTTOM            0xB8952A
 #define UI_C_GOLD_LIGHT             0xFFF3C4
 #define UI_C_ON_GOLD                0x0A0A0B
 #define UI_C_TEXT                   0xF2F2F2
 #define UI_C_TEXT_SECONDARY         0x9C9CA3
-#define UI_C_TEXT_SECONDARY_STRONG  0xB4B4BA
-#define UI_C_META                   0xB4B4BB    /* Phone 18 addendum 3: the vault's secondary lines */
+#define UI_C_TEXT_SECONDARY_STRONG  0xB4B4BB
 #define UI_C_RECEIVED_BUBBLE        0x1C1C1F
-#define UI_C_WARNING                0xFB923C
+#define UI_C_WARNING                0xF2A23A
 #define UI_C_ON_WARNING             0x0A0A0B
 #define UI_C_DIM                    0x050506
 #define UI_C_DIM_OPA                184
@@ -45,7 +44,7 @@
 #define UI_C_MAP_ROAD               0x2A2A2E
 #define UI_C_MAP_ROAD_MAJOR         0x3A3A40
 #define UI_C_MAP_LABEL              0x8E8E95
-#define UI_C_MAP_ROUTE              0xE2C25A
+#define UI_C_MAP_ROUTE              0xEACB6B
 #define UI_C_STATE_DRIVING          0xD4AF37
 #define UI_C_STATE_PARKED           0x2A2416
 #define UI_C_STATE_LOCKED           0xFFF3C4
@@ -63,6 +62,7 @@
 #define UI_C_CHEVRON                0x5C5C62   /* Settings: row chevrons */
 #define UI_C_TEXT_DISABLED          0x5C5C62   /* PushReference: a disabled plate's label */
 #define UI_C_BORDER_DISABLED        0x2A2A2D   /* PushReference: a disabled plate's border */
+#define UI_C_META                   0xB4B4BB   /* Phone 18 addendum 3: the vault's secondary lines */
 
 /* Spacing (px) */
 #define UI_SPACE_1                  4

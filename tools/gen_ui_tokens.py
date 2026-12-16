@@ -32,6 +32,9 @@ DESIGN_EXTRA = [
     ('key-special', '#1C1C1F', 'Setup3bPassword, Search: shift, delete, 123, umlaut keys'),
     ('row-selected', '#1D1A10', 'Setup3Wifi: the chosen network row'),
     ('chevron', '#5C5C62', 'Settings: row chevrons'),
+    ('text-disabled', '#5C5C62', "PushReference: a disabled plate's label"),
+    ('border-disabled', '#2A2A2D', "PushReference: a disabled plate's border"),
+    ('meta', '#B4B4BB', "Phone 18 addendum 3: the vault's secondary lines"),
 ]
 
 USED_COLOURS = None   # all of them

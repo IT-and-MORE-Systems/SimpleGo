@@ -128,7 +128,7 @@ static uint32_t CONFETTI[6] = { 0, 0, 0, 0, 0xF2F2F2, 0x9C9CA3 };
 static void acc_colours(void)
 {
     if (ui_accent() == UI_ACCENT_GOLD) {
-        GOLD[0] = 0xD4AF37; GOLD[1] = 0xE2C25A; GOLD[2] = 0xF7E7A6; GOLD[3] = 0xBE9A2C;
+        GOLD[0] = 0xD4AF37; GOLD[1] = 0xEACB6B; GOLD[2] = 0xF7E7A6; GOLD[3] = 0xB8952A;
     } else {
         uint32_t t = UI_C_ACC_TOP, l = UI_C_ACC_LIGHT, m = 0;
         for (int s = 0; s <= 16; s += 8) m |= ((((t >> s) & 0xFF) + ((l >> s) & 0xFF) + 1) / 2) << s;
@@ -136,7 +136,7 @@ static void acc_colours(void)
     }
     memcpy(CONFETTI, GOLD, sizeof(GOLD));
 }
-static const uint32_t RAIN[] = { 0x9C9CA3, 0xB4B4BA, 0x5C5C62 };
+static const uint32_t RAIN[] = { 0x9C9CA3, 0xB4B4BB, 0x5C5C62 };
 static const uint32_t DRIZZLE[] = { 0x5C5C62, 0x9C9CA3 };
 
 static const lv_image_dsc_t *const HEARTS[] = {

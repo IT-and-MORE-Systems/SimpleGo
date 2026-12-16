@@ -46,7 +46,7 @@ static const char *TAG = "UI_CONV";
  * and the palette between them, the attachment tiles above the strip.
  * GO in the field: a pill with GO 52 in its end cap, the keyboard under
  * the pill's bar, tiles and palette inside the pill over a dim. */
-#define DOCK_H          104
+#define DOCK_H          UI_DOCK_H
 #define HEAD_H          76      /* Phone 17b: the header (ConvSky), Back at its left */
 #define FIELD_H         64      /* one line */
 #define PANEL_H         UI_KB_CHAT_H    /* the keyboard, the palette */

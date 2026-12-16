@@ -4,8 +4,9 @@
  * menu, a conversation, the scan screen), above the pages, so GO stays where it is while
  * the pages move under it.
  *
- * A solid 104 px dock with a 1 px top line, the 72 px GO button centred
- * 18 px above the bottom edge and three chevrons on each side. The motion
+ * A solid 92 px dock with a 1 px top line, the 66 px GO button 13 px from
+ * its top and three chevrons on each side, all on one centre line 46 px
+ * from the top (template release 1, section 3; MASTER-VORGABE ui.dock). The motion
  * is that of GoReference-approved-390x844.dc.html:
  *  - press: scale 0.94 with the press spring
  *  - drag: 10 px before it counts, then the axis locks. Sideways the button
@@ -119,7 +120,7 @@ void ui_go_sheen(void);
 
 /** Centre of the GO button on the screen */
 #define UI_GO_CX    240
-#define UI_GO_CY    (800 - 18 - 36)
+#define UI_GO_CY    (800 - 92 + 46)
 /** Where the scan and link waves start: GoReference's 330 and 60 on the
  *  390 px artboard, 135 px from the centre */
 #define UI_GO_SIDE  135

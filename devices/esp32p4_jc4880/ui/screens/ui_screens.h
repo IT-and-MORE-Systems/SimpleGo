@@ -189,6 +189,10 @@ bool ui_vault_home_stale(const ui_vault_home_t *h);
 /* the chat list on one of its tabs (0 Contacts, 1 Unread, 2 Vault), from
  * any page (the GO menu's tile opens the Vault) */
 void ui_chats_open_tab(int mode);
+/** Template release 1, section 3: home (a GO tap anywhere): the chat list
+ *  as it starts; at_home: it shows so already */
+void ui_home(void);
+bool ui_chats_at_home(void);
 extern const ui_page_def_t ui_pg_note;
 extern const ui_page_def_t ui_pg_note_edit;
 

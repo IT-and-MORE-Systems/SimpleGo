@@ -128,7 +128,7 @@
 static const char *TAG = "UI_TEST";
 
 #define GO_CX   (UI_W / 2)
-#define GO_CY   (UI_H - 18 - 36)
+#define GO_CY   UI_GO_CY
 
 /* ---- a virtual finger ---- */
 

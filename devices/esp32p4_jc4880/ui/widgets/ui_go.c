@@ -38,8 +38,8 @@
 
 static const char *TAG = "UI_GO";
 
-#define GO_D        72
-#define GO_TOP      (UI_DOCK_H - 18 - GO_D)        /* in the dock */
+#define GO_D        66                              /* template release 1: 66 u (was 72) */
+#define GO_TOP      (UI_DOCK_CY - GO_D / 2)         /* in the dock: 13 */
 #define GO_HOME_X   ((UI_W - GO_D) / 2)
 #define BODY_M      44                              /* glow margin of the body images */
 #define DRAG_MIN    10
@@ -50,7 +50,7 @@ static const char *TAG = "UI_GO";
 #define HOLD_PAGE_MS 2000                           /* Phone 19e: a page with go_hold */
 #define FILL_PAD    3                               /* the gold body's ring outside the disc */
 #define SCALE_LIT   271                             /* the lit look: scale(1.06) */
-#define CHEV_Y      (UI_DOCK_H - 41 - 18)
+#define CHEV_Y      (UI_DOCK_CY - 9)                /* 37: the 18 px chevrons on the centre line */
 #define CHEV_M      6                               /* glow margin of the chevron images */
 #define LINE_BOX    60                              /* Phone 19: the pulse line's 100 box, px */
 
@@ -950,7 +950,7 @@ static void btn_event(lv_event_t *e)
         g->dx = g->dy = 0;
         g->held = false;
         go_apply();
-        scale_to(rest_scale() * 94 / 100);      /* 0.94 */
+        scale_to(rest_scale() * 92 / 100);      /* 0.92 (template release 1) */
         uint32_t hold = hold_ms();
         if (hold) {
             lv_timer_set_period(g->hold_wait, ui_ms(hold));

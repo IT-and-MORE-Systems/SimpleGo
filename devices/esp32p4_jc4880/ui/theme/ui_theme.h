@@ -24,7 +24,8 @@
 #define UI_W            480
 #define UI_H            800
 #define UI_TOPBAR_H     88      /* .top */
-#define UI_DOCK_H       104     /* GO dock */
+#define UI_DOCK_H       92      /* GO dock (template release 1, section 3: 92 u, was 104) */
+#define UI_DOCK_CY      46      /* the Dock's centre line: GO, chevrons, handles (MASTER-VORGABE ui.dock) */
 #define UI_KB_H         300     /* keyboard panel */
 #define UI_KB_CHAT_H    248     /* a conversation's keyboard (Phone 17) */
 

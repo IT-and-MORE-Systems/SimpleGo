@@ -33,12 +33,15 @@
 static const char *TAG = "UI_DOCK";
 
 #define W           430         /* how far the Dock travels */
-#define H_W         76          /* the handle at rest (26 px beyond the edge) */
+#define H_W         68          /* the handle at rest: 68 x 44, 42 visible (template release 1) */
+#define H_VIS       42
+#define H_H         44
+#define H_TOP       (UI_DOCK_CY - H_H / 2)  /* 24 */
+#define H_R         22
 #define C_W         64          /* the closing surface */
-#define IC_REST     29.7f       /* the icon in the right handle at rest: the
-                                 * optical centre of the half pill plus 1.5 px
-                                 * towards the edge (Sascha) */
+#define IC_REST     25.0f       /* the icon 25 px from the box's inner edge (template release 1) */
 #define TILE        104
+#define TILE_H      UI_DOCK_H   /* tiles 104 x 92 (template release 1) */
 #define RING        50
 #define ICON_BOX    40          /* the icon images: 24 + 2 x 8 for the glow */
 #define TAP_SLOP    4
@@ -132,7 +135,7 @@ static const lv_image_dsc_t *left_icon(int f, bool dark, bool muted)
 }
 
 /* the ring centred on its place in the tile (the images differ by glow) */
-#define RING_CY     ((TILE - RING - 7 - 16) / 2 + RING / 2)
+#define RING_CY     ((TILE_H - RING - 7 - 16) / 2 + RING / 2)
 
 static void ring_set(lv_obj_t *ring, const lv_image_dsc_t *img)
 {
@@ -183,9 +186,12 @@ void ui_go_handles_sync(void)
 static void handle_geo(side_t *s, float p, bool left)
 {
     float m = smooth(0.55f, 1, p);              /* the pill becomes the closing surface */
-    float w = H_W + (C_W - H_W) * m, top = 24 * (1 - m), ht = 52 + 52 * m, r = 26 * (1 - m);
+    float w = H_W + (C_W - H_W) * m, top = H_TOP * (1 - m), ht = H_H + (UI_DOCK_H - H_H) * m, r = H_R * (1 - m);
     int32_t wi = (int32_t)lroundf(w);
-    lv_obj_set_pos(s->h, left ? 50 - wi : 430, (int32_t)lroundf(top));
+    /* at rest H_VIS px show; open, the closing surface is at 430 (right)
+     * or ends 50 px into the group (left), next to its tiles */
+    float vis = H_VIS + (50 - H_VIS) * m;
+    lv_obj_set_pos(s->h, left ? (int32_t)lroundf(vis) - wi : UI_W - (int32_t)lroundf(vis), (int32_t)lroundf(top));
     lv_obj_set_size(s->h, wi, (int32_t)lroundf(ht));
     lv_obj_set_style_radius(s->pill, (int32_t)lroundf(r), 0);
     lv_obj_set_style_opa(s->pill, opa_of(1 - m), 0);
@@ -649,10 +655,10 @@ static void side_build(bar_t *b, int sd)
     ui_overflow(grp, 24);
     s->grp = grp;
 
-    /* the tiles: 104 x 104, a 1 px line between them; the right panel
+    /* the tiles: 104 x 92, a 1 px line between them; the right panel
      * starts at 494, the left one at -430 */
     lv_obj_t *panel = ui_box(grp);
-    lv_obj_set_size(panel, 4 * TILE, TILE);
+    lv_obj_set_size(panel, 4 * TILE, TILE_H);
     lv_obj_set_pos(panel, sd == R ? 494 : -430, 0);
     lv_obj_set_user_data(panel, (void *)(intptr_t)sd);
     ui_overflow(panel, 24);
@@ -665,22 +671,22 @@ static void side_build(bar_t *b, int sd)
         int fn = sd == R ? FN_R[i] : FN_L[i];
         s->fn[i] = fn;
         lv_obj_t *t = ui_box(panel);
-        lv_obj_set_size(t, TILE, TILE);
+        lv_obj_set_size(t, TILE, TILE_H);
         lv_obj_set_pos(t, i * TILE, 0);
         lv_obj_set_user_data(t, (void *)(intptr_t)fn);
         lv_obj_set_style_transform_pivot_x(t, TILE / 2, 0);
-        lv_obj_set_style_transform_pivot_y(t, TILE / 2, 0);
+        lv_obj_set_style_transform_pivot_y(t, TILE_H / 2, 0);
         ui_overflow(t, 22);
         s->tile[i] = t;
         if (i > 0) {
             lv_obj_t *sep = ui_box(t);
-            lv_obj_set_size(sep, 1, TILE - 36);
-            lv_obj_set_pos(sep, 0, 18);
+            lv_obj_set_size(sep, 1, TILE_H - 28);      /* 14 short of top and bottom */
+            lv_obj_set_pos(sep, 0, 14);
             lv_obj_set_style_bg_color(sep, UI_COL(C_SEP), 0);
             lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
         }
         /* the ring (50 px) and the label 7 px below it, centred as one */
-        int ring_y = (TILE - RING - 7 - 16) / 2;
+        int ring_y = (TILE_H - RING - 7 - 16) / 2;
         lv_obj_t *ring = lv_image_create(t);
         ring_set(ring, fn < 0 ? &ui_img_dk_free_50 : &ui_img_dk_ring);
         s->ring[i] = ring;

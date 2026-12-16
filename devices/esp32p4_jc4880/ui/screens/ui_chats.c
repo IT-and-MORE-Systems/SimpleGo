@@ -64,9 +64,12 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
         return;
     }
     if (gesture == UI_GO_TAP) {
-        if (top->def == &ui_pg_menu || top->def == &ui_pg_security || top->go == UI_GO_CLOSE) ui_nav_pop();
-        else if (ui_nav_find(&ui_pg_menu)) ui_nav_pop_to(&ui_pg_menu);
-        else ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
+        /* Template release 1, section 3: a GO tap anywhere leads home.
+         * At home already (the chat list as it starts, nothing open over
+         * it) the tap opens the GO menu as before, so its pages (profile,
+         * settings) stay reachable. */
+        if (top->def == &ui_pg_chats && ui_chats_at_home()) ui_nav_push(&ui_pg_menu, 0, UI_TR_STAGE);
+        else ui_home();
         return;
     }
     if (top->go != UI_GO_HOME && top->go != UI_GO_CHAT) return;
@@ -321,6 +324,26 @@ static void seg_changed(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
     show_tab(p, ui_segment_get(lv_event_get_current_target(e)));
+}
+
+/* the chat list as it starts: Messages, nothing open over it */
+bool ui_chats_at_home(void)
+{
+    return s_mode == 0;
+}
+
+void ui_home(void)
+{
+    ui_page_t *p = ui_nav_find(&ui_pg_chats);
+    if (p && p->ctx && s_mode != 0) {
+        chats_ctx_t *c = p->ctx;
+        c->mode = s_mode = 0;
+        ui_segment_set(c->seg, 0);
+        lv_obj_scroll_to_y(c->list, 0, LV_ANIM_OFF);
+        list_fill(p);
+    }
+    s_mode = 0;
+    if (ui_nav_top() != p) ui_nav_pop_to(&ui_pg_chats);
 }
 
 void ui_chats_open_tab(int mode)

@@ -20,7 +20,7 @@
 #define CORNER      52
 #define CORNER_W    3
 #define CORNER_R    20
-#define DOCK_H      104
+#define DOCK_H      UI_DOCK_H
 
 static lv_obj_t *corner(lv_obj_t *frame, lv_align_t align, lv_border_side_t sides)
 {

@@ -681,12 +681,12 @@ def mark_glow():
 
 
 def sheen_ring():
-    """The GO sheen at angle 0: a ring from r 36 to 38.5 (the 2.5 px band
-    around the button, inset -2.5 px) with
+    """The GO sheen at angle 0: a ring from r GO_R to GO_R + 2.5 (the 2.5 px
+    band around the button, inset -2.5 px) with
     conic-gradient(light 0 0deg, light .95 28deg, light 0 64deg)."""
-    size = 77 + 2
+    size = GO_PX + 5 + 2
     c = size / 2
-    ring = ImageChops.subtract(disc_mask(size, c, c, 38.5), disc_mask(size, c, c, 36))
+    ring = ImageChops.subtract(disc_mask(size, c, c, GO_R + 2.5), disc_mask(size, c, c, GO_R))
     ring = down(ring, size)
     a = Image.new('L', (size, size), 0)
     px, rp = a.load(), ring.load()
@@ -706,6 +706,9 @@ def sheen_ring():
 
 
 GO_MARGIN = 44                   # glow margin of the GO body images
+# Template release 1, section 3: GO is 66 u (was 72); 1 u = 1 px on the Phone
+GO_PX = 66
+GO_R = GO_PX / 2
 GO_GLOW_STEPS = 9                # the glow from at rest to the menu open
 
 
@@ -713,10 +716,10 @@ def go_body():
     """The GO button without its label and without its glow (GoReference:
     2.5 px gold border, radial disc), 72 x 72. The pill is drawn from three
     parts of it: the left half, the centre column (repeated for the
-    stretched middle) and the right half."""
-    img = leuchtring(72, 2.5, glow_blur=0, glow_opa=0, margin=0)
+    stretched middle) and the right half. Template release 1: 66 x 66."""
+    img = leuchtring(GO_PX, 2.5, glow_blur=0, glow_opa=0, margin=0)
     c = img.size[0] // 2
-    return (img.crop((0, 0, c, 72)), img.crop((c, 0, c + 1, 72)), img.crop((c, 0, 72, 72)))
+    return (img.crop((0, 0, c, GO_PX)), img.crop((c, 0, c + 1, GO_PX)), img.crop((c, 0, GO_PX, GO_PX)))
 
 
 def go_glow(glow_blur, glow_opa, glow_y):
@@ -724,9 +727,9 @@ def go_glow(glow_blur, glow_opa, glow_y):
     its own, below the body: A8 (drawn gold), the 72 px disc in a 160 px
     image, in the body's three parts. GoReference: 0 0 22px .3; the menu
     open (Menu.dc.html): 0 10px 32px .35."""
-    size = 72 + 2 * GO_MARGIN
+    size = GO_PX + 2 * GO_MARGIN
     c = size / 2
-    sh = disc_mask(size, c, c + glow_y, 36)
+    sh = disc_mask(size, c, c + glow_y, GO_R)
     sh = down(blur(sh, glow_blur / 2 * SS), size)
     img = layer(GOLD, scale_alpha(sh, glow_opa))
     h = size // 2
@@ -734,12 +737,13 @@ def go_glow(glow_blur, glow_opa, glow_y):
 
 
 def go_label(font_dir, blur_px):
-    """The "GO" label (Space Grotesk 700 22 px, letter-spacing 3 px,
-    padding-left 3 px, #F7E7A6, text-shadow 0 0 14px gold .75) with
+    """The "GO" label (template release 1: Space Grotesk 700 20 px, was 22,
+    letter-spacing 3 px, padding-left 3 px, #FFF3C4, text-shadow 0 0 6px
+    gold .45, was 14 at .75) with
     filter: blur(blur_px), centred in an 80 x 64 image whose centre is the
     button's centre."""
     w, h = 80, 64
-    font = ImageFont.truetype(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 22 * SS)
+    font = ImageFont.truetype(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 20 * SS)
     tm = Image.new('L', (w * SS, h * SS), 0)
     dr = ImageDraw.Draw(tm)
     wG = dr.textlength('G', font=font)
@@ -752,8 +756,8 @@ def go_label(font_dir, blur_px):
     dr.text((x0 + wG + 3 * SS, y0), 'O', font=font, fill=255)
     tmask = tm.resize((w, h), Image.BOX)
     img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-    img = over(img, layer(GOLD, scale_alpha(blur(tmask, 7), 0.75)))
-    img = over(img, layer(GO_TEXT, tmask))
+    img = over(img, layer(GOLD, scale_alpha(blur(tmask, 3), 0.45)))
+    img = over(img, layer(GOLD_LIGHT, tmask))
     if blur_px > 0:
         # CSS filter blur: a Gaussian of sigma blur_px on the whole layer
         # (premultiplied, so the colour does not run into the clear pixels)
@@ -788,7 +792,7 @@ GOLD_BOTTOM = (0xB8, 0x95, 0x2A)
 GO_FILL_RING = (0x6B, 0x54, 0x18)      # box-shadow 0 0 0 2.5px #6B5418 (base mixed with black, .5)
 GO_ON_GOLD = (0x0A, 0x0A, 0x0B)
 SMILE_INK = (0x16, 0x13, 0x0B)
-GO_FILL_PAD = 3                        # the ring outside the 72 px disc, rounded up
+GO_FILL_PAD = 3                        # the ring outside the GO_PX disc, rounded up
 
 
 def radial_disc(size, cx, cy, d, top, bottom):
@@ -882,20 +886,20 @@ def go_body_lit():
     """GO while the attachment tiles are open (ConvMainTray): 2.5 px #EACB6B
     border, radial-gradient(120% 140% at 50% 0%, #3A3424 0%, #141210 70%).
     Its scale(1.06) is the button's (ui_go.c); the glow is go_glow."""
-    img = radial_disc(72, 36, 36, 72, (0x3A, 0x34, 0x24), (0x14, 0x12, 0x10))
-    img = over(img, ring_layer(72, 36, 36, 36, 2.5, GOLD_TOP))
-    return split3(img, 36)
+    img = radial_disc(GO_PX, GO_R, GO_R, GO_PX, (0x3A, 0x34, 0x24), (0x14, 0x12, 0x10))
+    img = over(img, ring_layer(GO_PX, GO_R, GO_R, GO_R, 2.5, GOLD_TOP))
+    return split3(img, GO_PX // 2)
 
 
 def go_body_fill():
     """GO with text in the field and with the palette open (ConvMainTyping,
     ConvMainEmoji): the gold gradient, with box-shadow 0 0 0 2.5px #6B5418
     outside the 72 px disc: 78 x 78 (GO_FILL_PAD px around the disc)."""
-    size = 72 + 2 * GO_FILL_PAD
+    size = GO_PX + 2 * GO_FILL_PAD
     c = size / 2
     img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    img = over(img, layer(GO_FILL_RING, down(disc_mask(size, c, c, 38.5), size)))
-    img = over(img, gold_disc(size, c, c, 72))
+    img = over(img, layer(GO_FILL_RING, down(disc_mask(size, c, c, GO_R + 2.5), size)))
+    img = over(img, gold_disc(size, c, c, GO_PX))
     return split3(img, size // 2)
 
 
@@ -921,7 +925,7 @@ def go_label_tone(font_dir, rgb, shadow_blur=0.0, shadow_opa=0.0):
     """The 72 px GO's label (go_label) in another tone: #0A0A0B on the gold
     (ConvMainTyping), or #FFF3C4 with text-shadow 0 0 16px gold .95 (ConvMainTray)."""
     w, h = 80, 64
-    m = text_mask(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 22, 'GO', 3, 3, w, h)
+    m = text_mask(os.path.join(font_dir, 'SpaceGrotesk-Bold.ttf'), 20, 'GO', 3, 3, w, h)
     img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     if shadow_opa:
         img = over(img, layer(GOLD, scale_alpha(blur(m, shadow_blur / 2), shadow_opa)))
@@ -943,7 +947,8 @@ def go_smiley_label():
     4.2, eyes M-11.1 -9.7v2.8 at 5.8, centred on the button; 80 x 64 as the
     labels."""
     w, h = 80, 64
-    m = smiley_mask(w, w / 2, h / 2, 'M-16.6 6.9Q0 24.9 16.6 6.9', 'M-11.1 -9.7v2.8M11.1 -9.7v2.8', 4.2, 5.8)
+    m = smiley_mask(w, w / 2, h / 2, 'M-16.6 6.9Q0 24.9 16.6 6.9', 'M-11.1 -9.7v2.8M11.1 -9.7v2.8', 4.2, 5.8,
+                    GO_PX / 72)
     return layer(SMILE_INK, m.crop((0, 0, w, h)))
 
 
@@ -1165,27 +1170,27 @@ GO_PULSE_STEPS = 9
 def go_disc():
     """GO's disc without its rim (the rim pulses on its own while GO
     connects): the body's radial disc, in the body's three parts."""
-    img = radial_disc(72, 36, 36, 72, DISC_TOP, SHEET)
-    return split3(img, 36)
+    img = radial_disc(GO_PX, GO_R, GO_R, GO_PX, DISC_TOP, SHEET)
+    return split3(img, GO_PX // 2)
 
 
 def go_ring():
     """GO's 2.5 px rim alone, A8 (drawn in the accent, its opacity pulsing
     from .45 to 1), in the body's three parts."""
-    ring = ImageChops.subtract(disc_mask(72, 36, 36, 36), disc_mask(72, 36, 36, 33.5))
-    img = layer(GOLD, down(ring, 72))
-    return split3(img, 36)
+    ring = ImageChops.subtract(disc_mask(GO_PX, GO_R, GO_R, GO_R), disc_mask(GO_PX, GO_R, GO_R, GO_R - 2.5))
+    img = layer(GOLD, down(ring, GO_PX))
+    return split3(img, GO_PX // 2)
 
 
 def go_pulse_glow(t):
     """MainConnecting's sgpulse at t (0: the keyframe 0 %, 1: 50 %): box-shadow
     0 0 0 (6t)px gold (.10t), 0 0 (10 + 16t)px gold (.15 + .30t), A8, in the
     glow images' 160 px box, in three parts."""
-    size = 72 + 2 * GO_MARGIN
+    size = GO_PX + 2 * GO_MARGIN
     c = size / 2
-    spread = down(disc_mask(size, c, c, 36 + 6 * t), size)
+    spread = down(disc_mask(size, c, c, GO_R + 6 * t), size)
     spread = scale_alpha(spread, 0.10 * t)
-    sh = disc_mask(size, c, c, 36)
+    sh = disc_mask(size, c, c, GO_R)
     sh = down(blur(sh, (10 + 16 * t) / 2 * SS), size)
     sh = scale_alpha(sh, 0.15 + 0.30 * t)
     # the two shadows over each other: 1 - (1 - a)(1 - b)
@@ -1209,9 +1214,9 @@ def go_spinner():
 
 def go_body_off():
     """MainOffline: 2.5 px #4A4A50 rim, radial #1E1E22 -> #0F0F11, no glow."""
-    img = radial_disc(72, 36, 36, 72, (0x1E, 0x1E, 0x22), SHEET)
-    img = over(img, ring_layer(72, 36, 36, 36, 2.5, GO_OFF_RING))
-    return split3(img, 36)
+    img = radial_disc(GO_PX, GO_R, GO_R, GO_PX, (0x1E, 0x1E, 0x22), SHEET)
+    img = over(img, ring_layer(GO_PX, GO_R, GO_R, GO_R, 2.5, GO_OFF_RING))
+    return split3(img, GO_PX // 2)
 
 
 def back_glow():
@@ -1459,10 +1464,10 @@ def main() -> int:
         if f.startswith('ui_img_') and f.endswith('.c'):
             os.remove(os.path.join(OUT, f))
     body = go_body()
-    # the glow at rest (Phone 19: connected, it settles at 0 0 18px .35) to
-    # the menu open (Menu.dc.html 0 10px 32px .35), its values interpolated
-    # as a CSS transition of box-shadow does
-    glows = [go_glow(18 + 14 * k / (GO_GLOW_STEPS - 1), 0.35,
+    # the glow at rest (template release 1, section 3: 0 0 8px .22) to the
+    # menu open (Menu.dc.html 0 10px 32px .35), its values interpolated as
+    # a CSS transition of box-shadow does
+    glows = [go_glow(8 + 24 * k / (GO_GLOW_STEPS - 1), 0.22 + 0.13 * k / (GO_GLOW_STEPS - 1),
                      10 * k / (GO_GLOW_STEPS - 1)) for k in range(GO_GLOW_STEPS)]
     # Phone 19: the rim's flash when GO connects (0 0 46px .85)
     flash = go_glow(46, 0.85, 0)

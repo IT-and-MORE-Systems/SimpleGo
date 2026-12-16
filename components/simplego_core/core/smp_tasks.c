@@ -2642,8 +2642,9 @@ static void app_history_set_status(int slot, const char *msg_id, uint8_t st)
     }
 }
 
-static outbox_send_t ob_send(int slot, const char *text, const char *msg_id)
+static outbox_send_t ob_send(int slot, const char *text, const char *msg_id, const outbox_extra_t *x)
 {
+    (void)x;
     switch (peer_send_chat_message_ex(&contacts_db.contacts[slot], text, msg_id)) {
     case PEER_SEND_OK:            return OUTBOX_SEND_OK;
     case PEER_SEND_NO_CONNECTION: return OUTBOX_SEND_NO_CONNECTION;
@@ -2651,8 +2652,9 @@ static outbox_send_t ob_send(int slot, const char *text, const char *msg_id)
     }
 }
 
-static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited_id)
+static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited_id, const outbox_extra_t *x)
 {
+    (void)x;
     ESP_LOGI(TAG_APP, "   [OK] Message sent! seq=%lu", (unsigned long)seq);
     if (seq) {
         smp_notify_ui_delivery_status(seq, MSG_STATUS_SENT, slot);
@@ -2667,16 +2669,20 @@ static void ob_sent(int slot, uint32_t seq, const char *text, const char *waited
     }
 }
 
-static void ob_pending(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts)
+static void ob_pending(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts,
+                       const outbox_extra_t *x)
 {
+    (void)x;
     ESP_LOGI(TAG_APP, "   [WAIT] contact [%d]: message waits for its relay seq=%lu", slot,
              (unsigned long)seq);
     if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_SENDING, slot);
     app_history_outgoing(slot, text, msg_id, HISTORY_STATUS_PENDING, ts);
 }
 
-static void ob_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full)
+static void ob_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full,
+                      const outbox_extra_t *x)
 {
+    (void)x;
     ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
     if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED, slot);
     if (full) smp_notify_ui_status("32 messages wait for this contact: not sent");

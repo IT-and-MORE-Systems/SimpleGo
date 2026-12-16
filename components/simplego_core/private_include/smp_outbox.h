@@ -10,7 +10,9 @@
  *
  * Storage: the open profile's sealed records (smp_storage, like the rest of
  * the profile's secret state): an index per contact slot "obx_XX" (the
- * order) and one record per message "obm_XXYY". Written before the message
+ * order) and one record per message "obm_XXYY" (Phone 23b: a reply or a
+ * forwarded message as its own record kind with the quoted id and the
+ * mark; a plain message as before). Written before the message
  * counts as queued, so a restart or a lock loses nothing; nothing of it
  * stays in RAM.
  *
@@ -31,12 +33,20 @@
 #define OUTBOX_MAX       32     /* pending messages per contact */
 #define OUTBOX_TEXT_MAX  256    /* = the core's outgoing text (NUL included) */
 #define OUTBOX_ID_MAX    17     /* chat message id (16 characters + NUL) */
+#define OUTBOX_QUOTE_MAX 32     /* Phone 23b: a quoted message's id + NUL (= HISTORY_MSG_ID_MAX) */
+
+/* Phone 23b: what a message carries besides its text (stored with it) */
+typedef struct {
+    char quote_id[OUTBOX_QUOTE_MAX]; /* a reply: the quoted message's id, "" none */
+    bool forwarded;                  /* marked forwarded */
+} outbox_extra_t;
 
 typedef struct {
     uint32_t ui_seq;                 /* the UI's number; valid only in this run (session) */
     uint32_t session;
     int64_t  timestamp;              /* when it was written, Unix seconds */
     char     msg_id[OUTBOX_ID_MAX];  /* the chat message id it will be sent with */
+    outbox_extra_t extra;
     char     text[OUTBOX_TEXT_MAX];
 } outbox_msg_t;
 
@@ -82,19 +92,22 @@ typedef enum {
     OUTBOX_SEND_FAILED,           /* refused, or failed after it was encrypted */
 } outbox_send_t;
 
-/* The core's side (smp_tasks.c; the host test has its own). */
+/* The core's side (smp_tasks.c; the host test has its own). x: what the
+ * message carries besides its text (Phone 23b), never NULL. */
 typedef struct {
     /* send text to slot's contact now; msg_id: the chat message id to use
      * (NULL: a new one) */
-    outbox_send_t (*send)(int slot, const char *text, const char *msg_id);
+    outbox_send_t (*send)(int slot, const char *text, const char *msg_id, const outbox_extra_t *x);
     /* sent: the UI's mark (seq 0: unknown), receipts, the history
      * (waited_id: the id of its PENDING record, NULL: none yet) */
-    void (*sent)(int slot, uint32_t seq, const char *text, const char *waited_id);
+    void (*sent)(int slot, uint32_t seq, const char *text, const char *waited_id, const outbox_extra_t *x);
     /* it waits: the UI keeps "sending", a PENDING record in the history */
-    void (*pending)(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts);
+    void (*pending)(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts,
+                    const outbox_extra_t *x);
     /* not sent: the UI's failed mark, the history (waited_id as for sent);
      * full: refused because OUTBOX_MAX wait already */
-    void (*failed)(int slot, uint32_t seq, const char *text, const char *waited_id, bool full);
+    void (*failed)(int slot, uint32_t seq, const char *text, const char *waited_id, bool full,
+                   const outbox_extra_t *x);
     bool (*new_msg_id)(char out[OUTBOX_ID_MAX]);
     int64_t (*now_ms)(void);      /* monotonic */
     int64_t (*unix_time)(void);
@@ -108,9 +121,16 @@ void outbox_set_ops(const outbox_ops_t *ops);
  *  beyond OUTBOX_MAX, refused at once. */
 void outbox_submit(int slot, uint32_t seq, const char *text, bool offline);
 
+/** Phone 23b: the same for a reply or a forwarded message (x NULL: as
+ *  outbox_submit); what x says waits with the message. */
+void outbox_submit_ex(int slot, uint32_t seq, const char *text, const outbox_extra_t *x, bool offline);
+
 /** A message typed for slot while the core stops: stored as pending
  *  without a try. */
 void outbox_store(int slot, uint32_t seq, const char *text);
+
+/** Phone 23b: the same with what the message carries (x NULL: none) */
+void outbox_store_ex(int slot, uint32_t seq, const char *text, const outbox_extra_t *x);
 
 /** Once per App Task turn: the oldest waiting message of the next contact,
  *  if its pause is over (5 s doubling to 60 s after a relay that was not

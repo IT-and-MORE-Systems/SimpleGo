@@ -4,7 +4,9 @@
  *
  * Index "obx_XX": magic, count, next record number, the record numbers in
  * order (oldest first). Message "obm_XXYY" (YY the record number, 0..63):
- * magic, session, ui_seq, timestamp, chat message id, text length, text.
+ * magic 'm', session, ui_seq, timestamp, chat message id, text length,
+ * text; Phone 23b, a reply or a forwarded message: magic 'n' with the
+ * extra's flags and the quoted id after the chat message id.
  * A message is written before the index names it; the index drops it
  * before the record is deleted, so a reset between the two leaves at most
  * an unnamed record, which the next message with that number overwrites.
@@ -27,6 +29,8 @@ static const char *TAG = "OUTBOX";
 
 #define IDX_MAGIC  0x4F         /* 'O' */
 #define MSG_MAGIC  0x6D         /* 'm' */
+#define MSG_MAGIC_X 0x6E        /* 'n': Phone 23b, with the extra */
+#define X_FORWARDED 0x01
 #define REC_IDS    64           /* record numbers cycle through 0..63 */
 
 typedef struct __attribute__((packed)) {
@@ -48,10 +52,36 @@ typedef struct __attribute__((packed)) {
 
 #define REC_HEAD  (sizeof(obx_rec_t) - OUTBOX_TEXT_MAX)
 
+typedef struct __attribute__((packed)) {
+    uint8_t  magic;
+    uint32_t session;
+    uint32_t ui_seq;
+    int64_t  timestamp;
+    char     msg_id[OUTBOX_ID_MAX];
+    uint8_t  xflags;
+    char     quote_id[OUTBOX_QUOTE_MAX];
+    uint16_t len;
+    char     text[OUTBOX_TEXT_MAX];
+} obx_rec_x_t;
+
+#define REC_X_HEAD (sizeof(obx_rec_x_t) - OUTBOX_TEXT_MAX)
+
+/* a record of either kind */
+typedef union {
+    uint8_t magic;
+    obx_rec_t m;
+    obx_rec_x_t x;
+} obx_any_t;
+
+static bool extra_any(const outbox_extra_t *x)
+{
+    return x && (x->quote_id[0] || x->forwarded);
+}
+
 static uint8_t s_count[SG_MAX_CONTACTS];
 static uint32_t s_session;
 
-static void rec_free(obx_rec_t *r)
+static void rec_free(obx_any_t *r)
 {
     sodium_memzero(r, sizeof(*r));
     free(r);
@@ -140,23 +170,42 @@ outbox_result_t outbox_add(int slot, const outbox_msg_t *m)
     if (!idx_load(slot, &ix)) return OUTBOX_ERR;
     if (ix.n >= OUTBOX_MAX) return OUTBOX_FULL;
 
-    obx_rec_t *r = calloc(1, sizeof(*r));
-    if (!r) return OUTBOX_ERR;
-    r->magic = MSG_MAGIC;
-    r->session = s_session;
-    r->ui_seq = m->ui_seq;
-    r->timestamp = m->timestamp;
-    memcpy(r->msg_id, m->msg_id, sizeof(r->msg_id));
-    r->msg_id[OUTBOX_ID_MAX - 1] = '\0';
+    obx_any_t *a = calloc(1, sizeof(*a));
+    if (!a) return OUTBOX_ERR;
+    obx_rec_x_t *rx = &a->x;
     size_t len = strnlen(m->text, OUTBOX_TEXT_MAX - 1);
-    r->len = (uint16_t)len;
-    memcpy(r->text, m->text, len);
+    size_t rec_len;
+    if (extra_any(&m->extra)) {
+        rx->magic = MSG_MAGIC_X;
+        rx->session = s_session;
+        rx->ui_seq = m->ui_seq;
+        rx->timestamp = m->timestamp;
+        memcpy(rx->msg_id, m->msg_id, sizeof(rx->msg_id));
+        rx->msg_id[OUTBOX_ID_MAX - 1] = '\0';
+        rx->xflags = m->extra.forwarded ? X_FORWARDED : 0;
+        memcpy(rx->quote_id, m->extra.quote_id, sizeof(rx->quote_id));
+        rx->quote_id[OUTBOX_QUOTE_MAX - 1] = '\0';
+        rx->len = (uint16_t)len;
+        memcpy(rx->text, m->text, len);
+        rec_len = REC_X_HEAD + len;
+    } else {
+        obx_rec_t *r = &a->m;
+        r->magic = MSG_MAGIC;
+        r->session = s_session;
+        r->ui_seq = m->ui_seq;
+        r->timestamp = m->timestamp;
+        memcpy(r->msg_id, m->msg_id, sizeof(r->msg_id));
+        r->msg_id[OUTBOX_ID_MAX - 1] = '\0';
+        r->len = (uint16_t)len;
+        memcpy(r->text, m->text, len);
+        rec_len = REC_HEAD + len;
+    }
 
     uint8_t id = ix.next;
     char k[12];
     rec_key(slot, id, k, sizeof(k));
-    bool ok = smp_storage_save_blob_sync(k, r, REC_HEAD + len) == ESP_OK;
-    rec_free(r);
+    bool ok = smp_storage_save_blob_sync(k, a, rec_len) == ESP_OK;
+    rec_free(a);
     if (!ok) {
         ESP_LOGE(TAG, "contact [%d]: pending message not stored", slot);
         return OUTBOX_ERR;
@@ -181,28 +230,42 @@ bool outbox_peek(int slot, outbox_msg_t *out)
         s_count[slot] = ix.n;
         return false;
     }
-    obx_rec_t *r = calloc(1, sizeof(*r));
-    if (!r) return false;
+    obx_any_t *a = calloc(1, sizeof(*a));
+    if (!a) return false;
+    obx_rec_t *r = &a->m;
+    obx_rec_x_t *rx = &a->x;
     char k[12];
     rec_key(slot, ix.ids[0], k, sizeof(k));
     size_t got = 0;
-    bool ok = smp_storage_load_blob(k, r, sizeof(*r), &got) == ESP_OK && got >= REC_HEAD &&
-              r->magic == MSG_MAGIC && r->len < OUTBOX_TEXT_MAX && got == REC_HEAD + r->len;
+    bool ok = smp_storage_load_blob(k, a, sizeof(*a), &got) == ESP_OK && got >= 1;
+    bool ext = ok && a->magic == MSG_MAGIC_X;
+    if (ext) {
+        ok = got >= REC_X_HEAD && rx->len < OUTBOX_TEXT_MAX && got == REC_X_HEAD + rx->len;
+    } else {
+        ok = ok && got >= REC_HEAD && r->magic == MSG_MAGIC && r->len < OUTBOX_TEXT_MAX && got == REC_HEAD + r->len;
+    }
     if (ok) {
         memset(out, 0, sizeof(*out));
-        out->session = r->session;
-        out->ui_seq = r->session == s_session ? r->ui_seq : 0;
-        out->timestamp = r->timestamp;
-        memcpy(out->msg_id, r->msg_id, sizeof(out->msg_id));
+        out->session = ext ? rx->session : r->session;
+        uint32_t seq = ext ? rx->ui_seq : r->ui_seq;
+        out->ui_seq = out->session == s_session ? seq : 0;
+        out->timestamp = ext ? rx->timestamp : r->timestamp;
+        memcpy(out->msg_id, ext ? rx->msg_id : r->msg_id, sizeof(out->msg_id));
         out->msg_id[OUTBOX_ID_MAX - 1] = '\0';
-        memcpy(out->text, r->text, r->len);
-        out->text[r->len] = '\0';
+        uint16_t len = ext ? rx->len : r->len;
+        memcpy(out->text, ext ? rx->text : r->text, len);
+        out->text[len] = '\0';
+        if (ext) {
+            memcpy(out->extra.quote_id, rx->quote_id, sizeof(out->extra.quote_id));
+            out->extra.quote_id[OUTBOX_QUOTE_MAX - 1] = '\0';
+            out->extra.forwarded = (rx->xflags & X_FORWARDED) != 0;
+        }
     } else {
         /* a record that does not read is dropped: it would block the rest */
         ESP_LOGE(TAG, "contact [%d]: pending message unreadable, dropped", slot);
         outbox_pop(slot);
     }
-    rec_free(r);
+    rec_free(a);
     return ok;
 }
 
@@ -266,25 +329,34 @@ static void wait_after_no_connection(int slot)
     s_from = (slot + 1) % SG_MAX_CONTACTS;          /* the others first next time */
 }
 
+static const outbox_extra_t s_none;
+
 void outbox_store(int slot, uint32_t seq, const char *text)
 {
+    outbox_store_ex(slot, seq, text, NULL);
+}
+
+void outbox_store_ex(int slot, uint32_t seq, const char *text, const outbox_extra_t *x)
+{
     if (!s_ops || !text) return;
+    if (!x) x = &s_none;
     outbox_msg_t *m = calloc(1, sizeof(*m));
     outbox_result_t r = OUTBOX_ERR;
     if (m && s_ops->new_msg_id(m->msg_id)) {
         m->ui_seq = seq;
         m->timestamp = s_ops->unix_time();
+        m->extra = *x;
         snprintf(m->text, sizeof(m->text), "%s", text);
         r = outbox_add(slot, m);
     }
     if (r == OUTBOX_OK) {
         ESP_LOGI(TAG, "contact [%d]: message waits for its relay (%d pending)", slot,
                  outbox_count(slot));
-        s_ops->pending(slot, seq, text, m->msg_id, m->timestamp);
+        s_ops->pending(slot, seq, text, m->msg_id, m->timestamp, x);
     } else {
         ESP_LOGE(TAG, "contact [%d]: message refused, %s", slot,
                  r == OUTBOX_FULL ? "32 messages already wait" : "not stored");
-        s_ops->failed(slot, seq, text, NULL, r == OUTBOX_FULL);
+        s_ops->failed(slot, seq, text, NULL, r == OUTBOX_FULL, x);
     }
     if (m) {
         sodium_memzero(m, sizeof(*m));
@@ -294,20 +366,26 @@ void outbox_store(int slot, uint32_t seq, const char *text)
 
 void outbox_submit(int slot, uint32_t seq, const char *text, bool offline)
 {
+    outbox_submit_ex(slot, seq, text, NULL, offline);
+}
+
+void outbox_submit_ex(int slot, uint32_t seq, const char *text, const outbox_extra_t *x, bool offline)
+{
     if (!s_ops || !text) return;
+    if (!x) x = &s_none;
     /* behind the messages that wait, in order */
     if (offline || outbox_count(slot) > 0) {
-        outbox_store(slot, seq, text);
+        outbox_store_ex(slot, seq, text, x);
         return;
     }
-    outbox_send_t r = s_ops->send(slot, text, NULL);
+    outbox_send_t r = s_ops->send(slot, text, NULL, x);
     if (r == OUTBOX_SEND_OK) {
-        s_ops->sent(slot, seq, text, NULL);
+        s_ops->sent(slot, seq, text, NULL, x);
     } else if (r == OUTBOX_SEND_NO_CONNECTION) {
-        outbox_store(slot, seq, text);
+        outbox_store_ex(slot, seq, text, x);
         if (outbox_count(slot) > 0) wait_after_no_connection(slot);
     } else {
-        s_ops->failed(slot, seq, text, NULL, false);
+        s_ops->failed(slot, seq, text, NULL, false, x);
     }
 }
 
@@ -324,15 +402,15 @@ void outbox_flush(bool offline)
     if (!m) return;
     if (outbox_peek(slot, m)) {
         ESP_LOGI(TAG, "contact [%d]: %d waiting, sending the oldest", slot, outbox_count(slot));
-        outbox_send_t r = s_ops->send(slot, m->text, m->msg_id);
+        outbox_send_t r = s_ops->send(slot, m->text, m->msg_id, &m->extra);
         if (r == OUTBOX_SEND_NO_CONNECTION) {
             wait_after_no_connection(slot);
             ESP_LOGW(TAG, "contact [%d]: relay not reachable, next try in %lu s", slot,
                      (unsigned long)(s_backoff_ms / 1000));
         } else {
             outbox_pop(slot);
-            if (r == OUTBOX_SEND_OK) s_ops->sent(slot, m->ui_seq, m->text, m->msg_id);
-            else s_ops->failed(slot, m->ui_seq, m->text, m->msg_id, false);
+            if (r == OUTBOX_SEND_OK) s_ops->sent(slot, m->ui_seq, m->text, m->msg_id, &m->extra);
+            else s_ops->failed(slot, m->ui_seq, m->text, m->msg_id, false, &m->extra);
             s_backoff_ms = 0;
             s_next_ms = 0;
             s_from = slot;

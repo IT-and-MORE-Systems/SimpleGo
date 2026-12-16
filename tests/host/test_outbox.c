@@ -90,13 +90,15 @@ static bool g_fail_after_encrypt;   /* the next send fails after encryption */
 static int g_active[SG_MAX_CONTACTS];
 
 #define LOG_MAX 256
-static struct { int slot; char text[64]; char id[OUTBOX_ID_MAX]; } g_peer[LOG_MAX];
+static struct { int slot; char text[64]; char id[OUTBOX_ID_MAX]; outbox_extra_t x; } g_peer[LOG_MAX];
 static int g_peer_n, g_tries;
 static int g_sent_ev, g_pending_ev, g_failed_ev, g_full_ev, g_sent_waited;
 static uint32_t g_last_sent_seq;
 static int g_id_counter;
 
-static outbox_send_t t_send(int slot, const char *text, const char *msg_id) {
+static outbox_extra_t g_pending_x, g_sent_x;
+
+static outbox_send_t t_send(int slot, const char *text, const char *msg_id, const outbox_extra_t *x) {
     g_tries++;
     if (!g_link_up) return OUTBOX_SEND_NO_CONNECTION;
     if (g_fail_after_encrypt) { g_fail_after_encrypt = false; return OUTBOX_SEND_FAILED; }
@@ -104,22 +106,27 @@ static outbox_send_t t_send(int slot, const char *text, const char *msg_id) {
         g_peer[g_peer_n].slot = slot;
         snprintf(g_peer[g_peer_n].text, sizeof(g_peer[0].text), "%s", text);
         snprintf(g_peer[g_peer_n].id, sizeof(g_peer[0].id), "%s", msg_id ? msg_id : "");
+        g_peer[g_peer_n].x = *x;
         g_peer_n++;
     }
     return OUTBOX_SEND_OK;
 }
-static void t_sent(int slot, uint32_t seq, const char *text, const char *waited_id) {
+static void t_sent(int slot, uint32_t seq, const char *text, const char *waited_id, const outbox_extra_t *x) {
     (void)slot; (void)text;
+    g_sent_x = *x;
     g_sent_ev++;
     g_last_sent_seq = seq;
     if (waited_id) g_sent_waited++;
 }
-static void t_pending(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts) {
+static void t_pending(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts,
+                      const outbox_extra_t *x) {
     (void)slot; (void)seq; (void)text; (void)msg_id; (void)ts;
+    g_pending_x = *x;
     g_pending_ev++;
 }
-static void t_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full) {
-    (void)slot; (void)seq; (void)text; (void)waited_id;
+static void t_failed(int slot, uint32_t seq, const char *text, const char *waited_id, bool full,
+                     const outbox_extra_t *x) {
+    (void)slot; (void)seq; (void)text; (void)waited_id; (void)x;
     g_failed_ev++;
     if (full) g_full_ev++;
 }
@@ -292,6 +299,38 @@ int main(void) {
     outbox_connected();
     turns(3);
     check(outbox_count(7) == 0 && g_peer_n == 0, "a contact no longer active: dropped, not sent");
+
+    /* 9. Phone 23b: a reply and a forwarded message wait with what they
+     * carry, also over a restart; a plain one next to them stays plain */
+    reset_counts();
+    g_active[7] = 1;
+    g_offline = true;
+    outbox_extra_t rx = { .quote_id = "RFNuN2tKVi81U2pSVE1jZw==" }, fx = { .forwarded = true };
+    outbox_submit_ex(3, 500, "a reply", &rx, g_offline);
+    check(g_pending_ev == 1 && strcmp(g_pending_x.quote_id, rx.quote_id) == 0 && !g_pending_x.forwarded,
+          "reply offline: pending with its quoted id");
+    outbox_submit_ex(3, 501, "fwd", &fx, g_offline);
+    check(g_pending_ev == 2 && g_pending_x.forwarded && !g_pending_x.quote_id[0],
+          "forward offline: pending with its mark");
+    type(3, 502, "plain");
+    check(g_pending_ev == 3 && !g_pending_x.forwarded && !g_pending_x.quote_id[0], "plain one: nothing extra");
+    outbox_reset();
+    outbox_set_ops(&OPS);
+    outbox_load();
+    g_offline = false;
+    g_link_up = true;
+    outbox_connected();
+    turns(4);
+    check(g_peer_n == 3 && strcmp(g_peer[0].text, "a reply") == 0 &&
+          strcmp(g_peer[0].x.quote_id, rx.quote_id) == 0 && !g_peer[0].x.forwarded &&
+          strcmp(g_peer[1].text, "fwd") == 0 && g_peer[1].x.forwarded && !g_peer[1].x.quote_id[0] &&
+          strcmp(g_peer[2].text, "plain") == 0 && !g_peer[2].x.forwarded && !g_peer[2].x.quote_id[0],
+          "after a restart: reply, forward, plain sent in order with what they carry");
+    check(!g_sent_x.forwarded && !g_sent_x.quote_id[0] && g_sent_waited == 3, "sent events carry it too");
+    reset_counts();
+    outbox_submit_ex(7, 503, "now", &fx, false);
+    check(g_peer_n == 1 && g_peer[0].x.forwarded && g_sent_x.forwarded && outbox_count(7) == 0,
+          "a forward sent at once: marked, nothing stored");
 
     check(kv_count() == 0, "nothing left in the store once all went out");
 

@@ -786,13 +786,15 @@ static void meas_reset(meas_phase_t *m)
     ui_fps_gap_get(&gap, &m->late0);
 }
 
-static void meas_sample(meas_phase_t *m)
+static void meas_sample(meas_phase_t *m, bool walk)
 {
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     size_t i = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (f < m->ps_low) m->ps_low = f;
-    if (b < m->blk_low) m->blk_low = b;
+    if (walk) {                 /* a walk of the heap: once a second */
+        size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        if (b < m->blk_low) m->blk_low = b;
+    }
     if (i < m->in_low) m->in_low = i;
     simplego_tor_arena_stats_t a = {0};
     if (simplego_tor_arena_stats(&a) == ESP_OK && a.used > m->reg_max) m->reg_max = a.used;
@@ -842,7 +844,7 @@ static void meas_task(void *arg)
             last = p.phase;
             meas_reset(&m);
         }
-        meas_sample(&m);
+        meas_sample(&m, tick % 5 == 0);
         if (tick % 25 == 0) meas_store(&store);
         if (++tick % 300 == 0) meas_line(&m, last, "in");     /* every minute */
         vTaskDelay(pdMS_TO_TICKS(200));

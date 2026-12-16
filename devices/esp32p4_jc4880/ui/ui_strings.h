@@ -612,6 +612,9 @@ typedef enum {
     /* Phone 23: the long press on a message */
     S_MENU_INFO, S_MSG_INFO_T, S_MSG_SENT_AT, S_MSG_RECV_AT,
     S_MSG_DEL_ME, S_MSG_DEL_T, S_MSG_DEL_TEXT, S_MSG_DEL_N_T, S_MSG_DEL_N_TEXT,
+    /* Phone 23b: replies, edits, deletions for everyone, reactions, forwards */
+    S_MENU_REPLY, S_MENU_EDIT, S_MENU_FORWARD, S_FORWARDED, S_YOU, S_REPLY_TO, S_EDITING,
+    S_MSG_DEL_ALL, S_MSG_DEL_CHOOSE, S_FWD_T, S_FWD_DONE, S_FWD_NONE, S_ACT_FAILED, S_REACT_MAX,
     S_COUNT
 } ui_str_t;
 

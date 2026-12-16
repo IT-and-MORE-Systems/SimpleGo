@@ -108,6 +108,9 @@ ICONS = {
     'copy': '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/>'
             '<path d="M15.5 8.5V6a1.5 1.5 0 00-1.5-1.5H6A1.5 1.5 0 004.5 6v8A1.5 1.5 0 006 15.5h2.5"/>',
     'pencil': '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 00-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    # Phone 23b: the message menu's Reply and Forward
+    'reply': '<path d="M9 17l-5-5 5-5"/><path d="M20 18v-2a4 4 0 00-4-4H4"/>',
+    'forward': '<path d="M15 17l5-5-5-5"/><path d="M4 18v-2a4 4 0 014-4h12"/>',
     'trash18': '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/><path d="M10 11v5M14 11v5"/>',
     'info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     'info_i': '<path d="M12 10.6v6.2M12 7.2h.01"/>',      # Phone 18s: the viewer's "i" (the ring is the circle)
@@ -1203,7 +1206,8 @@ def tpl_images():
     out.append(('ui_img_link_14', tpl_icon('link', 14, GOLD, glow=False), 'Vault: a file linked into a Space'))
     # Phone 23: the long-press menus' entries, 20 u #EACB6B, Delete in #F2645A
     for name, icon in (('space', 'spaces'), ('read', 'm_read'), ('person', 'm_person'), ('copy', 'copy'),
-                       ('info', 'info'), ('select', 'r_check')):
+                       ('info', 'info'), ('select', 'r_check'), ('reply', 'reply'), ('edit', 'pencil'),
+                       ('forward', 'forward')):
         out.append((f'ui_img_m20_{name}', tpl_icon(icon, 20, GOLD_SOFT, glow=False, stroke=1.8 * 20 / 24),
                     f'Long-press menu: {name}'))
     out.append(('ui_img_m20_trash', tpl_icon('trash18', 20, MENU_RED, glow=False, stroke=1.8 * 20 / 24),

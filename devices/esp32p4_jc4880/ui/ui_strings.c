@@ -1134,6 +1134,21 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_MSG_DEL_N_T]     = { "Delete %d messages?", "%d Nachrichten löschen?" },
     [S_MSG_DEL_N_TEXT]  = { "They are removed from this device only.\nYour contact keeps them.",
                             "Sie werden nur von diesem Gerät gelöscht.\nBeim Kontakt bleiben sie." },
+    [S_MENU_REPLY]      = { "Reply", "Antworten" },
+    [S_MENU_EDIT]       = { "Edit", "Bearbeiten" },
+    [S_MENU_FORWARD]    = { "Forward", "Weiterleiten" },
+    [S_FORWARDED]       = { "Forwarded", "Weitergeleitet" },
+    [S_YOU]             = { "You", "Du" },
+    [S_REPLY_TO]        = { "Reply to %s", "Antwort an %s" },
+    [S_EDITING]         = { "Edit message", "Nachricht bearbeiten" },
+    [S_MSG_DEL_ALL]     = { "Delete for everyone", "Für alle löschen" },
+    [S_MSG_DEL_CHOOSE]  = { "Only on this device, or for your contact too.",
+                            "Nur auf diesem Gerät oder auch beim Kontakt." },
+    [S_FWD_T]           = { "Forward to", "Weiterleiten an" },
+    [S_FWD_DONE]        = { "Forwarded to %s", "An %s weitergeleitet" },
+    [S_FWD_NONE]        = { "No contact to forward to", "Kein Kontakt zum Weiterleiten" },
+    [S_ACT_FAILED]      = { "Not sent. Try again when connected.", "Nicht gesendet. Mit Verbindung erneut versuchen." },
+    [S_REACT_MAX]       = { "Up to 3 reactions", "Höchstens 3 Reaktionen" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

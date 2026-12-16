@@ -400,6 +400,9 @@ extern lv_image_dsc_t ui_img_m20_person;   /* 32x32, Long-press menu: person (ac
 extern lv_image_dsc_t ui_img_m20_copy;   /* 32x32, Long-press menu: copy (accent) */
 extern lv_image_dsc_t ui_img_m20_info;   /* 32x32, Long-press menu: info (accent) */
 extern lv_image_dsc_t ui_img_m20_select;   /* 32x32, Long-press menu: select (accent) */
+extern lv_image_dsc_t ui_img_m20_reply;   /* 32x32, Long-press menu: reply (accent) */
+extern lv_image_dsc_t ui_img_m20_edit;   /* 32x32, Long-press menu: edit (accent) */
+extern lv_image_dsc_t ui_img_m20_forward;   /* 32x32, Long-press menu: forward (accent) */
 extern lv_image_dsc_t ui_img_m20_trash;   /* 32x32, Long-press menu: delete */
 extern lv_image_dsc_t ui_img_setup_glow;   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 extern lv_image_dsc_t ui_img_setup_glow_420;   /* 480x166 A8 (gold), Setup3bPassword: background glow */
@@ -411,7 +414,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 324
+#define UI_IMG_PACKED_N 327
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -420,7 +423,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 225
+#define UI_IMG_ACCENT_N 228
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

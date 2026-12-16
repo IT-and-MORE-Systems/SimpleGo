@@ -102,6 +102,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "ff.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
@@ -858,8 +859,41 @@ static void budget_caps(const char *name, uint32_t caps)
              (unsigned)i.largest_free_block, (unsigned)i.allocated_blocks);
 }
 
+/* Phone 19x: "awake on|off": no auto-lock while on (a READY held for an hour) */
+static void awake_tick(lv_timer_t *t)
+{
+    (void)t;
+    lv_display_trigger_activity(NULL);
+}
+
+static void awake(bool on)
+{
+    static lv_timer_t *t;
+    lvgl_port_lock(0);
+    if (on && !t) t = lv_timer_create(awake_tick, 5000, NULL);
+    if (!on && t) {
+        lv_timer_delete(t);
+        t = NULL;
+    }
+    if (t) lv_display_trigger_activity(NULL);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "awake %s", t ? "on" : "off");
+}
+
 static void budget_sd(void)
 {
+    FATFS *fs = NULL;
+    DWORD clusters = 0;
+    if (f_getfree("0:", &clusters, &fs) == FR_OK && fs) {
+#if FF_MAX_SS != FF_MIN_SS
+        unsigned ss = fs->ssize;
+#else
+        unsigned ss = FF_MAX_SS;
+#endif
+        ESP_LOGI(TAG, "BUDGET sd fs: type %u (2 FAT16, 3 FAT32, 4 exFAT), cluster %u B, %lu clusters free = %llu KB",
+                 (unsigned)fs->fs_type, (unsigned)fs->csize * ss, (unsigned long)clusters,
+                 (unsigned long long)clusters * fs->csize * ss / 1024);  // log-ok: sizes only
+    }
     uint64_t tot = 0, fr = 0;
     if (esp_vfs_fat_info("/sdcard", &tot, &fr) == ESP_OK) {
         ESP_LOGI(TAG, "BUDGET sd: %llu MB total, %llu MB free", (unsigned long long)(tot / (1024 * 1024)),
@@ -2249,6 +2283,8 @@ bool ui_test_line(const char *line)
         p4_mem_report();
     } else if (strcmp(line, "arena") == 0) {
         p4_tor_arena_log();
+    } else if (strcmp(line, "awake on") == 0 || strcmp(line, "awake off") == 0) {
+        awake(line[7] == 'n');
     } else if (strcmp(line, "mon start") == 0) {
         mon_start();
     } else if (strcmp(line, "mon read") == 0) {

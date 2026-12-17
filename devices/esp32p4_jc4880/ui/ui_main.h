@@ -133,6 +133,12 @@ void ui_lock_rearm(void);
 /** Overwrite the calling task's unused stack below the caller (with the
  *  FreeRTOS fill byte; the overflow canary at its end is kept). */
 void ui_stack_wipe(void);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/** Phone 19y: the fewest stack bytes a task of this name had left before
+ *  one of its wipes (UINT32_MAX: it never wiped). */
+uint32_t ui_stack_peak_before_wipes(const char *name);
+extern volatile bool g_ui_stack_peak_pause;
+#endif
 
 /** Auto-lock: 0 "Now" (15 s untouched), 1, 5 or 15 minutes */
 #define UI_AUTOLOCK_COUNT 4

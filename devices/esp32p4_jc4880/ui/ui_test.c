@@ -123,6 +123,8 @@
 #include "ui_big.h"
 #include "p4_tor.h"
 #include "p4_broker.h"
+#include "sg_files.h"             /* Phone 19y: workpk */
+#include "sg_meta.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 #include "driver/usb_serial_jtag.h"
@@ -1959,11 +1961,86 @@ static void xipinfo(void)
              (unsigned long)CACHE.l2_cache_ctrl.l2_cache_undef_op);
 }
 
+/* Phone 19y "stackpk": per task the fewest stack bytes it had left in this
+ * boot, the marks before its wipes included. "workpk N": the heaviest jobs
+ * of the worker task one by one, each with its own high-water mark, on the
+ * newest received file of the open chat N (saved to the vault, read,
+ * cleaned, the item deleted again) and one relay probe. Numbers only. */
+static void stackpk(void)
+{
+#if configUSE_TRACE_FACILITY
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *ts = heap_caps_calloc(n, sizeof(*ts), MALLOC_CAP_SPIRAM);
+    if (!ts) return;
+    n = uxTaskGetSystemState(ts, n, NULL);
+    for (UBaseType_t i = 0; i < n; i++) {
+        uint32_t f = (uint32_t)ts[i].usStackHighWaterMark, w = ui_stack_peak_before_wipes(ts[i].pcTaskName);
+        // log-ok: a FreeRTOS task name
+        ESP_LOGI(TAG, "STACKPK %s free %lu %s", ts[i].pcTaskName, (unsigned long)(w < f ? w : f),
+                 esp_ptr_external_ram(ts[i].pxStackBase) ? "PSRAM" : "internal");
+    }
+    heap_caps_free(ts);
+    ESP_LOGI(TAG, "STACKPK end");
+#endif
+}
+
+static void workpk_run(void *arg)
+{
+    int slot = (int)(intptr_t)arg;
+    enum { JOBS = 6 };
+    static const char *const names[JOBS] = { "save", "meta", "load", "clean", "delete", "probe" };
+    uint32_t left[JOBS];
+    int rc[JOBS];
+    for (int j = 0; j < JOBS; j++) { left[j] = 0; rc[j] = -999; }
+    ui_stack_wipe();
+    g_ui_stack_peak_pause = true;
+    uint32_t item = 0;
+    for (int k = 0; k < smp_history_batch_count && !item; k++) {
+        ui_stack_wipe();
+        rc[0] = sg_files_chat_save(slot, smp_history_batch[k].msg_id, 0, &item);
+        if (rc[0] != SG_FILES_OK) item = 0;
+    }
+    left[0] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    if (item) {
+        static struct sg_meta m;
+        ui_stack_wipe();
+        rc[1] = sg_files_meta(item, &m);
+        left[1] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+        uint8_t *buf = NULL;
+        size_t len = 0;
+        ui_stack_wipe();
+        rc[2] = sg_files_load(item, 4u * 1024u * 1024u, &buf, &len);
+        left[2] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+        if (rc[2] == SG_FILES_OK) sg_files_free(buf, len);
+        ui_stack_wipe();
+        rc[3] = (int)sg_files_clean(item);
+        left[3] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+        ui_stack_wipe();
+        rc[4] = sg_files_delete(item);
+        left[4] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    }
+    int home = smp_servers_get_active_index();
+    smp_server_t *s = smp_servers_get(home);
+    if (s) {
+        ui_stack_wipe();
+        rc[5] = (int)simplego_core_probe_relay(s->host, s->port ? s->port : 5223, s->key_hash, 15000);
+        left[5] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    }
+    for (int j = 0; j < JOBS; j++)
+        ESP_LOGI(TAG, "WORKPK %s: rc %d, free %lu", names[j], rc[j], (unsigned long)left[j]);
+    ui_stack_wipe();
+    g_ui_stack_peak_pause = false;
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
     bool ok = true;
-    if (sscanf(line, "dtap %d %d", &a, &b) == 2) {
+    if (strcmp(line, "stackpk") == 0) {
+        stackpk();
+    } else if (sscanf(line, "workpk %d", &a) == 1) {
+        ESP_LOGI(TAG, "workpk%s", ui_work(workpk_run, NULL, (void *)(intptr_t)a) ? "" : ": busy");
+    } else if (sscanf(line, "dtap %d %d", &a, &b) == 2) {
         /* Phone 19: two taps 150 ms apart (GO's double tap) */
         ESP_LOGI(TAG, "double tap at %d %d", a, b);
         tap(a, b);

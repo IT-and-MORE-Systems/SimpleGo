@@ -346,8 +346,53 @@ void ui_work_quiesce(void)
     vSemaphoreDelete(sem);
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 19y: the wipe paints the fill byte, so a task's high-water mark
+ * starts again after it. The lowest mark seen before a wipe is kept here
+ * for the console's "stackpk". */
+static struct {
+    char name[configMAX_TASK_NAME_LEN];
+    uint32_t free;
+} s_pk[12];
+static portMUX_TYPE s_pk_mux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool g_ui_stack_peak_pause;
+
+static void stack_peak_note(void)
+{
+    if (g_ui_stack_peak_pause) return;
+    uint32_t f = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    const char *n = pcTaskGetName(NULL);
+    portENTER_CRITICAL(&s_pk_mux);
+    for (size_t i = 0; i < sizeof(s_pk) / sizeof(s_pk[0]); i++) {
+        if (!s_pk[i].name[0]) {
+            strlcpy(s_pk[i].name, n, sizeof(s_pk[i].name));
+            s_pk[i].free = f;
+            break;
+        }
+        if (strcmp(s_pk[i].name, n) == 0) {
+            if (f < s_pk[i].free) s_pk[i].free = f;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&s_pk_mux);
+}
+
+uint32_t ui_stack_peak_before_wipes(const char *name)
+{
+    uint32_t f = UINT32_MAX;
+    portENTER_CRITICAL(&s_pk_mux);
+    for (size_t i = 0; i < sizeof(s_pk) / sizeof(s_pk[0]); i++)
+        if (s_pk[i].name[0] && strcmp(s_pk[i].name, name) == 0) f = s_pk[i].free;
+    portEXIT_CRITICAL(&s_pk_mux);
+    return f;
+}
+#endif
+
 __attribute__((noinline)) void ui_stack_wipe(void)
 {
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    stack_peak_note();
+#endif
     volatile uint8_t here = 0;
     uint8_t *lo = (uint8_t *)xTaskGetStackStart(NULL);
     /* memset's own frame lies below the caller's: kept clear of it */

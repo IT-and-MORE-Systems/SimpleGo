@@ -21,15 +21,15 @@ CONFIG_SIMPLEGO_TOR_PLATFORM=y
 CONFIG_SIMPLEGO_TOR_STATE_PARTITION="tor_state"
 CONFIG_SIMPLEGO_TOR_DIR_STORE_SDCARD=y
 CONFIG_SIMPLEGO_TOR_START_CEILING_KB=11648
-# Phone 19u: Tor's threads at priority 3 (level with the UI worker and the
-# draw units, below LVGL at 4), no core affinity (Sascha, 2026-12-15: at 2
-# the stored directory's decode took 100 s instead of 8 s)
-CONFIG_SIMPLEGO_TOR_TASK_PRIORITY=3
-CONFIG_SIMPLEGO_TOR_TASK_CORE=-1
+# Phone 19z2 (Sascha, 2026-12-17): Tor's threads pinned to core 0 at priority 2.
+# Measured: cold start 194 to 196 s at 55 fps, no phase below 50 fps (priority 3,
+# unpinned: 120 to 178 s at 40 to 49 fps). Warm start 50 s instead of 67 s.
+CONFIG_SIMPLEGO_TOR_TASK_PRIORITY=2
+CONFIG_SIMPLEGO_TOR_TASK_CORE=0
 # Phone 19v (archive 0.115.0, #115): the runtime's workers and the consensus
-# decoder at priority 3 as well (they ran at idle priority before: the 12 KB/s)
-CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY=3
-CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY=3
+# decoder at the same priority as the task (2 since 19z2) (they ran at idle priority before: the 12 KB/s)
+CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY=2
+CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY=2
 # Phone 19y: torstat (6 KB stack) polls Tor's phase and never touches
 # flash; the Phone sets no status callback. Its stack in PSRAM.
 CONFIG_SIMPLEGO_TOR_STATUS_STACK_PSRAM=y

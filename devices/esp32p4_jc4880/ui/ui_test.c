@@ -125,6 +125,8 @@
 #include "p4_broker.h"
 #include "sg_files.h"             /* Phone 19y: workpk */
 #include "sg_meta.h"
+#include "sg_outfile.h"
+#include "p4_send.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 #include "driver/usb_serial_jtag.h"
@@ -2032,12 +2034,47 @@ static void workpk_run(void *arg)
     g_ui_stack_peak_pause = false;
 }
 
+/* Phone 19y "sendpk N": the newest received file of the open chat N saved
+ * to the vault and sent back to N, as the send sheet does; "sendpk del"
+ * deletes that vault item again. */
+static uint32_t s_sendpk_item;
+
+static void sendpk_run(void *arg)
+{
+    int slot = (int)(intptr_t)arg;
+    if (slot < 0) {
+        int rc = s_sendpk_item ? sg_files_delete(s_sendpk_item) : -999;
+        s_sendpk_item = 0;
+        ESP_LOGI(TAG, "SENDPK delete: rc %d", rc);
+        return;
+    }
+    if (s_sendpk_item) { ESP_LOGW(TAG, "SENDPK: the last item is still there"); return; }
+    for (int k = 0; k < smp_history_batch_count && !s_sendpk_item; k++) {
+        if (smp_history_batch[k].direction != HISTORY_DIR_RECEIVED) continue;
+        if (sg_files_chat_save(slot, smp_history_batch[k].msg_id, 0, &s_sendpk_item) != SG_FILES_OK) s_sendpk_item = 0;
+    }
+    if (!s_sendpk_item) { ESP_LOGW(TAG, "SENDPK: no received file in this chat"); return; }
+    static p4_prep_t prep;
+    int n = 0;
+    if (!p4_send_prepare(slot, &s_sendpk_item, 1)) { ESP_LOGW(TAG, "SENDPK: busy"); return; }
+    bool done = false;
+    for (int t = 0; t < 300 && !(done = p4_send_prepared(&prep, &n)); t++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!done || n != 1 || prep.rc != SG_FILES_OK) { ESP_LOGW(TAG, "SENDPK: not prepared"); return; }
+    static char id[SG_OUTFILE_ID_MAX];
+    int rc = sg_outfile_submit(slot, s_sendpk_item, &prep.info, true, 0x50000001u, id);
+    p4_send_wake();
+    ESP_LOGI(TAG, "SENDPK submit: rc %d", rc);
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
     bool ok = true;
     if (strcmp(line, "stackpk") == 0) {
         stackpk();
+    } else if (strcmp(line, "sendpk del") == 0 || sscanf(line, "sendpk %d", &a) == 1) {
+        if (strcmp(line, "sendpk del") == 0) a = -1;
+        ESP_LOGI(TAG, "sendpk%s", ui_work(sendpk_run, NULL, (void *)(intptr_t)a) ? "" : ": busy");
     } else if (sscanf(line, "workpk %d", &a) == 1) {
         ESP_LOGI(TAG, "workpk%s", ui_work(workpk_run, NULL, (void *)(intptr_t)a) ? "" : ": busy");
     } else if (sscanf(line, "dtap %d %d", &a, &b) == 2) {

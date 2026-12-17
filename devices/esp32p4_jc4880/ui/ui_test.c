@@ -1981,6 +1981,7 @@ static void stackpk(void)
         // log-ok: a FreeRTOS task name
         ESP_LOGI(TAG, "STACKPK %s free %lu %s", ts[i].pcTaskName, (unsigned long)(w < f ? w : f),
                  esp_ptr_external_ram(ts[i].pxStackBase) ? "PSRAM" : "internal");
+        vTaskDelay(pdMS_TO_TICKS(40));      /* a burst of lines loses some on the USB console */
     }
     heap_caps_free(ts);
     ESP_LOGI(TAG, "STACKPK end");

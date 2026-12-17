@@ -42,7 +42,9 @@ static const char *TAG = "UI";
 #define NVS_TZ_ZONE     "tz_zone"       /* its name: the list marks it */
 #define BRIGHT_DEFAULT  80
 #define WORK_QUEUE_LEN  24
-#define WORK_STACK      8192
+/* Phone 19y: the calculation check of Settings (Argon2id) uses 7,496 bytes
+ * here; sized for that plus 25 % */
+#define WORK_STACK      9728
 
 static void tz_load(void);
 static void link_start(void);

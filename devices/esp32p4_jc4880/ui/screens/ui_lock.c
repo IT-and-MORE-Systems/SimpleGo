@@ -66,7 +66,9 @@ static const char *TAG = "UI_LOCK";
 #define NVS_NS          "p4ui"
 #define NVS_AUTOLOCK    "autolock"
 #define AUTOLOCK_DEFAULT 1              /* 1 minute */
-#define UNLOCK_STACK    8192
+/* Phone 19y: an unlock (Argon2id) uses 7,892 bytes here; sized for that
+ * plus 25 % */
+#define UNLOCK_STACK    10240
 
 /* Phone 19 (P19-1-CalcM.png): black; 16 px sides; the keypad 4 x 60 px
  * keys with 10 px gaps from y 440; the function keys from y 218; the

@@ -109,6 +109,12 @@ CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=40
 CONFIG_ESP_HOSTED=y
 CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
+# Phone 19y: esp_hosted's host task stacks, 4 KB each by default. Measured
+# peaks: the four sdio_* tasks at most 1.2 KB (the one-shot eh_auto_init,
+# same option, 1.1 KB), eh_rpc_rx 2.2 KB, eh_rpc_tx 1.0 KB. Each option at
+# its largest peak plus at least 1 KB and 25 %.
+CONFIG_ESP_HOSTED_HOST_DEFLT_TASK_STACK_BYTES=2560
+CONFIG_ESP_HOSTED_DFLT_TASK_STACK=3584
 # Phone 15b: a lock without a restart: every heap block of the core is
 # tracked and zeroed (components/sg_mem)
 CONFIG_SG_MEM_TRACK=y

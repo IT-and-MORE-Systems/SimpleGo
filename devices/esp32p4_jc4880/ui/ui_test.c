@@ -1985,6 +1985,9 @@ static void stackpk(void)
         vTaskDelay(pdMS_TO_TICKS(40));      /* a burst of lines loses some on the USB console */
     }
     heap_caps_free(ts);
+    /* the unlock task ends before anyone can ask: its mark before its wipes */
+    uint32_t u = ui_stack_peak_before_wipes("ui_unlock");
+    if (u != UINT32_MAX) ESP_LOGI(TAG, "STACKPK ui_unlock free %lu (before its wipes)", (unsigned long)u);
     ESP_LOGI(TAG, "STACKPK end");
 #endif
 }

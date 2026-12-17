@@ -126,6 +126,7 @@
 #include "sg_files.h"             /* Phone 19y: workpk */
 #include "sg_meta.h"
 #include "sg_outfile.h"
+#include "sg_xftp.h"
 #include "p4_send.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -1986,6 +1987,27 @@ static void stackpk(void)
 #endif
 }
 
+/* the newest received, loaded file of contact slot saved to the vault: its
+ * item, 0 if there is none */
+static uint32_t pk_save(int slot, int *rc)
+{
+    for (int h = SG_XFTP_RX_MAX - 1; h >= 0; h--) {
+        sg_xftp_rx_info_t info;
+        if (sg_xftp_rx_info(h, &info) != 0 || info.contact != slot || info.state != SG_XFTP_RX_DONE) continue;
+        uint32_t item = 0;
+        ui_stack_wipe();
+        *rc = sg_files_chat_save(slot, info.msg_id, 0, &item);
+        if (*rc == SG_FILES_OK && item) return item;
+    }
+    for (int k = 0; k < smp_history_batch_count; k++) {
+        uint32_t item = 0;
+        ui_stack_wipe();
+        *rc = sg_files_chat_save(slot, smp_history_batch[k].msg_id, 0, &item);
+        if (*rc == SG_FILES_OK && item) return item;
+    }
+    return 0;
+}
+
 static void workpk_run(void *arg)
 {
     int slot = (int)(intptr_t)arg;
@@ -1997,11 +2019,7 @@ static void workpk_run(void *arg)
     ui_stack_wipe();
     g_ui_stack_peak_pause = true;
     uint32_t item = 0;
-    for (int k = 0; k < smp_history_batch_count && !item; k++) {
-        ui_stack_wipe();
-        rc[0] = sg_files_chat_save(slot, smp_history_batch[k].msg_id, 0, &item);
-        if (rc[0] != SG_FILES_OK) item = 0;
-    }
+    item = pk_save(slot, &rc[0]);
     left[0] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
     if (item) {
         static struct sg_meta m;
@@ -2049,10 +2067,8 @@ static void sendpk_run(void *arg)
         return;
     }
     if (s_sendpk_item) { ESP_LOGW(TAG, "SENDPK: the last item is still there"); return; }
-    for (int k = 0; k < smp_history_batch_count && !s_sendpk_item; k++) {
-        if (smp_history_batch[k].direction != HISTORY_DIR_RECEIVED) continue;
-        if (sg_files_chat_save(slot, smp_history_batch[k].msg_id, 0, &s_sendpk_item) != SG_FILES_OK) s_sendpk_item = 0;
-    }
+    int src = 0;
+    s_sendpk_item = pk_save(slot, &src);
     if (!s_sendpk_item) { ESP_LOGW(TAG, "SENDPK: no received file in this chat"); return; }
     static p4_prep_t prep;
     int n = 0;

@@ -126,6 +126,7 @@
 #include "sg_files.h"             /* Phone 19y: workpk */
 #include "sg_meta.h"
 #include "sg_outfile.h"
+#include "sg_profile.h"
 #include "sg_xftp.h"
 #include "p4_send.h"
 
@@ -2012,8 +2013,8 @@ static uint32_t pk_save(int slot, int *rc)
 static void workpk_run(void *arg)
 {
     int slot = (int)(intptr_t)arg;
-    enum { JOBS = 6 };
-    static const char *const names[JOBS] = { "save", "meta", "load", "clean", "delete", "probe" };
+    enum { JOBS = 7 };
+    static const char *const names[JOBS] = { "save", "meta", "load", "clean", "delete", "probe", "argon2" };
     uint32_t left[JOBS];
     int rc[JOBS];
     for (int j = 0; j < JOBS; j++) { left[j] = 0; rc[j] = -999; }
@@ -2047,6 +2048,10 @@ static void workpk_run(void *arg)
         rc[5] = (int)simplego_core_probe_relay(s->host, s->port ? s->port : 5223, s->key_hash, 15000);
         left[5] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
     }
+    /* a calculation that opens nothing, compared as Settings compares a new one (read only) */
+    ui_stack_wipe();
+    rc[6] = sg_profile_calc_classify("987654321+123456789");
+    left[6] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
     for (int j = 0; j < JOBS; j++)
         ESP_LOGI(TAG, "WORKPK %s: rc %d, free %lu", names[j], rc[j], (unsigned long)left[j]);
     ui_stack_wipe();

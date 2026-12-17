@@ -504,13 +504,16 @@ bool p4_tor_start_pending(void)
 #if P4_TOR_LINKED
 /* Start and stop run on a task of their own: sgtor_start_cancel() needs at
  * least 24 KB of stack (docs/integration-phone.md 5a), more than the LVGL
- * and main tasks have free. Internal RAM: the stop may write Tor's Guard
- * state to flash, which a task with its stack in PSRAM must not do. The
- * task exists only while it works. */
+ * and main tasks have free. The task exists only while it works.
+ * Phone 19z: the stop's stack is in PSRAM. Neither sgtor_start_cancel() nor
+ * simplego_tor_stop() touches flash or NVS on the calling thread (they queue
+ * that to Tor's "sgtorflash"; comm-047), so nothing on the stop's path may
+ * either. Dropping one of Tor's card files deletes it here: FAT on the SD
+ * card. A start keeps an internal stack: it writes NVS. */
 #define TORCTL_STACK (24 * 1024 + 2048)
 /* Phone 19t: a normal start needs no such stack (it creates Tor's thread
- * and returns); only a stop (sgtor_start_cancel) and a first start (it
- * stops Tor first) take TORCTL_STACK of internal RAM */
+ * and returns); only a stop (sgtor_start_cancel, in PSRAM) and a first
+ * start (it stops Tor first, in internal RAM) take TORCTL_STACK */
 #define TORCTL_START_STACK (8 * 1024)
 #define TORCTL_STOP_MS 10000
 
@@ -934,6 +937,10 @@ static void ctl_task(void *arg)
     }
     if (op == CTL_START) s_start_queued = false;
     xSemaphoreGive(s_ctl_mu);
+    if (op == CTL_STOP) {               /* PSRAM stack: never prov_confirm() (NVS) */
+        vTaskDeleteWithCaps(NULL);
+        return;
+    }
     if (s_prov_check) prov_confirm();
     vTaskDelete(NULL);
 }
@@ -949,8 +956,11 @@ static bool ctl(ctl_op_t op)
     }
     if (op == CTL_STOP) xSemaphoreTake(s_ctl_done, 0);
     uint32_t stack = op == CTL_START && s_prov == 1 ? TORCTL_START_STACK : TORCTL_STACK;
-    if (xTaskCreatePinnedToCore(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL,
-                                tskNO_AFFINITY) != pdPASS) {
+    BaseType_t made = op == CTL_STOP
+        ? xTaskCreatePinnedToCoreWithCaps(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL,
+                                          tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+        : xTaskCreatePinnedToCore(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL, tskNO_AFFINITY);
+    if (made != pdPASS) {
         ESP_LOGE(TAG, "no task for Tor's %s", op == CTL_STOP ? "stop" : "start");
         if (op == CTL_START) s_start_queued = false;
         return false;

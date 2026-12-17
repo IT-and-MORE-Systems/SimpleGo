@@ -30,6 +30,9 @@ CONFIG_SIMPLEGO_TOR_TASK_CORE=-1
 # decoder at priority 3 as well (they ran at idle priority before: the 12 KB/s)
 CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY=3
 CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY=3
+# Phone 19y: torstat (6 KB stack) polls Tor's phase and never touches
+# flash; the Phone sets no status callback. Its stack in PSRAM.
+CONFIG_SIMPLEGO_TOR_STATUS_STACK_PSRAM=y
 # Phone 19t: Tor's leak counters from lwIP (sg_netleaks.h)
 CONFIG_SIMPLEGO_NET_LEAK_COUNT=y
 

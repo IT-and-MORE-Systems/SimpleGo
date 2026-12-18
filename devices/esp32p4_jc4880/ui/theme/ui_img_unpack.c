@@ -106,16 +106,18 @@ static void recolour(uint8_t *px, size_t n)
     }
 }
 
+/* the decompressor state (about 11 KB, tinfl_init clears it before each use):
+ * one, in PSRAM, kept; every caller holds s_lock, so one is enough and no
+ * draw thread's 4 KB stack or the internal RAM carries it */
+static tinfl_decompressor *s_inf;
+
 static bool inflate(const img_t *e, uint8_t *out, size_t n)
 {
-    /* about 11 KB: not on a draw thread's 4 KB stack */
-    tinfl_decompressor *d = heap_caps_malloc(sizeof(*d), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!d) d = heap_caps_malloc(sizeof(*d), MALLOC_CAP_SPIRAM);
-    if (!d) return false;
-    tinfl_init(d);
+    if (!s_inf) s_inf = heap_caps_malloc(sizeof(*s_inf), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_inf) return false;
+    tinfl_init(s_inf);
     size_t in = e->z_size, got = n;
-    tinfl_status st = tinfl_decompress(d, e->z, &in, out, out, &got, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    heap_caps_free(d);
+    tinfl_status st = tinfl_decompress(s_inf, e->z, &in, out, out, &got, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
     return st == TINFL_STATUS_DONE && got == n;
 }
 

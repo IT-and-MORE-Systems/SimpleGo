@@ -68,6 +68,7 @@ typedef struct {
     int32_t x, y, w, h;         /* on the screen, at rest */
     uint16_t delay;
     uint8_t kind;
+    uint16_t tmul;              /* Phone 24a: a message's spring runs this fast (1/1024; 0: as it is) */
     /* PUSH: a message's scale pivot (its row's bottom corner) on the
      * screen; its scaled copy (sbuf) at (qx, qy) of qw x qh at scale qs */
     int32_t px, py;
@@ -681,18 +682,51 @@ static bool snap_el(lv_obj_t *obj, el_t *el)
     lv_obj_get_coords(obj, &a);
     int32_t ext = lv_obj_get_ext_draw_size(obj);
     el->buf = b;
-    /* only the part with pixels: the 32 px margin is mostly clear */
-    int32_t x0 = b->header.w, x1 = -1, y0 = b->header.h, y1 = -1;
-    for (int32_t y = 0; y < (int32_t)b->header.h; y++) {
-        const uint8_t *row = b->data + (size_t)y * b->header.stride;
-        for (int32_t x = 0; x < (int32_t)b->header.w; x++) {
-            if (row[x * 4 + 3] < 2) continue;
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-            if (y < y0) y0 = y;
-            y1 = y;
+    /* only the part with pixels: the 32 px margin is mostly clear. Phone 24a:
+     * found from the four edges inward (the margin's rows and columns, then
+     * the first row or column with a pixel), not over every pixel of the
+     * picture */
+    int32_t W = (int32_t)b->header.w, H = (int32_t)b->header.h;
+    size_t st = b->header.stride;
+#define PX_A(x, y) (b->data[(size_t)(y) * st + (size_t)(x) * 4 + 3] >= 2)
+    int32_t x0 = W, x1 = -1, y0 = H, y1 = -1;
+    for (int32_t y = 0; y < H && y0 == H; y++) {
+        for (int32_t x = 0; x < W; x++) {
+            if (PX_A(x, y)) {
+                y0 = y;
+                break;
+            }
         }
     }
+    if (y0 < H) {
+        for (int32_t y = H - 1; y >= y0 && y1 < 0; y--) {
+            for (int32_t x = 0; x < W; x++) {
+                if (PX_A(x, y)) {
+                    y1 = y;
+                    break;
+                }
+            }
+        }
+        for (int32_t x = 0; x < W && x1 < 0; x++) {
+            if (x0 == W) {
+                for (int32_t y = y0; y <= y1; y++) {
+                    if (PX_A(x, y)) {
+                        x0 = x;
+                        break;
+                    }
+                }
+            }
+        }
+        for (int32_t x = W - 1; x >= x0 && x1 < 0; x--) {
+            for (int32_t y = y0; y <= y1; y++) {
+                if (PX_A(x, y)) {
+                    x1 = x;
+                    break;
+                }
+            }
+        }
+    }
+#undef PX_A
     if (x1 < 0) x0 = y0 = x1 = y1 = 0;
     el->sx = x0;
     el->sy = y0;
@@ -731,6 +765,14 @@ static void snap_elements(ui_page_t *p)
     lv_obj_set_hidden(p->root, true);
 }
 
+/* a message's spring time at v (a push that has to end sooner than the
+ * spring settles runs it faster, see push_setup) */
+static inline int32_t el_msg_t(const el_t *el, int32_t v)
+{
+    int32_t t = v - (int32_t)ui_ms(el->delay);
+    return el->tmul ? (int32_t)((int64_t)t * el->tmul >> 10) : t;
+}
+
 /* element state at v: y offset and opacity (0..1024) */
 static void el_state(const el_t *el, int32_t v, bool reverse, int32_t *dy, int32_t *opa)
 {
@@ -739,7 +781,7 @@ static void el_state(const el_t *el, int32_t v, bool reverse, int32_t *dy, int32
             *dy = 0;
             *opa = EASE(prog(v, 300, 300));
         } else if (el->kind == UI_RISE_MSG || el->kind == UI_RISE_MSG_OUT) {
-            int32_t r = ui_spring_at(UI_SPRING_MSG, v - (int32_t)ui_ms(el->delay));
+            int32_t r = ui_spring_at(UI_SPRING_MSG, el_msg_t(el, v));
             *dy = 28 * (1024 - r) / 1024;
             *opa = EASE(prog(v, el->delay, 200));
         } else if (el->kind == UI_RISE_FADE) {
@@ -1179,11 +1221,13 @@ static void canvas_shown(void)
  * jump), so the CPU scales the message, bilinear, into its sbuf while the
  * PPA composes the pages (queued blends); the PPA then blends the copy. */
 #define MSG_S0      0.94f
+#define SCALE_PX_MAX    (60 * 1000)
+#define MSG_MIN_RUN 300         /* a message runs its spring at least this long before the push ends */
 
 static float el_scale(const el_t *el, int32_t v)
 {
     if (el->kind != UI_RISE_MSG && el->kind != UI_RISE_MSG_OUT) return 1.0f;
-    int32_t r = ui_spring_at(UI_SPRING_MSG, v - (int32_t)ui_ms(el->delay));
+    int32_t r = ui_spring_at(UI_SPRING_MSG, el_msg_t(el, v));
     return MSG_S0 + (1.0f - MSG_S0) * (float)r / 1024.0f;
 }
 
@@ -1240,42 +1284,27 @@ static void el_bleed(el_t *el)
     cache_out(b, y0, y1 - 1);
 }
 
-/* the message el at scale sc into its sbuf (the place at rest) */
-static void el_scale_draw(el_t *el, float sc)
+/* Phone 24a: the rows Ya..Yb-1 of the scaled copy: two source rows scaled
+ * across at a time (each once), then mixed down the column. The column
+ * table (s_sc_x, s_sc_f) is shared and read only. */
+typedef struct {
+    const el_t *el;
+    float sc;
+    int32_t X0, Y0, n, Ya, Yb;
+    uint32_t *row[2];
+} sc_job_t;
+
+static void scale_rows(const sc_job_t *j)
 {
+    const el_t *el = j->el;
     const lv_draw_buf_t *b = el->buf;
     lv_draw_buf_t *o = el->sbuf;
-    int32_t bw = b->header.w, bh = b->header.h, st = b->header.stride / 4, ost = o->header.stride / 4;
-    float P = (float)el->px, Q = (float)el->py;
-    /* the scaled block, a pixel around it for the mix's spread */
-    int32_t X0 = ifloor(P + ((float)el->x - P) * sc) - 1;
-    int32_t X1 = iceil(P + ((float)(el->x + el->w) - P) * sc) + 1;
-    int32_t Y0 = ifloor(Q + ((float)el->y - Q) * sc) - 1;
-    int32_t Y1 = iceil(Q + ((float)(el->y + el->h) - Q) * sc) + 1;
-    X1 = LV_MIN(X1, X0 + (int32_t)o->header.w);
-    Y1 = LV_MIN(Y1, Y0 + (int32_t)o->header.h);
-    int32_t n = X1 - X0;
-    if (n > SC_W) n = SC_W;
-    /* the snapshot's (0, 0) on the screen */
-    float ox = (float)(el->x - el->sx), oy = (float)(el->y - el->sy);
-    float inv = 1.0f / sc;
-    for (int32_t i = 0; i < n; i++) {
-        float u = P + ((float)(X0 + i) + 0.5f - P) * inv - 0.5f - ox;
-        int32_t x0 = ifloor(u);
-        int32_t f = (int32_t)((u - (float)x0) * 256.0f + 0.5f);
-        if (x0 < 0) {
-            x0 = 0;
-            f = 0;
-        } else if (x0 > bw - 2) {
-            x0 = bw - 2;
-            f = 256;
-        }
-        s_sc_x[i] = (uint16_t)x0;
-        s_sc_f[i] = (uint16_t)f;
-    }
-    int32_t tag[2] = { -1, -1 };
+    int32_t bh = b->header.h, st = b->header.stride / 4, ost = o->header.stride / 4;
+    float Q = (float)el->py, inv = 1.0f / j->sc;
+    float oy = (float)(el->y - el->sy);
+    int32_t n = j->n, tag[2] = { -1, -1 };
     const uint32_t *src = (const uint32_t *)b->data;
-    for (int32_t Y = Y0; Y < Y1; Y++) {
+    for (int32_t Y = j->Ya; Y < j->Yb; Y++) {
         float v = Q + ((float)Y + 0.5f - Q) * inv - 0.5f - oy;
         int32_t y0 = ifloor(v);
         uint32_t fy = (uint32_t)((v - (float)y0) * 256.0f + 0.5f);
@@ -1294,22 +1323,59 @@ static void el_scale_draw(el_t *el, float sc)
             int slot = r & 1;
             if (tag[slot] != r) {
                 const uint32_t *sr = src + (size_t)r * st;
-                uint32_t *d = s_sc_row[slot];
+                uint32_t *d = j->row[slot];
                 for (int32_t i = 0; i < n; i++) {
                     int32_t x = s_sc_x[i];
                     d[i] = lerp4(sr[x], sr[x + 1], s_sc_f[i]);
                 }
                 tag[slot] = r;
             }
-            h[k] = s_sc_row[slot];
+            h[k] = j->row[slot];
         }
-        uint32_t *d = (uint32_t *)o->data + (size_t)(Y - Y0) * ost;
+        uint32_t *d = (uint32_t *)o->data + (size_t)(Y - j->Y0) * ost;
         if (fy == 0) {
             memcpy(d, h[0], (size_t)n * 4);
         } else {
             for (int32_t i = 0; i < n; i++) d[i] = lerp4(h[0][i], h[1][i], fy);
         }
     }
+}
+
+/* the message el at scale sc into its sbuf (the place at rest) */
+static void el_scale_draw(el_t *el, float sc)
+{
+    const lv_draw_buf_t *b = el->buf;
+    lv_draw_buf_t *o = el->sbuf;
+    int32_t bw = b->header.w;
+    float P = (float)el->px, Q = (float)el->py;
+    /* the scaled block, a pixel around it for the mix's spread */
+    int32_t X0 = ifloor(P + ((float)el->x - P) * sc) - 1;
+    int32_t X1 = iceil(P + ((float)(el->x + el->w) - P) * sc) + 1;
+    int32_t Y0 = ifloor(Q + ((float)el->y - Q) * sc) - 1;
+    int32_t Y1 = iceil(Q + ((float)(el->y + el->h) - Q) * sc) + 1;
+    X1 = LV_MIN(X1, X0 + (int32_t)o->header.w);
+    Y1 = LV_MIN(Y1, Y0 + (int32_t)o->header.h);
+    int32_t n = X1 - X0;
+    if (n > SC_W) n = SC_W;
+    /* the snapshot's (0, 0) on the screen */
+    float ox = (float)(el->x - el->sx);
+    float inv = 1.0f / sc;
+    for (int32_t i = 0; i < n; i++) {
+        float u = P + ((float)(X0 + i) + 0.5f - P) * inv - 0.5f - ox;
+        int32_t x0 = ifloor(u);
+        int32_t f = (int32_t)((u - (float)x0) * 256.0f + 0.5f);
+        if (x0 < 0) {
+            x0 = 0;
+            f = 0;
+        } else if (x0 > bw - 2) {
+            x0 = bw - 2;
+            f = 256;
+        }
+        s_sc_x[i] = (uint16_t)x0;
+        s_sc_f[i] = (uint16_t)f;
+    }
+    sc_job_t all = { el, sc, X0, Y0, n, Y0, Y1, { s_sc_row[0], s_sc_row[1] } };
+    scale_rows(&all);
     el->qx = X0;
     el->qy = Y0;
     el->qw = n;
@@ -1414,7 +1480,9 @@ static void push_apply(int32_t v)
         float span = (float)LV_MAX(el->w, el->h);
         if (fabsf(sc - 1.0f) * span < 0.25f) continue;
         scaled[i] = true;
-        if (fabsf(sc - el->qs) * span < 0.1f) continue;
+        /* Phone 24a: the copy is made again when the scale moved 0.6 px of its
+         * size (not 0.1): the spring's late frames change by far less */
+        if (fabsf(sc - el->qs) * span < 0.6f) continue;
         el_scale_draw(el, sc);
     }
     s_tr.msg_us += esp_timer_get_time() - t;
@@ -1512,9 +1580,16 @@ static bool push_setup(ui_page_t *under, ui_page_t *over)
     /* queued blends, so the CPU scales the messages while they run */
     s_tr.push_q = q_ready();
     bool sc = s_tr.push_q && scale_ready();
+    uint32_t px_sum = 0;
     for (int i = 0; sc && i < s_tr.n_el; i++) {
         el_t *el = &s_tr.el[i];
         if (el->kind != UI_RISE_MSG && el->kind != UI_RISE_MSG_OUT) continue;
+        /* Phone 24a: the CPU scales this many pixels in a frame at most (the
+         * newest messages first, as they come in); the next ones fly in with
+         * their rise and fade only. Each scaled frame costs about 13 ms of
+         * CPU per 100 000 px, which is what held the push at 42 fps. */
+        px_sum += (uint32_t)(el->w * el->h);
+        if (px_sum > SCALE_PX_MAX) continue;
         /* a little larger: the spring overshoots */
         el->sbuf = ui_big_buf((uint32_t)el->w + 6, (uint32_t)el->h + 6, LV_COLOR_FORMAT_ARGB8888);
         if (!el->sbuf) continue;
@@ -1522,10 +1597,24 @@ static bool push_setup(ui_page_t *under, ui_page_t *over)
         el_bleed(el);
     }
     uint32_t total = ui_ms(s_tr.buf_plabel ? 580 : 560);
+    /* Phone 24a: the push is as long as the page's slide. The messages come
+     * in from the first at 120 ms, 40 ms apart, each with the msg spring;
+     * what would end later starts no later than MSG_MIN_RUN before the end
+     * and runs its spring faster, so the last 1-2 px of its settling (under
+     * a pixel at the end) are all that is cut */
+    for (int i = 0; i < s_tr.n_el; i++) {
+        el_t *el = &s_tr.el[i];
+        if (el->kind != UI_RISE_MSG && el->kind != UI_RISE_MSG_OUT) continue;
+        uint32_t nom = s_tr.buf_plabel ? 580 : 560;
+        if (el->delay + MSG_MIN_RUN > nom) el->delay = (uint16_t)(nom - MSG_MIN_RUN);
+        uint32_t room = total - ui_ms(el->delay), sp = ui_spring_ms(UI_SPRING_MSG);
+        if (sp > room && room) el->tmul = (uint16_t)LV_MIN(65535u, (sp * 1024u + room - 1) / room);
+    }
     for (int i = 0; i < s_tr.n_el; i++) {
         bool item = s_tr.el[i].kind == UI_RISE_ITEM;
         uint32_t end = ui_ms(s_tr.el[i].delay) +
                        LV_MAX(ui_spring_ms(item ? UI_SPRING_ITEM : UI_SPRING_MSG), ui_ms(item ? 240 : 200));
+        if (s_tr.el[i].tmul) end = total;       /* its spring was made to fit */
         if (end > total) total = end;
     }
     s_tr.total = total;
@@ -3013,6 +3102,7 @@ static void tr_done(lv_anim_t *a)
 }
 
 static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox, int32_t oy, int snap_ms);
+static int s_dbg_el, s_dbg_un, s_dbg_ov;        /* Phone 24a: where the snapshots' time goes (ms) */
 
 /* under: the page that stays below; over: the page that moves or opens
  * (the new page when opening, the leaving page when closing). */
@@ -3036,12 +3126,18 @@ static bool tr_start(ui_tr_t tr, bool reverse, ui_page_t *under, ui_page_t *over
     bool bare = (tr != UI_TR_PUSH && tr != UI_TR_COVER) || (!reverse && over->n_rise > 0);
     /* the page whose elements rise in (opening) or sink (closing) */
     snap_elements(bare ? over : NULL);
+    int64_t t_el = esp_timer_get_time();
     /* PUSH between two pages with a plate: the plate stays (push_plate) */
     bool plates = tr == UI_TR_PUSH && under->plate && over->plate && plate_y(under) == plate_y(over);
     /* the list of the page shown comes in row by row: its image without them */
     if (show && show->rows_box) rows_snap(show, show->rows_box);
     s_tr.buf_under = snap(under, has_dock(under) && !s_tr.dock_live, false, plates);
+    int64_t t_un = esp_timer_get_time();
     s_tr.buf_over = snap(over, has_dock(over) && !s_tr.dock_live, bare, plates);
+    int64_t t_ov = esp_timer_get_time();
+    s_dbg_el = (int)((t_el - t_snap) / 1000);
+    s_dbg_un = (int)((t_un - t_el) / 1000);
+    s_dbg_ov = (int)((t_ov - t_un) / 1000);
     rows_bare_snap(show, has_dock(show) && !s_tr.dock_live);
     rows_unbare();
     if (tr == UI_TR_PUSH && reverse && !s_tr.dock_live &&
@@ -4062,6 +4158,7 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
 {
     ui_tr_t tr = s_tr.tr;
     bool reverse = s_tr.reverse;
+    int64_t t_go = esp_timer_get_time();
     /* the layer takes every touch while it runs; the canvas covers the
      * screen, so neither the layer nor the screen draws a ground */
     s_tr.layer = ui_box(s_screen);
@@ -4113,8 +4210,9 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
     s_tr.t0 = esp_timer_get_time();
     if (s_lr.on) s_lr.t0 = s_tr.t0 + (int64_t)(tr == UI_TR_REVEAL ? s_tr.total : ui_ms(ROW_IN_PUSH)) * 1000;
     lv_anim_start(&a);
-    ESP_LOGI(TAG, "transition %d%s: snapshots %d ms, %d element(s)", tr, reverse ? " back" : "", snap_ms,
-             s_tr.n_el);
+    ESP_LOGI(TAG, "transition %d%s: snapshots %d ms (elements %d, old page %d, new page %d), setup %d ms, %d element(s)",
+             tr, reverse ? " back" : "", snap_ms, s_dbg_el, s_dbg_un, s_dbg_ov,
+             (int)((esp_timer_get_time() - t_go) / 1000), s_tr.n_el);
     return true;
 }
 

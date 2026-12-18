@@ -48,6 +48,11 @@ void ui_bcache_view(lv_obj_t *list);
 /* every picture freed and zeroed (the lock, the Tor start screen) */
 void ui_bcache_free_all(void);
 
+/** Phone 24a: Standby. paused: every picture is freed and zeroed and none is
+ *  made while it lasts; not paused: they are made again as the list shows
+ *  them (the conversation stays as it is). */
+void ui_bcache_pause(bool paused);
+
 /* tests: pictures used or not (A/B frame checks), and what is held */
 void ui_bcache_enable(bool on);
 void ui_bcache_report(void);

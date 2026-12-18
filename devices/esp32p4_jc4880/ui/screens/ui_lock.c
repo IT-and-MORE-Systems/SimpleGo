@@ -517,6 +517,7 @@ void ui_lock_standby(void)
     ui_clip_wipe();                 /* Phone 18f: the copy does not outlive a Standby */
     /* the pages stay, held: they take the messages but show nothing */
     ui_nav_hold(true);
+    ui_bcache_pause(true);          /* Phone 24a: the bubble pictures (plaintext) zeroed, none made meanwhile */
     calc_show_now();
     /* after every lock the vault opens at its home (Sascha 2026-12-11) */
     ui_nav_drop_from(vault_page);
@@ -566,6 +567,7 @@ static void standby_open_async(void *arg)
     (void)arg;
     ESP_LOGI(TAG, "standby: open after %lld ms", (long long)((esp_timer_get_time() - s_t0) / 1000));
     ui_nav_hold(false);
+    ui_bcache_pause(false);
     s_unread = 0;
     lv_draw_buf_t *img = ui_nav_snap_obj(s_root);
     lv_obj_set_hidden(s_root, true);
@@ -590,6 +592,7 @@ static void wipe_async(void *arg)
 {
     int64_t t = esp_timer_get_time();
     ui_bcache_view(NULL);           /* Phone 19i: the bubble pictures (plaintext) zeroed */
+    ui_bcache_pause(false);         /* Phone 24a: a Standby that ends in a teardown */
     ui_nav_wipe();
     ui_emoji_profile_close();       /* Recent stored; the images derived for texts freed */
     ui_clip_wipe();                 /* Phone 19j: the copied address */

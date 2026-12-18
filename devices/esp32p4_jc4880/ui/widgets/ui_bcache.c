@@ -82,6 +82,7 @@ static bc_t *s_all;
 static lv_obj_t *s_list;
 static lv_timer_t *s_timer;
 static bool s_off;                      /* tests: pictures not used */
+static bool s_paused;                   /* Phone 24a: Standby: no picture is held or made */
 static bool s_snap;                     /* a picture is being drawn: the bubble draws itself */
 static size_t s_bytes;
 static int32_t s_last_scroll;
@@ -564,7 +565,7 @@ static bool evict_farthest(const lv_area_t *v, int32_t near)
 static void tick(lv_timer_t *t)
 {
     (void)t;
-    if (!s_list || s_off || !s_units) return;
+    if (!s_list || s_off || s_paused || !s_units) return;
     if (ui_nav_busy()) return;          /* a page moves: its rows are pictures of their own */
     ui_page_t *top = ui_nav_top();
     lv_obj_t *o = s_list;
@@ -704,6 +705,12 @@ void ui_bcache_view(lv_obj_t *list)
     }
     if (!s_timer) s_timer = lv_timer_create(tick, TICK_MS, NULL);
     else lv_timer_resume(s_timer);
+}
+
+void ui_bcache_pause(bool paused)
+{
+    s_paused = paused;
+    if (paused) ui_bcache_free_all();
 }
 
 void ui_bcache_free_all(void)

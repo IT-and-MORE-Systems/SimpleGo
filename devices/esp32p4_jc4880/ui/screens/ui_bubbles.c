@@ -960,11 +960,12 @@ static bool q_slide(lv_obj_t *qr, bool open)
     if (open) {
         /* the rows below the row's place slide down by its height; the row itself comes out from under its cell */
         b[n++] = (ui_band_t){ .y0 = Y, .y1 = B, .dy0 = 0, .dy1 = Q, .clip0 = Y, .clip1 = B, .curve = UI_BAND_PAGE };
+        /* it fades in over the 180 ms (the template's opacity): darkened towards the ground, going to none */
         b[n++] = (ui_band_t){ .y0 = Y, .y1 = Q1, .dy0 = (int16_t)-Q, .dy1 = 0, .clip0 = Y, .clip1 = Q1,
-                              .from_new = true, .curve = UI_BAND_PAGE };
+                              .veil0 = 255, .veil1 = 0, .from_new = true, .curve = UI_BAND_PAGE };
     } else {
         b[n++] = (ui_band_t){ .y0 = Y, .y1 = Q1, .dy0 = 0, .dy1 = (int16_t)-Q, .clip0 = Y, .clip1 = Q1,
-                              .curve = UI_BAND_PAGE };
+                              .veil0 = 0, .veil1 = 255, .curve = UI_BAND_PAGE };
         if (Q1 < B) {
             b[n++] = (ui_band_t){ .y0 = Q1, .y1 = B, .dy0 = 0, .dy1 = (int16_t)-Q, .clip0 = Y, .clip1 = B,
                                   .curve = UI_BAND_PAGE };

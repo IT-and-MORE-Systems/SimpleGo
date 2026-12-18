@@ -1150,6 +1150,28 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_FWD_NONE]        = { "No contact to forward to", "Kein Kontakt zum Weiterleiten" },
     [S_ACT_FAILED]      = { "Not sent. Try again when connected.", "Nicht gesendet. Mit Verbindung erneut versuchen." },
     [S_REACT_MAX]       = { "Up to 3 reactions", "Höchstens 3 Reaktionen" },
+    /* Phone 23c: chat functions that stay on the device */
+    [S_MENU_MARK_UNREAD] = { "Mark as unread", "Als ungelesen markieren" },
+    [S_MENU_VERIFY]     = { "Verify security code", "Sicherheitscode prüfen" },
+    [S_MENU_CLEAR]      = { "Clear history", "Verlauf leeren" },
+    [S_CLEAR_TITLE]     = { "Clear history with %s?", "Verlauf mit %s leeren?" },
+    [S_CLEAR_TEXT]      = { "All messages of this chat are deleted from this device, also those not sent yet. Files stay in the Vault. Your contact keeps their copy.\nThis cannot be undone.",
+                            "Alle Nachrichten dieses Chats werden von diesem Gerät gelöscht, auch noch nicht gesendete. Dateien bleiben im Tresor. Dein Kontakt behält seine Kopie.\nDas lässt sich nicht rückgängig machen." },
+    [S_CLEAR]           = { "Clear", "Leeren" },
+    [S_CLEARED]         = { "History cleared", "Verlauf geleert" },
+    [S_SC_TITLE]        = { "Security code", "Sicherheitscode" },
+    [S_SC_INFO]         = { "Compare this code with the one on %s's device, or scan theirs. If both are the same, nobody sits between you.",
+                            "Vergleiche diesen Code mit dem auf dem Gerät von %s oder scanne dessen Code. Sind beide gleich, sitzt niemand dazwischen." },
+    [S_SC_MAKING]       = { "Making the code ...", "Code wird erstellt ..." },
+    [S_SC_NONE]         = { "No code yet. The connection is not complete.", "Noch kein Code. Die Verbindung ist noch nicht fertig." },
+    [S_SC_VERIFY]       = { "Mark as verified", "Als verifiziert markieren" },
+    [S_SC_UNVERIFY]     = { "Remove verified mark", "Markierung entfernen" },
+    [S_SC_VERIFIED]     = { "Verified", "Verifiziert" },
+    [S_SC_NOT_VERIFIED] = { "Not verified", "Nicht verifiziert" },
+    [S_SC_SET]          = { "Marked as verified", "Als verifiziert markiert" },
+    [S_SC_UNSET]        = { "Verified mark removed", "Markierung entfernt" },
+    [S_SC_FAILED]       = { "Not stored. Try again.", "Nicht gespeichert. Noch einmal versuchen." },
+    [S_CT_CAP_SEC]      = { "SECURITY", "SICHERHEIT" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

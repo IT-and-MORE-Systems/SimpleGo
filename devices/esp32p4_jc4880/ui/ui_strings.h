@@ -615,6 +615,10 @@ typedef enum {
     /* Phone 23b: replies, edits, deletions for everyone, reactions, forwards */
     S_MENU_REPLY, S_MENU_EDIT, S_MENU_FORWARD, S_FORWARDED, S_YOU, S_REPLY_TO, S_EDITING,
     S_MSG_DEL_ALL, S_MSG_DEL_CHOOSE, S_FWD_T, S_FWD_DONE, S_FWD_NONE, S_ACT_FAILED, S_REACT_MAX,
+    /* Phone 23c: chat functions that stay on the device */
+    S_MENU_MARK_UNREAD, S_MENU_VERIFY, S_MENU_CLEAR, S_CLEAR_TITLE, S_CLEAR_TEXT, S_CLEAR, S_CLEARED,
+    S_SC_TITLE, S_SC_INFO, S_SC_MAKING, S_SC_NONE, S_SC_VERIFY, S_SC_UNVERIFY, S_SC_VERIFIED, S_SC_NOT_VERIFIED,
+    S_SC_SET, S_SC_UNSET, S_SC_FAILED, S_CT_CAP_SEC,
     S_COUNT
 } ui_str_t;
 

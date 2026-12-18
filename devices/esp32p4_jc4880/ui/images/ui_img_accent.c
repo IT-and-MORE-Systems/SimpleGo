@@ -230,5 +230,8 @@ lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N] = {
     &ui_img_m20_reply,
     &ui_img_m20_edit,
     &ui_img_m20_forward,
+    &ui_img_m20_unread,
+    &ui_img_m20_clear,
+    &ui_img_m20_verify,
     &ui_img_sheen,
 };

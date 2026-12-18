@@ -1137,6 +1137,10 @@ TPL_ICONS = {
     'home': '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5"/>',
     'm_read': '<path d="M2.5 12.5l4.5 4.5L17 7M12.5 16.5l.5.5L22 8"/>',
     'm_person': '<circle cx="12" cy="8" r="3.8"/><path d="M5 20c.9-3.8 3.6-5.6 7-5.6s6.1 1.8 7 5.6"/>',
+    # Phone 23c: Mark as unread (a letter), Clear history (an eraser)
+    'm_unread': '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4.5 8l7.5 5.5L19.5 8"/>',
+    'm_clear': '<path d="M4.6 14.2l8.1-8.1a2.2 2.2 0 013.1 0l3 3a2.2 2.2 0 010 3.1L11.6 19H8.4L4.6 15.2a1.1 1.1 0 010-1z"/>'
+               '<path d="M8.6 10.2l6.2 6.2M12.5 19H20"/>',
 }
 MENU_RED = (0xF2, 0x64, 0x5A)      # Phone 23: the long-press menus' Delete
 TPL_RING_BACK = (0x6B, 0x54, 0x18)
@@ -1207,7 +1211,8 @@ def tpl_images():
     # Phone 23: the long-press menus' entries, 20 u #EACB6B, Delete in #F2645A
     for name, icon in (('space', 'spaces'), ('read', 'm_read'), ('person', 'm_person'), ('copy', 'copy'),
                        ('info', 'info'), ('select', 'r_check'), ('reply', 'reply'), ('edit', 'pencil'),
-                       ('forward', 'forward')):
+                       ('forward', 'forward'), ('unread', 'm_unread'), ('clear', 'm_clear'),
+                       ('verify', 'shield_check')):
         out.append((f'ui_img_m20_{name}', tpl_icon(icon, 20, GOLD_SOFT, glow=False, stroke=1.8 * 20 / 24),
                     f'Long-press menu: {name}'))
     out.append(('ui_img_m20_trash', tpl_icon('trash18', 20, MENU_RED, glow=False, stroke=1.8 * 20 / 24),

@@ -68,7 +68,7 @@ static const char *TAG = "UI_BCACHE";
 typedef struct bc_s {
     struct bc_s *next;
     lv_image_dsc_t img;                 /* the copy task's source: names this entry */
-    lv_obj_t *obj, *corner;
+    lv_obj_t *obj, *corner, *corner2;   /* Phone 24: a block has up to two corner pieces */
     int32_t w, h, r;                    /* the size the tiles are for; the corner square */
     uint16_t ntiles;
     uint8_t **tile;                     /* RGB888, w * 3 per row, NULL: not made */
@@ -190,17 +190,20 @@ static void shape_draw(bc_t *c, lv_layer_t *layer, bool squares)
     lv_draw_rect_dsc_init(&d);
     d.base.layer = layer;
     lv_obj_init_draw_rect_dsc(b, LV_PART_MAIN, &d);
-    lv_draw_rect_dsc_t dk;
-    lv_obj_t *k = c->corner && !lv_obj_is_hidden(c->corner) ? c->corner : NULL;
-    if (k) {
-        lv_draw_rect_dsc_init(&dk);
-        dk.base.layer = layer;
-        lv_obj_init_draw_rect_dsc(k, LV_PART_MAIN, &dk);
+    lv_obj_t *kk[2] = { c->corner, c->corner2 };
+    lv_draw_rect_dsc_t dk[2];
+    for (int j = 0; j < 2; j++) {
+        if (kk[j] && lv_obj_is_hidden(kk[j])) kk[j] = NULL;
+        if (!kk[j]) continue;
+        lv_draw_rect_dsc_init(&dk[j]);
+        dk[j].base.layer = layer;
+        lv_obj_init_draw_rect_dsc(kk[j], LV_PART_MAIN, &dk[j]);
     }
     lv_area_t co = b->coords, clip0 = layer->_clip_area;
     if (!squares) {
         lv_draw_rect(layer, &d, &co);
-        if (k) lv_draw_rect(layer, &dk, &k->coords);
+        for (int j = 0; j < 2; j++)
+            if (kk[j]) lv_draw_rect(layer, &dk[j], &kk[j]->coords);
         return;
     }
     int32_t r = c->r;
@@ -215,7 +218,8 @@ static void shape_draw(bc_t *c, lv_layer_t *layer, bool squares)
         if (!lv_area_intersect(&in, &clip0, &sq[i])) continue;
         layer->_clip_area = in;
         lv_draw_rect(layer, &d, &co);
-        if (k && lv_area_is_on(&k->coords, &in)) lv_draw_rect(layer, &dk, &k->coords);
+        for (int j = 0; j < 2; j++)
+            if (kk[j] && lv_area_is_on(&kk[j]->coords, &in)) lv_draw_rect(layer, &dk[j], &kk[j]->coords);
     }
     layer->_clip_area = clip0;
 }
@@ -636,7 +640,7 @@ static void tick(lv_timer_t *t)
 
 /* ---- API ---- */
 
-void ui_bcache_attach(lv_obj_t *bubble, lv_obj_t *corner)
+void ui_bcache_attach2(lv_obj_t *bubble, lv_obj_t *corner, lv_obj_t *corner2)
 {
     if (!bubble) return;
     units_init();
@@ -645,11 +649,17 @@ void ui_bcache_attach(lv_obj_t *bubble, lv_obj_t *corner)
     if (!c) return;
     c->obj = bubble;
     c->corner = corner;
+    c->corner2 = corner2;
     c->next = s_all;
     s_all = c;
     lv_obj_add_event_cb(bubble, bc_draw, LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS, c);
     lv_obj_add_event_cb(bubble, bc_sized, LV_EVENT_SIZE_CHANGED, c);
     lv_obj_add_event_cb(bubble, bc_deleted, LV_EVENT_DELETE, c);
+}
+
+void ui_bcache_attach(lv_obj_t *bubble, lv_obj_t *corner)
+{
+    ui_bcache_attach2(bubble, corner, NULL);
 }
 
 void ui_bcache_dirty(lv_obj_t *bubble)

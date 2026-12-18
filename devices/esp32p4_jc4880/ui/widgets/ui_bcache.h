@@ -27,6 +27,10 @@
  * corner: the small corner piece drawn over one of its corners, or NULL */
 void ui_bcache_attach(lv_obj_t *bubble, lv_obj_t *corner);
 
+/* Phone 24: a block with up to two corner pieces (the tail's, and the
+ * top one a shield sits on) */
+void ui_bcache_attach2(lv_obj_t *bubble, lv_obj_t *corner, lv_obj_t *corner2);
+
 /* what the bubble shows changed (a tick, a status): its pictures go */
 void ui_bcache_dirty(lv_obj_t *bubble);
 

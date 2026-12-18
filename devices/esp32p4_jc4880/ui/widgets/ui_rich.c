@@ -43,7 +43,8 @@ static const uint32_t s_tint[] = { 0, 0xFF6B6B, 0x5CD685, 0x6CB2FF, 0xF5D547, 0x
 #define CODE_OPA_OWN    26          /* black over the accent bubble */
 
 enum { F_BODY, F_ITALIC, F_BOLD, F_SMALL, F_MONO, F_H1, F_H2, F_H3, F_N };
-static const uint8_t s_lh[F_N] = { 22, 22, 22, 18, 20, 34, 29, 25 };
+/* Phone 24: the body is Inter 15 on 20 (the new bubbles) */
+static const uint8_t s_lh[F_N] = { 20, 20, 20, 18, 20, 34, 29, 25 };
 
 #define FR_STRIKE   0x01
 #define FR_UNDER    0x02
@@ -955,7 +956,7 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
     }
     if (r && r->text && l.span && l.done && l.secret && l.look && l.atom && l.line && l.tmp) {
         static const lv_font_t *const base[F_N] = {
-            &ui_font_inter_400_16, &ui_font_inter_400i_16, &ui_font_inter_600_16, &ui_font_inter_400_13,
+            &ui_font_inter_400_15, &ui_font_inter_400i_15, &ui_font_inter_600_15, &ui_font_inter_400_13,
             &ui_font_mono_400_14, &ui_font_sg_600_26, &ui_font_sg_600_22, &ui_font_sg_600_19,
         };
         for (int i = 0; i < F_N; i++) r->font[i] = ui_emoji_font(base[i]);

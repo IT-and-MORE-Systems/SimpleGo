@@ -100,7 +100,7 @@ SIZES = {
     'inter_600': [(11, TEXT_RANGES),                       # Phone 24: the day separator
                   (12, TEXT_RANGES), (13, TEXT_RANGES), (14, TEXT_RANGES),   # 12: palette sections
                   (15, TEXT_RANGES), (16, TEXT_RANGES), (17, TEXT_RANGES)],
-    'inter_400i': [(16, TEXT_RANGES)],                     # Phone 19j: italic in bubbles
+    'inter_400i': [(15, TEXT_RANGES), (16, TEXT_RANGES)],                     # Phone 19j: italic in bubbles
     'mono_400': [(14, TEXT_RANGES)],                        # Phone 19j: code in bubbles
     'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES),
                (100, TOR_CLOCK_RANGES)],                    # Phone 19d: the Tor start screen's countdown

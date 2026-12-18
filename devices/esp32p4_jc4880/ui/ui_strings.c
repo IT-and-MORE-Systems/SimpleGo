@@ -1135,6 +1135,10 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_MSG_DEL_N_T]     = { "Delete %d messages?", "%d Nachrichten löschen?" },
     [S_MSG_DEL_N_TEXT]  = { "They are removed from this device only.\nYour contact keeps them.",
                             "Sie werden nur von diesem Gerät gelöscht.\nBeim Kontakt bleiben sie." },
+    /* Phone 24: the new conversation bubbles */
+    [S_MENU_REACT]      = { "React", "Reagieren" },
+    [S_QUOTE_OPEN]      = { "Show the original", "Original zeigen" },
+    [S_QUOTE_GONE]      = { "The original message is no longer in this chat.", "Die Originalnachricht ist nicht mehr in diesem Chat." },
     [S_MENU_REPLY]      = { "Reply", "Antworten" },
     [S_MENU_EDIT]       = { "Edit", "Bearbeiten" },
     [S_MENU_FORWARD]    = { "Forward", "Weiterleiten" },

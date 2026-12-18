@@ -20,6 +20,7 @@
  */
 #include <math.h>
 #include "ui_msg_menu.h"
+#include "misc/lv_area_private.h"        /* lv_area_intersect */
 #include "ui_screens.h"
 #include "ui_spring.h"
 #include "ui_home.h"
@@ -46,6 +47,7 @@ static const char *TAG = "UI_MENU";
 #define DIM_OPA         128         /* as the section row dims the list */
 #define HEAD_H          76          /* the conversation's header */
 #define BAR_H           64
+#define LIFT_MAX        (256 * 1024)    /* Phone 24a: the lifted picture never takes more */
 #define BOX_W           220
 #define BOX_R           16
 #define ROW_H           48
@@ -79,7 +81,8 @@ typedef enum { A_REPLY, A_COPY, A_EDIT, A_FORWARD, A_INFO, A_SELECT, A_DELETE, A
 static struct {
     ui_page_t *page;
     lv_obj_t *ov, *box, *rbar;
-    lv_draw_buf_t *pic;         /* the lifted bubble */
+    lv_draw_buf_t *pic;         /* the lifted bubble (NULL: it lifts live, see open_menu_ex) */
+    lv_draw_buf_t *corner[4];   /* live lift: the dim where a corner of the message is round */
     int action;                 /* runs once the menu is gone, -1 none */
     lv_timer_t *after;
     msg_t m;                    /* the message, its own copy */
@@ -120,6 +123,10 @@ static void text_free(msg_t *m)
 
 static void pic_free(void)
 {
+    for (int i = 0; i < 4; i++) {
+        if (s.corner[i]) lv_draw_buf_destroy(s.corner[i]);
+        s.corner[i] = NULL;
+    }
     if (!s.pic) return;
     memset(s.pic->data, 0, s.pic->data_size);
     lv_draw_buf_destroy(s.pic);
@@ -492,6 +499,53 @@ static void pic_mask(lv_draw_buf_t *b, const int32_t r[4])
     }
 }
 
+/* Phone 24a, a live lift: the dim lies around the lifted part (four bars),
+ * and in a round corner of the message as the picture's own alpha would:
+ * a small picture (r u square) of the dim, clear inside the circle */
+static void dim_rect(lv_obj_t *ov, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    if (w <= 0 || h <= 0) return;
+    lv_obj_t *d = ui_box(ov);
+    lv_obj_set_pos(d, x, y);
+    lv_obj_set_size(d, w, h);
+    lv_obj_set_style_bg_color(d, UI_COL(UI_C_DIM), 0);
+    lv_obj_set_style_bg_opa(d, DIM_OPA, 0);
+}
+
+static void dim_around(lv_obj_t *ov, const lv_area_t *va, int32_t bottom, const int32_t r[4], const lv_area_t *ba)
+{
+    int32_t vh = lv_area_get_height(va);
+    dim_rect(ov, 0, 0, UI_W, va->y1);
+    dim_rect(ov, 0, va->y2 + 1, UI_W, bottom - va->y2 - 1);
+    dim_rect(ov, 0, va->y1, va->x1, vh);
+    dim_rect(ov, va->x2 + 1, va->y1, UI_W - va->x2 - 1, vh);
+    for (int c = 0; c < 4; c++) {
+        int32_t R = r[c];
+        bool left = c == 0 || c == 3, top = c == 0 || c == 1;
+        bool at = (left ? va->x1 == ba->x1 : va->x2 == ba->x2) && (top ? va->y1 == ba->y1 : va->y2 == ba->y2);
+        if (R <= 0 || !at) continue;
+        lv_draw_buf_t *b = lv_draw_buf_create((uint32_t)R, (uint32_t)R, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+        if (!b) continue;
+        float cx = left ? (float)R : 0.0f, cy = top ? (float)R : 0.0f;
+        for (int32_t y = 0; y < R; y++) {
+            uint8_t *row = (uint8_t *)b->data + (size_t)y * b->header.stride;
+            for (int32_t x = 0; x < R; x++) {
+                float dx = cx - ((float)x + 0.5f), dy = cy - ((float)y + 0.5f);
+                float cov = (float)R - sqrtf(dx * dx + dy * dy) + 0.5f;
+                cov = cov < 0.0f ? 0.0f : cov > 1.0f ? 1.0f : cov;
+                row[x * 4 + 0] = (uint8_t)(UI_C_DIM & 0xFF);
+                row[x * 4 + 1] = (uint8_t)((UI_C_DIM >> 8) & 0xFF);
+                row[x * 4 + 2] = (uint8_t)((UI_C_DIM >> 16) & 0xFF);
+                row[x * 4 + 3] = (uint8_t)((float)DIM_OPA * (1.0f - cov) + 0.5f);
+            }
+        }
+        s.corner[c] = b;
+        lv_obj_t *im = lv_image_create(ov);
+        lv_image_set_src(im, b);
+        lv_obj_set_pos(im, left ? va->x1 : va->x2 + 1 - R, top ? va->y1 : va->y2 + 1 - R);
+    }
+}
+
 static void open_menu_ex(lv_obj_t *b, bool bar_only)
 {
     msg_t *m = msg_of(b);
@@ -514,24 +568,45 @@ static void open_menu_ex(lv_obj_t *b, bool bar_only)
     s.m = *m;
     s.m.text = text_dup(m->text ? m->text : "", m->len);
     memcpy(s.rr, lk.r, sizeof(s.rr));
-    if (!lk.whole) {
-        lv_obj_set_style_bg_color(lift, UI_COL(lk.ground), 0);
-        lv_obj_set_style_bg_opa(lift, LV_OPA_COVER, 0);
+    /* Phone 24a: what the screen shows of the message is all the lift is
+     * made of. A message that shows whole and whose picture stays within
+     * LIFT_MAX is lifted as a picture (it may move up or down to make room
+     * for the actions); a longer or a cut-off one lifts live: it stays
+     * where it is, the chat around it dims, and no picture is taken */
+    lv_area_t seen = { la.x1, la.y1, la.x2, LV_MIN(la.y2, bottom - 1) }, vis;
+    bool shows = lv_area_intersect(&vis, &ba, &seen);
+    bool whole_in = shows && vis.x1 == ba.x1 && vis.y1 == ba.y1 && vis.x2 == ba.x2 && vis.y2 == ba.y2;
+    uint32_t pic_bytes = shows ? (uint32_t)lv_area_get_width(&vis) * (uint32_t)lv_area_get_height(&vis) * 4 : 0;
+    bool live = !whole_in || pic_bytes > LIFT_MAX;
+    if (!live) {
+        if (!lk.whole) {
+            lv_obj_set_style_bg_color(lift, UI_COL(lk.ground), 0);
+            lv_obj_set_style_bg_opa(lift, LV_OPA_COVER, 0);
+        }
+        s.pic = lv_snapshot_take(lift, LV_COLOR_FORMAT_ARGB8888);
+        if (!lk.whole) {
+            lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_COLOR, 0);
+            lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_OPA, 0);
+        }
+        if (s.pic) pic_mask(s.pic, lk.r);
+        else live = true;
     }
-    s.pic = lv_snapshot_take(lift, LV_COLOR_FORMAT_ARGB8888);
-    if (!lk.whole) {
-        lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_COLOR, 0);
-        lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_OPA, 0);
-    }
-    if (s.pic) pic_mask(s.pic, lk.r);
+    ESP_LOGI(TAG, "lift: %s, %ld x %ld u, %u KB", live ? "live (no picture)" : "picture",
+             (long)lv_area_get_width(shows ? &vis : &ba), (long)lv_area_get_height(shows ? &vis : &ba),
+             live ? 0u : (unsigned)(s.pic->data_size / 1024));
+    lv_area_t va = live && shows ? vis : ba;       /* the part that is lifted */
 
     lv_obj_t *ov = ui_box(p->root);
     s.ov = ov;
     lv_obj_set_ignore_layout(ov, true);
     lv_obj_set_size(ov, UI_W, bottom);
     lv_obj_set_pos(ov, 0, 0);
-    lv_obj_set_style_bg_color(ov, UI_COL(UI_C_DIM), 0);
-    lv_obj_set_style_bg_opa(ov, DIM_OPA, 0);
+    if (!live) {
+        lv_obj_set_style_bg_color(ov, UI_COL(UI_C_DIM), 0);
+        lv_obj_set_style_bg_opa(ov, DIM_OPA, 0);
+    } else {
+        dim_around(ov, &va, bottom, lk.r, &ba);
+    }
     lv_obj_set_clickable(ov, true);
     lv_obj_add_event_cb(ov, dim_tapped, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ov, ov_deleted, LV_EVENT_DELETE, NULL);
@@ -596,19 +671,24 @@ static void open_menu_ex(lv_obj_t *b, bool bar_only)
      * moves up or down (its picture; the chat stays); only a message about
      * as tall as the chat keeps the old way: the actions over it, the bar
      * over them */
-    int32_t bh = lv_area_get_height(&ba), rbh = bar ? RBAR_H + GAP : 0;
+    int32_t bh = lv_area_get_height(&va), rbh = bar ? RBAR_H + GAP : 0;
     int32_t y, ry = 0, shift = 0;
-    if (rbh + bh + GAP + h <= low - hi0) {
-        if (ba.y1 - rbh < hi0) shift = hi0 - (ba.y1 - rbh);
-        if (ba.y2 + 1 + shift + GAP + h > low) shift = low - (ba.y2 + 1 + GAP + h);
-        y = ba.y2 + 1 + shift + GAP;
-        ry = ba.y1 + shift - GAP - RBAR_H;
+    bool fits = rbh + bh + GAP + h <= low - hi0;
+    if (fits) {
+        if (va.y1 - rbh < hi0) shift = hi0 - (va.y1 - rbh);
+        if (va.y2 + 1 + shift + GAP + h > low) shift = low - (va.y2 + 1 + GAP + h);
+        if (live && shift) fits = false;        /* a live lift stays where it is */
+    }
+    if (fits) {
+        y = va.y2 + 1 + shift + GAP;
+        ry = va.y1 + shift - GAP - RBAR_H;
     } else {
         int32_t top = LV_MAX(ba.y1, la.y1), end = LV_MIN(ba.y2 + 1, la.y2 + 1);
         y = end + GAP;
         if (y + h > low) y = top - GAP - h;
         if (y < hi0) y = low - h;               /* a bubble as tall as the chat: over it */
         ry = LV_MAX(hi0, y - GAP - RBAR_H);
+        shift = 0;
     }
     if (shift) {
         if (im) lv_obj_set_y(im, ba.y1 + shift - cy0);

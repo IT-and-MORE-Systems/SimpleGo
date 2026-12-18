@@ -1129,6 +1129,15 @@ static bool header_mark_read(history_header_t *h, uint16_t arg)
     return true;
 }
 
+/* Phone 23c: a chat with messages and none unread is marked unread: one */
+static bool header_mark_unread(history_header_t *h, uint16_t arg)
+{
+    (void)arg;
+    if (h->unread_count != 0 || h->msg_count == 0) return false;
+    h->unread_count = 1;
+    return true;
+}
+
 static bool header_mark_delivered(history_header_t *h, uint16_t msg_index)
 {
     if (msg_index <= h->last_delivered_idx) return false;  // monotonic
@@ -1542,6 +1551,21 @@ esp_err_t smp_history_mark_read(uint8_t slot)
     if (err == ESP_OK && s_sum && slot < HISTORY_MAX_SLOTS) {
         xSemaphoreTake(s_sum_lock, portMAX_DELAY);
         s_sum[slot].unread = 0;
+        xSemaphoreGive(s_sum_lock);
+    }
+    return err;
+}
+
+/* Phone 23c: only the file's header changes, as with mark_read, so the
+ * badge comes back after a restart too */
+esp_err_t smp_history_mark_unread(uint8_t slot)
+{
+    if (!s_initialized) return ESP_ERR_INVALID_STATE;
+    if (slot >= HISTORY_MAX_SLOTS) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = history_update_header(slot, header_mark_unread, 0, "mark_unread");
+    if (err == ESP_OK && s_sum) {
+        xSemaphoreTake(s_sum_lock, portMAX_DELAY);
+        if (s_sum[slot].total > 0 && s_sum[slot].unread == 0) s_sum[slot].unread = 1;
         xSemaphoreGive(s_sum_lock);
     }
     return err;

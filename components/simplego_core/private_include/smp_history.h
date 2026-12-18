@@ -148,6 +148,11 @@ esp_err_t smp_history_load_recent(uint8_t slot, history_message_t *out, int coun
 /** Mark all messages in a slot as read (sets unread_count = 0 in header). */
 esp_err_t smp_history_mark_read(uint8_t slot);
 
+/** Phone 23c: mark a chat that has messages as unread (unread_count = 1 in
+ *  the file header, when it is 0). The badge shows again, after a restart
+ *  too; opening the chat marks it read as before. */
+esp_err_t smp_history_mark_unread(uint8_t slot);
+
 /**
  * Update delivery high-water mark: all sent messages up to msg_index
  * are considered "delivered" (vv). Only updates if new index is higher.

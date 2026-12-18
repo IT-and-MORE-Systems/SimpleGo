@@ -30,6 +30,7 @@
 #include "smp_peer.h"      // peer_send_chat_message()
 #include "smp_outbox.h"    // messages that wait for their contact's relay
 #include "smp_msg_act.h"   // Phone 23b: replies, forwards, edits, deletions, reactions
+#include "smp_chat_local.h"   // Phone 23c: unread, clear history, security code
 #include "sg_outfile.h"    // Phone 18f: files that wait to be sent
 #include "smp_handshake.h" // handshake_get_last_msg_id()
 #include "smp_ratchet.h"  // ratchet_set_active()
@@ -2495,6 +2496,7 @@ static void app_store_pending(void)
 {
     app_send_queue_store();          /* Phone 18t: typed, not yet sent: pending */
     msg_act_drop();                  /* Phone 23b: edits, deletions, reactions not sent: nothing changed */
+    chat_local_drop();               /* Phone 23c: nothing of them was done, the code is wiped */
 #if CONFIG_SIMPLEGO_FILES
     sg_outfile_stop();               /* Phone 18f: the queued files stored, the RAM wiped */
 #endif
@@ -3015,6 +3017,11 @@ void smp_app_run(void)
          * outbox (stored), and is sent after the next connection */
         app_process_send_queue();
         msg_act_process(app_offline());          /* Phone 23b: edits, deletions, reactions */
+        if (chat_local_process() && core_events_on()) {      /* Phone 23c: unread, clear history, security code */
+            sg_event_t evt = {0};
+            evt.type = SG_EVT_CHATS_CHANGED;
+            core_emit(&evt);
+        }
         outbox_flush(app_offline());
 #if CONFIG_SIMPLEGO_FILES
         sg_outfile_app_work(app_offline());     /* Phone 18f: files being sent */

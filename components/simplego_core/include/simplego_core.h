@@ -432,6 +432,54 @@ bool sg_msg_delete_for_all(int slot, const char *msg_id, uint32_t ui_seq);
 bool sg_msg_react(int slot, const char *msg_id, const char *emoji, bool add, uint32_t ui_seq);
 
 /*============================================================================
+ * LOCAL CHAT FUNCTIONS (Phone 23c)
+ *
+ * What a chat's menu does on this device only: nothing here goes to the
+ * contact. The request functions work from any task and return at once;
+ * the App Task does the work on its next turn, also without a relay
+ * connection, and then sends SG_EVT_CHATS_CHANGED (the summaries are
+ * current: sg_chat_summary). False: slot is no active contact or the
+ * queue (8) is full.
+ *============================================================================*/
+
+/** Mark a chat that has messages as unread: its badge shows (1), stored in
+ *  the chat's file header, so it survives a restart. Opening the chat
+ *  marks it read as before. */
+bool smp_request_mark_unread(int slot);
+
+/** Clear the history: every message of the chat is deleted on this device,
+ *  the chat's sealed file and its key with them, and the messages that wait
+ *  for a relay and the timers of disappearing ones. The contact, its keys,
+ *  Space links and the files in the Vault stay. The contact keeps its own
+ *  copy. */
+bool smp_request_clear_history(int slot);
+
+/** The connection's security code as SimpleX computes it: the SHA-256 of
+ *  the ratchet's associated data as one decimal number, in groups of 5
+ *  digits. */
+typedef struct {
+    bool verified;                  /* the contact is marked verified, and the code is still the one verified */
+    char digits[80];                /* the code, digits only (the QR code carries this) */
+    char text[96];                  /* the code in groups of 5, as SimpleX shows it */
+} sg_security_code_t;
+
+/** Ask for slot's security code (one at a time: a new request drops the
+ *  last result). Poll sg_security_code_get. */
+bool smp_request_security_code(int slot);
+
+/** 1: the result for slot is in *out; 0: not yet (or not asked for); -1: not
+ *  available (the contact has no ratchet yet). The code is never logged. */
+int sg_security_code_get(int slot, sg_security_code_t *out);
+
+/** Wipe the result (leave the page that shows the code). */
+void sg_security_code_drop(void);
+
+/** Mark slot's contact verified (the code the connection has now is
+ *  stored), or remove the mark. A new ratchet changes the code and removes
+ *  the mark by itself. The result shows in sg_security_code_get. */
+bool smp_request_security_verified(int slot, bool on);
+
+/*============================================================================
  * INFO RECORDS
  *
  * The fixed notices the core writes into a chat (a file offered, a call

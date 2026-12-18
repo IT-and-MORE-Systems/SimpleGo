@@ -15,6 +15,7 @@
 #include "theme/ui_theme.h"
 #include "ui_spring.h"
 #include "widgets/ui_rich.h"
+#include "ui_bubbles.h"
 #include "p4_wifi.h"
 
 /* Setup1Welcome, Setup2Name (arg 1: change the name from the menu),
@@ -69,7 +70,7 @@ bool ui_files_tick(lv_obj_t *list);
  * upload's ring (with the cancel cross) and "0.4 of 1.2 MB", then the
  * picture or file as sent; status: the chat line's ("sent") */
 lv_obj_t *ui_file_bubble_out(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
-                             size_t len, int64_t ts, const char *status);
+                             size_t len, int64_t ts, ui_bub_st_t st);
 /* the attachment of message msg_id was deleted from this chat (its row
  * is not shown) */
 bool ui_files_removed(int slot, const char *msg_id);

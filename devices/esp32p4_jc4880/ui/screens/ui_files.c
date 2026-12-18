@@ -30,6 +30,7 @@
 #include "p4_send.h"
 #include "p4_board.h"
 #include "ui_big.h"
+#include "ui_bubbles.h"
 #include "driver/ppa.h"
 #include "esp_cache.h"
 #include "ui_main.h"
@@ -45,7 +46,7 @@
 
 #define PIC_W           P4_PIC_BUBBLE_W
 #define PIC_H           P4_PIC_BUBBLE_H
-#define FILE_W          330
+#define FILE_W          300     /* Phone 24: the chip; the cell adds its 14 u each side */
 #define RING_PIC        64
 #define RING_FILE       52
 #define ID_MAX          (SG_XFTP_MSGID_MAX + 1)
@@ -207,19 +208,6 @@ static void status_line(lv_obj_t *parent, ui_str_t s)
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_top(l, 6, 0);
     lv_obj_set_style_pad_hor(l, 4, 0);
-}
-
-static void time_meta(fb_t *f, lv_obj_t *parent)
-{
-    char tm[8] = "", t[40];
-    if (f->ts > 0) ui_time_clock(f->ts, tm, sizeof(tm));
-    if (f->out && f->status[0] && f->f.state == P4_FILE_STORED) snprintf(t, sizeof(t), "%s · %s", tm, f->status);
-    else snprintf(t, sizeof(t), "%s", tm);
-    lv_obj_t *m = ui_label(parent, UI_F_CAPTION, f->out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, t);
-    lv_obj_set_width(m, lv_pct(100));
-    lv_obj_set_style_text_align(m, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_pad_top(m, 6, 0);
-    lv_obj_set_style_pad_hor(m, 4, 0);
 }
 
 /* ======================================================================
@@ -394,7 +382,7 @@ static void fs_delete(lv_event_t *e)
     }
     for (fb_t *f = s_live; f; f = f->next) {
         if (f->slot == s_fs.slot && strcmp(f->id, s_fs.id) == 0 && f->b) {
-            ui_conv_remove_row(lv_obj_get_parent(f->b));
+            ui_conv_remove_row(ui_bub_group(f->b));
             break;
         }
     }
@@ -690,7 +678,6 @@ static void picture_body(fb_t *f, lv_obj_t *b)
 
 static void file_body(fb_t *f, lv_obj_t *b)
 {
-    lv_obj_set_width(b, FILE_W);
     lv_obj_set_clickable(b, true);
     lv_obj_add_event_cb(b, fb_tapped, LV_EVENT_CLICKED, f);
     lv_obj_t *row = ui_box(b);
@@ -728,15 +715,18 @@ static void file_body(fb_t *f, lv_obj_t *b)
         snprintf(t, sizeof(t), "%d%%", (int)(permille(&f->f) / 10));
         f->pct = ui_label(c, UI_F_CAP, UI_C_ACC, 16, t);
         lv_obj_center(f->pct);
-    } else {
+    } else if (voice) {
         lv_obj_t *tile = ui_box(row);
-        lv_obj_set_size(tile, RING_FILE, RING_FILE);
-        lv_obj_set_style_radius(tile, 14, 0);
+        lv_obj_set_size(tile, 36, 36);
+        lv_obj_set_style_radius(tile, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_color(tile, UI_COL(UI_C_DISC), 0);
         lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
         lv_obj_t *ic = lv_image_create(tile);
-        lv_image_set_src(ic, voice ? &ui_img_mic_26 : &ui_img_doc_26);
+        lv_image_set_src(ic, &ui_img_mic_26);
         lv_obj_center(ic);
+    } else {
+        /* Phone 24: the file's ring of light, 36 u */
+        ui_icon(row, &ui_img_lr_file_36, 36);
     }
     lv_obj_t *col = ui_box(row);
     lv_obj_set_flex_grow(col, 1);
@@ -744,13 +734,12 @@ static void file_body(fb_t *f, lv_obj_t *b)
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 3, 0);
     const char *name = voice ? ui_str(S_FILE_VOICE) : (f->known ? f->f.name : f->rec_name);
-    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, name[0] ? name : ui_str(S_FILE_FILE));
+    lv_obj_t *t = ui_label(col, &ui_font_inter_600_14, UI_C_TEXT, 20, name[0] ? name : ui_str(S_FILE_FILE));
     lv_obj_set_width(t, lv_pct(100));
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
-    char sub[96], sz[16], tm[8] = "";
+    char sub[96], sz[16];
     uint64_t size = f->known ? f->f.size : f->rec_size;
     ui_size_text(size, sz, sizeof(sz));
-    if (f->ts > 0) ui_time_clock(f->ts, tm, sizeof(tm));
     if (f->out && st == P4_FILE_LOADING) {
         char a[16];
         ui_size_text(f->f.done, a, sizeof(a));
@@ -762,14 +751,13 @@ static void file_body(fb_t *f, lv_obj_t *b)
     } else if (voice && f->f.duration >= 0) {
         char d[12];
         duration_text(f->f.duration, d, sizeof(d));
-        snprintf(sub, sizeof(sub), "%s · %s", d, tm);
+        snprintf(sub, sizeof(sub), "%s", d);
     } else {
         char ty[12];
         type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
-        snprintf(sub, sizeof(sub), "%s · %s · %s", ty, sz, tm);
+        snprintf(sub, sizeof(sub), "%s · %s", ty, sz);
     }
-    f->sub = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
-    ui_meta(f->sub);
+    f->sub = ui_label(col, &ui_font_sg_500_11, 0x9C9CA3, 0, sub);
     lv_obj_set_width(f->sub, lv_pct(100));
     lv_label_set_long_mode(f->sub, LV_LABEL_LONG_MODE_DOTS);
     if (!f->out && (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED)) {
@@ -831,31 +819,20 @@ static void fb_draw(fb_t *f)
     lv_obj_clean(b);
     f->img = f->arc = f->chip = f->pct = f->sub = NULL;
     f->ringc = f->plate = NULL;
-    /* the received bubble's corner: 18 18 18 6 (own: 18 18 6 18, gold) */
-    lv_obj_t *k = ui_box(b);
-    lv_obj_set_ignore_layout(k, true);
-    lv_obj_set_size(k, 18, 18);
-    lv_obj_set_style_radius(k, 6, 0);
-    lv_obj_set_style_bg_color(k, UI_COL(f->out ? UI_C_ACC_BOTTOM : UI_C_RECEIVED_BUBBLE), 0);
-    lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
-    if (f->out) lv_obj_align(k, LV_ALIGN_BOTTOM_RIGHT, 10, 8);
-    else lv_obj_align(k, LV_ALIGN_BOTTOM_LEFT, -10, 8);
-    lv_obj_set_clickable(k, false);
+    lv_obj_t *blk = ui_bub_block(b);
     if (is_picture(f)) {
         picture_body(f, b);
-    } else if (f->out) {
-        /* Phone 18f: on the gold, the file in a dark panel (as the sent link's card) */
+    } else {
+        /* Phone 24: the file as a chip in the block: rgba(0,0,0,.28), radius 10 */
         lv_obj_t *pn = ui_box(b);
         lv_obj_set_size(pn, FILE_W, LV_SIZE_CONTENT);
-        lv_obj_set_style_radius(pn, 12, 0);
-        lv_obj_set_style_bg_color(pn, UI_COL(0x18181B), 0);
-        lv_obj_set_style_bg_opa(pn, LV_OPA_COVER, 0);
-        lv_obj_set_style_pad_all(pn, 12, 0);
+        lv_obj_set_style_radius(pn, 10, 0);
+        lv_obj_set_style_bg_color(pn, UI_COL(0x000000), 0);
+        lv_obj_set_style_bg_opa(pn, 72, 0);
+        lv_obj_set_style_pad_all(pn, 10, 0);
         lv_obj_set_flex_flow(pn, LV_FLEX_FLOW_COLUMN);
         file_body(f, pn);
         lv_obj_set_event_bubble(pn, true);          /* held: the bubble's */
-    } else {
-        file_body(f, b);
     }
     if (f->caption[0]) caption_body(f, b);
     if (f->out) {
@@ -872,24 +849,23 @@ static void fb_draw(fb_t *f)
     }
     if (is_picture(f) && f->pic && f->pic_st == P4_PIC_TOO_LARGE) status_line(b, S_FILE_TOO_LARGE);
     if (!f->out) vault_line(f, b);
-    if (is_picture(f) || f->out) time_meta(f, b);
-    if (f->note) {
+    f->note = NULL;
+    if (f->out && f->onion) {
         /* Phone 18f: only when the core knows its server is reachable over
          * Tor only */
-        lv_obj_set_hidden(f->note, !f->onion);
-        if (f->onion) {
-            char t[96];
-            snprintf(t, sizeof(t), ui_str(S_OUT_ONION), f->contact);
-            lv_label_set_text(f->note, t);
-        }
+        char t[96];
+        snprintf(t, sizeof(t), ui_str(S_OUT_ONION), f->contact);
+        f->note = ui_label(b, &ui_font_inter_400_13, 0xF2A23A, 18, t);
+        lv_obj_set_width(f->note, lv_pct(100));
+        lv_label_set_long_mode(f->note, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_pad_top(f->note, 6, 0);
     }
     /* Phone 19i: a finished picture or file is drawn from its finished
      * pictures; one still loading or decoding moves on its own */
-    ui_bcache_set_corner(b, k);
     bool moving = f->f.state == P4_FILE_LOADING || f->f.state == P4_FILE_QUEUED ||
                   f->f.state == P4_FILE_WAITING || f->parked ||
                   (is_picture(f) && (f->pic_st == P4_PIC_WAIT || (f->prev && f->prev_st == P4_PIC_WAIT)));
-    ui_bcache_hold(b, moving);
+    ui_bcache_hold(blk, moving);
 }
 
 /* Phone 18f: a file being sent, as the bubble draws it: waiting and the
@@ -941,34 +917,27 @@ static bool fb_read(fb_t *f, p4_file_t *out)
 }
 
 static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
-                            size_t len, int64_t ts, const ui_rich_cfg_t *caption, const char *status);
+                            size_t len, int64_t ts, const ui_rich_cfg_t *caption, bool out, ui_bub_st_t st);
 
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                          size_t len, int64_t ts, const ui_rich_cfg_t *caption)
 {
-    return bubble_new(list, slot, contact, msg_id, record, len, ts, caption, NULL);
+    return bubble_new(list, slot, contact, msg_id, record, len, ts, caption, false, UI_BUB_ST_NONE);
 }
 
 lv_obj_t *ui_file_bubble_out(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
-                             size_t len, int64_t ts, const char *status)
+                             size_t len, int64_t ts, ui_bub_st_t st)
 {
-    return bubble_new(list, slot, contact, msg_id, record, len, ts, NULL, status ? status : "");
+    return bubble_new(list, slot, contact, msg_id, record, len, ts, NULL, true, st);
 }
 
-/* the own gold, as the conversation's own messages (top, base, bottom) */
-static lv_grad_dsc_t s_own_grad;
-
-/* status NULL: a received file */
 static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
-                            size_t len, int64_t ts, const ui_rich_cfg_t *caption, const char *status)
+                            size_t len, int64_t ts, const ui_rich_cfg_t *caption, bool out, ui_bub_st_t st)
 {
     if (!list || !msg_id || strlen(msg_id) > SG_XFTP_MSGID_MAX) return NULL;
     fb_t *f = lv_malloc_zeroed(sizeof(*f));
     if (!f) return NULL;
-    if (status) {
-        f->out = true;
-        snprintf(f->status, sizeof(f->status), "%s", status);
-    }
+    f->out = out;
     sg_info_t *info = lv_malloc_zeroed(sizeof(*info));
     if (info && sg_info_parse(record, len, info)) {
         f->rec_kind = info->kind;
@@ -993,45 +962,29 @@ static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const
         f->f.duration = -1;
     }
 
-    lv_obj_t *row = ui_box(list);
-    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-    lv_flex_align_t side = f->out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START;
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, side, side);
-    lv_obj_set_style_pad_row(row, 4, 0);
-    /* ConvPicture: padding 8 10 8, #1C1C1F; ConvFiles: 10 12 */
-    lv_obj_t *b = ui_box(row);
-    bool pic = is_picture(f);
-    lv_obj_add_event_cb(b, fb_held, LV_EVENT_LONG_PRESSED, f);
-    lv_obj_set_size(b, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(b, pic ? 10 : 12, 0);
-    lv_obj_set_style_pad_ver(b, pic ? 8 : 10, 0);
-    lv_obj_set_style_radius(b, 18, 0);
-    lv_obj_set_style_bg_color(b, UI_COL(f->out ? UI_C_ACC : UI_C_RECEIVED_BUBBLE), 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    if (f->out) {
-        lv_color_t col[3] = { UI_COL(UI_C_ACC_TOP), UI_COL(UI_C_ACC), UI_COL(UI_C_ACC_BOTTOM) };
-        lv_opa_t opa[3] = { LV_OPA_COVER, LV_OPA_COVER, LV_OPA_COVER };
-        uint8_t frac[3] = { 0, 140, 255 };
-        lv_grad_init_stops(&s_own_grad, col, opa, frac, 3);
-        lv_grad_vertical_init(&s_own_grad);
-        lv_obj_set_style_bg_grad(b, &s_own_grad, 0);
+    /* Phone 24: a block of one message: the cell holds the picture or the
+     * file's chip, the bar under it the time and the ticks */
+    char me[40] = "";
+    if (f->out) storage_get_display_name(me, sizeof(me));
+    ui_bub_t *g = ui_bub_begin(list, f->out, f->out ? ui_str(S_YOU) : f->contact, f->out ? me : f->contact);
+    if (!g) {
+        lv_free(f);
+        return NULL;
     }
-    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
-    ui_overflow(b, 0);
+    lv_obj_t *row = ui_bub_row(g);
+    lv_obj_t *b = ui_bub_cell(g);
+    bool pic = is_picture(f);
+    if (pic) lv_obj_set_style_pad_all(b, 6, 0);
+    int32_t cw = (pic ? PIC_W + 12 : FILE_W + 2 * UI_BUB_PAD_X);
+    lv_obj_set_width(b, cw);
+    ui_bub_cell_width(b, cw);
+    lv_obj_add_event_cb(b, fb_held, LV_EVENT_LONG_PRESSED, f);
     f->b = b;
     lv_obj_add_event_cb(b, fb_deleted, LV_EVENT_DELETE, f);
-    ui_bcache_attach(b, NULL);          /* Phone 19i: its corner piece comes with fb_draw */
     f->next = s_live;
     s_live = f;
-    if (f->out) {
-        f->note = ui_label(row, &ui_font_inter_400_13, 0xF2A23A, 18, "");
-        lv_obj_set_style_max_width(f->note, 330, 0);
-        lv_label_set_long_mode(f->note, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_align(f->note, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_hidden(f->note, true);
-    }
     fb_draw(f);
+    ui_bub_end(g, ts, st);
     return row;
 }
 
@@ -1052,7 +1005,7 @@ static int fb_changed(fb_t *f, const p4_file_t *n, bool known)
 
 static void fb_progress(fb_t *f)
 {
-    ui_bcache_dirty(f->b);
+    ui_bcache_dirty(ui_bub_block(f->b));
     if (f->arc) lv_arc_set_value(f->arc, permille(&f->f));
     char a[16], s[16], t[48];
     ui_size_text(f->f.done, a, sizeof(a));
@@ -1093,7 +1046,7 @@ static bool fb_near(const fb_t *f)
 
 static void fb_park(fb_t *f)
 {
-    ui_bcache_hold(f->b, true);         /* Phone 19i: its picture's place goes to another */
+    ui_bcache_hold(ui_bub_block(f->b), true);         /* Phone 19i: its picture's place goes to another */
     if (f->img) lv_image_set_src(f->img, NULL);
     fb_release_pics(f);
     f->parked = true;

@@ -22,6 +22,7 @@
 #include "widgets/ui_emoji_pal.h"
 #include "widgets/ui_statusbar.h"
 #include "ui_msg_menu.h"
+#include "ui_bubbles.h"
 #include "widgets/ui_bcache.h"
 #include "widgets/ui_rich.h"
 #include "widgets/ui_clip.h"
@@ -39,7 +40,6 @@
 
 static const char *TAG = "UI_CONV";
 
-#define BUBBLE_MAX_W    330
 #define TRACK_MAX       16
 #define SEND_MAX_BYTES  255     /* the core's send queue entry */
 
@@ -75,6 +75,7 @@ typedef struct {
     const char *quote;          /* a reply's quoted text, NULL: none */
     bool quote_mine;            /* the quoted message is the device's */
     const char *own;            /* the device's reactions (emoji, as the batch has them) */
+    const char *quote_id;       /* Phone 24: the quoted message's id (the shield's arrow leads to it) */
 } bubble_x_t;
 
 /* Phone 23b: the field writes a reply or an edit */
@@ -84,7 +85,7 @@ typedef enum { MODE_NONE = 0, MODE_REPLY, MODE_EDIT } conv_mode_t;
 
 typedef struct {
     uint32_t seq;
-    lv_obj_t *meta;
+    lv_obj_t *grp;              /* Phone 24: the group (list row) the message stands in */
     int64_t ts;
 } track_t;
 
@@ -126,6 +127,15 @@ typedef struct {
     bool send_clear;
     track_t track[TRACK_MAX];
     int32_t last_day;
+    /* Phone 24: the group at the list's end (lg: its row, ts, sender, whether
+     * it takes no more) and the one still being built (og) */
+    lv_obj_t *lg;
+    ui_bub_t *og;
+    int64_t lg_ts, og_ts;
+    bool lg_out, lg_solo;
+    int lg_n;
+    ui_bub_st_t og_st;
+    int32_t in_rh0;             /* the rows' height before an incoming message (in_slide) */
     lv_timer_t *reload;
     lv_timer_t *files;          /* Phone 18: the attachment bubbles follow their files */
     bool can_send;
@@ -634,74 +644,10 @@ static void bubble_tapped(lv_event_t *e)
     lv_obj_add_event_cb(c->join_sheet, join_cancel, LV_EVENT_CANCEL, NULL);
 }
 
-/* Phone 17: an own message is linear-gradient(180deg, top 0%, base 55%,
- * bottom 100%) in the accent (built anew with each page build: the accent
- * change rebuilds the pages) */
-static lv_grad_dsc_t s_own_grad;
-
-static void own_grad_init(void)
-{
-    lv_color_t col[3] = { UI_COL(UI_C_ACC_TOP), UI_COL(UI_C_ACC), UI_COL(UI_C_ACC_BOTTOM) };
-    lv_opa_t opa[3] = { LV_OPA_COVER, LV_OPA_COVER, LV_OPA_COVER };
-    uint8_t frac[3] = { 0, 140, 255 };
-    lv_grad_init_stops(&s_own_grad, col, opa, frac, 3);
-    lv_grad_vertical_init(&s_own_grad);
-}
-
-/* the gradient's colour at row y of h */
-static lv_color_t own_at(int32_t y, int32_t h)
-{
-    int32_t f = h > 0 ? LV_CLAMP(0, y * 255 / h, 255) : 255;
-    if (f <= 140) return lv_color_mix(UI_COL(UI_C_ACC), UI_COL(UI_C_ACC_TOP), (uint8_t)(255 * f / 140));
-    return lv_color_mix(UI_COL(UI_C_ACC_BOTTOM), UI_COL(UI_C_ACC), (uint8_t)(255 * (f - 140) / 115));
-}
-
-/* an own message's corner piece follows the gradient of its last rows */
-static void corner_sized(lv_event_t *e)
-{
-    lv_obj_t *b = lv_event_get_current_target(e);
-    lv_obj_t *k = lv_event_get_user_data(e);
-    lv_grad_dsc_t *g = lv_obj_get_user_data(k);
-    int32_t h = lv_obj_get_height(b);
-    if (!g || h <= 0) return;
-    lv_color_t col[2] = { own_at(h - 18, h), UI_COL(UI_C_ACC_BOTTOM) };
-    lv_opa_t opa[2] = { LV_OPA_COVER, LV_OPA_COVER };
-    lv_grad_init_stops(g, col, opa, NULL, 2);
-    lv_grad_vertical_init(g);
-    lv_obj_set_style_bg_grad(k, g, 0);
-}
-
-static void corner_deleted(lv_event_t *e)
-{
-    lv_obj_t *k = lv_event_get_current_target(e);
-    lv_free(lv_obj_get_user_data(k));
-    lv_obj_set_user_data(k, NULL);
-}
-
-static lv_obj_t *bubble_corner(lv_obj_t *b, uint32_t bg, bool right)
-{
-    /* border-radius 18 18 18 6 (received) or 18 18 6 18 (own): LVGL has
-     * one radius per object, so a 6 px corner piece covers the 18 px one */
-    lv_obj_t *k = ui_box(b);
-    lv_obj_set_ignore_layout(k, true);
-    lv_obj_set_size(k, 18, 18);
-    lv_obj_set_style_radius(k, 6, 0);
-    lv_obj_set_style_bg_color(k, UI_COL(bg), 0);
-    lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
-    lv_obj_align(k, right ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, right ? 14 : -14, 10);
-    if (right) {
-        lv_grad_dsc_t *g = lv_malloc_zeroed(sizeof(*g));
-        lv_obj_set_user_data(k, g);
-        lv_obj_add_event_cb(k, corner_deleted, LV_EVENT_DELETE, NULL);
-        lv_obj_add_event_cb(b, corner_sized, LV_EVENT_SIZE_CHANGED, k);
-    }
-    return k;
-}
-
 /* the one-time link sent from this chat (Phone 17): the gold bubble holds
  * a dark panel (#18181B, radius 10, 5 px in) with the link's Leuchtring,
  * its name and what it is (from the demo's sent-file card) */
-static void link_card(lv_obj_t *b, int row)
+static void link_card(lv_obj_t *b)
 {
     lv_obj_t *pn = ui_box(b);
     lv_obj_set_size(pn, 250, LV_SIZE_CONTENT);
@@ -724,36 +670,65 @@ static void link_card(lv_obj_t *b, int row)
     lv_obj_t *d = ui_label(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 16, ui_str(S_LINK_SENT_SUB));
     lv_obj_set_width(d, lv_pct(100));
     lv_label_set_long_mode(d, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_grid_cell(pn, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, row, 1);
 }
 
+/* upper case: ASCII and the Latin-1 letters (text-transform) */
+static void upper_utf8(const char *in, char *out, size_t cap)
+{
+    size_t n = 0;
+    for (const unsigned char *c = (const unsigned char *)in; *c && n + 2 < cap; c++) {
+        if (c[0] == 0xC3 && c[1] >= 0xA0 && c[1] <= 0xBE && c[1] != 0xB7) {
+            out[n++] = (char)0xC3;
+            out[n++] = (char)(c[1] - 0x20);
+            c++;
+        } else {
+            out[n++] = (char)((*c >= 'a' && *c <= 'z') ? *c - 32 : *c);
+        }
+    }
+    out[n] = '\0';
+}
+
+static void list_break(conv_ctx_t *c);
+
+/* Phone 24: the day line: Inter 600 11, upper case, letter spacing 1, #6E6E76
+ * between two #26262A lines */
 static void day_separator(conv_ctx_t *c, int64_t ts)
 {
     int32_t day = ui_day_of(ts);
     if (day == c->last_day) return;
     c->last_day = day;
-    char t[40];
+    list_break(c);
+    char t[40], up[48];
     ui_time_day(ts, t, sizeof(t));
+    upper_utf8(t, up, sizeof(up));
     lv_obj_t *row = ui_box(c->list);
     lv_obj_set_user_data(row, ROW_FADE);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_bottom(row, 6, 0);
-    lv_obj_t *pill = ui_box(row);
-    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(pill, 12, 0);
-    lv_obj_set_style_pad_ver(pill, 4, 0);
-    lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
-    lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
-    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-    ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, t);
-    lv_obj_align(pill, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_pad_hor(row, 16, 0);
+    lv_obj_set_style_pad_ver(row, 6, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    for (int i = 0; i < 2; i++) {
+        if (i == 1) {
+            lv_obj_t *l = ui_label(row, &ui_font_inter_600_11, 0x6E6E76, 0, up);
+            lv_obj_set_style_text_letter_space(l, 1, 0);
+        }
+        lv_obj_t *ln = ui_box(row);
+        lv_obj_set_size(ln, 1, 1);
+        lv_obj_set_flex_grow(ln, 1);
+        lv_obj_set_style_bg_color(ln, UI_COL(0x26262A), 0);
+        lv_obj_set_style_bg_opa(ln, LV_OPA_COVER, 0);
+    }
 }
 
 static lv_obj_t *info_line(conv_ctx_t *c, const char *text)
 {
+    list_break(c);
     lv_obj_t *l = ui_label_center(c->list, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, lv_pct(100), text);
     lv_obj_set_user_data(l, ROW_FADE);
     lv_obj_set_style_pad_ver(l, 4, 0);
+    lv_obj_set_style_pad_hor(l, 16, 0);
     return l;
 }
 
@@ -890,127 +865,72 @@ static const char *without_link(const char *text, size_t off, size_t len, char *
     return p;
 }
 
-/* Phone 23b: a reply's quote at the bubble's top: a gold bar, whose
- * message it is, its text on at most two lines */
-static void quote_block(conv_ctx_t *c, lv_obj_t *b, const bubble_x_t *x, bool out, int row)
+/* ======================================================================
+ * Phone 24: the messages as groups (ui_bubbles.c). Messages of one sender
+ * less than 5 minutes apart stand in one block; a reply, a deleted message
+ * and an own link start (and end) one of their own. Whatever else the list
+ * gets (a date line, a note, an attachment) closes the open group first.
+ * ====================================================================*/
+
+#define GROUP_S         300         /* seconds: messages this close share a block */
+#define GROUP_MAX       24          /* messages of one block */
+
+static ui_bub_st_t st_hist(uint8_t s)
 {
-    lv_obj_t *q = ui_box(b);
-    lv_obj_set_size(q, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_max_width(q, BUBBLE_MAX_W - 28, 0);
-    lv_obj_set_style_min_width(q, 120, 0);
-    lv_obj_set_style_radius(q, 10, 0);
-    lv_obj_set_style_bg_color(q, UI_COL(out ? 0x0A0A0B : 0x000000), 0);
-    lv_obj_set_style_bg_opa(q, out ? 38 : 64, 0);
-    lv_obj_set_style_border_side(q, LV_BORDER_SIDE_LEFT, 0);
-    lv_obj_set_style_border_width(q, 3, 0);
-    lv_obj_set_style_border_color(q, UI_COL(out ? UI_C_ON_GOLD : UI_C_ACC), 0);
-    lv_obj_set_style_pad_left(q, 10, 0);
-    lv_obj_set_style_pad_right(q, 10, 0);
-    lv_obj_set_style_pad_ver(q, 6, 0);
-    lv_obj_set_style_margin_bottom(q, 6, 0);
-    lv_obj_set_flex_flow(q, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(q, 2, 0);
-    ui_label(q, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_ACC, 16, x->quote_mine ? ui_str(S_YOU) : c->name);
-    char *disp = ui_emoji_display_dup(x->quote);
-    lv_obj_t *t = ui_label(q, ui_emoji_font(UI_F_SMALL), out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16,
-                           disp ? disp : x->quote);
-    if (disp) lv_free(disp);
-    lv_obj_set_style_max_width(t, BUBBLE_MAX_W - 51, 0);
-    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_max_height(t, 2 * lv_font_get_line_height(UI_F_SMALL), 0);
-    if (out) lv_obj_set_style_text_opa(t, 191, 0);
-    lv_obj_set_grid_cell(q, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, row, 1);
+    switch (s) {
+    case HISTORY_STATUS_SENT:      return UI_BUB_ST_SENT;
+    case HISTORY_STATUS_DELIVERED: return UI_BUB_ST_DELIVERED;
+    case HISTORY_STATUS_PENDING:   return UI_BUB_ST_PENDING;
+    default:                       return UI_BUB_ST_FAILED;
+    }
 }
 
-/* Phone 23b: the reactions under a bubble: each once as its Fluent emoji,
- * "2" after it when the contact and the device both put it */
-static void react_pill(lv_obj_t *row, bool out, const char *peer, const char *own)
+static ui_bub_st_t st_live(int s)
 {
-    /* margin: -6px 10px 2px; padding: 3px 8px; gap 4; #161618 with a
-     * 2 px #3A321C border */
-    lv_obj_t *pill = ui_box(row);
-    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(pill, 4, 0);
-    lv_obj_set_style_pad_hor(pill, 8, 0);
-    lv_obj_set_style_pad_ver(pill, 3, 0);
-    lv_obj_set_style_radius(pill, UI_RADIUS_PILL, 0);
-    lv_obj_set_style_bg_color(pill, UI_COL(UI_C_SURFACE), 0);
-    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(pill, 2, 0);
-    lv_obj_set_style_border_color(pill, UI_COL(UI_C_ACC_BORDER), 0);
-    /* the pill overlaps the bubble by 6 px (LVGL has no negative margin:
-     * the row's gap goes, the pill moves up), 10 px in from the bubble's
-     * side */
-    lv_obj_set_style_pad_row(row, 0, 0);
-    lv_obj_set_style_translate_y(pill, -6, 0);
-    lv_obj_set_style_translate_x(pill, out ? -10 : 10, 0);
-    lv_obj_set_style_pad_bottom(row, 2 - 6, 0);
-    int n_img = 0;
-    for (size_t i = 0; i < sizeof(s_react) / sizeof(s_react[0]); i++) {
-        int n = (peer && strstr(peer, s_react[i].e) ? 1 : 0) + (own && strstr(own, s_react[i].e) ? 1 : 0);
-        if (!n) continue;
-        lv_obj_t *im = lv_image_create(pill);
-        lv_image_set_src(im, ui_conv_react_img(i, UI_EMOJI_PX_TEXT));
-        if (n > 1) ui_label(pill, UI_F_CAPTION, UI_C_TEXT_SECONDARY_STRONG, 16, "2");
-        n_img++;
+    switch (s) {
+    case MSG_STATUS_SENDING:   return UI_BUB_ST_PENDING;
+    case MSG_STATUS_SENT:      return UI_BUB_ST_SENT;
+    case MSG_STATUS_DELIVERED: return UI_BUB_ST_DELIVERED;
+    default:                   return UI_BUB_ST_FAILED;
     }
-    /* a reaction outside SimpleX's set: the thumbs up stands for it */
-    if (!n_img) lv_image_set_src(lv_image_create(pill), ui_conv_react_img(0, UI_EMOJI_PX_TEXT));
 }
 
-/* One message. Returns the meta label (for delivery updates). x: a reply's
- * quote, the forwarded mark, the device's own reactions (NULL: none). */
-static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, const char *status,
-                        uint8_t flags, const char *reactions, const bubble_x_t *x, lv_obj_t **row_out)
+/* the open group is complete: its bar, shields and avatar */
+static void group_close(conv_ctx_t *c)
 {
-    if (row_out) *row_out = NULL;
-    static const int32_t cols[] = { LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
-    static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT,
-                                    LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
-    if (ts > 0) day_separator(c, ts);
-    if (flags & HISTORY_FLAG_INFO) {
-        /* an info record in the UI's language; an older line as it is */
-        char *words = lv_malloc(HISTORY_DISPLAY_TEXT + 8);
-        bool rec = words && ui_info_text(flags, text, strlen(text), words, HISTORY_DISPLAY_TEXT + 8);
-        info_line(c, rec ? words : text);
-        if (words) lv_free(words);
-        return NULL;
-    }
-    uint32_t bg = out ? UI_C_ACC : UI_C_RECEIVED_BUBBLE;
-    uint32_t fg = out ? UI_C_ON_GOLD : UI_C_TEXT;
+    if (!c->og) return;
+    lv_obj_t *row = ui_bub_end(c->og, c->og_ts, c->og_st);
+    c->lg = row;
+    c->og = NULL;
+}
 
-    lv_obj_t *row = ui_box(c->list);
-    if (row_out) *row_out = row;
-    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START,
-                          out ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(row, 4, 0);
+/* what comes next in the list is not a message of the group before it */
+static void list_break(conv_ctx_t *c)
+{
+    group_close(c);
+    c->lg = NULL;
+}
 
-    lv_obj_t *b = ui_box(row);
-    lv_obj_set_size(b, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_max_width(b, BUBBLE_MAX_W, 0);
-    lv_obj_set_style_pad_hor(b, 14, 0);
-    lv_obj_set_style_pad_ver(b, 10, 0);
-    lv_obj_set_style_radius(b, 18, 0);
-    lv_obj_set_style_bg_color(b, UI_COL(bg), 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    if (out) lv_obj_set_style_bg_grad(b, &s_own_grad, 0);
-    ui_overflow(b, 0);
-    lv_obj_t *corner = bubble_corner(b, bg, out);
-    lv_obj_set_grid_dsc_array(b, cols, rows);
-    int r = 0;
+static int32_t label_w(const char *t, const lv_font_t *f, int32_t max_w)
+{
+    lv_point_t sz;
+    lv_text_get_size(&sz, t, f, 0, 0, max_w, LV_TEXT_FLAG_NONE);
+    return sz.x;
+}
+
+/* One message's words, forwarded mark, "Tap to join" and edited tag into its
+ * cell; the width its content needs (without the cell's padding). */
+static int32_t cell_fill(conv_ctx_t *c, lv_obj_t *cell, const char *text, bool out, int64_t ts, uint8_t flags)
+{
+    int32_t w = 0;
     bool deleted = flags & HISTORY_FLAG_DELETED;
-    /* Phone 23b: "Forwarded", then a reply's quote, over the text */
+    lv_obj_t *blk = ui_bub_block(cell);
+    /* Phone 23b: "Forwarded" over the text */
     if ((flags & HISTORY_FLAG_FORWARDED) && !deleted) {
-        lv_obj_t *f = ui_label(b, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, ui_str(S_FORWARDED));
-        lv_obj_set_style_text_opa(f, out ? 166 : LV_OPA_COVER, 0);
+        lv_obj_t *f = ui_label(cell, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, ui_str(S_FORWARDED));
         lv_obj_set_style_pad_bottom(f, 4, 0);
-        lv_obj_set_grid_cell(f, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+        w = LV_MAX(w, label_w(ui_str(S_FORWARDED), UI_F_CAPTION, LV_COORD_MAX));
     }
-    if (x && x->quote && !deleted) quote_block(c, b, x, out, r++);
 
     char shown[HISTORY_DISPLAY_TEXT + 8];
     const char *body_txt = text;
@@ -1034,27 +954,30 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
     }
     if (deleted) body_txt = ui_str(S_MSG_DELETED);
     bool card = out && ud && ud->link;
+    int32_t max_w = UI_BUB_TEXT_W;
     if (card) {
         /* 5 px around the panel; the words and the time 9 px further in */
-        lv_obj_set_style_pad_all(b, 5, 0);
-        lv_obj_align(lv_obj_get_child(b, 0), LV_ALIGN_BOTTOM_RIGHT, 5, 5);     /* the corner */
-        link_card(b, r++);
+        lv_obj_set_style_pad_all(cell, 5, 0);
+        link_card(cell);
+        w = LV_MAX(w, 250);
     }
     lv_obj_t *rich = NULL;
     if (body_txt[0] && !deleted) {
         /* Phone 19j: SimpleX's formatting, if the message has any */
         ui_rich_cfg_t rc = {
-            .max_w = BUBBLE_MAX_W - (card ? 46 : 28), .own = out, .fg = fg, .cached = b,
+            .max_w = max_w, .own = false, .fg = 0xF2F2F2, .cached = blk,
             .key = msg_key(text, ts, out), .on_reveal = secret_shown, .on_link = link_tapped, .user = c,
         };
         rc.revealed = reveal_of(c, rc.key);
         bool failed = false;
-        rich = ui_rich_create(b, body_txt, &rc, &failed);
+        rich = ui_rich_create(cell, body_txt, &rc, &failed);
         /* never a secret as it was written */
         if (!rich && failed && strchr(body_txt, '#')) body_txt = "\xE2\x80\xA6";
         if (rich) {
             if (card) lv_obj_set_style_margin_hor(rich, 9, 0);
-            lv_obj_set_grid_cell(rich, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+            /* a press on a link or a secret still swipes and holds */
+            lv_obj_add_flag(rich, LV_OBJ_FLAG_EVENT_BUBBLE);
+            w = LV_MAX(w, lv_obj_get_width(rich) + (card ? 18 : 0));
         }
     }
     if (body_txt[0] && !rich) {
@@ -1067,13 +990,16 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         /* emoji as Fluent images (their text images made now, before
          * the bubble moves in) */
         char *disp = deleted ? NULL : ui_emoji_display_dup(body_txt);
-        lv_obj_t *t = ui_label(b, ui_emoji_font(UI_F_BODY), fg, 22, disp ? disp : body_txt);
+        const lv_font_t *font = ui_emoji_font(deleted ? &ui_font_inter_400i_15 : &ui_font_inter_400_15);
+        const char *shown_txt = disp ? disp : body_txt;
+        lv_obj_t *t = ui_label(cell, font, deleted ? UI_C_TEXT_SECONDARY : 0xF2F2F2, 20, shown_txt);
+        int32_t tw = LV_MIN(label_w(shown_txt, font, max_w), max_w) + 1;
         if (disp) lv_free(disp);
-        if (card) lv_obj_set_style_pad_hor(t, 9, 0);
-        lv_obj_set_style_max_width(t, BUBBLE_MAX_W - 28, 0);
+        lv_obj_set_width(t, tw);
         lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
         if (deleted) lv_obj_set_style_text_opa(t, LV_OPA_60, 0);
-        lv_obj_set_grid_cell(t, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
+        if (card) lv_obj_set_style_margin_hor(t, 9, 0);
+        w = LV_MAX(w, tw + (card ? 18 : 0));
     }
     if (cut) {
         memset(cut, 0, cut_n);
@@ -1084,37 +1010,81 @@ static lv_obj_t *bubble(conv_ctx_t *c, const char *text, bool out, int64_t ts, c
         lv_free(ud);
         ud = NULL;
     } else if (ud && ud->link) {
-        lv_obj_t *j = ui_label(b, UI_F_LABEL, out ? UI_C_ON_GOLD : UI_C_ACC, 22, ui_str(S_TAP_TO_JOIN));
+        lv_obj_t *j = ui_label(cell, UI_F_LABEL, UI_C_ACC, 22, ui_str(S_TAP_TO_JOIN));
         lv_obj_set_style_text_decor(j, LV_TEXT_DECOR_UNDERLINE, 0);
-        lv_obj_set_grid_cell(j, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_START, r++, 1);
-        lv_obj_set_clickable(b, true);
-        lv_obj_add_event_cb(b, bubble_tapped, LV_EVENT_CLICKED, ud);
-        lv_obj_add_event_cb(b, bubble_deleted, LV_EVENT_DELETE, ud);
+        lv_obj_set_clickable(j, true);
+        lv_obj_add_flag(j, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_add_event_cb(j, bubble_tapped, LV_EVENT_CLICKED, ud);
+        lv_obj_add_event_cb(j, bubble_deleted, LV_EVENT_DELETE, ud);
+        w = LV_MAX(w, label_w(ui_str(S_TAP_TO_JOIN), UI_F_LABEL, LV_COORD_MAX));
     } else if (ud) {
         lv_free(ud);
     }
-    /* meta: 12/16, right; "08:35 · edited · delivered" */
-    char meta[64], tm[8] = "";
-    if (ts > 0) ui_time_clock(ts, tm, sizeof(tm));
-    int n = snprintf(meta, sizeof(meta), "%s", tm);
-    if ((flags & HISTORY_FLAG_EDITED) && !deleted)
-        n += snprintf(meta + n, sizeof(meta) - (size_t)n, "%s%s", n ? " · " : "", ui_str(S_EDITED));
-    if (out && status) snprintf(meta + n, sizeof(meta) - (size_t)n, "%s%s", n ? " · " : "", status);
-    lv_obj_t *m = ui_label(b, UI_F_CAPTION, out ? UI_C_ON_GOLD : UI_C_TEXT_SECONDARY, 16, meta);
-    if (out) lv_obj_set_style_text_opa(m, 153, 0);      /* rgba(10,10,11,.6) */
-    lv_obj_set_style_pad_top(m, 4, 0);
-    if (card) {
-        lv_obj_set_style_pad_hor(m, 9, 0);
-        lv_obj_set_style_pad_bottom(m, 5, 0);
+    /* "edited" under the words, at the right */
+    if ((flags & HISTORY_FLAG_EDITED) && !deleted) {
+        lv_obj_t *e = ui_label(cell, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, ui_str(S_EDITED));
+        lv_obj_set_width(e, LV_PCT(100));
+        lv_obj_set_style_text_align(e, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_opa(e, 166, 0);
+        lv_obj_set_style_pad_top(e, 2, 0);
+        w = LV_MAX(w, 60);
     }
-    lv_obj_set_grid_cell(m, LV_GRID_ALIGN_END, 0, 1, LV_GRID_ALIGN_START, r++, 1);
-    /* Phone 19i: drawn from finished pictures while it is near the view */
-    ui_bcache_attach(b, corner);
+    return w;
+}
 
-    const char *own = x ? x->own : NULL;
-    if ((reactions && reactions[0]) || (own && own[0])) react_pill(row, out, reactions, own);
-    lv_obj_set_user_data(row, out ? ROW_MSG_OUT : ROW_MSG);
-    return m;
+/* One message into the list: day line, the group it belongs to (or a new
+ * one). The cell is returned for the caller to give its menu; the group's
+ * row is the list child (NULL for a note or when memory is short). The
+ * group stays open (group_close) so that its next message can join it. */
+static lv_obj_t *message(conv_ctx_t *c, const char *text, bool out, int64_t ts, ui_bub_st_t st, uint8_t flags,
+                         const char *reactions, const bubble_x_t *x, lv_obj_t **cell_out)
+{
+    if (cell_out) *cell_out = NULL;
+    if (ts > 0) day_separator(c, ts);
+    if (flags & HISTORY_FLAG_INFO) {
+        /* an info record in the UI's language; an older line as it is */
+        char *words = lv_malloc(HISTORY_DISPLAY_TEXT + 8);
+        bool rec = words && ui_info_text(flags, text, strlen(text), words, HISTORY_DISPLAY_TEXT + 8);
+        info_line(c, rec ? words : text);
+        if (words) lv_free(words);
+        return NULL;
+    }
+    bool deleted = flags & HISTORY_FLAG_DELETED;
+    bool reply = x && x->quote && !deleted;
+    size_t off = 0, len = 0;
+    bool solo = deleted || (out && sl_find(text, &off, &len));
+    if (!c->og && c->lg && (!lv_obj_is_valid(c->lg) || lv_obj_get_child(c->list, -1) != c->lg)) c->lg = NULL;
+    bool join = !reply && !solo && (c->og || c->lg) && !c->lg_solo && c->lg_out == out && ts >= c->lg_ts &&
+                ts - c->lg_ts < GROUP_S && c->lg_n < GROUP_MAX;
+    ui_bub_t *g = NULL;
+    if (join) {
+        g = c->og ? c->og : ui_bub_resume(c->lg);
+        c->og = g;
+        if (!g) join = false;
+    }
+    if (!g) {
+        list_break(c);
+        char me[40];
+        storage_get_display_name(me, sizeof(me));
+        g = ui_bub_begin(c->list, out, out ? ui_str(S_YOU) : c->name, out ? me : c->name);
+        if (!g) return NULL;
+        c->og = g;
+        c->lg_n = 0;
+        lv_obj_set_user_data(ui_bub_row(g), out ? ROW_MSG_OUT : ROW_MSG);
+        if (reply) ui_bub_reply(g, x->quote_mine ? ui_str(S_YOU) : c->name, x->quote, x->quote_id);
+    }
+    lv_obj_t *cell = ui_bub_cell(g);
+    int32_t w = cell_fill(c, cell, text, out, ts, flags);
+    ui_bub_cell_width(cell, w + 2 * (lv_obj_get_style_pad_left(cell, LV_PART_MAIN)));
+    ui_bub_react(g, reactions, x ? x->own : NULL);
+    c->og_ts = ts;
+    c->og_st = st;
+    c->lg_ts = ts;
+    c->lg_out = out;
+    c->lg_solo = solo;
+    c->lg_n++;
+    if (cell_out) *cell_out = cell;
+    return ui_bub_row(g);
 }
 
 /* ======================================================================
@@ -1132,6 +1102,19 @@ static void scroll_bottom(conv_ctx_t *c)
  * scaled from its tail corner; the list makes room for it with the same
  * spring. Composed (ui_nav_slide): the rows as they were move up by the
  * new rows' height over the page as it is now, the new rows rise in. */
+/* the height of the rows (the spacer aside), the gaps between them included */
+static int32_t rows_h(conv_ctx_t *c)
+{
+    int32_t h = 0, gap = lv_obj_get_style_pad_row(c->list, LV_PART_MAIN);
+    uint32_t n = lv_obj_get_child_count(c->list);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *o = lv_obj_get_child(c->list, (int32_t)i);
+        if (o == c->spacer) continue;
+        h += lv_obj_get_height(o) + gap;
+    }
+    return h;
+}
+
 static void in_change(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
@@ -1139,8 +1122,8 @@ static void in_change(ui_page_t *p)
     memset(c->in_row, 0, sizeof(c->in_row));
     c->in_build(p);
     lv_obj_update_layout(p->root);
-    int32_t d = 0, gap = lv_obj_get_style_pad_row(c->list, LV_PART_MAIN);
-    for (int i = 0; i < c->n_in; i++) d += lv_obj_get_height(c->in_row[i]) + gap;
+    /* how much the rows grew: the new rows, or the last group taking one more message */
+    int32_t d = rows_h(c) - c->in_rh0;
     lv_area_t la;
     lv_obj_get_coords(c->list, &la);
     int16_t H = HEAD_H, lb = (int16_t)(la.y2 + 1), bot = (int16_t)(c->alt ? UI_H : UI_H - DOCK_H);
@@ -1167,6 +1150,7 @@ static void in_slide(ui_page_t *p, void (*build)(ui_page_t *p))
     lv_obj_update_layout(c->list);
     lv_obj_get_coords(c->list, &la);
     c->in_lb0 = la.y2 + 1;
+    c->in_rh0 = rows_h(c);
     c->in_bottom = lv_obj_get_scroll_bottom(c->list) <= 1;
     c->in_build = build;
     memset(c->in_band, 0, sizeof(c->in_band));
@@ -1369,6 +1353,11 @@ static void clear_list(conv_ctx_t *c)
     c->last_day = INT32_MIN;
     memset(c->track, 0, sizeof(c->track));
     c->n_rid = 0;
+    c->lg = NULL;
+    c->og = NULL;
+    c->lg_solo = false;
+    c->lg_n = 0;
+    ui_bub_quick_close();
 }
 
 static uint32_t id_hash(const char *id)
@@ -1376,6 +1365,38 @@ static uint32_t id_hash(const char *id)
     uint32_t h = 2166136261u;
     for (; id && *id; id++) h = (h ^ (uint8_t)*id) * 16777619u;
     return h ? h : 1;
+}
+
+/* a message's cell (or an attachment's row) leaves: a group's only message
+ * takes its group along, else the cell alone closes */
+static void remove_msg_obj(lv_obj_t *o)
+{
+    lv_obj_t *grp = ui_bub_group(o);
+    if (!grp) {
+        ui_conv_remove_row(o);
+        return;
+    }
+    if (!ui_bub_cell_remove(o)) ui_conv_remove_row(grp);
+}
+
+/* the arrow of a reply shield: the quoted message comes into view, a short
+ * glow on it; one that is not in this batch says so */
+static void quote_go(lv_obj_t *from, const char *id)
+{
+    (void)from;
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || !id || !id[0]) return;
+    conv_ctx_t *c = p->ctx;
+    uint32_t h = id_hash(id);
+    for (int i = 0; i < c->n_rid; i++) {
+        if (c->rid[i].id != h) continue;
+        lv_obj_t *o = c->rid[i].row;
+        if (!o || !lv_obj_is_valid(o)) break;
+        ui_bub_quick_close();
+        ui_bub_reveal(o);
+        return;
+    }
+    ui_toast(ui_str(S_QUOTE_GONE));
 }
 
 static void rid_note(conv_ctx_t *c, lv_obj_t *row, const char *id)
@@ -1396,7 +1417,7 @@ static void expired(conv_ctx_t *c, const char *id)
         lv_obj_t *row = c->rid[i].row;
         c->n_rid--;
         memmove(&c->rid[i], &c->rid[i + 1], (size_t)(c->n_rid - i) * sizeof(c->rid[0]));
-        if (row && lv_obj_is_valid(row)) ui_conv_remove_row(row);
+        if (row && lv_obj_is_valid(row)) remove_msg_obj(row);
         ESP_LOGI(TAG, "a disappearing message of [%d] left the chat", c->idx);
         return;
     }
@@ -1449,6 +1470,9 @@ static int seen_find(const conv_ctx_t *c, int64_t ts)
 }
 
 static void render_rows(ui_page_t *p);
+static void group_close(conv_ctx_t *c);
+static lv_obj_t *message(conv_ctx_t *c, const char *text, bool out, int64_t ts, ui_bub_st_t st, uint8_t flags,
+                         const char *reactions, const bubble_x_t *x, lv_obj_t **cell_out);
 
 /* received messages since the last batch: they come in (in_slide) */
 static void render_batch(ui_page_t *p)
@@ -1496,6 +1520,7 @@ static void render_rows(ui_page_t *p)
                 if (ui_files_removed(c->idx, h->msg_id)) continue;
                 /* Phone 18: a picture, file or voice message */
                 if (h->timestamp > 0) day_separator(c, h->timestamp);
+                list_break(c);
                 ui_rich_cfg_t rc = {
                     .fg = UI_C_TEXT, .key = msg_key(h->msg_id, h->timestamp, false),
                     .on_reveal = secret_shown, .on_link = link_tapped, .user = c,
@@ -1507,21 +1532,27 @@ static void render_rows(ui_page_t *p)
                 /* Phone 18f: a file the device sends or sent */
                 if (ui_files_removed(c->idx, h->msg_id)) continue;
                 if (h->timestamp > 0) day_separator(c, h->timestamp);
+                list_break(c);
                 row = ui_file_bubble_out(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp,
-                                         h->delivery_status == HISTORY_STATUS_PENDING ? NULL
-                                         : status_text(h->delivery_status, false));
+                                         st_hist(h->delivery_status));
                 if (row) lv_obj_set_user_data(row, ROW_FILE);
             } else {
                 bubble_x_t x = {
                     .quote = h->quote_id[0] ? h->quote_text : NULL, .quote_mine = h->quote_dir == HISTORY_DIR_SENT,
-                    .own = h->own_reactions,
+                    .own = h->own_reactions, .quote_id = h->quote_id,
                 };
-                bubble(c, h->text, out, h->timestamp, out ? status_text(h->delivery_status, false) : NULL, h->flags,
-                       h->reactions, &x, &row);
-                if (row) ui_msg_menu_attach(lv_obj_get_child(row, 0), c->idx, h);
+                lv_obj_t *cell = NULL;
+                row = message(c, h->text, out, h->timestamp, out ? st_hist(h->delivery_status) : UI_BUB_ST_NONE,
+                              h->flags, h->reactions, &x, &cell);
+                if (cell) {
+                    ui_msg_menu_attach(cell, c->idx, h);
+                    rid_note(c, cell, h->msg_id);
+                }
+                if (!cell) continue;
             }
             if (!row) continue;
-            rid_note(c, row, h->msg_id);
+            if (!lv_obj_is_valid(row)) continue;
+            if (lv_obj_get_user_data(row) == ROW_FILE) rid_note(c, row, h->msg_id);
             /* what is new since the last batch: a received message enters
              * (own ones entered when they were sent), a reaction pops in */
             uint32_t rh = react_hash2(h->reactions, h->own_reactions);
@@ -1533,7 +1564,7 @@ static void render_rows(ui_page_t *p)
                 }
                 int si = seen_find(c, h->timestamp);
                 if (rh && (si < 0 ? h->timestamp <= c->newest_in : c->seen[si].react != rh) && n_pop < 4) {
-                    lv_obj_t *pill = lv_obj_get_child(row, 1);
+                    lv_obj_t *pill = ui_bub_shield(row);
                     if (pill) pop[n_pop++] = pill;
                     /* a reaction that was not there plays its effect (the
                      * last one of the batch); one taken back does not */
@@ -1554,6 +1585,7 @@ static void render_rows(ui_page_t *p)
             if (n - k <= SEEN_MAX) seen[n_seen++] = (seen_t){ h->timestamp, rh, rs };
         }
     }
+    group_close(c);
     state_note(c);
     scroll_bottom(c);
     ui_msg_menu_rendered(p);
@@ -1920,19 +1952,23 @@ static void cs_set(ui_page_t *p, cs_t to)
     else cs_apply(p);
 }
 
-/* the sent message's row (in_slide); the field empties with it */
+/* the sent message's row (in_slide); the field empties with it. It joins
+ * the group at the list's end when that is an own one less than 5 minutes
+ * old (the whole group then rises as one row: its height grows) */
 static void send_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     empty_gone(c);
-    lv_obj_t *row;
-    lv_obj_t *meta = bubble(c, c->send_text, true, (int64_t)time(NULL), ui_str(S_ST_SENDING), 0, NULL, c->send_x, &row);
-    if (row) ui_msg_menu_attach_new(lv_obj_get_child(row, 0), c->idx, c->send_text, (int64_t)time(NULL));
+    int64_t now = (int64_t)time(NULL);
+    lv_obj_t *cell = NULL;
+    lv_obj_t *row = message(c, c->send_text, true, now, UI_BUB_ST_PENDING, 0, NULL, c->send_x, &cell);
+    group_close(c);
+    if (cell) ui_msg_menu_attach_new(cell, c->idx, c->send_text, now);
     for (int i = 0; i < TRACK_MAX; i++) {
         if (!c->track[i].seq) {
             c->track[i].seq = c->send_seq;
-            c->track[i].meta = meta;
-            c->track[i].ts = (int64_t)time(NULL);
+            c->track[i].grp = row;
+            c->track[i].ts = now;
             break;
         }
     }
@@ -1978,9 +2014,12 @@ static void test_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     empty_gone(c);
-    lv_obj_t *row;
-    bubble(c, s_test_text, s_test_out, (int64_t)time(NULL), s_test_out ? ui_str(S_ST_SENDING) : NULL, 0, NULL, NULL,
-           &row);
+    lv_obj_t *cell = NULL;
+    int64_t now = (int64_t)time(NULL);
+    lv_obj_t *row = message(c, s_test_text, s_test_out, now, s_test_out ? UI_BUB_ST_PENDING : UI_BUB_ST_NONE, 0, NULL,
+                            NULL, &cell);
+    group_close(c);
+    if (cell) ui_msg_menu_attach_new(cell, c->idx, s_test_text, now);
     scroll_bottom(c);
     in_add(c, row, s_test_out);
 }
@@ -2299,6 +2338,7 @@ static void smiley_new(ui_page_t *p, lv_obj_t *parent)
 static void list_tapped(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
+    ui_bub_quick_close();
     cs_set(p, CS_REST);
 }
 
@@ -2688,19 +2728,20 @@ static void conv_build(ui_page_t *p)
     p->go = c->alt ? UI_GO_OFF : UI_GO_CHAT;
     c->lines = 1;
     c->cs = c->next = CS_REST;
-    own_grad_init();
+    ui_bub_on_quote(quote_go);
 
-    /* messages: top 76, down to the field, padding 14 16 12, gap 8 */
+    /* messages: top 76, down to the field; the groups hold their own sides
+     * (10 u), 5 u between them (Phone 24) */
     c->list = ui_box(p->root);
     lv_obj_set_pos(c->list, 0, HEAD_H);
     lv_obj_set_size(c->list, UI_W, UI_H - HEAD_H - DOCK_H - FIELD_H);
     lv_obj_set_style_pad_top(c->list, 14, 0);
-    lv_obj_set_style_pad_hor(c->list, 16, 0);
-    lv_obj_set_style_pad_bottom(c->list, 12, 0);
+    lv_obj_set_style_pad_hor(c->list, 0, 0);
+    lv_obj_set_style_pad_bottom(c->list, 0, 0);
     lv_obj_set_flex_flow(c->list, LV_FLEX_FLOW_COLUMN);
     ui_bcache_view(c->list);
     p4_files_slots_open();              /* Phone 19u: the bubble pictures' places, taken by the first */
-    lv_obj_set_style_pad_row(c->list, 8, 0);
+    lv_obj_set_style_pad_row(c->list, 5, 0);
     ui_scroll_ver(c->list);
     lv_obj_add_event_cb(c->list, list_tapped, LV_EVENT_CLICKED, p);
     clear_list(c);
@@ -2726,7 +2767,7 @@ static void conv_build(ui_page_t *p)
     lv_obj_set_style_pad_column(hd, 14, 0);
     lv_obj_t *bk = ui_back_button(hd, back, NULL);
     lv_obj_set_style_margin_right(bk, -12, 0);      /* the glow's margin */
-    lv_obj_t *av = ui_initial(hd, name, 44, &ui_font_sg_600_18);
+    lv_obj_t *av = ui_initial(hd, name, 38, &ui_font_sg_600_15);
     lv_obj_t *col = ui_box(hd);
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_height(col, LV_SIZE_CONTENT);
@@ -2778,6 +2819,7 @@ static void conv_destroy(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     ui_msg_menu_drop();
+    ui_bub_drop();
     ui_bcache_view(NULL);               /* Phone 19i: every bubble picture freed and zeroed */
     p4_files_slots_close();             /* Phone 19u: their places given back once the pictures went */
     if (c->reload) lv_timer_delete(c->reload);
@@ -2830,12 +2872,12 @@ static void conv_event(ui_page_t *p, const sg_event_t *e)
         }
         for (int i = 0; i < TRACK_MAX; i++) {
             track_t *t = &c->track[i];
-            if (t->seq != e->msg_seq || !t->meta) continue;
-            char tm[8], meta[48];
-            ui_time_clock(t->ts, tm, sizeof(tm));
-            snprintf(meta, sizeof(meta), "%s · %s", tm, status_text(e->status, true));
-            lv_label_set_text(t->meta, meta);
-            ui_bcache_dirty(lv_obj_get_parent(t->meta));
+            if (t->seq != e->msg_seq || !t->grp) continue;
+            /* the bar's ticks tell the group's newest message */
+            bool newest = true;
+            for (int k = 0; k < TRACK_MAX; k++)
+                if (c->track[k].grp == t->grp && c->track[k].seq > t->seq) newest = false;
+            if (newest && lv_obj_is_valid(t->grp)) ui_bub_set_status(t->grp, st_live(e->status));
             found = true;
             /* stored by now: read again, the message gets its id (its menu
              * needs it for Delete) */
@@ -2929,7 +2971,7 @@ void ui_conv_remove_msg(ui_page_t *p, const char *id)
         lv_obj_t *row = c->rid[i].row;
         c->n_rid--;
         memmove(&c->rid[i], &c->rid[i + 1], (size_t)(c->n_rid - i) * sizeof(c->rid[0]));
-        if (row && lv_obj_is_valid(row)) ui_conv_remove_row(row);
+        if (row && lv_obj_is_valid(row)) remove_msg_obj(row);
         return;
     }
 }

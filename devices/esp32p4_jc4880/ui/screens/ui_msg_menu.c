@@ -18,10 +18,12 @@
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
+#include <math.h>
 #include "ui_msg_menu.h"
 #include "ui_screens.h"
 #include "ui_spring.h"
 #include "ui_home.h"
+#include "ui_bubbles.h"
 #include "ui_main.h"
 #include "widgets/ui_clip.h"
 #include "widgets/ui_emoji.h"
@@ -81,7 +83,7 @@ static struct {
     int action;                 /* runs once the menu is gone, -1 none */
     lv_timer_t *after;
     msg_t m;                    /* the message, its own copy */
-    bool tail_right;
+    int32_t rr[4];              /* the lifted picture's corner radii: top left, top right, bottom right, bottom left */
 } s = { .action = -1 };
 
 static struct {
@@ -375,15 +377,16 @@ static void entry(lv_obj_t *box, action_t a, const lv_image_dsc_t *icon, ui_str_
     ui_label(r, UI_F_SUB, color, 20, ui_str(text));
 }
 
-/* the bubble's outline, 1 px outside it: 18 u corners, the tail's 6 */
+/* the lifted message's outline, 1 px outside it, its corners as the
+ * picture has them (Phone 24: 14 u at the block's, none between cells) */
 static void rim_draw(lv_event_t *e)
 {
     lv_obj_t *o = lv_event_get_current_target(e);
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(o, &a);
-    int32_t big = 19, tail = 7;
-    int32_t tl = big, tr = big, br = s.tail_right ? tail : big, bl = s.tail_right ? big : tail;
+    int32_t tl = s.rr[0] ? s.rr[0] + 1 : 0, tr = s.rr[1] ? s.rr[1] + 1 : 0;
+    int32_t br = s.rr[2] ? s.rr[2] + 1 : 0, bl = s.rr[3] ? s.rr[3] + 1 : 0;
     lv_draw_fill_dsc_t f;
     lv_draw_fill_dsc_init(&f);
     f.color = UI_COL(C_RIM);
@@ -409,6 +412,7 @@ static void rim_draw(lv_event_t *e)
         { a.x1 + bl, a.y2 - bl, bl, 90 },
     };
     for (int i = 0; i < 4; i++) {
+        if (!arc[i].r) continue;
         d.center.x = arc[i].x;
         d.center.y = arc[i].y;
         d.radius = (uint16_t)(arc[i].r + 1);
@@ -462,7 +466,33 @@ static lv_obj_t *rbar_new(lv_obj_t *ov, const msg_t *m)
     return rb;
 }
 
-static void open_menu(lv_obj_t *b)
+/* the corners of the lifted picture: alpha by the coverage of a circle of
+ * the radius r at each corner (top left, top right, bottom right, bottom
+ * left); 0: square */
+static void pic_mask(lv_draw_buf_t *b, const int32_t r[4])
+{
+    int32_t w = (int32_t)b->header.w, h = (int32_t)b->header.h;
+    uint8_t *d = b->data;
+    for (int c = 0; c < 4; c++) {
+        int32_t R = r[c];
+        if (R <= 0 || R > w / 2 || R > h / 2) continue;
+        for (int32_t y = 0; y < R; y++) {
+            for (int32_t x = 0; x < R; x++) {
+                /* distance of the pixel's centre from the circle's centre */
+                float dx = (float)R - ((float)x + 0.5f), dy = (float)R - ((float)y + 0.5f);
+                float cov = (float)R - sqrtf(dx * dx + dy * dy) + 0.5f;
+                if (cov >= 1.0f) continue;
+                if (cov < 0.0f) cov = 0.0f;
+                int32_t px = (c == 0 || c == 3) ? x : w - 1 - x;
+                int32_t py = (c == 0 || c == 1) ? y : h - 1 - y;
+                uint8_t *a = d + (size_t)py * b->header.stride + (size_t)px * 4 + 3;
+                *a = (uint8_t)((float)*a * cov);
+            }
+        }
+    }
+}
+
+static void open_menu_ex(lv_obj_t *b, bool bar_only)
 {
     msg_t *m = msg_of(b);
     ui_page_t *p = ui_nav_top();
@@ -470,16 +500,30 @@ static void open_menu(lv_obj_t *b)
     lv_obj_t *list = ui_conv_list(p);
     int32_t bottom = ui_conv_bottom(p);
     lv_obj_update_layout(p->root);
+    /* Phone 24: the cell lifts on its block's colour (the whole block when it
+     * is the only message of it) */
+    ui_bub_look_t lk;
+    ui_bub_look(b, &lk);
+    lv_obj_t *lift = lk.lift ? lk.lift : b;
     lv_area_t ba, la;
-    lv_obj_get_coords(b, &ba);
+    lv_obj_get_coords(lift, &ba);
     lv_obj_get_coords(list, &la);
 
     s.page = p;
     s.action = -1;
     s.m = *m;
     s.m.text = text_dup(m->text ? m->text : "", m->len);
-    s.tail_right = m->out;
-    s.pic = lv_snapshot_take(b, LV_COLOR_FORMAT_ARGB8888);
+    memcpy(s.rr, lk.r, sizeof(s.rr));
+    if (!lk.whole) {
+        lv_obj_set_style_bg_color(lift, UI_COL(lk.ground), 0);
+        lv_obj_set_style_bg_opa(lift, LV_OPA_COVER, 0);
+    }
+    s.pic = lv_snapshot_take(lift, LV_COLOR_FORMAT_ARGB8888);
+    if (!lk.whole) {
+        lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_COLOR, 0);
+        lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_OPA, 0);
+    }
+    if (s.pic) pic_mask(s.pic, lk.r);
 
     lv_obj_t *ov = ui_box(p->root);
     s.ov = ov;
@@ -509,7 +553,7 @@ static void open_menu(lv_obj_t *b)
     lv_obj_add_event_cb(rim, rim_draw, LV_EVENT_DRAW_POST, NULL);
 
     lv_obj_t *box = ui_box(ov);
-    s.box = box;
+    s.box = bar_only ? NULL : box;
     lv_obj_set_size(box, BOX_W, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(box, BOX_R, 0);
     lv_obj_set_style_bg_color(box, UI_COL(C_GROUND), 0);
@@ -521,23 +565,29 @@ static void open_menu(lv_obj_t *b)
     lv_obj_set_clickable(box, true);
     bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
     bool ready = contact_ready(m->slot);
-    if (words && m->quotable && ready) entry(box, A_REPLY, &ui_img_m20_reply, S_MENU_REPLY, C_LABEL);
-    if (words) entry(box, A_COPY, &ui_img_m20_copy, S_COPY, C_LABEL);
-    if (words && m->out && m->can_edit && in_window(m) && ready)
-        entry(box, A_EDIT, &ui_img_m20_edit, S_MENU_EDIT, C_LABEL);
-    /* a forward goes as a typed text does: up to the core's 255 bytes */
-    if (words && m->len < 256) entry(box, A_FORWARD, &ui_img_m20_forward, S_MENU_FORWARD, C_LABEL);
-    entry(box, A_INFO, &ui_img_m20_info, S_MENU_INFO, C_LABEL);
-    if (m->id[0]) {
-        entry(box, A_SELECT, &ui_img_m20_select, S_SELECT, C_LABEL);
-        lv_obj_t *l = ui_box(box);
-        lv_obj_set_size(l, lv_pct(100), 1);
-        lv_obj_set_style_bg_color(l, UI_COL(C_EDGE), 0);
-        lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
-        entry(box, A_DELETE, &ui_img_m20_trash, S_DELETE, C_DELETE);
+    if (bar_only) {
+        /* Phone 24 (React in the quick row): the reactions over the lifted
+         * message, nothing under it */
+        lv_obj_set_hidden(box, true);
+    } else {
+        if (words && m->quotable && ready) entry(box, A_REPLY, &ui_img_m20_reply, S_MENU_REPLY, C_LABEL);
+        if (words) entry(box, A_COPY, &ui_img_m20_copy, S_COPY, C_LABEL);
+        if (words && m->out && m->can_edit && in_window(m) && ready)
+            entry(box, A_EDIT, &ui_img_m20_edit, S_MENU_EDIT, C_LABEL);
+        /* a forward goes as a typed text does: up to the core's 255 bytes */
+        if (words && m->len < 256) entry(box, A_FORWARD, &ui_img_m20_forward, S_MENU_FORWARD, C_LABEL);
+        entry(box, A_INFO, &ui_img_m20_info, S_MENU_INFO, C_LABEL);
+        if (m->id[0]) {
+            entry(box, A_SELECT, &ui_img_m20_select, S_SELECT, C_LABEL);
+            lv_obj_t *l = ui_box(box);
+            lv_obj_set_size(l, lv_pct(100), 1);
+            lv_obj_set_style_bg_color(l, UI_COL(C_EDGE), 0);
+            lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+            entry(box, A_DELETE, &ui_img_m20_trash, S_DELETE, C_DELETE);
+        }
     }
     lv_obj_update_layout(ov);
-    int32_t h = lv_obj_get_height(box);
+    int32_t h = bar_only ? 0 : lv_obj_get_height(box);
     int32_t low = bottom - ui_statusbar_over() - GAP;
     int32_t hi0 = HEAD_H + GAP;
     bool bar = m->quotable && words && ready;
@@ -565,7 +615,7 @@ static void open_menu(lv_obj_t *b)
         lv_obj_set_y(rim, ba.y1 + shift - 1 - cy0);
     }
     int32_t x = m->out ? ba.x2 + 1 - BOX_W : ba.x1;
-    lv_obj_set_pos(box, LV_CLAMP(SIDE, x, UI_W - SIDE - BOX_W), y);
+    if (!bar_only) lv_obj_set_pos(box, LV_CLAMP(SIDE, x, UI_W - SIDE - BOX_W), y);
     if (bar) {
         lv_obj_t *rb = rbar_new(ov, m);
         int32_t w = lv_obj_get_width(rb);
@@ -579,11 +629,20 @@ static void open_menu(lv_obj_t *b)
     lv_obj_set_hidden(ov, true);
     ESP_LOGI(TAG, "message menu [%d], %s", m->slot, m->out ? "own" : "received");
     lv_obj_t *el[2] = { box, s.rbar };
-    if (!fade(p, show_change, el, s.rbar ? 2 : 1, "message menu opens")) {
+    if (bar_only) {
+        el[0] = s.rbar;
+        el[1] = NULL;
+    }
+    if (!fade(p, show_change, el, bar_only ? (s.rbar ? 1 : 0) : (s.rbar ? 2 : 1), "message menu opens")) {
         lv_obj_set_hidden(ov, false);
         return;
     }
     s.after = lv_timer_create(opened_cb, 30, NULL);
+}
+
+static void open_menu(lv_obj_t *b)
+{
+    open_menu_ex(b, false);
 }
 
 /* ---- a bubble's events ---- */
@@ -591,6 +650,7 @@ static void open_menu(lv_obj_t *b)
 static void held(lv_event_t *e)
 {
     lv_obj_t *b = lv_event_get_user_data(e);
+    if (ui_bub_swiping()) return;       /* a finger that swipes is not holding */
     lv_indev_t *in = lv_indev_active();
     if (in) lv_indev_wait_release(in);      /* no tap with the lift: a link, a secret, "Tap to join" */
     open_menu(b);
@@ -673,6 +733,44 @@ void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts)
 }
 
 /* ======================================================================
+ * Phone 24: the quick row and the swipe
+ * ====================================================================*/
+
+uint8_t ui_msg_menu_caps(lv_obj_t *cell)
+{
+    msg_t *m = msg_of(cell);
+    if (!m) return 0;
+    bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
+    bool ready = contact_ready(m->slot);
+    uint8_t c = 0;
+    if (words && m->quotable && ready) c |= UI_MQ_CAP_REPLY | UI_MQ_CAP_REACT;
+    if (words && m->out && m->can_edit && in_window(m) && ready) c |= UI_MQ_CAP_EDIT;
+    if (m->id[0]) c |= UI_MQ_CAP_DELETE;
+    return c;
+}
+
+void ui_msg_menu_quick(lv_obj_t *cell, int what)
+{
+    msg_t *m = msg_of(cell);
+    ui_page_t *p = ui_nav_top();
+    if (!m || !p || p->def != &ui_pg_conv || s.ov || s.after || s_sel.page) return;
+    uint8_t caps = ui_msg_menu_caps(cell);
+    if (what == UI_MQ_REACT) {
+        if (!(caps & UI_MQ_CAP_REACT) || ui_nav_busy()) return;
+        open_menu_ex(cell, true);
+        return;
+    }
+    int action = what == UI_MQ_REPLY ? A_REPLY : what == UI_MQ_EDIT ? A_EDIT : what == UI_MQ_DELETE ? A_DELETE : -1;
+    uint8_t need = what == UI_MQ_REPLY ? UI_MQ_CAP_REPLY : what == UI_MQ_EDIT ? UI_MQ_CAP_EDIT : UI_MQ_CAP_DELETE;
+    if (action < 0 || !(caps & need)) return;
+    text_free(&s.m);
+    s.m = *m;
+    s.m.text = text_dup(m->text ? m->text : "", m->len);
+    act(p, action);
+    text_free(&s.m);                    /* Delete needs the id (and its time) only */
+}
+
+/* ======================================================================
  * Select: several messages
  * ====================================================================*/
 
@@ -717,14 +815,24 @@ static void mark_tapped(lv_event_t *e)
     sel_paint();
 }
 
-/* the bubble of list child i, if it is a text message with an id */
-static lv_obj_t *bubble_at(lv_obj_t *list, int32_t i, lv_obj_t **row)
+#define CELLS_MAX   96
+
+/* the cells of the list that hold a message, in the list's order; row[i]:
+ * the group each lies in */
+static int cells_of(lv_obj_t *list, lv_obj_t **cell, lv_obj_t **row, int max)
 {
-    lv_obj_t *r = lv_obj_get_child(list, i);
-    if (!r || !lv_obj_get_child_count(r)) return NULL;
-    lv_obj_t *b = lv_obj_get_child(r, 0);
-    if (row) *row = r;
-    return msg_of(b) ? b : NULL;
+    int n = 0;
+    for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(list) && n < max; i++) {
+        lv_obj_t *r = lv_obj_get_child(list, i);
+        lv_obj_t *c[16];
+        int k = ui_bub_cells(r, c, 16);
+        for (int j = 0; j < k && n < max; j++) {
+            if (!msg_of(c[j])) continue;
+            if (row) row[n] = r;
+            cell[n++] = c[j];
+        }
+    }
+    return n;
 }
 
 static bool is_mark(lv_obj_t *o)
@@ -750,19 +858,22 @@ static void marks_put(ui_page_t *p)
 {
     lv_obj_t *list = ui_conv_list(p);
     lv_obj_update_layout(p->root);
-    for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(list); i++) {
-        lv_obj_t *r, *b = bubble_at(list, i, &r);
-        if (!b) continue;
+    lv_obj_t *cells[CELLS_MAX], *rows[CELLS_MAX];
+    int n = cells_of(list, cells, rows, CELLS_MAX);
+    for (int i = 0; i < n; i++) {
+        lv_obj_t *r = rows[i], *b = cells[i];
         msg_t *m = msg_of(b);
         if (!m->id[0]) continue;
-        ui_overflow(r, 3);
+        /* the mark lies over the cell (a child of the group, drawn after the
+         * block's picture), its border inside the cell */
+        lv_area_t ca, ga;
+        lv_obj_get_coords(b, &ca);
+        lv_obj_get_coords(r, &ga);
         lv_obj_t *mark = ui_box(r);
         lv_obj_set_ignore_layout(mark, true);
-        /* its border lies around the bubble, on the dark chat: a gold border
-         * on a gold bubble would not show */
-        lv_obj_set_pos(mark, lv_obj_get_x(b) - 3, lv_obj_get_y(b) - 3);
-        lv_obj_set_size(mark, lv_obj_get_width(b) + 6, lv_obj_get_height(b) + 6);
-        lv_obj_set_style_radius(mark, 21, 0);
+        lv_obj_set_pos(mark, ca.x1 - ga.x1 - lv_obj_get_style_pad_left(r, LV_PART_MAIN), ca.y1 - ga.y1);
+        lv_obj_set_size(mark, lv_area_get_width(&ca), lv_area_get_height(&ca));
+        lv_obj_set_style_radius(mark, 4, 0);
         lv_obj_set_style_bg_color(mark, UI_COL(C_RIM), 0);
         lv_obj_set_clickable(mark, true);
         lv_obj_add_event_cb(mark, mark_tapped, LV_EVENT_CLICKED, b);
@@ -811,9 +922,11 @@ static void sel_copy(lv_event_t *e)
         char *out = pass ? heap_caps_malloc(cap, MALLOC_CAP_SPIRAM) : NULL;
         if (pass && !out) break;
         size_t at = 0;
-        for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(list); i++) {
-            lv_obj_t *b = bubble_at(list, i, NULL);
-            msg_t *m = b ? msg_of(b) : NULL;
+        lv_obj_t *cells[CELLS_MAX];
+        int nc = cells_of(list, cells, NULL, CELLS_MAX);
+        for (int i = 0; i < nc; i++) {
+            lv_obj_t *b = cells[i];
+            msg_t *m = msg_of(b);
             if (!m || !m->id[0] || !m->text || !m->len || (m->flags & HISTORY_FLAG_DELETED) || sel_find(m->id) < 0)
                 continue;
             if (!pass) {
@@ -1049,12 +1162,22 @@ bool ui_msg_menu_test(int k)
     ui_page_t *p = ui_nav_top();
     if (!p || p->def != &ui_pg_conv || k < 1) return false;
     lv_obj_t *list = ui_conv_list(p);
-    for (int32_t i = (int32_t)lv_obj_get_child_count(list) - 1; i >= 0; i--) {
-        lv_obj_t *b = bubble_at(list, i, NULL);
-        if (!b || --k) continue;
-        open_menu(b);
-        return true;
-    }
-    return false;
+    lv_obj_t *cells[CELLS_MAX];
+    int n = cells_of(list, cells, NULL, CELLS_MAX);
+    if (k > n) return false;
+    open_menu(cells[n - k]);
+    return true;
+}
+
+/* tests (Phone 24): the quick row's actions, as a tap on its buttons */
+bool ui_msg_menu_test_quick(int k, int what)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || k < 1) return false;
+    lv_obj_t *cells[CELLS_MAX];
+    int n = cells_of(ui_conv_list(p), cells, NULL, CELLS_MAX);
+    if (k > n) return false;
+    ui_msg_menu_quick(cells[n - k], what);
+    return true;
 }
 #endif

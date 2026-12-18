@@ -67,10 +67,29 @@ const char *ui_conv_react_utf8(size_t i);
  *  contact tapped, marked forwarded; from: the chat it comes from */
 void ui_forward_open(int from, const char *text);
 
+/* ---- Phone 24: what the quick row and the swipe do with a message ---- */
+#define UI_MQ_CAP_REPLY     0x01
+#define UI_MQ_CAP_REACT     0x02
+#define UI_MQ_CAP_EDIT      0x04
+#define UI_MQ_CAP_DELETE    0x08
+#define UI_MQ_REPLY         1
+#define UI_MQ_REACT         2
+#define UI_MQ_EDIT          3
+#define UI_MQ_DELETE        4
+
+/** What the core and the time allow for the message of cell (a UI_MQ_CAP_ mask) */
+uint8_t ui_msg_menu_caps(lv_obj_t *cell);
+/** The action of the quick row or the swipe on the message of cell: Reply
+ *  puts the shield in the field, React opens the reaction bar over the lifted
+ *  message, Edit puts the text in the field, Delete asks first */
+void ui_msg_menu_quick(lv_obj_t *cell, int what);
+
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /** Tests: a long press on the k-th message with a menu from the bottom
  *  (1: the newest); false when there is none */
 bool ui_msg_menu_test(int k);
+/** Tests (Phone 24): the quick row's action what (UI_MQ_*) on the k-th message from the bottom */
+bool ui_msg_menu_test_quick(int k, int what);
 /** Tests (Phone 23b): on "Forward to", as a tap on contact slot's row
  *  (the tests never tap the list of names) */
 bool ui_forward_test(int slot);

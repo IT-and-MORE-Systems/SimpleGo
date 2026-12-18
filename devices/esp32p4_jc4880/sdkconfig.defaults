@@ -56,13 +56,15 @@ CONFIG_PARTITION_TABLE_OFFSET=0x10000
 # -O2 as in the Phone 09 benchmark (the ESP-IDF default is -Og)
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# The core's app logic runs on the main task (simplego_core_run). Phone
-# 19d: 24 KB of internal RAM stack (64 KB before, as on the T-Deck; Phone
-# 19c measured about 11.5 KB used after every state and a download).
+# The core's app logic runs on the main task (simplego_core_run), with an
+# internal RAM stack. Phone 19y: 14.5 KB (24 KB before). Measured in 19y:
+# 7.0 KB at most, a full contact handshake in both directions included.
+# Phone 19c measured about 11.5 KB on older code; that was not reproduced,
+# the size still covers it plus 25 %.
 # The core's other stacks (PSRAM) as measured there, with at least twice
 # the use: the network task 16 KB (2.7 KB used), the sntrup761 task 32 KB
 # (15 KB used).
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=24576
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=14848
 CONFIG_SIMPLEGO_CORE_NET_TASK_STACK=16384
 CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK=32768
 CONFIG_FREERTOS_HZ=1000
@@ -107,6 +109,12 @@ CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=40
 CONFIG_ESP_HOSTED=y
 CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
+# Phone 19y: esp_hosted's host task stacks, 4 KB each by default. Measured
+# peaks: the four sdio_* tasks at most 1.2 KB (the one-shot eh_auto_init,
+# same option, 1.1 KB), eh_rpc_rx 2.2 KB, eh_rpc_tx 1.0 KB. Each option at
+# its largest peak plus at least 1 KB and 25 %.
+CONFIG_ESP_HOSTED_HOST_DEFLT_TASK_STACK_BYTES=2560
+CONFIG_ESP_HOSTED_DFLT_TASK_STACK=3584
 # Phone 15b: a lock without a restart: every heap block of the core is
 # tracked and zeroed (components/sg_mem)
 CONFIG_SG_MEM_TRACK=y

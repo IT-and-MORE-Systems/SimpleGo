@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -28,6 +29,8 @@
 #include "esp_pthread.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_freertos_hooks.h"
+#include "esp_timer.h"
 
 #ifndef CONFIG_SIMPLEGO_TOR_TASK_PRIORITY
 #define CONFIG_SIMPLEGO_TOR_TASK_PRIORITY 3
@@ -91,5 +94,78 @@ uint64_t sgtor_thread_cpu_us(void)
     return 0;
 #endif
 }
+
+/* #123: the idle gate. Tor's threads run above the idle tasks; the archive's
+ * own yield points (a 1 ms sleep every 200 ms of a thread's work) let another
+ * Tor thread run, not the idle task, and during a cold start under the display
+ * load core 0 stayed busy for minutes (#122: the task watchdog reported IDLE0
+ * every 20 s). Each core's idle task stamps the time it last ran; at its yield
+ * points a Tor thread asks sgtor_idle_gate(), which sleeps it a tick at a time
+ * (at most SGTOR_GATE_TICKS) while an idle task has not run for
+ * SGTOR_GATE_STARVED_US, and at most once per SGTOR_GATE_SPACING_US per
+ * thread (r123a slept at every yield point while an idle task was starved
+ * for 0.4 s: under the display load the cold start crawled). Priorities are
+ * unchanged. */
+#define SGTOR_GATE_STARVED_US 1000000
+#define SGTOR_GATE_SPACING_US 100000
+#define SGTOR_GATE_TICKS 5
+static _Atomic int64_t idle_seen_us[2];
+static atomic_bool gate_on;
+static atomic_uint gate_sleeps;
+static __thread int64_t gate_last_us;
+
+static bool idle_seen0(void) { atomic_store_explicit(&idle_seen_us[0], esp_timer_get_time(), memory_order_relaxed); return true; }
+static bool idle_seen1(void) { atomic_store_explicit(&idle_seen_us[1], esp_timer_get_time(), memory_order_relaxed); return true; }
+
+void sgtor_idle_gate_start(void)
+{
+    if (atomic_load(&gate_on)) {
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    atomic_store(&idle_seen_us[0], now);
+    atomic_store(&idle_seen_us[1], now);
+    bool ok = esp_register_freertos_idle_hook_for_cpu(idle_seen0, 0) == ESP_OK;
+#if !CONFIG_FREERTOS_UNICORE
+    ok = ok && esp_register_freertos_idle_hook_for_cpu(idle_seen1, 1) == ESP_OK;
+#else
+    atomic_store(&idle_seen_us[1], INT64_MAX / 2);
+#endif
+    atomic_store(&gate_on, ok);
+}
+
+static int starved_core(int64_t now)
+{
+    for (int c = 0; c < 2; c++) {
+        if (now - atomic_load_explicit(&idle_seen_us[c], memory_order_relaxed) >= SGTOR_GATE_STARVED_US) {
+            return c;
+        }
+    }
+    return -1;
+}
+
+bool sgtor_idle_gate(void)
+{
+    if (!atomic_load_explicit(&gate_on, memory_order_relaxed)) {
+        return false;
+    }
+    int64_t now = esp_timer_get_time();
+    int c = starved_core(now);
+    if (c < 0 || now - gate_last_us < SGTOR_GATE_SPACING_US) {
+        return false;
+    }
+    int64_t seen = atomic_load_explicit(&idle_seen_us[c], memory_order_relaxed);
+    for (int i = 0; i < SGTOR_GATE_TICKS; i++) {
+        vTaskDelay(1);
+        atomic_fetch_add_explicit(&gate_sleeps, 1, memory_order_relaxed);
+        if (atomic_load_explicit(&idle_seen_us[c], memory_order_relaxed) != seen) {
+            break;
+        }
+    }
+    gate_last_us = esp_timer_get_time();
+    return true;
+}
+
+unsigned sgtor_idle_gate_sleeps(void) { return atomic_load_explicit(&gate_sleeps, memory_order_relaxed); }
 
 size_t sgtor_stdio_dropped(void) { return atomic_load_explicit(&stdio_dropped, memory_order_relaxed); }

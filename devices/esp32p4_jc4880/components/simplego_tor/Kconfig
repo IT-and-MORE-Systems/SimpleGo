@@ -67,6 +67,17 @@ menu "SimpleGo Tor"
             more (LVGL's port task: 4 or higher), so the screen keeps running while
             Tor works. Long directory loops give up the CPU at least every 200 ms.
 
+    config SIMPLEGO_TOR_STATUS_STACK_PSRAM
+        bool "Status task (torstat) stack in PSRAM"
+        default n
+        help
+            The status task derives the phase every 100 ms and runs the phase
+            callback (simplego_tor_status_set_callback). With this option its
+            6 KiB stack is in PSRAM instead of internal RAM (0.118.0). Then the
+            callback must not write flash or NVS (an IDF assert fires for a
+            flash operation on a PSRAM stack). Off by default: the Phone's
+            callback is not known to this package.
+
     config SIMPLEGO_TOR_RUNTIME_PRIORITY
         int "FreeRTOS priority of Tor's runtime workers (0: idle)"
         range 0 24

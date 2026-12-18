@@ -102,6 +102,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "ff.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
@@ -122,6 +123,12 @@
 #include "ui_big.h"
 #include "p4_tor.h"
 #include "p4_broker.h"
+#include "sg_files.h"             /* Phone 19y: workpk */
+#include "sg_meta.h"
+#include "sg_outfile.h"
+#include "sg_profile.h"
+#include "sg_xftp.h"
+#include "p4_send.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 #include "driver/usb_serial_jtag.h"
@@ -858,8 +865,41 @@ static void budget_caps(const char *name, uint32_t caps)
              (unsigned)i.largest_free_block, (unsigned)i.allocated_blocks);
 }
 
+/* Phone 19x: "awake on|off": no auto-lock while on (a READY held for an hour) */
+static void awake_tick(lv_timer_t *t)
+{
+    (void)t;
+    lv_display_trigger_activity(NULL);
+}
+
+static void awake(bool on)
+{
+    static lv_timer_t *t;
+    lvgl_port_lock(0);
+    if (on && !t) t = lv_timer_create(awake_tick, 5000, NULL);
+    if (!on && t) {
+        lv_timer_delete(t);
+        t = NULL;
+    }
+    if (t) lv_display_trigger_activity(NULL);
+    lvgl_port_unlock();
+    ESP_LOGI(TAG, "awake %s", t ? "on" : "off");
+}
+
 static void budget_sd(void)
 {
+    FATFS *fs = NULL;
+    DWORD clusters = 0;
+    if (f_getfree("0:", &clusters, &fs) == FR_OK && fs) {
+#if FF_MAX_SS != FF_MIN_SS
+        unsigned ss = fs->ssize;
+#else
+        unsigned ss = FF_MAX_SS;
+#endif
+        ESP_LOGI(TAG, "BUDGET sd fs: type %u (2 FAT16, 3 FAT32, 4 exFAT), cluster %u B, %lu clusters free = %llu KB",
+                 (unsigned)fs->fs_type, (unsigned)fs->csize * ss, (unsigned long)clusters,
+                 (unsigned long long)clusters * fs->csize * ss / 1024);  // log-ok: sizes only
+    }
     uint64_t tot = 0, fr = 0;
     if (esp_vfs_fat_info("/sdcard", &tot, &fr) == ESP_OK) {
         ESP_LOGI(TAG, "BUDGET sd: %llu MB total, %llu MB free", (unsigned long long)(tot / (1024 * 1024)),
@@ -1927,11 +1967,144 @@ static void xipinfo(void)
              (unsigned long)CACHE.l2_cache_ctrl.l2_cache_undef_op);
 }
 
+/* Phone 19y "stackpk": per task the fewest stack bytes it had left in this
+ * boot, the marks before its wipes included. "workpk N": the heaviest jobs
+ * of the worker task one by one, each with its own high-water mark, on the
+ * newest received file of the open chat N (saved to the vault, read,
+ * cleaned, the item deleted again) and one relay probe. Numbers only. */
+static void stackpk(void)
+{
+#if configUSE_TRACE_FACILITY
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *ts = heap_caps_calloc(n, sizeof(*ts), MALLOC_CAP_SPIRAM);
+    if (!ts) return;
+    n = uxTaskGetSystemState(ts, n, NULL);
+    for (UBaseType_t i = 0; i < n; i++) {
+        uint32_t f = (uint32_t)ts[i].usStackHighWaterMark, w = ui_stack_peak_before_wipes(ts[i].pcTaskName);
+        // log-ok: a FreeRTOS task name
+        ESP_LOGI(TAG, "STACKPK %s free %lu %s", ts[i].pcTaskName, (unsigned long)(w < f ? w : f),
+                 esp_ptr_external_ram(ts[i].pxStackBase) ? "PSRAM" : "internal");
+        vTaskDelay(pdMS_TO_TICKS(40));      /* a burst of lines loses some on the USB console */
+    }
+    heap_caps_free(ts);
+    /* the unlock task ends before anyone can ask: its mark before its wipes */
+    uint32_t u = ui_stack_peak_before_wipes("ui_unlock");
+    if (u != UINT32_MAX) ESP_LOGI(TAG, "STACKPK ui_unlock free %lu (before its wipes)", (unsigned long)u);
+    ESP_LOGI(TAG, "STACKPK end");
+#endif
+}
+
+/* the newest received, loaded file of contact slot saved to the vault: its
+ * item, 0 if there is none */
+static uint32_t pk_save(int slot, int *rc)
+{
+    for (int h = SG_XFTP_RX_MAX - 1; h >= 0; h--) {
+        sg_xftp_rx_info_t info;
+        if (sg_xftp_rx_info(h, &info) != 0 || info.contact != slot || info.state != SG_XFTP_RX_DONE) continue;
+        uint32_t item = 0;
+        ui_stack_wipe();
+        *rc = sg_files_chat_save(slot, info.msg_id, 0, &item);
+        if (*rc == SG_FILES_OK && item) return item;
+    }
+    for (int k = 0; k < smp_history_batch_count; k++) {
+        uint32_t item = 0;
+        ui_stack_wipe();
+        *rc = sg_files_chat_save(slot, smp_history_batch[k].msg_id, 0, &item);
+        if (*rc == SG_FILES_OK && item) return item;
+    }
+    return 0;
+}
+
+static void workpk_run(void *arg)
+{
+    int slot = (int)(intptr_t)arg;
+    enum { JOBS = 7 };
+    static const char *const names[JOBS] = { "save", "meta", "load", "clean", "delete", "probe", "argon2" };
+    uint32_t left[JOBS];
+    int rc[JOBS];
+    for (int j = 0; j < JOBS; j++) { left[j] = 0; rc[j] = -999; }
+    ui_stack_wipe();
+    g_ui_stack_peak_pause = true;
+    uint32_t item = 0;
+    item = pk_save(slot, &rc[0]);
+    left[0] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    if (item) {
+        static struct sg_meta m;
+        ui_stack_wipe();
+        rc[1] = sg_files_meta(item, &m);
+        left[1] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+        uint8_t *buf = NULL;
+        size_t len = 0;
+        ui_stack_wipe();
+        rc[2] = sg_files_load(item, 4u * 1024u * 1024u, &buf, &len);
+        left[2] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+        if (rc[2] == SG_FILES_OK) sg_files_free(buf, len);
+        ui_stack_wipe();
+        rc[3] = (int)sg_files_clean(item);
+        left[3] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+        ui_stack_wipe();
+        rc[4] = sg_files_delete(item);
+        left[4] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    }
+    int home = smp_servers_get_active_index();
+    smp_server_t *s = smp_servers_get(home);
+    if (s) {
+        ui_stack_wipe();
+        rc[5] = (int)simplego_core_probe_relay(s->host, s->port ? s->port : 5223, s->key_hash, 15000);
+        left[5] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    }
+    /* a calculation that opens nothing, compared as Settings compares a new one (read only) */
+    ui_stack_wipe();
+    rc[6] = sg_profile_calc_classify("987654321+123456789");
+    left[6] = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    for (int j = 0; j < JOBS; j++)
+        ESP_LOGI(TAG, "WORKPK %s: rc %d, free %lu", names[j], rc[j], (unsigned long)left[j]);
+    ui_stack_wipe();
+    g_ui_stack_peak_pause = false;
+}
+
+/* Phone 19y "sendpk N": the newest received file of the open chat N saved
+ * to the vault and sent back to N, as the send sheet does; "sendpk del"
+ * deletes that vault item again. */
+static uint32_t s_sendpk_item;
+
+static void sendpk_run(void *arg)
+{
+    int slot = (int)(intptr_t)arg;
+    if (slot < 0) {
+        int rc = s_sendpk_item ? sg_files_delete(s_sendpk_item) : -999;
+        s_sendpk_item = 0;
+        ESP_LOGI(TAG, "SENDPK delete: rc %d", rc);
+        return;
+    }
+    if (s_sendpk_item) { ESP_LOGW(TAG, "SENDPK: the last item is still there"); return; }
+    int src = 0;
+    s_sendpk_item = pk_save(slot, &src);
+    if (!s_sendpk_item) { ESP_LOGW(TAG, "SENDPK: no received file in this chat"); return; }
+    static p4_prep_t prep;
+    int n = 0;
+    if (!p4_send_prepare(slot, &s_sendpk_item, 1)) { ESP_LOGW(TAG, "SENDPK: busy"); return; }
+    bool done = false;
+    for (int t = 0; t < 300 && !(done = p4_send_prepared(&prep, &n)); t++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!done || n != 1 || prep.rc != SG_FILES_OK) { ESP_LOGW(TAG, "SENDPK: not prepared"); return; }
+    static char id[SG_OUTFILE_ID_MAX];
+    int rc = sg_outfile_submit(slot, s_sendpk_item, &prep.info, true, 0x50000001u, id);
+    p4_send_wake();
+    ESP_LOGI(TAG, "SENDPK submit: rc %d", rc);
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
     bool ok = true;
-    if (sscanf(line, "dtap %d %d", &a, &b) == 2) {
+    if (strcmp(line, "stackpk") == 0) {
+        stackpk();
+    } else if (strcmp(line, "sendpk del") == 0 || sscanf(line, "sendpk %d", &a) == 1) {
+        if (strcmp(line, "sendpk del") == 0) a = -1;
+        ESP_LOGI(TAG, "sendpk%s", ui_work(sendpk_run, NULL, (void *)(intptr_t)a) ? "" : ": busy");
+    } else if (sscanf(line, "workpk %d", &a) == 1) {
+        ESP_LOGI(TAG, "workpk%s", ui_work(workpk_run, NULL, (void *)(intptr_t)a) ? "" : ": busy");
+    } else if (sscanf(line, "dtap %d %d", &a, &b) == 2) {
         /* Phone 19: two taps 150 ms apart (GO's double tap) */
         ESP_LOGI(TAG, "double tap at %d %d", a, b);
         tap(a, b);
@@ -2251,6 +2424,8 @@ bool ui_test_line(const char *line)
         p4_mem_report();
     } else if (strcmp(line, "arena") == 0) {
         p4_tor_arena_log();
+    } else if (strcmp(line, "awake on") == 0 || strcmp(line, "awake off") == 0) {
+        awake(line[7] == 'n');
     } else if (strcmp(line, "mon start") == 0) {
         mon_start();
     } else if (strcmp(line, "mon read") == 0) {

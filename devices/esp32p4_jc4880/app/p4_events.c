@@ -284,8 +284,9 @@ void p4_events_start(void)
     s_queue = xQueueCreate(QUEUE_LEN, sizeof(sg_event_t));
     s_run = true;
     /* the UI builds pages in this task (a conversation's history): a
-     * larger stack, in internal RAM */
-    xTaskCreatePinnedToCore(event_task, "p4_events", 12288, NULL, 3, &s_task, 1);
+     * larger stack, in internal RAM. Phone 19y: 7.9 KB used at most, sized
+     * for that plus 25 % */
+    xTaskCreatePinnedToCore(event_task, "p4_events", 10240, NULL, 3, &s_task, 1);
     simplego_core_set_event_handler(on_core_event, NULL);
 }
 

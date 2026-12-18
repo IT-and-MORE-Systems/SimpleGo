@@ -121,28 +121,23 @@ static volatile bool s_strict;
  * Asked of the memory broker (p4_broker.h) before a start and a new
  * identity, when a start begins to fetch a whole consensus and when the
  * directory refresh begins: the free PSRAM plus what Tor holds already must
- * reach the total. The totals: Native Tor's budget (phone-tor-comm-038,
- * section 1: refresh 11.1 MB), raised where the device measured more on
- * archive 0.115.0 (Phone 19w): a warm start took 11.0 MB outside the region
- * (runs B, Tor's heap 9.5 MB, the chat state after READY included; budget
- * 10.4), a cold start (whole consensus) took more than 11.9 MB and aborted
- * at 12.6 MB free (run A1; budget 12.1). The block: every request of 1 MiB
- * or more goes to the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB). */
+ * reach the total (MiB). Measured on the Phone with archive 0.122.0 (Phone
+ * 19x), as the fall of the free PSRAM from Tor's start to its lowest point,
+ * Tor's stacks and the chat state loaded at READY included: a cold start
+ * 8.5, 9.5 and 9.7 MiB, a warm start 7.4 and 7.4 MiB. The totals are the
+ * highest of these plus 0.8 MiB. The block: every request of 1 MiB or more
+ * goes to the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB). */
 #define MB_X10(n)           ((size_t)(n) * 1024u * 1024u / 10u)
-#define NEED_COLD           MB_X10(135)
-#define NEED_WARM           MB_X10(115)
+#define NEED_COLD           MB_X10(105)
+#define NEED_WARM           MB_X10(83)
 /* Tor running: the free PSRAM itself (Tor's own heap figure does not add up
  * with the budget: a refresh admitted at 1.7 MB free with 10 MB "held"
- * aborted in run E, and Phone 19v saw one abort at 3.2 MB free) */
-#define NEED_REFRESH        MB_X10(45)
+ * aborted in run E, and Phone 19v saw one abort at 3.2 MB free). With
+ * archive 0.122.0 a refresh took 2.3 and 2.4 MiB (Phone 19x, two runs);
+ * the value is the higher one plus 1.1 MiB. NEED_IDENTITY is not measured
+ * again. */
+#define NEED_REFRESH        MB_X10(35)
 #define NEED_IDENTITY       MB_X10(20)
-/* a start's larger requests (per start about 18 of 256 KB to 1 MB, the
- * largest 640 KB) need free blocks of that size, not only a free total: after
- * lock and unlock cycles with Tor the free PSRAM is in pieces (run lock10,
- * cycle 6: 12.1 MB free, the largest block 1 MB, an abort on 540 KB). The
- * free PSRAM in blocks of 256 KB or more, measured 7.3 to 8.1 MB after one to
- * three cycles that reached READY. */
-#define NEED_BIG            MB_X10(60)
 #ifndef CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB
 #define CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB 1024
 #endif
@@ -152,7 +147,6 @@ typedef enum { NEED_K_COLD = 0, NEED_K_WARM, NEED_K_REFRESH, NEED_K_IDENTITY } n
 static volatile bool s_mem_blocked;     /* Tor waits for memory (BLOCKED, reason MEMORY) */
 static volatile uint32_t s_mem_short_kb; /* how much the last need was short (free total) */
 static volatile bool s_need_cold;       /* stopped for a whole consensus: the next start needs NEED_COLD */
-static volatile bool s_mem_pieces;      /* the last start's need failed on the free memory's pieces */
 /* the archive's requests of 64 KB or more since the start (measure only):
  * 64-128 K, 128-256 K, 256-512 K, 512 K-1 M, 1 M or more; the largest below
  * 1 MiB */
@@ -510,13 +504,16 @@ bool p4_tor_start_pending(void)
 #if P4_TOR_LINKED
 /* Start and stop run on a task of their own: sgtor_start_cancel() needs at
  * least 24 KB of stack (docs/integration-phone.md 5a), more than the LVGL
- * and main tasks have free. Internal RAM: the stop may write Tor's Guard
- * state to flash, which a task with its stack in PSRAM must not do. The
- * task exists only while it works. */
+ * and main tasks have free. The task exists only while it works.
+ * Phone 19z: the stop's stack is in PSRAM. Neither sgtor_start_cancel() nor
+ * simplego_tor_stop() touches flash or NVS on the calling thread (they queue
+ * that to Tor's "sgtorflash"; comm-047), so nothing on the stop's path may
+ * either. Dropping one of Tor's card files deletes it here: FAT on the SD
+ * card. A start keeps an internal stack: it writes NVS. */
 #define TORCTL_STACK (24 * 1024 + 2048)
 /* Phone 19t: a normal start needs no such stack (it creates Tor's thread
- * and returns); only a stop (sgtor_start_cancel) and a first start (it
- * stops Tor first) take TORCTL_STACK of internal RAM */
+ * and returns); only a stop (sgtor_start_cancel, in PSRAM) and a first
+ * start (it stops Tor first, in internal RAM) take TORCTL_STACK */
 #define TORCTL_START_STACK (8 * 1024)
 #define TORCTL_STOP_MS 10000
 
@@ -680,6 +677,180 @@ static void report_task(void *arg)
     vTaskDeleteWithCaps(NULL);
 }
 
+/* ---- Phone 19x: measurements (test builds) ----
+ * For the life of a start, sampled every 200 ms and logged per phase when the
+ * phase changes ("TORM"): the phase's length and frame rate, the free PSRAM
+ * and its largest block, the region's use, Tor's heap, the free internal RAM;
+ * the stored directory's size and time when they change. "tor ram" lists the
+ * tasks with an internal stack. Numbers, phase names and task names only. */
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+#include "esp_memory_utils.h"
+#include "freertos/freertos_debug.h"
+#include "ui_main.h"
+
+static bool s_refresh_rule = true;      /* "tor refreshrule off|on" (until the next boot) */
+
+static bool tor_task_name(const char *n)
+{
+    return strncmp(n, "tor", 3) == 0 && strcmp(n, "torreport") != 0 && strcmp(n, "tormem") != 0 &&
+           strcmp(n, "tormeas") != 0 && strcmp(n, "torctl") != 0;
+}
+
+static void meas_tasks(bool list)
+{
+    UBaseType_t cap = uxTaskGetNumberOfTasks() + 8;
+    TaskStatus_t *t = heap_caps_malloc(cap * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM);
+    if (!t) return;
+    uint32_t *end = heap_caps_malloc(cap * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+    if (!end) {
+        heap_caps_free(t);
+        return;
+    }
+    vTaskSuspendAll();
+    UBaseType_t n = uxTaskGetSystemState(t, cap, NULL);
+    for (UBaseType_t i = 0; i < n; i++) {
+        TaskSnapshot_t sn = {0};
+        vTaskGetSnapshot(t[i].xHandle, &sn);
+        end[i] = (uint32_t)(uintptr_t)sn.pxEndOfStack;
+    }
+    xTaskResumeAll();
+    size_t in_sum = 0, in_n = 0, ps_sum = 0, ps_n = 0, tor_sum = 0, tor_n = 0;
+    for (UBaseType_t i = 0; i < n; i++) {
+        size_t size = (size_t)(end[i] - (uint32_t)(uintptr_t)t[i].pxStackBase);
+        bool in = !esp_ptr_external_ram(t[i].pxStackBase);
+        if (in) { in_sum += size; in_n++; }
+        else { ps_sum += size; ps_n++; }
+        if (tor_task_name(t[i].pcTaskName)) { tor_sum += size; tor_n++; }
+        if (list)
+            ESP_LOGI(TAG, "TORM task %-16s %s stack %6u, never used %6u", t[i].pcTaskName,   // log-ok: task names
+                     in ? "internal" : "psram   ", (unsigned)size, (unsigned)t[i].usStackHighWaterMark);
+    }
+    heap_caps_free(end);
+    heap_caps_free(t);
+    ESP_LOGI(TAG, "TORM stacks: internal %u B in %u tasks, psram %u B in %u tasks, of these Tor's %u B in %u",
+             (unsigned)in_sum, (unsigned)in_n, (unsigned)ps_sum, (unsigned)ps_n, (unsigned)tor_sum, (unsigned)tor_n);
+    static const struct { const char *name; uint32_t caps; } C[] = {
+        { "internal", MALLOC_CAP_INTERNAL },
+        { "internal+dma", MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA },
+        { "psram", MALLOC_CAP_SPIRAM },
+    };
+    for (size_t i = 0; i < 3; i++) {
+        multi_heap_info_t h;
+        heap_caps_get_info(&h, C[i].caps);
+        ESP_LOGI(TAG, "TORM heap %s: total %u, free %u, lowest %u, largest %u, blocks %u", C[i].name,
+                 (unsigned)(h.total_free_bytes + h.total_allocated_bytes), (unsigned)h.total_free_bytes,
+                 (unsigned)h.minimum_free_bytes, (unsigned)h.largest_free_block, (unsigned)h.allocated_blocks);  // log-ok: heap names and numbers
+    }
+}
+
+static void meas_store(uint64_t *last)
+{
+    DIR *d = opendir("/sdcard/tor");
+    if (!d) return;
+    struct dirent *e;
+    struct stat st;
+    char path[300];
+    int files = 0;
+    long bytes = 0;
+    long long newest = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_type == DT_DIR) continue;
+        snprintf(path, sizeof(path), "/sdcard/tor/%s", e->d_name);
+        if (stat(path, &st) != 0) continue;
+        files++;
+        bytes += st.st_size;
+        if (st.st_mtime > newest) newest = st.st_mtime;
+    }
+    closedir(d);
+    uint64_t sig = (uint64_t)bytes * 31 + (uint64_t)newest * 7 + files;
+    if (sig == *last) return;
+    *last = sig;
+    ESP_LOGI(TAG, "TORM store: %d file(s), %ld bytes, newest %lld", files, bytes, newest);
+}
+
+typedef struct {
+    int64_t t0;
+    uint32_t f0, late0;
+    size_t ps_low, blk_low, in_low, reg_max, c_max;
+    uint16_t heap_max;
+} meas_phase_t;
+
+static void meas_reset(meas_phase_t *m)
+{
+    uint32_t gap;
+    *m = (meas_phase_t){ .t0 = esp_timer_get_time(), .f0 = ui_fps_frames(),
+                         .ps_low = SIZE_MAX, .blk_low = SIZE_MAX, .in_low = SIZE_MAX };
+    ui_fps_gap_get(&gap, &m->late0);
+}
+
+static void meas_sample(meas_phase_t *m, bool walk)
+{
+    size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t i = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    if (f < m->ps_low) m->ps_low = f;
+    if (walk) {                 /* a walk of the heap: once a second */
+        size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        if (b < m->blk_low) m->blk_low = b;
+    }
+    if (i < m->in_low) m->in_low = i;
+    simplego_tor_arena_stats_t a = {0};
+    if (simplego_tor_arena_stats(&a) == ESP_OK && a.used > m->reg_max) m->reg_max = a.used;
+    size_t c[2] = { 0, 0 };
+    tor_c_heap(c, 2);
+    if (c[0] > m->c_max) m->c_max = c[0];
+    sg_tor_status_unlocked_v2_t u;
+    simplego_tor_status_unlocked_v2(&u);
+    if (u.tor_heap_half_mb != 0xFFFF && u.tor_heap_half_mb > m->heap_max) m->heap_max = u.tor_heap_half_mb;
+}
+
+static void meas_line(const meas_phase_t *m, int phase, const char *what)
+{
+    uint32_t gap, late;
+    ui_fps_gap_get(&gap, &late);
+    int64_t ms = (esp_timer_get_time() - m->t0) / 1000;
+    uint32_t fr = ui_fps_frames() - m->f0;
+    ESP_LOGI(TAG, "TORM %s %s: %lld ms, %lu frames (%lld.%lld fps), %ld late; psram lowest %u, block lowest %u; "
+             "region %u; Tor heap %u KB, C heap %u KB; internal lowest %u", what, p4_tor_phase_name(phase), (long long)ms,
+             (unsigned long)fr, ms ? (long long)fr * 1000 / ms : 0, ms ? (long long)fr * 10000 / ms % 10 : 0,
+             late >= m->late0 ? (long)(late - m->late0) : (long)late,
+             (unsigned)m->ps_low, (unsigned)m->blk_low, (unsigned)m->reg_max, (unsigned)m->heap_max * 512u,
+             (unsigned)(m->c_max / 1024), (unsigned)m->in_low);
+}
+
+static void meas_task(void *arg)
+{
+    uint32_t gen = (uint32_t)(uintptr_t)arg;
+    meas_phase_t m;
+    meas_reset(&m);
+    int last = -1;
+    uint64_t store = 0;
+    uint32_t tick = 0;
+    ESP_LOGI(TAG, "TORM begin: psram free %u, internal free %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    while (gen == s_start_gen && s_tor_started) {
+        sg_tor_status_public_v2_t p;
+        simplego_tor_status_public_v2(&p);
+        if (p.phase != last) {
+            if (last >= 0) meas_line(&m, last, "end of");
+            ESP_LOGI(TAG, "TORM phase %s begins, psram free %u", p4_tor_phase_name(p.phase),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+            if (p.phase == SG_TOR_PHASE_READY || p.phase == SG_TOR_PHASE_DIR_CONSENSUS ||
+                p.phase == SG_TOR_PHASE_DIR_MICRODESCS || p.phase == SG_TOR_PHASE_DIR_UPDATE)
+                meas_tasks(p.phase == SG_TOR_PHASE_READY);
+            last = p.phase;
+            meas_reset(&m);
+        }
+        meas_sample(&m, tick % 5 == 0);
+        if (tick % 25 == 0) meas_store(&store);
+        if (++tick % 300 == 0) meas_line(&m, last, "in");     /* every minute */
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    if (last >= 0) meas_line(&m, last, "stopped in");
+    vTaskDeleteWithCaps(NULL);
+}
+#endif
+
 static void ctl_task(void *arg)
 {
     ctl_op_t op = (ctl_op_t)(uintptr_t)arg;
@@ -757,10 +928,19 @@ static void ctl_task(void *arg)
             if (xTaskCreatePinnedToCoreWithCaps(memwatch_task, "tormem", 4096, (void *)(uintptr_t)s_start_gen, 2,
                                                 NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
                 ESP_LOGW(TAG, "no memory watch for Tor");
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+            if (xTaskCreatePinnedToCoreWithCaps(meas_task, "tormeas", 6144, (void *)(uintptr_t)s_start_gen, 2,
+                                                NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+                ESP_LOGW(TAG, "no measurement task");
+#endif
         }
     }
     if (op == CTL_START) s_start_queued = false;
     xSemaphoreGive(s_ctl_mu);
+    if (op == CTL_STOP) {               /* PSRAM stack: never prov_confirm() (NVS) */
+        vTaskDeleteWithCaps(NULL);
+        return;
+    }
     if (s_prov_check) prov_confirm();
     vTaskDelete(NULL);
 }
@@ -776,8 +956,11 @@ static bool ctl(ctl_op_t op)
     }
     if (op == CTL_STOP) xSemaphoreTake(s_ctl_done, 0);
     uint32_t stack = op == CTL_START && s_prov == 1 ? TORCTL_START_STACK : TORCTL_STACK;
-    if (xTaskCreatePinnedToCore(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL,
-                                tskNO_AFFINITY) != pdPASS) {
+    BaseType_t made = op == CTL_STOP
+        ? xTaskCreatePinnedToCoreWithCaps(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL,
+                                          tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+        : xTaskCreatePinnedToCore(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL, tskNO_AFFINITY);
+    if (made != pdPASS) {
         ESP_LOGE(TAG, "no task for Tor's %s", op == CTL_STOP ? "stop" : "start");
         if (op == CTL_START) s_start_queued = false;
         return false;
@@ -830,17 +1013,12 @@ static bool tor_need(need_kind_t k, const char *why)
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     uint32_t nbig = 0;
     size_t big = p4_broker_big_free(&nbig);
-    bool start = k == NEED_K_COLD || k == NEED_K_WARM;
-    bool pieces = ok && start && big < NEED_BIG;
-    if (pieces) ok = false;
-    s_mem_pieces = pieces;
     s_mem_short_kb = ok ? 0 : (uint32_t)((need > f ? need - f : 0) / 1024);
-    if (pieces) s_mem_short_kb = (uint32_t)((NEED_BIG - big) / 1024);
     ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB, "
              "in blocks of 256 KB or more %u KB (%u): %s%s",
              why, KIND[k], (unsigned)(TOTAL[k] / 1024), (unsigned)(have / 1024), (unsigned)(NEED_BLOCK / 1024),
              (unsigned)(f / 1024), (unsigned)(b / 1024), (unsigned)(big / 1024), (unsigned)nbig, ok ? "met" : "SHORT",
-             ok ? "" : pieces ? " (the free memory is in pieces)" : b < blk && f >= need ? " (no block large enough)" : "");
+             ok ? "" : b < blk && f >= need ? " (no block large enough)" : "");
     if (!ok) ESP_LOGW(TAG, "memory for %s: short by %u KB", why, (unsigned)s_mem_short_kb);
     return ok;
 }
@@ -855,9 +1033,7 @@ static void mem_retry_cb(void *arg)
     (void)arg;
     if (!s_mem_blocked || s_tor_started || s_start_queued || s_offline || !s_strict) return;
     bool cold = !prov_get() || s_need_cold || !dir_stored();
-    /* the pieces of the free memory are known only by a walk of the heap:
-     * then only every 20th look */
-    if (++s_mem_tries % 20 != 0 && (s_mem_pieces || !p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK))) return;
+    if (++s_mem_tries % 20 != 0 && (!p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK))) return;
     ESP_LOGI(TAG, "Tor waits for memory: trying the start again (try %lu)", (unsigned long)s_mem_tries);
     ctl(CTL_START);
 }
@@ -882,6 +1058,15 @@ static void mem_retry_arm(bool on)
  * cleanly and waits (BLOCKED, MEMORY) instead of failing an allocation. */
 #define MEMWATCH_MS     250
 
+static bool refresh_rule(void)
+{
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    return s_refresh_rule;
+#else
+    return true;
+#endif
+}
+
 static void memwatch_task(void *arg)
 {
     uint32_t gen = (uint32_t)(uintptr_t)arg;
@@ -897,7 +1082,7 @@ static void memwatch_task(void *arg)
              * a cold start's memory; the refresh its own */
             bool consensus = p.phase == SG_TOR_PHASE_DIR_CONSENSUS;
             if ((consensus && !tor_need(NEED_K_COLD, "Tor's consensus download")) ||
-                (p.phase == SG_TOR_PHASE_DIR_UPDATE && !tor_need(NEED_K_REFRESH, "Tor's directory refresh"))) {
+                (p.phase == SG_TOR_PHASE_DIR_UPDATE && refresh_rule() && !tor_need(NEED_K_REFRESH, "Tor's directory refresh"))) {
                 ESP_LOGW(TAG, "the memory for Tor's %s is not there: Tor stops and waits (BLOCKED, MEMORY)",
                          consensus ? "consensus download" : "refresh");
                 if (consensus) s_need_cold = true;
@@ -1209,6 +1394,15 @@ void p4_tor_console(const char *arg)
             nvs_close(h);
         }
         ESP_LOGW(TAG, "tor: region %s from the next boot", arg + 7);
+        return;
+    }
+    if (strcmp(arg, "ram") == 0) {
+        meas_tasks(true);
+        return;
+    }
+    if (strcmp(arg, "refreshrule off") == 0 || strcmp(arg, "refreshrule on") == 0) {
+        s_refresh_rule = arg[13] == 'n';
+        ESP_LOGW(TAG, "tor: the refresh rule is %s until the next boot", s_refresh_rule ? "on" : "OFF");
         return;
     }
     if (strcmp(arg, "dirclear") == 0) {

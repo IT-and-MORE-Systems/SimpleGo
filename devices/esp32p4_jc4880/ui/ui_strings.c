@@ -812,6 +812,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     /* Phone 19d: the Tor start screen */
     [S_TOR_POLICY]      = { "Tor only · 0 leaks", "Nur Tor · 0 Lecks" },
     [S_TOR_REMAINING]   = { "Estimated remaining", "Geschätzt verbleibend" },
+    [S_TOR_LONGER]      = { "Taking a little longer", "Dauert etwas länger" },
     [S_TOR_ELAPSED]     = { "Elapsed", "Vergangen" },
     [S_TOR_ELAPSED_FMT] = { "%s elapsed", "%s vergangen" },
     [S_TOR_H_LINK]      = { "Joining the network", "Netzwerk verbinden" },

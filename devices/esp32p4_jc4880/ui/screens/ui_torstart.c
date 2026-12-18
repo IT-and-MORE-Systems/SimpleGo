@@ -15,6 +15,8 @@
  *     countdown, Space Grotesk 400 100, tabular figures (one cell per
  *     digit), baseline 314; without an estimate (the status interface v1
  *     has none) "Elapsed" and the elapsed time instead, and no bottom line;
+ *     once the phase's estimate is used up (Tor holds it at a floor or at
+ *     zero) "Taking a little longer" alone, until the next estimate;
  *   - the light plane: a violet (#7D4698) glow from below in x 22..458,
  *     y 78..380 under a horizontal mask (0, .52, 1, .52, 0), a thin edge
  *     at y 378 that opens from the centre (scale .07 to 1), a gold
@@ -100,6 +102,9 @@ static const char *TAG = "UI_TOR";
 #define PLATE_GAP   10
 #define CANCEL_Y_STUCK (PLATE_Y + 2 * PLATE_H + 2 * PLATE_GAP - 6)
 #define STUCK_US    (180LL * 1000 * 1000)
+/* Phone 19z2: Tor's estimate falls by one every second until it reaches the
+ * phase's floor; unchanged for this long, it is used up */
+#define LONGER_US   (2500LL * 1000)
 
 #define STEP_MIN_MS 600         /* a step stays at least this long once in */
 #define STEP_IN_MS  620         /* the Overture: 1.7 to 2.3 s, 3.65 to 4.28 s */
@@ -160,6 +165,10 @@ static struct {
     int fwin;                   /* 0 none, 1 the opening, 2 the gold */
     int last_sec;
     int32_t last_rem;
+    uint8_t eta_phase;          /* the estimate's phase and value ... */
+    int32_t eta_val;
+    int64_t eta_t0;             /* ... and since when they are these */
+    bool longer;                /* "Taking a little longer" instead of the countdown */
     bool every;                 /* ui_nav_every_frame taken: frames at the vsync */
 } s_t = { .last_sec = -1 };
 
@@ -567,6 +576,22 @@ static void fps_window(int which, int64_t now)
     s_t.ft0 = now;
 }
 
+/* the phase's estimate is used up: it stands at zero, or it has not changed
+ * for LONGER_US. A new phase or a new value brings the countdown back. */
+static bool eta_used_up(const p4_tor_view_t *v, bool est, int64_t now)
+{
+    if (!est || v->pub.phase == SG_TOR_PHASE_READY || v->pub.phase == SG_TOR_PHASE_DIR_UPDATE) {
+        s_t.eta_t0 = 0;
+        return false;
+    }
+    if (!s_t.eta_t0 || v->pub.phase != s_t.eta_phase || v->remaining_s != s_t.eta_val) {
+        s_t.eta_phase = v->pub.phase;
+        s_t.eta_val = v->remaining_s;
+        s_t.eta_t0 = now;
+    }
+    return v->remaining_s == 0 || now - s_t.eta_t0 >= LONGER_US;
+}
+
 static void finish_async(void *arg);
 static void tor_shown(ui_page_t *p);
 static void stuck_check(tor_ctx_t *c, int64_t now);
@@ -667,9 +692,15 @@ static void frame(tor_ctx_t *c, int64_t now)
     bool clean = have && v.pub.tor_only && !v.pub.leak_direct_tcp && !v.pub.leak_dns && !v.pub.leak_udp;
     opa(c->policy, clean ? ramp_s(t, .65f, 1.65f) : 0);
     float ro = ramp_s(t, 1.15f, 2.35f);
-    opa(c->remain, ro);
-    opa(c->digits, ro);
     bool est = have && v.remaining_s >= 0;
+    bool longer = eta_used_up(&v, est, now);
+    if (longer != s_t.longer) {
+        s_t.longer = longer;
+        s_t.last_sec = -1;      /* the words are set again below */
+        ESP_LOGI(TAG, "readout: %s", longer ? "taking a little longer" : "time");
+    }
+    opa(c->remain, ro);
+    opa(c->digits, longer ? 0 : ro);
     opa(c->elapsed, est && !s_t.stuck ? ro : 0);
     opa(c->cancel, ramp_s(t, .2f, 1.0f));
     stuck_check(c, now);
@@ -686,7 +717,7 @@ static void frame(tor_ctx_t *c, int64_t now)
         mmss(el, e, sizeof(e));
         snprintf(line, sizeof(line), ui_str(S_TOR_ELAPSED_FMT), e);
         lv_label_set_text(c->elapsed, line);
-        lv_label_set_text(c->remain, ui_str(est ? S_TOR_REMAINING : S_TOR_ELAPSED));
+        lv_label_set_text(c->remain, ui_str(longer ? S_TOR_LONGER : est ? S_TOR_REMAINING : S_TOR_ELAPSED));
         digits_set(c, est ? rem : el);
     }
     if (s_t.fwin == 1 && t >= 2.4f) fps_window(0, now);

@@ -1357,7 +1357,7 @@ static void clear_list(conv_ctx_t *c)
     c->og = NULL;
     c->lg_solo = false;
     c->lg_n = 0;
-    ui_bub_quick_close();
+    ui_bub_quick_close_now();
 }
 
 static uint32_t id_hash(const char *id)
@@ -1392,7 +1392,7 @@ static void quote_go(lv_obj_t *from, const char *id)
         if (c->rid[i].id != h) continue;
         lv_obj_t *o = c->rid[i].row;
         if (!o || !lv_obj_is_valid(o)) break;
-        ui_bub_quick_close();
+        ui_bub_quick_close_now();
         ui_bub_reveal(o);
         return;
     }

@@ -3785,6 +3785,13 @@ static void slide_layers(int32_t v)
             else ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->y + mdy[i], o);
             continue;
         }
+        if (el->kind == UI_RISE_SHIFT_DOWN || el->kind == UI_RISE_SHIFT_UP) {
+            if (!el->buf) continue;
+            int32_t e = ui_bezier(prog(v, 0, (int32_t)s_sl.ms), 0.32f, 0.72f, 0.0f, 1.0f);
+            int32_t d = (int32_t)el->delay * (1024 - e) / 1024;
+            ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, el->x, el->y + (el->kind == UI_RISE_SHIFT_DOWN ? -d : d), 255);
+            continue;
+        }
         int32_t q = SLIDE_E(prog(v, el->delay, TILE_MS));
         if (q <= 0 || !el->buf) continue;
         int32_t d0 = el->kind == UI_RISE_DROP10 ? -10 : el->kind == UI_RISE_UP14 ? 14
@@ -3932,7 +3939,7 @@ bool ui_nav_slide(ui_page_t *p, void (*change)(ui_page_t *p), const ui_band_t *b
             }
             msgs = true;
             total = LV_MAX(total, ui_ms(el->delay) + LV_MAX(ui_spring_ms(UI_SPRING_MSG), ui_ms(200)));
-        } else {
+        } else if (el->kind != UI_RISE_SHIFT_DOWN && el->kind != UI_RISE_SHIFT_UP) {
             total = LV_MAX(total, (uint32_t)el->delay + TILE_MS);
         }
         s_tr.n_el++;

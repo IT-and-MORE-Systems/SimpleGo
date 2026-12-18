@@ -116,6 +116,8 @@ bool ui_bub_swiping(void);
 
 /** The quick row closes (a tap beside it, a scroll, the page goes) */
 void ui_bub_quick_close(void);
+/** The quick row gone at once (no slide): the cell goes, another one is tapped, a jump follows. */
+void ui_bub_quick_close_now(void);
 /** Another page, the lock, a new list: everything it held is gone */
 void ui_bub_drop(void);
 

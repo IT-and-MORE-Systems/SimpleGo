@@ -18,6 +18,7 @@
 #include "ui_bubbles.h"
 #include "ui_screens.h"
 #include "ui_msg_menu.h"
+#include "ui_home.h"
 #include "ui_spring.h"
 #include "widgets/ui_bcache.h"
 #include "widgets/ui_emoji.h"
@@ -730,7 +731,7 @@ bool ui_bub_cell_remove(lv_obj_t *cell)
     lv_obj_t *all[40];
     int n = ui_bub_cells(g->grp, all, 40);
     if (n < 2) return false;
-    if (q_is_cell(cell)) ui_bub_quick_close();
+    if (q_is_cell(cell)) ui_bub_quick_close_now();
     /* the line next to it goes with it: the one before, or for the first cell the one after */
     lv_obj_t *line = NULL;
     int32_t at = lv_obj_get_index(cell);
@@ -904,6 +905,86 @@ static void q_opened(lv_anim_t *a)
     if (blk) ui_bcache_hold(blk, false);
 }
 
+/* Phone 24a: the row opens and closes in the composer (the PPA moves the
+ * picture of the rows below), not by growing in the live list: every frame of
+ * the live way drew the rows below again (15-17 ms, 40 fps). The row slides
+ * out from under its cell with the rows below it, cubic-bezier(.32,.72,0,1)
+ * over QUICK_MS. */
+static struct {
+    lv_obj_t *qr;
+    bool open;
+    int32_t yi, h;              /* where the row sits (its top) and its height */
+} s_qs;
+
+static void q_slide_change(ui_page_t *p)
+{
+    (void)p;
+    lv_obj_t *qr = s_qs.qr;
+    if (!qr) return;
+    if (s_qs.open) {
+        lv_obj_set_height(qr, QUICK_H);
+        lv_obj_remove_local_style_prop(qr, LV_STYLE_OPA, 0);
+        lv_obj_update_layout(qr);
+    } else {
+        s_qs.qr = NULL;
+        lv_obj_delete(qr);              /* q_gone clears s_q */
+    }
+}
+
+/* false: the composer cannot move it now (another transition, the page is
+ * not on top): the caller animates it live */
+static bool q_slide(lv_obj_t *qr, bool open)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || ui_nav_busy() || ui_bub_swiping()) return false;
+    lv_obj_t *list = ui_conv_list(p);
+    if (!list || lv_obj_is_hidden(p->root)) return false;
+    lv_obj_update_layout(p->root);
+    lv_area_t a;
+    lv_obj_get_coords(qr, &a);
+    int32_t yi = open ? a.y1 : a.y1, bottom = ui_conv_bottom(p), q = QUICK_H;
+    lv_area_t la;
+    lv_obj_get_coords(list, &la);
+    int32_t top = LV_MAX(la.y1, 0);
+    if (yi >= bottom || yi < top) return false;            /* under the dock or above the list: nothing to see */
+    s_qs.qr = qr;
+    s_qs.open = open;
+    s_qs.yi = yi;
+    s_qs.h = q;
+    ui_band_t b[5];
+    memset(b, 0, sizeof(b));
+    int n = 0;
+    int16_t Y = (int16_t)yi, B = (int16_t)bottom, Q = (int16_t)q;
+    int16_t Q1 = (int16_t)LV_MIN(yi + q, bottom);
+    b[n++] = (ui_band_t){ .y0 = 0, .y1 = Y, .clip0 = 0, .clip1 = Y, .curve = UI_BAND_PAGE };
+    if (open) {
+        /* the rows below the row's place slide down by its height; the row itself comes out from under its cell */
+        b[n++] = (ui_band_t){ .y0 = Y, .y1 = B, .dy0 = 0, .dy1 = Q, .clip0 = Y, .clip1 = B, .curve = UI_BAND_PAGE };
+        b[n++] = (ui_band_t){ .y0 = Y, .y1 = Q1, .dy0 = (int16_t)-Q, .dy1 = 0, .clip0 = Y, .clip1 = Q1,
+                              .from_new = true, .curve = UI_BAND_PAGE };
+    } else {
+        b[n++] = (ui_band_t){ .y0 = Y, .y1 = Q1, .dy0 = 0, .dy1 = (int16_t)-Q, .clip0 = Y, .clip1 = Q1,
+                              .curve = UI_BAND_PAGE };
+        if (Q1 < B) {
+            b[n++] = (ui_band_t){ .y0 = Q1, .y1 = B, .dy0 = 0, .dy1 = (int16_t)-Q, .clip0 = Y, .clip1 = B,
+                                  .curve = UI_BAND_PAGE };
+        }
+        /* what the shorter list shows at its end comes up from below */
+        b[n++] = (ui_band_t){ .y0 = (int16_t)(B - Q), .y1 = B, .dy0 = Q, .dy1 = 0, .clip0 = (int16_t)(B - Q), .clip1 = B,
+                              .from_new = true, .curve = UI_BAND_PAGE };
+    }
+    /* the avatar lies over the row's place (its top above the cell's bottom): it moves as a piece of its own */
+    lv_obj_t *av = of_block(lv_obj_get_parent(qr)) ? of_block(lv_obj_get_parent(qr))->av : NULL;
+    lv_obj_t *els[1] = { av && !lv_obj_is_hidden(av) ? av : NULL };
+    uint16_t dl[1] = { (uint16_t)q };
+    uint8_t kind[1] = { open ? UI_RISE_SHIFT_DOWN : UI_RISE_SHIFT_UP };
+    if (els[0]) lv_obj_set_style_opa(els[0], LV_OPA_TRANSP, 0);     /* not in the old picture */
+    ui_home_fps(open ? "quick row opens" : "quick row closes", true);
+    if (!ui_nav_slide(p, q_slide_change, b, n, els, dl, kind, els[0] ? 1 : 0, ui_ms(QUICK_MS))) ui_home_fps(NULL, false);
+    if (els[0] && lv_obj_is_valid(els[0])) lv_obj_remove_local_style_prop(els[0], LV_STYLE_OPA, 0);
+    return true;
+}
+
 static void q_anim(lv_obj_t *qr, bool open)
 {
     lv_obj_t *blk = lv_obj_get_parent(qr);
@@ -926,7 +1007,20 @@ void ui_bub_quick_close(void)
     if (!qr || lv_obj_get_user_data(qr)) return;        /* none, or already closing */
     lv_obj_set_user_data(qr, (void *)1);
     lv_anim_delete(qr, NULL);
-    q_anim(qr, false);
+    if (!q_slide(qr, false)) q_anim(qr, false);
+}
+
+/* gone at once, without the slide (the row's cell goes, an action follows,
+ * another cell is tapped, the list scrolls to a message) */
+void ui_bub_quick_close_now(void)
+{
+    lv_obj_t *qr = s_q.qr;
+    if (!qr) return;
+    lv_obj_t *blk = lv_obj_get_parent(qr);
+    lv_anim_delete(qr, NULL);
+    s_q.qr = s_q.cell = NULL;
+    lv_obj_delete(qr);
+    if (blk) ui_bcache_hold(blk, false);
 }
 
 static void q_action(lv_event_t *e)
@@ -934,7 +1028,7 @@ static void q_action(lv_event_t *e)
     lv_obj_t *cell = s_q.cell;
     int what = (int)(intptr_t)lv_event_get_user_data(e);
     if (!cell) return;
-    ui_bub_quick_close();
+    ui_bub_quick_close_now();
     ui_msg_menu_quick(cell, what);
 }
 
@@ -1029,7 +1123,7 @@ static void q_open(lv_obj_t *cell)
     }
     s_q.qr = qr;
     s_q.cell = cell;
-    q_anim(qr, true);
+    if (!q_slide(qr, true)) q_anim(qr, true);
 }
 
 /* a press that did not end in a tap (a scroll, a long press, a swipe): the
@@ -1052,7 +1146,7 @@ static void cell_clicked(lv_event_t *e)
         else q_open(cell);              /* it was closing: it opens again */
         return;
     }
-    if (s_q.qr) ui_bub_quick_close();
+    if (s_q.qr) ui_bub_quick_close_now();
     q_open(cell);
 }
 

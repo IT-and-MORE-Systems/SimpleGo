@@ -108,6 +108,14 @@ typedef enum {
     UI_RISE_DROP10,
     UI_RISE_UP14,
     UI_RISE_UP10,
+    /* Phone 24a (ui_nav_slide only): a piece that moves with a band, so that the
+     * band's edge does not cut it (an avatar beside a row that opens): its
+     * delay is a distance in px, not a time. It is drawn at its place after
+     * change(), that many px above (SHIFT_DOWN: it comes down) or below
+     * (SHIFT_UP: it goes up) at the start, with the page curve over the
+     * slide's ms; opaque throughout. */
+    UI_RISE_SHIFT_DOWN,
+    UI_RISE_SHIFT_UP,
 } ui_rise_kind_t;
 
 typedef struct {

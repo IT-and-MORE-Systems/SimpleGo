@@ -6,9 +6,10 @@
  * or Off for this contact only (sg_send.h; stored in the contact's sealed
  * record).
  *
- * The briefing's two rows of the CHAT section are left out (rule 8, no
- * control without a backend): the device has no own disappearing-message
- * setting it could change, and no security code yet.
+ * The briefing's row for disappearing messages is left out (rule 8, no
+ * control without a backend): the device has no own setting it could
+ * change. Phone 23c: the security code row (Verified or Not verified) opens
+ * the page that shows the code.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -38,6 +39,8 @@ typedef struct {
     int slot;
     char name[40];
     lv_obj_t *status, *seg, *gold, *lab[3];
+    lv_obj_t *sec_sub;          /* Phone 23c: the security code row's line */
+    int sec_polls;              /* polls left for the core's answer */
     int sel;
     int32_t gx, gw;             /* the gold's place drawn */
     int32_t fx, fw, tx, tw;     /* its spring: from, to */
@@ -163,6 +166,32 @@ static void back(lv_event_t *e)
     ui_nav_pop();
 }
 
+/* Phone 23c: the verified mark comes from the core with the security code
+ * (the App Task makes it from the ratchet): ask, and look once a second */
+static void sec_paint(contact_ctx_t *c)
+{
+    sg_security_code_t code;
+    int r = sg_security_code_get(c->slot, &code);
+    if (r == 0) return;
+    c->sec_polls = 0;
+    lv_label_set_text(c->sec_sub, ui_str(r == 1 && code.verified ? S_SC_VERIFIED : S_SC_NOT_VERIFIED));
+    lv_obj_set_style_text_color(c->sec_sub, UI_COL(r == 1 && code.verified ? UI_C_ACC : UI_C_TEXT_SECONDARY), 0);
+    sg_security_code_drop();            /* only the mark is wanted here */
+    memset(&code, 0, sizeof(code));
+}
+
+static void sec_ask(contact_ctx_t *c)
+{
+    if (smp_request_security_code(c->slot)) c->sec_polls = 12;
+}
+
+static void sec_tapped(lv_event_t *e)
+{
+    ui_page_t *p = lv_event_get_user_data(e);
+    contact_ctx_t *c = p->ctx;
+    ui_nav_push(&ui_pg_seccode, c->slot, UI_TR_PUSH);
+}
+
 /* "ANNA" for the caption (ASCII letters upper case, the rest as it is) */
 static void upper(const char *in, char *out, size_t cap)
 {
@@ -262,18 +291,39 @@ static void contact_build(ui_page_t *p)
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_hor(l, 4, 0);
     lv_obj_set_style_margin_top(l, 4, 0);
+
+    /* Phone 23c: the security code */
+    lv_obj_t *cs = ui_cap(col, ui_str(S_CT_CAP_SEC));
+    lv_obj_set_style_margin_top(cs, 8, 0);
+    lv_obj_t *scard = ui_card(col);
+    lv_obj_t *srow = ui_card_row(scard, &ui_img_lr_shield_check_44, ui_str(S_SC_TITLE), "", true, &c->sec_sub);
+    ui_style_pressable(srow, UI_C_LINE);
+    lv_obj_add_event_cb(srow, sec_tapped, LV_EVENT_CLICKED, p);
+    sec_ask(c);
     ui_nav_rows(p, col);
 }
 
 static void contact_destroy(ui_page_t *p)
 {
     lv_anim_delete(p->ctx, gold_exec);
+    sg_security_code_drop();
 }
 
 static void contact_shown(ui_page_t *p)
 {
     /* Settings may have changed the global value meanwhile */
     status_paint(p->ctx);
+    /* the code page may have changed the mark */
+    sec_ask(p->ctx);
+}
+
+static void contact_tick(ui_page_t *p)
+{
+    contact_ctx_t *c = p->ctx;
+    if (c->sec_polls > 0) {
+        c->sec_polls--;
+        sec_paint(c);
+    }
 }
 
 const ui_page_def_t ui_pg_contact = {
@@ -281,5 +331,6 @@ const ui_page_def_t ui_pg_contact = {
     .build = contact_build,
     .destroy = contact_destroy,
     .shown = contact_shown,
+    .tick = contact_tick,
     .ctx_size = sizeof(contact_ctx_t),
 };

@@ -5,8 +5,10 @@
  * ui.chat_item_menu.
  *
  * An entry is here only when the function behind it exists: Add to Space,
- * Mark as read (while the chat has unread messages), Contact info, Delete
- * contact.
+ * Mark as unread (or Mark as read, while the chat has unread messages),
+ * Contact info, Verify security code, and after a line Clear history and
+ * Delete contact. Mute this chat stays out until the Phone has
+ * notifications (Phone 23c).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

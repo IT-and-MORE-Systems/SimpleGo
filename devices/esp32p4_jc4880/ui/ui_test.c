@@ -1364,11 +1364,57 @@ static bool do_open(const char *s)
         ui_chat_menu_open(ui_nav_top(), idx);
         return true;
     }
+    /* Phone 23c: "open code N": the security code page, "open contact N": the contact's page */
+    if (sscanf(s, "code %d", &idx) == 1 && idx >= 0 && sg_contact_state(idx) != SG_CONTACT_NONE) {
+        ui_nav_push(&ui_pg_seccode, idx, UI_TR_PUSH);
+        return true;
+    }
+    if (sscanf(s, "contact %d", &idx) == 1 && idx >= 0 && sg_contact_state(idx) != SG_CONTACT_NONE) {
+        ui_nav_push(&ui_pg_contact, idx, UI_TR_PUSH);
+        return true;
+    }
     /* "open msg K": the long press on the open chat's K-th message from the bottom */
     if (sscanf(s, "msg %d", &idx) == 1) return ui_msg_menu_test(idx);
     /* Phone 23b: "open fwd N": on "Forward to", the row of contact slot N */
     if (sscanf(s, "fwd %d", &idx) == 1) return ui_forward_test(idx);
     return false;
+}
+
+/* Phone 23c "seccode N FP": the security code of contact slot N against a
+ * fingerprint made outside (FNV-1a, 32 bit, of the digits, 8 hex digits).
+ * Only the verdict and the digit count are logged: the code itself never
+ * leaves the device in a log. */
+static void do_seccode(const char *s)
+{
+    int slot = -1;
+    unsigned long want = 0;
+    char *end = NULL;
+    slot = (int)strtol(s, &end, 10);
+    if (!end || end == s) {
+        ESP_LOGI(TAG, "seccode: seccode N FP");
+        return;
+    }
+    want = strtoul(end, NULL, 16);
+    sg_security_code_t code;
+    int r = 0;
+    if (!smp_request_security_code(slot)) {
+        ESP_LOGI(TAG, "seccode %d: not asked for", slot);
+        return;
+    }
+    for (int i = 0; i < 40 && (r = sg_security_code_get(slot, &code)) == 0; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (r != 1) {
+        ESP_LOGI(TAG, "seccode %d: not available", slot);
+        sg_security_code_drop();
+        return;
+    }
+    uint32_t h = 2166136261u;
+    for (const char *p = code.digits; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+    size_t groups = 1;
+    for (const char *p = code.text; *p; p++) if (*p == ' ') groups++;
+    ESP_LOGI(TAG, "seccode %d: %u digits in %u groups, %s, verified %s", slot, (unsigned)strlen(code.digits),
+             (unsigned)groups, (unsigned long)h == want ? "match yes" : "match no", code.verified ? "yes" : "no");
+    memset(&code, 0, sizeof(code));
+    sg_security_code_drop();
 }
 
 /* Phone 17: the accent as a tap on a swatch chooses it (with the fade) */
@@ -2387,6 +2433,8 @@ bool ui_test_line(const char *line)
         locked(do_standby, "");
     } else if (strcmp(line, "deactivate") == 0) {
         locked(do_deactivate, "");
+    } else if (strncmp(line, "seccode ", 8) == 0) {
+        do_seccode(line + 8);
     } else if (strncmp(line, "open ", 5) == 0) {
         ok = locked(do_open, line + 5);
         ESP_LOGI(TAG, "open%s", ok ? "" : ": no such page");

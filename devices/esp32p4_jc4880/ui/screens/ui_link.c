@@ -124,6 +124,47 @@ static bool qr_draw(link_ctx_t *c, const char *link)
     return ok;
 }
 
+/* Phone 23c: a code of digits (the security code) as a picture: the plate
+ * (the code and its quiet zone) at most max_px wide, level M; free it with
+ * ui_qr_free. NULL if it does not fit. */
+lv_draw_buf_t *ui_qr_make(const char *text, int max_px, int *plate_px)
+{
+    uint8_t *tmp = lv_malloc(qrcodegen_BUFFER_LEN_MAX);
+    uint8_t *qr = lv_malloc(qrcodegen_BUFFER_LEN_MAX);
+    lv_draw_buf_t *buf = NULL;
+    if (tmp && qr && qrcodegen_encodeText(text, tmp, qr, qrcodegen_Ecc_MEDIUM, qrcodegen_VERSION_MIN,
+                                          qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true)) {
+        int size = qrcodegen_getSize(qr);
+        int scale = max_px / (size + 2 * QR_QUIET);
+        if (scale >= 1) {
+            int px = size * scale;
+            buf = lv_draw_buf_create(px, px, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+            if (buf) {
+                uint16_t dark = lv_color_to_u16(UI_COL(UI_C_ON_GOLD));
+                uint16_t light = lv_color_to_u16(UI_COL(UI_C_TEXT));
+                for (int y = 0; y < px; y++) {
+                    uint16_t *row = (uint16_t *)(buf->data + (size_t)y * buf->header.stride);
+                    int my = y / scale;
+                    for (int x = 0; x < px; x++) row[x] = qrcodegen_getModule(qr, x / scale, my) ? dark : light;
+                }
+                if (plate_px) *plate_px = px + 2 * QR_QUIET * scale;
+                ESP_LOGI(TAG, "QR code: version %d, %d modules at %d px", (size - 17) / 4, size, scale);
+            }
+        }
+    }
+    lv_free(tmp);
+    lv_free(qr);
+    return buf;
+}
+
+void ui_qr_free(lv_obj_t *img, lv_draw_buf_t *buf)
+{
+    if (!buf) return;
+    if (img) lv_image_set_src(img, NULL);
+    lv_image_cache_drop(buf);
+    lv_draw_buf_destroy(buf);
+}
+
 static void request(ui_page_t *p)
 {
     link_ctx_t *c = p->ctx;

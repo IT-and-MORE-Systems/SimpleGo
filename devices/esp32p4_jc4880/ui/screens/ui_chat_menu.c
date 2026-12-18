@@ -37,7 +37,7 @@ static const char *TAG = "UI_MENU";
 #define ROW_H           52
 #define PAD_X           20
 
-typedef enum { A_SPACE, A_READ, A_INFO, A_DELETE } action_t;
+typedef enum { A_SPACE, A_READ, A_UNREAD, A_INFO, A_VERIFY, A_CLEAR, A_DELETE } action_t;
 
 static struct {
     ui_page_t *page;
@@ -97,6 +97,14 @@ static void delete_confirmed(void *user)
     ui_chats_refresh();
 }
 
+static void clear_confirmed(void *user)
+{
+    int slot = (int)(intptr_t)user;
+    ESP_LOGI(TAG, "clear history [%d]", slot);
+    if (smp_request_clear_history(slot)) ui_toast(ui_str(S_CLEARED));
+    else ui_toast(ui_str(S_SC_FAILED));
+}
+
 static void act(int action, int slot)
 {
     ui_page_t *p = ui_nav_top();
@@ -111,9 +119,26 @@ static void act(int action, int slot)
         smp_request_load_history(slot);
         ui_chats_refresh();
         break;
+    case A_UNREAD:
+        /* the core marks it in the chat's file header; the list follows its event */
+        ESP_LOGI(TAG, "mark unread [%d]", slot);
+        if (!smp_request_mark_unread(slot)) ui_toast(ui_str(S_SC_FAILED));
+        break;
     case A_INFO:
         ui_nav_push(&ui_pg_contact, slot, UI_TR_PUSH);
         break;
+    case A_VERIFY:
+        ui_nav_push(&ui_pg_seccode, slot, UI_TR_PUSH);
+        break;
+    case A_CLEAR: {
+        char name[40], t[80];
+        ui_contact_name(slot, name, sizeof(name));
+        snprintf(t, sizeof(t), ui_str(S_CLEAR_TITLE), name);
+        lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, t, ui_str(S_CLEAR_TEXT), ui_str(S_CLEAR), true,
+                                clear_confirmed, (void *)(intptr_t)slot);
+        ui_sheet_dim_closes(sh);
+        break;
+    }
     case A_DELETE: {
         char name[40], t[80];
         ui_contact_name(slot, name, sizeof(name));
@@ -293,10 +318,18 @@ void ui_chat_menu_open(ui_page_t *p, int slot)
     header(pn, slot);
     line(pn);
     entry(pn, A_SPACE, &ui_img_m20_space, S_SP_ADD_T, C_LABEL);
+    /* Phone 23c: unread or read, whichever the chat is not (a chat without
+     * a message has neither); Mute stays out until the Phone has
+     * notifications */
     sg_chat_summary_t sum;
-    if (sg_chat_summary(slot, &sum) && sum.unread) entry(pn, A_READ, &ui_img_m20_read, S_MENU_MARK_READ, C_LABEL);
+    if (sg_chat_summary(slot, &sum)) {
+        if (sum.unread) entry(pn, A_READ, &ui_img_m20_read, S_MENU_MARK_READ, C_LABEL);
+        else entry(pn, A_UNREAD, &ui_img_m20_unread, S_MENU_MARK_UNREAD, C_LABEL);
+    }
     entry(pn, A_INFO, &ui_img_m20_person, S_MENU_CONTACT_INFO, C_LABEL);
+    entry(pn, A_VERIFY, &ui_img_m20_verify, S_MENU_VERIFY, C_LABEL);
     line(pn);
+    entry(pn, A_CLEAR, &ui_img_m20_clear, S_MENU_CLEAR, C_LABEL);
     entry(pn, A_DELETE, &ui_img_m20_trash, S_DELETE_CONTACT, C_DELETE);
 
     lv_obj_update_layout(bd);

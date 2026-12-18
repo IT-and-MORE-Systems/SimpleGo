@@ -131,6 +131,7 @@ extern const ui_page_def_t ui_pg_set_tz;
 extern const ui_page_def_t ui_pg_set_storage;
 extern const ui_page_def_t ui_pg_set_files;      /* Phone 18f: Settings > Files */
 extern const ui_page_def_t ui_pg_contact;        /* Phone 18f: the contact's page (arg: its slot) */
+extern const ui_page_def_t ui_pg_seccode;        /* Phone 23c: the security code (arg: the contact's slot) */
 extern const ui_page_def_t ui_pg_forward;        /* Phone 23b: "Forward to" (ui_forward_open) */
 extern const ui_page_def_t ui_pg_pick;           /* Phone 18f: the picker (arg: slot | tab << 8) */
 extern const ui_page_def_t ui_pg_set_about;
@@ -252,6 +253,12 @@ void ui_torstart_wipe(void);
 /** Addendum 1: offline after Cancel: Tor's start again and its screen
  *  (the status bar's tap, Settings > Start Tor) */
 void ui_torstart_restart(void);
+
+/** Phone 23c (ui_link.c): a text of digits as a QR code picture (RGB565, the
+ *  accent-free link colours), the plate with its quiet zone at most max_px
+ *  wide, its size in *plate_px. Free it with ui_qr_free. NULL: no room. */
+lv_draw_buf_t *ui_qr_make(const char *text, int max_px, int *plate_px);
+void ui_qr_free(lv_obj_t *img, lv_draw_buf_t *buf);
 
 /** The name of the next invitation's contact ("Contact N") */
 void ui_contact_name_new(char *buf, size_t cap);

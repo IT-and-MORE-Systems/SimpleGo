@@ -407,6 +407,15 @@ extern lv_image_dsc_t ui_img_m20_unread;   /* 32x32, Long-press menu: unread (ac
 extern lv_image_dsc_t ui_img_m20_clear;   /* 32x32, Long-press menu: clear (accent) */
 extern lv_image_dsc_t ui_img_m20_verify;   /* 32x32, Long-press menu: verify (accent) */
 extern lv_image_dsc_t ui_img_m20_trash;   /* 32x32, Long-press menu: delete */
+extern lv_image_dsc_t ui_img_q16_reply;   /* 28x28, Quick row in the bubble: reply */
+extern lv_image_dsc_t ui_img_q16_react;   /* 28x28, Quick row in the bubble: react */
+extern lv_image_dsc_t ui_img_q16_edit;   /* 28x28, Quick row in the bubble: edit */
+extern lv_image_dsc_t ui_img_q16_trash;   /* 28x28, Quick row in the bubble: trash */
+extern lv_image_dsc_t ui_img_sw_reply_24;   /* 36x36, Swipe to reply: the arrow */
+extern lv_image_dsc_t ui_img_q_open_12;   /* 24x24, Reply shield: open the quoted message */
+extern lv_image_dsc_t ui_img_tick1_14;   /* 26x26, Info bar: one tick */
+extern lv_image_dsc_t ui_img_tick2_14;   /* 26x26, Info bar: the double tick */
+extern lv_image_dsc_t ui_img_lr_file_36;   /* 64x64, Bubble: the file chip (accent) */
 extern lv_image_dsc_t ui_img_setup_glow;   /* 480x315 A8 (gold), Setup1Welcome, Setup2Name, Setup3Wifi: background glow */
 extern lv_image_dsc_t ui_img_setup_glow_420;   /* 480x166 A8 (gold), Setup3bPassword: background glow */
 extern lv_image_dsc_t ui_img_sheen;   /* the GO sheen ring at angle 0 (ARGB8888, rotated; accent) */
@@ -417,7 +426,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 330
+#define UI_IMG_PACKED_N 339
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -426,7 +435,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 231
+#define UI_IMG_ACCENT_N 232
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

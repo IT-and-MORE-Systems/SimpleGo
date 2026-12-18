@@ -93,6 +93,9 @@ NEUTRAL = {
     'ui_img_sec_refresh_dark',
     # Phone 23: the menus' Delete is red on every accent
     'ui_img_m20_trash',
+    # Phone 24: white glyphs, recoloured when they are placed (quick row, swipe arrow, ticks, shield arrow)
+    'ui_img_q16_reply', 'ui_img_q16_react', 'ui_img_q16_edit', 'ui_img_q16_trash', 'ui_img_sw_reply_24',
+    'ui_img_q_open_12', 'ui_img_tick1_14', 'ui_img_tick2_14',
 } | {f'ui_img_swatch_{i}_{px}' for px in (64, 56) for i in range(9)}
 
 # ---- icon paths of the artboards (24 x 24 viewBox) ----
@@ -1128,6 +1131,11 @@ def dock_images(font_dir):
 # ---------------------------------------------------------------------------
 
 TPL_ICONS = {
+    # Phone 24: the quick row's reaction, the shield's arrow, the delivery ticks (14 u)
+    'smile': '<circle cx="12" cy="12" r="9"/><path d="M8.4 14.2s1.3 2.1 3.6 2.1 3.6-2.1 3.6-2.1"/><path d="M9 9.6h.01M15 9.6h.01"/>',
+    'north_east': '<path d="M7 17L17 7"/><path d="M8.5 7H17v8.5"/>',
+    'tick1': '<path d="M3 12.5l5.5 5.5L21 6.5"/>',
+    'tick2': '<path d="M1.5 12.5l5.5 5.5L18 7M10 15.5l2.5 2.5L22.5 6.5"/>',
     'fold': '<path d="M6 9l6 6 6-6"/>',
     'spaces': '<path d="M12 3.5l8.5 4.5-8.5 4.5-8.5-4.5z"/><path d="M3.5 12l8.5 4.5 8.5-4.5"/><path d="M3.5 16l8.5 4.5 8.5-4.5"/>',
     'bag': '<path d="M5.5 8h13l-1.2 12H6.7z"/><path d="M9 8V7a3 3 0 016 0v1"/>',
@@ -1217,6 +1225,17 @@ def tpl_images():
                     f'Long-press menu: {name}'))
     out.append(('ui_img_m20_trash', tpl_icon('trash18', 20, MENU_RED, glow=False, stroke=1.8 * 20 / 24),
                 'Long-press menu: delete'))
+    # Phone 24: the bubbles. White glyphs, recoloured where they are placed.
+    W = (0xFF, 0xFF, 0xFF)
+    for name, icon in (('reply', 'reply'), ('react', 'smile'), ('edit', 'pencil'), ('trash', 'trash18')):
+        out.append((f'ui_img_q16_{name}', tpl_icon(icon, 16, W, glow=False, stroke=1.7 * 16 / 24),
+                    f'Quick row in the bubble: {name}'))
+    out.append(('ui_img_sw_reply_24', tpl_icon('reply', 24, W, glow=False, stroke=2.0), 'Swipe to reply: the arrow'))
+    out.append(('ui_img_q_open_12', tpl_icon('north_east', 12, W, glow=False, stroke=2.2 * 12 / 24),
+                'Reply shield: open the quoted message'))
+    out.append(('ui_img_tick1_14', tpl_icon('tick1', 14, W, glow=False, stroke=2.4 * 14 / 24), 'Info bar: one tick'))
+    out.append(('ui_img_tick2_14', tpl_icon('tick2', 14, W, glow=False, stroke=2.4 * 14 / 24), 'Info bar: the double tick'))
+    out.append(('ui_img_lr_file_36', leuchtring(36, 2, 'file', 17, 1.8), 'Bubble: the file chip'))
     return out
 
 

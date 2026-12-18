@@ -330,6 +330,8 @@ ui_bub_t *ui_bub_resume(lv_obj_t *grp)
 /* ---- a cell: tap, press and swipe ---- */
 
 static void cell_clicked(lv_event_t *e);
+static void q_prep(lv_obj_t *cell);
+static void q_prep_expire(void *cell);
 static void cell_pressed(lv_event_t *e);
 static void cell_pressing(lv_event_t *e);
 static void cell_released(lv_event_t *e);
@@ -843,6 +845,7 @@ void ui_bub_look(lv_obj_t *cell, ui_bub_look_t *lk)
 
 static struct {
     lv_obj_t *cell, *qr;
+    lv_obj_t *prep, *prep_cell;         /* Phone 24a: the row built at the press, waiting for the tap */
 } s_q;
 
 static void q_gone(lv_event_t *e)
@@ -853,6 +856,7 @@ static void q_gone(lv_event_t *e)
         s_q.qr = NULL;
         s_q.cell = NULL;
     }
+    if (o == s_q.prep) s_q.prep = s_q.prep_cell = NULL;
 }
 
 static bool q_is_cell(lv_obj_t *cell)
@@ -952,13 +956,15 @@ static lv_obj_t *q_button(lv_obj_t *qr, bool out, const lv_image_dsc_t *img, uin
     return b;
 }
 
-static void q_open(lv_obj_t *cell)
+/* the row for a cell: its height and opacity 0, laid out, so that a tap only
+ * has to animate it (Phone 24a: nothing is built in the first frame) */
+static lv_obj_t *q_make(lv_obj_t *cell)
 {
     lv_obj_t *blk = ui_bub_block(cell);
     ui_bub_t *g = of_block(blk);
-    if (!g) return;
+    if (!g) return NULL;
     uint8_t caps = ui_msg_menu_caps(cell);
-    if (!caps) return;
+    if (!caps) return NULL;
     lv_obj_t *qr = rect(blk, lv_obj_get_width(blk), 0, C_SHIELD(g->out), 0);
     lv_obj_add_flag(qr, FLAG_QUICK);
     lv_obj_set_flex_flow(qr, LV_FLEX_FLOW_ROW);
@@ -988,9 +994,49 @@ static void q_open(lv_obj_t *cell)
         }
         q_button(qr, g->out, it[i].img, it[i].col, it[i].what, ui_str(it[i].name));
     }
+    lv_obj_update_layout(qr);
+    return qr;
+}
+
+static void q_prep_drop(void)
+{
+    lv_obj_t *o = s_q.prep;
+    s_q.prep = s_q.prep_cell = NULL;
+    if (o) lv_obj_delete(o);
+}
+
+/* the press on a cell: the row is built before the finger lifts */
+static void q_prep(lv_obj_t *cell)
+{
+    if (s_q.prep && s_q.prep_cell == cell) return;
+    q_prep_drop();
+    if (s_q.qr && s_q.cell == cell) return;
+    lv_obj_t *qr = q_make(cell);
+    if (!qr) return;
+    s_q.prep = qr;
+    s_q.prep_cell = cell;
+}
+
+static void q_open(lv_obj_t *cell)
+{
+    lv_obj_t *qr;
+    if (s_q.prep && s_q.prep_cell == cell) {
+        qr = s_q.prep;
+        s_q.prep = s_q.prep_cell = NULL;
+    } else {
+        qr = q_make(cell);
+        if (!qr) return;
+    }
     s_q.qr = qr;
     s_q.cell = cell;
     q_anim(qr, true);
+}
+
+/* a press that did not end in a tap (a scroll, a long press, a swipe): the
+ * row built for it goes, once the tap would have come */
+static void q_prep_expire(void *cell)
+{
+    if (s_q.prep && s_q.prep_cell == (lv_obj_t *)cell) q_prep_drop();
 }
 
 static void cell_clicked(lv_event_t *e)
@@ -1012,6 +1058,7 @@ static void cell_clicked(lv_event_t *e)
 
 void ui_bub_drop(void)
 {
+    q_prep_drop();
     if (s_q.qr) lv_anim_delete(s_q.qr, NULL);
     s_q.qr = s_q.cell = NULL;
     av_free();
@@ -1134,6 +1181,7 @@ static void cell_pressed(lv_event_t *e)
     s_sw.p0 = p;
     ui_page_t *pg = ui_nav_top();
     if (!pg || pg->def != &ui_pg_conv || ui_nav_busy() || ui_msg_menu_shows()) return;
+    q_prep(cell);
     /* from the screen's edge: left to the system and other gestures */
     if (p.x < SWIPE_EDGE || p.x > UI_W - SWIPE_EDGE) return;
     if (!(ui_msg_menu_caps(cell) & UI_MQ_CAP_REPLY)) return;
@@ -1200,6 +1248,7 @@ static void cell_pressing(lv_event_t *e)
 
 static void cell_released(lv_event_t *e)
 {
+    if (s_q.prep) lv_async_call(q_prep_expire, lv_event_get_current_target_obj(e));
     if (s_sw.state == 1 || s_sw.state == 3) {
         s_sw.state = 0;
         return;

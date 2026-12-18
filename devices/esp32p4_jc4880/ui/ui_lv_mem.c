@@ -26,11 +26,12 @@ static void count(void *p, bool add)
 {
     if (!p) return;
     size_t n = heap_caps_get_allocated_size(p);
+    /* atomic: lv_malloc / lv_free also run on other tasks than the LVGL one */
     if (add) {
-        s_used += n;
-        if (s_used > s_peak) s_peak = s_used;
+        size_t u = __atomic_add_fetch(&s_used, n, __ATOMIC_RELAXED);
+        if (u > s_peak) s_peak = u;
     } else {
-        s_used -= n;
+        __atomic_sub_fetch(&s_used, n, __ATOMIC_RELAXED);
     }
 }
 
@@ -63,9 +64,18 @@ void *lv_malloc_core(size_t size)
 
 void *lv_realloc_core(void *p, size_t new_size)
 {
-    count(p, false);
+    /* a realloc to 0 bytes frees the block and returns NULL: its size leaves
+     * the count; only a failed realloc leaves the old block standing */
+    size_t old = p ? heap_caps_get_allocated_size(p) : 0;
     void *q = heap_caps_realloc(p, new_size, LV_CAPS);
-    count(q ? q : p, true);
+    if (q) {
+        size_t nw = heap_caps_get_allocated_size(q);
+        size_t u = nw >= old ? __atomic_add_fetch(&s_used, nw - old, __ATOMIC_RELAXED)
+                             : __atomic_sub_fetch(&s_used, old - nw, __ATOMIC_RELAXED);
+        if (u > s_peak) s_peak = u;
+    } else if (new_size == 0) {
+        __atomic_sub_fetch(&s_used, old, __ATOMIC_RELAXED);
+    }
     return q;
 }
 

@@ -129,6 +129,23 @@ uint8_t ratchet_get_active(void) {
     return active_ratchet_idx;
 }
 
+// Phone 23c: the associated data of contact idx's ratchet (its security
+// code). A ratchet that is not in memory is read from NVS (as
+// ratchet_set_active does); the slot that was active is active again.
+bool ratchet_slot_assoc(uint8_t idx, uint8_t out[112]) {
+    if (idx >= MAX_RATCHETS || !ratchet_multi_on) return false;
+    uint8_t prev = active_ratchet_idx;
+    bool swapped = false;
+    if (idx != active_ratchet_idx) {
+        if (!ratchet_set_active(idx)) return false;
+        swapped = true;
+    }
+    bool ok = ratchet_state.initialized;
+    if (ok) memcpy(out, ratchet_state.assoc_data, 112);
+    if (swapped && prev < MAX_RATCHETS) ratchet_set_active(prev);
+    return ok;
+}
+
 // Bug #26: Securely wipe a ratchet slot on contact deletion
 void ratchet_wipe_slot(uint8_t idx) {
     if (idx >= MAX_RATCHETS || !ratchet_multi_on) return;

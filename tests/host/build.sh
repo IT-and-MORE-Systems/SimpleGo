@@ -34,6 +34,8 @@
 # test_ratchet_sync  ratchet resync: AgentRatchetKey and EREADY encoding,
 #                 the role rule, and a resync end to end with the device's
 #                 receiving ratchet against its sending ratchet
+# test_seccode   the security code (Phone 23c): SHA-256 as one decimal
+#                 number in groups of 5, against Python's hashlib
 # test_sg_crypto  the core's crypto interface (SHA-2, HKDF, AES-256-GCM)
 #                 against known answers and Mbed TLS
 # test_short_link  short links: link strings (upstream vectors), preset
@@ -187,6 +189,13 @@ gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/in
     "$HERE/sodium_host_stub.c" "$HERE/wolf_rng_stub.c" "$OUT/libsodium_host.a" "$OUT/libmb.a" \
     -o "$OUT/test_sg_crypto" -ladvapi32
 
+# The security code (Phone 23c): SHA-256 as one decimal number, groups of 5
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -I "$MB/include" \
+    "$R/components/simplego_core/util/sg_seccode.c" "$R/components/simplego_core/crypto/sg_crypto.c" "$HERE/test_seccode.c" "$OUT/aes.o" "$OUT/host_port.o" \
+    "$HERE/sodium_host_stub.c" "$HERE/wolf_rng_stub.c" "$OUT/libsodium_host.a" "$OUT/libmb.a" \
+    -o "$OUT/test_seccode" -ladvapi32
+
 # The ratchet with the crypto interface (sg_crypto.c: libsodium, wolfCrypt
 # AES); Mbed TLS only as the independent reference inside the tests
 # shellcheck disable=SC2086
@@ -316,4 +325,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto"
+echo "built: $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode"

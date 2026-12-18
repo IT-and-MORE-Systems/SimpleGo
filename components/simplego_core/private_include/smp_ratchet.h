@@ -199,6 +199,15 @@ bool ratchet_set_active(uint8_t idx);
 uint8_t ratchet_get_active(void);
 
 /**
+ * Phone 23c: copy the 112 bytes of associated data (initiator's key1 ||
+ * responder's key1) of contact idx's ratchet: the security code is made
+ * from them. App Task only, between two operations: a ratchet that is not
+ * in memory is read from NVS, and the slot that was active is active
+ * again. False: contact idx has no ratchet yet.
+ */
+bool ratchet_slot_assoc(uint8_t idx, uint8_t out[112]);
+
+/**
  * Securely wipe a ratchet slot (Bug #26: contact deletion cleanup).
  * If idx is the active slot, also zeros the working copy and
  * sets active index to 0xFF (invalid).

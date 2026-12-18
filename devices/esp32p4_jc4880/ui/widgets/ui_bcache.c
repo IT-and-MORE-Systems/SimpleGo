@@ -573,7 +573,9 @@ static void tick(lv_timer_t *t)
     lv_obj_update_layout(s_list);
     lv_area_t v;
     lv_obj_get_coords(s_list, &v);
-    int32_t vh = lv_area_get_height(&v), near = vh / 2, far = 2 * vh;
+    /* Phone 24: blocks are wider and taller than the old bubbles: the first
+     * scroll after the chat opened finds pictures for 3/4 of a screen ahead */
+    int32_t vh = lv_area_get_height(&v), near = vh * 3 / 4, far = 2 * vh;
     int32_t sy = lv_obj_get_scroll_y(s_list);
     bool moving = sy != s_last_scroll;
     s_last_scroll = sy;

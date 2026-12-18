@@ -1203,14 +1203,22 @@ static const char *msg_lines(const char *s)
     return m;
 }
 
+/* "msgin [@SECONDS] text": the message stamped that many seconds ago */
+static bool msg_ago(const char *s, bool out)
+{
+    int ago = 0, n = 0;
+    if (s[0] == '@' && sscanf(s + 1, "%d %n", &ago, &n) >= 1 && n > 0) s += 1 + n;
+    return ui_conv_test_in_ago(msg_lines(s), out, ago);
+}
+
 static bool do_msg_in(const char *s)
 {
-    return ui_conv_test_in(msg_lines(s), false);
+    return msg_ago(s, false);
 }
 
 static bool do_msg_out(const char *s)
 {
-    return ui_conv_test_in(msg_lines(s), true);
+    return msg_ago(s, true);
 }
 
 /* text as a received message shows it (emoji as images) into the field:
@@ -1337,6 +1345,9 @@ static bool do_open(const char *s)
         { "relays", &ui_pg_set_relays, 0 },
         { "lock", &ui_pg_set_lock, 0 },
         { "go", &ui_pg_set_go, 0 },             /* Phone 19 */
+        { "vault0", &ui_pg_vault_area, 0 },     /* Phone 24: the vault's areas (first frame, fps) */
+        { "vault1", &ui_pg_vault_area, 1 },
+        { "vault2", &ui_pg_vault_area, 2 },
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (strcmp(s, pages[i].name) == 0) {

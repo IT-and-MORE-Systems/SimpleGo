@@ -2009,13 +2009,14 @@ bool ui_conv_test_remove(int where, bool pic)
 
 static const char *s_test_text;
 static bool s_test_out;
+static int s_test_ago;
 
 static void test_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     empty_gone(c);
     lv_obj_t *cell = NULL;
-    int64_t now = (int64_t)time(NULL);
+    int64_t now = (int64_t)time(NULL) - s_test_ago;
     lv_obj_t *row = message(c, s_test_text, s_test_out, now, s_test_out ? UI_BUB_ST_PENDING : UI_BUB_ST_NONE, 0, NULL,
                             NULL, &cell);
     group_close(c);
@@ -2026,10 +2027,16 @@ static void test_build(ui_page_t *p)
 
 bool ui_conv_test_in(const char *text, bool out)
 {
+    return ui_conv_test_in_ago(text, out, 0);
+}
+
+bool ui_conv_test_in_ago(const char *text, bool out, int ago)
+{
     ui_page_t *p = ui_nav_top();
     if (!p || p->def != &ui_pg_conv || !text) return false;
     s_test_text = text;
     s_test_out = out;
+    s_test_ago = ago;
     empty_gone(p->ctx);         /* before the page as it was is taken */
     in_slide(p, test_build);
     return true;

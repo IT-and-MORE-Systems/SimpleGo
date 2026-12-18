@@ -26,8 +26,39 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "ui_main.h"
 
 static const char *TAG = "UI_BUB";
+
+/* test builds: the frames an animation of this file drew (what the screen
+ * shows is the measure: report every value below 55) */
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+static struct {
+    uint32_t f0;
+    int64_t t0;
+} s_pr[3];
+
+static void probe_start(int k)
+{
+    ui_fps_gap_reset();
+    s_pr[k].f0 = ui_fps_frames();
+    s_pr[k].t0 = esp_timer_get_time();
+}
+
+static void probe_end(int k, const char *what)
+{
+    int64_t ms = (esp_timer_get_time() - s_pr[k].t0) / 1000;
+    uint32_t f = ui_fps_frames() - s_pr[k].f0, gap = 0, late = 0;
+    ui_fps_gap_get(&gap, &late);
+    ESP_LOGI(TAG, "%s: %lu frames in %lld ms (%lld fps), longest gap %lu us, %lu later than 25 ms", what,
+             (unsigned long)f, (long long)ms, ms ? (long long)f * 1000 / ms : 0, (unsigned long)gap,
+             (unsigned long)late);
+}
+#else
+#define probe_start(k)      ((void)0)
+#define probe_end(k, w)     ((void)0)
+#endif
 
 #define BLK_MIN         180
 #define BLK_MAX         380
@@ -729,7 +760,7 @@ bool ui_bub_cell_remove(lv_obj_t *cell)
 static void glow_exec(void *var, int32_t v)
 {
     lv_obj_t *o = var;
-    lv_obj_set_style_bg_opa(o, (lv_opa_t)(60 * v / 1024), 0);
+    lv_obj_set_style_bg_opa(o, (lv_opa_t)(80 * v / 1024), 0);
 }
 
 static void glow_done(lv_anim_t *a)
@@ -745,7 +776,16 @@ static void glow_done(lv_anim_t *a)
 void ui_bub_reveal(lv_obj_t *o)
 {
     lv_obj_t *grp = ui_bub_group(o);
-    lv_obj_scroll_to_view(grp ? grp : o, LV_ANIM_ON);
+    /* the quoted message to the middle of the list (as far as the list's ends allow) */
+    lv_obj_t *list = lv_obj_get_parent(grp ? grp : o);
+    lv_area_t la, oa;
+    lv_obj_get_coords(list, &la);
+    lv_obj_get_coords(o, &oa);
+    int32_t dy = (oa.y1 + oa.y2) / 2 - (la.y1 + la.y2) / 2;
+    int32_t top = lv_obj_get_scroll_top(list), bot = lv_obj_get_scroll_bottom(list);
+    if (dy > bot) dy = bot;                     /* content moves up by dy */
+    if (dy < -top) dy = -top;
+    if (dy) lv_obj_scroll_by(list, 0, -dy, LV_ANIM_ON);
     if (!grp) return;
     lv_obj_t *blk = lv_obj_get_parent(o);
     ui_bcache_hold(blk, true);
@@ -841,6 +881,7 @@ static int32_t q_path(const lv_anim_t *a)
 
 static void q_closed(lv_anim_t *a)
 {
+    probe_end(0, "quick row closes");
     lv_obj_t *qr = a->var;
     lv_obj_t *blk = lv_obj_get_parent(qr);
     if (qr == s_q.qr) {
@@ -853,6 +894,7 @@ static void q_closed(lv_anim_t *a)
 
 static void q_opened(lv_anim_t *a)
 {
+    probe_end(0, "quick row opens");
     lv_obj_t *qr = a->var;
     lv_obj_t *blk = lv_obj_get_parent(qr);
     if (blk) ui_bcache_hold(blk, false);
@@ -862,6 +904,7 @@ static void q_anim(lv_obj_t *qr, bool open)
 {
     lv_obj_t *blk = lv_obj_get_parent(qr);
     if (blk) ui_bcache_hold(blk, true);
+    probe_start(0);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, qr);
@@ -1040,6 +1083,7 @@ static int32_t sw_path(const lv_anim_t *a)
 static void sw_done(lv_anim_t *a)
 {
     (void)a;
+    probe_end(2, "swipe springs back");
     if (s_sw.grp && lv_obj_is_valid(s_sw.grp)) lv_obj_remove_local_style_prop(s_sw.grp, LV_STYLE_TRANSLATE_X, 0);
     if (s_sw.arrow && lv_obj_is_valid(s_sw.arrow)) lv_obj_delete(s_sw.arrow);
     s_sw.arrow = NULL;
@@ -1050,6 +1094,8 @@ static void sw_done(lv_anim_t *a)
 
 static void sw_back(void)
 {
+    probe_end(1, "swipe follows the finger");
+    probe_start(2);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, &s_sw);
@@ -1091,6 +1137,12 @@ static void cell_pressed(lv_event_t *e)
     /* from the screen's edge: left to the system and other gestures */
     if (p.x < SWIPE_EDGE || p.x > UI_W - SWIPE_EDGE) return;
     if (!(ui_msg_menu_caps(cell) & UI_MQ_CAP_REPLY)) return;
+    /* a code block that can scroll sideways keeps the finger's sideways drag */
+    for (lv_obj_t *o = lv_event_get_target_obj(e); o && o != cell; o = lv_obj_get_parent(o)) {
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_SCROLLABLE) && (lv_obj_get_scroll_dir(o) & LV_DIR_HOR) &&
+            (lv_obj_get_scroll_left(o) > 0 || lv_obj_get_scroll_right(o) > 0))
+            return;
+    }
     lv_obj_t *grp = ui_bub_group(cell);
     if (!grp) return;
     s_sw.grp = grp;
@@ -1102,6 +1154,7 @@ static void cell_pressed(lv_event_t *e)
 
 static void sw_start(void)
 {
+    probe_start(1);
     s_sw.state = 2;
     sw_list_scroll(false);
     lv_area_t ga;

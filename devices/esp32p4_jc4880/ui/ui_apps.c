@@ -10,6 +10,7 @@
 #include "ui_main.h"
 #include "ui_strings.h"
 #include "screens/ui_screens.h"
+#include "screens/ui_menu.h"
 #include "screens/ui_home.h"
 #include "screens/ui_level2.h"
 #include "theme/ui_theme.h"
@@ -348,14 +349,18 @@ static void cell_long(lv_event_t *e)
     s_ctx = a;
     char sub[48];
     snprintf(sub, sizeof(sub), "v%s · SimpleGo", version());
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(APP[a].name), sub, ui_str(S_APP_OPEN), false, ctx_open, NULL);
-    ui_sheet_option(s, ui_str(S_APP_SETTINGS), UI_SHEET_OUTLINE, ctx_settings, NULL);
-    ui_sheet_option(s, ui_str(S_APP_INFO), UI_SHEET_OUTLINE, ctx_info, NULL);
+    /* Phone 24b: the menu component (screens/ui_menu.c) */
+    lv_obj_t *s = ui_menu(top->root, ui_str(APP[a].name), sub);
+    ui_menu_item(s, &ui_img_lr_open_44, ui_str(S_APP_OPEN), NULL, UI_MENU_CHEVRON, ctx_open, NULL);
+    ui_menu_item(s, &ui_img_lr_settings_44, ui_str(S_APP_SETTINGS), NULL, UI_MENU_CHEVRON, ctx_settings, NULL);
+    ui_menu_item(s, &ui_img_lr_info_44, ui_str(S_APP_INFO), NULL, UI_MENU_CHEVRON, ctx_info, NULL);
     if (!ui_app_required(a))
-        ui_sheet_option(s, ui_str(ui_app_active(a) ? S_APP_DEACTIVATE : S_APP_ACTIVATE), UI_SHEET_OUTLINE, ctx_toggle,
-                        NULL);
-    if (!ui_app_required(a)) ui_sheet_option(s, ui_str(S_APP_REMOVE), UI_SHEET_DANGER, ctx_remove, NULL);
-    ui_sheet_dim_closes(s);
+        ui_menu_item(s, &ui_img_lr_power_44, ui_str(ui_app_active(a) ? S_APP_DEACTIVATE : S_APP_ACTIVATE), NULL, 0,
+                     ctx_toggle, NULL);
+    if (!ui_app_required(a)) {
+        ui_menu_group(s);
+        ui_menu_item(s, &ui_img_lr_trash_danger_44, ui_str(S_APP_REMOVE), NULL, UI_MENU_DANGER_ROW, ctx_remove, NULL);
+    }
     ESP_LOGI(TAG, "App %d: context functions", a);  // log-ok: an App number
 }
 
@@ -442,13 +447,12 @@ static void manage_to_order(void *user)
     (void)user;
     ui_page_t *top = ui_nav_top();
     if (!top) return;
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(S_APPS_ORDER_T), ui_str(S_APPS_ORDER), NULL, false, NULL, NULL);
+    lv_obj_t *s = ui_menu(top->root, ui_str(S_APPS_ORDER_T), ui_str(S_APPS_ORDER));
     for (int i = 0; i < UI_APP_COUNT; i++) {
         ui_app_t a = (ui_app_t)s_apps.order[i];
         if (ui_app_installed(a))
-            ui_sheet_option(s, ui_str(APP[a].name), UI_SHEET_OUTLINE, manage_order, (void *)(intptr_t)a);
+            ui_menu_item(s, &ui_img_lr_order_44, ui_str(APP[a].name), NULL, 0, manage_order, (void *)(intptr_t)a);
     }
-    ui_sheet_dim_closes(s);
 }
 
 static void manage(lv_event_t *e)
@@ -456,16 +460,16 @@ static void manage(lv_event_t *e)
     (void)e;
     ui_page_t *top = ui_nav_top();
     if (!top || ui_nav_busy()) return;
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(S_APPS_MANAGE), ui_str(S_APPS_MANAGE_TEXT),
-                           ui_str(S_APPS_ORDER_T), false, manage_to_order, NULL);
+    lv_obj_t *s = ui_menu(top->root, ui_str(S_APPS_MANAGE), ui_str(S_APPS_MANAGE_TEXT));
+    ui_menu_item(s, &ui_img_lr_order_44, ui_str(S_APPS_ORDER_T), NULL, UI_MENU_CHEVRON, manage_to_order, NULL);
+    ui_menu_group(s);
     for (int i = 0; i < UI_APP_COUNT; i++) {
         ui_app_t a = (ui_app_t)s_apps.order[i];
         if (!ui_app_installed(a)) continue;
         char t[48];
         snprintf(t, sizeof(t), ui_str(S_APPS_SETTINGS_OF), ui_str(APP[a].name));
-        ui_sheet_option(s, t, UI_SHEET_OUTLINE, manage_settings, (void *)(intptr_t)a);
+        ui_menu_item(s, &ui_img_lr_settings_44, t, NULL, UI_MENU_CHEVRON, manage_settings, (void *)(intptr_t)a);
     }
-    ui_sheet_dim_closes(s);
 }
 
 static void apps_build(ui_l2_t *l)

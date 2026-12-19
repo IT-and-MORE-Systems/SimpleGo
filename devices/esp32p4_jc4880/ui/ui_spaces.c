@@ -10,6 +10,7 @@
 #include "ui_main.h"
 #include "ui_strings.h"
 #include "screens/ui_screens.h"
+#include "screens/ui_menu.h"
 #include "screens/ui_home.h"
 #include "screens/ui_level2.h"
 #include "widgets/ui_keyboard.h"
@@ -531,14 +532,15 @@ static void add_sheet(void)
         lv_timer_create(add_retry, 80, NULL);
         return;
     }
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(S_SP_ADD_T), ui_str(s_sp.n ? S_SP_ADD : S_SP_ADD_NONE),
-                           ui_str(S_SP_NEW), false, add_new, NULL);
+    /* Phone 24b: the menu component (screens/ui_menu.c) */
+    lv_obj_t *s = ui_menu(top->root, ui_str(S_SP_ADD_T), ui_str(s_sp.n ? S_SP_ADD : S_SP_ADD_NONE));
     for (int i = 0; i < s_sp.n; i++) {
         bool in = s_add_item ? has_file(at(i), s_add_item) : ui_space_has_chat(i, s_add_slot);
         if (in) continue;
-        ui_sheet_option(s, ui_space_name(i), UI_SHEET_OUTLINE, add_into, (void *)(intptr_t)i);
+        ui_menu_item(s, &ui_img_lr_space_44, ui_space_name(i), NULL, 0, add_into, (void *)(intptr_t)i);
     }
-    ui_sheet_dim_closes(s);
+    ui_menu_group(s);
+    ui_menu_item(s, &ui_img_lr_plus_44, ui_str(S_SP_NEW), NULL, UI_MENU_CHEVRON, add_new, NULL);
 }
 
 void ui_spaces_add_chat_sheet(int slot)
@@ -624,11 +626,10 @@ static void edit_choose(void *user)
     ui_page_t *top = ui_nav_top();
     if (!top) return;
     s_del = i;
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_space_name(i), NULL, ui_str(S_SP_EDIT_T), false, edit_pick,
-                           (void *)(intptr_t)i);
-    ui_sheet_hide_text(s);
-    ui_sheet_option(s, ui_str(S_DELETE), UI_SHEET_DANGER, delete_ask, NULL);
-    ui_sheet_dim_closes(s);
+    lv_obj_t *s = ui_menu(top->root, ui_space_name(i), NULL);
+    ui_menu_item(s, &ui_img_lr_pencil_44, ui_str(S_SP_EDIT_T), NULL, UI_MENU_CHEVRON, edit_pick, (void *)(intptr_t)i);
+    ui_menu_group(s);
+    ui_menu_item(s, &ui_img_lr_trash_danger_44, ui_str(S_DELETE), NULL, UI_MENU_DANGER_ROW, delete_ask, NULL);
 }
 
 static void act_edit(lv_event_t *e)
@@ -640,9 +641,9 @@ static void act_edit(lv_event_t *e)
         ui_toast(ui_str(S_SP_ADD_NONE));
         return;
     }
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(S_SP_EDIT_T), ui_str(S_SP_PICK), NULL, false, NULL, NULL);
-    for (int i = 0; i < s_sp.n; i++) ui_sheet_option(s, ui_space_name(i), UI_SHEET_OUTLINE, edit_choose, (void *)(intptr_t)i);
-    ui_sheet_dim_closes(s);
+    lv_obj_t *s = ui_menu(top->root, ui_str(S_SP_EDIT_T), ui_str(S_SP_PICK));
+    for (int i = 0; i < s_sp.n; i++)
+        ui_menu_item(s, &ui_img_lr_space_44, ui_space_name(i), NULL, UI_MENU_CHEVRON, edit_choose, (void *)(intptr_t)i);
 }
 
 static void act_new(lv_event_t *e)
@@ -670,9 +671,9 @@ static void act_order(lv_event_t *e)
     (void)e;
     ui_page_t *top = ui_nav_top();
     if (!top || ui_nav_busy() || s_sp.n < 2) return;
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(S_APPS_ORDER_T), ui_str(S_SP_ORDER), NULL, false, NULL, NULL);
-    for (int i = 0; i < s_sp.n; i++) ui_sheet_option(s, ui_space_name(i), UI_SHEET_OUTLINE, order_top, (void *)(intptr_t)i);
-    ui_sheet_dim_closes(s);
+    lv_obj_t *s = ui_menu(top->root, ui_str(S_APPS_ORDER_T), ui_str(S_SP_ORDER));
+    for (int i = 0; i < s_sp.n; i++)
+        ui_menu_item(s, &ui_img_lr_order_44, ui_space_name(i), NULL, 0, order_top, (void *)(intptr_t)i);
 }
 
 static void spaces_build(ui_l2_t *l)

@@ -234,7 +234,7 @@ void ui_nav_fade(void (*change)(void));
 
 /* ---- Phone 17: part of the top page moves (a conversation's field) ---- */
 
-#define UI_BAND_MAX     8
+#define UI_BAND_MAX     10      /* Phone 24b: the bubble's menu with the chat moving takes 9 */
 #define UI_SLIDE_EL_MAX 8
 
 /** A band of rows that moves: rows [y0, y1) of the page as it was (old)
@@ -264,8 +264,11 @@ typedef struct {
     /* Phone 22a: rows [y0, y1) of the old picture with the same rows of the
      * new one blended over them by the band's progress (clamped to 0..1):
      * what changes only in colour over the motion; dy, veil, from_new
-     * unused */
+     * unused. Phone 24b: it may move (dy), and the new rows may lie
+     * elsewhere in the new picture: rows [y0 + fade_ny, y1 + fade_ny) of it
+     * (the list scrolled by the change) */
     bool fade;
+    int16_t fade_ny;
 } ui_band_t;
 
 #define UI_BAND_SLIDE   0       /* cubic-bezier(.22,.72,.25,1) over the slide's ms */
@@ -347,6 +350,13 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
 
 /** Phone 24b: dm: a menu that rises out of the dock (its top line) and ends
  *  above it; the dock stays and GO shows a red X meanwhile */
+/** Tests: wait until the PPA has composed the frame being made */
+void ui_nav_ppa_wait(void);
+
+/** Phone 24b: the next ui_nav_sheet_ex moves the chat list by dy (its
+ *  screen rows y0..y1) in the same motion: scrolled between the page's two
+ *  pictures; the hole moves with it */
+void ui_nav_sheet_scroll(lv_obj_t *list, int32_t dy, int32_t y0, int32_t y1);
 /** The top row of p's dock (UI_H if it has none showing) */
 int32_t ui_nav_dock_top(ui_page_t *p);
 

@@ -387,6 +387,7 @@ static void series_render_ready(lv_event_t *e)
     lv_display_t *d = lv_event_get_target(e);
     lv_draw_buf_t *fb = lv_display_get_buf_active(d);
     if (!fb) return;
+    ui_nav_ppa_wait();                  /* Phone 24b: a composed frame whole, not half */
     lv_draw_buf_t *b = lv_draw_buf_create(fb->header.w, fb->header.h, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
     if (!b) {
         s_ser_want = s_ser_n;

@@ -33,6 +33,10 @@ lv_obj_t *ui_menu(lv_obj_t *page_root, const char *title, const char *sub);
  *  entry). */
 void ui_menu_group(lv_obj_t *menu);
 
+/** Phone 24b: an empty card of the menu's style for content of its own (the
+ *  reactions); entries after it go into a new card */
+lv_obj_t *ui_menu_card(lv_obj_t *menu);
+
 /** An entry. sub NULL: a short row (58 u), else about 74 u.
  *  flags: UI_MENU_CHEVRON, UI_MENU_DANGER_ROW. Returns the row. */
 lv_obj_t *ui_menu_item(lv_obj_t *menu, const lv_image_dsc_t *icon, const char *title, const char *sub,

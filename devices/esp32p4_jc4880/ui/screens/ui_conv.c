@@ -189,6 +189,7 @@ typedef struct {
     ui_sheet_cb_t on_main;
     void *user;
     lv_obj_t *title, *text, *main, *cancel;
+    lv_obj_t *panel;            /* Phone 24b: the panel (layers of its own may lie over it in the backdrop) */
     bool closing;
     /* Phone 24b: layers that fade with the dim (a lifted message), a page
      * hole, and a call just before it rises (ui_menu.c, the message menu) */
@@ -198,6 +199,8 @@ typedef struct {
     bool has_hole;
     void (*pre)(void *user);
     void *pre_user;
+    void (*pre_close)(void *user);
+    void *pre_close_user;
     bool want_dock;             /* Phone 24b: a menu out of the dock (ui_menu) */
     bool dm;                    /* ... and the page has a dock: it rises out of it */
 } sheet_t;
@@ -233,8 +236,9 @@ void ui_sheet_close(lv_obj_t *sheet)
     if (s->closing) return;
     s->closing = true;
     lv_obj_set_clickable(sheet, false);
+    if (s->pre_close) s->pre_close(s->pre_close_user);
     if (!lv_obj_is_hidden(sheet))
-        ui_nav_sheet_ex(sheet_page(sheet), sheet, lv_obj_get_child(sheet, 0), NULL, 0, s->fade, s->n_fade,
+        ui_nav_sheet_ex(sheet_page(sheet), sheet, s->panel, NULL, 0, s->fade, s->n_fade,
                         s->has_hole ? &s->hole : NULL, s->dm, false, SHEET_MS);
     lv_obj_set_hidden(sheet, true);
     /* not now: the press that closes it may be one of its own */
@@ -266,7 +270,7 @@ static void sheet_open(void *arg)
     lv_obj_t *bd = arg;
     sheet_t *s = lv_obj_get_user_data(bd);
     if (s->closing) return;
-    lv_obj_t *pn = lv_obj_get_child(bd, 0);
+    lv_obj_t *pn = s->panel;
     lv_obj_set_hidden(bd, false);
     lv_obj_update_layout(bd);
     int32_t floor = UI_H;
@@ -324,6 +328,7 @@ lv_obj_t *ui_sheet(lv_obj_t *page_root, const lv_image_dsc_t *icon, const char *
     /* the panel: sheet colour, radius 32 (its lower corners below the
      * screen edge), the sheet shadow 0 -12px 48px */
     lv_obj_t *pn = ui_box(bd);
+    s->panel = pn;
     lv_obj_set_width(pn, UI_W);
     lv_obj_set_height(pn, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(pn, UI_RADIUS_SHEET, 0);
@@ -394,7 +399,7 @@ static void sheet_relayout(lv_obj_t *sheet)
 {
     sheet_t *s = lv_obj_get_user_data(sheet);
     if (s->closing || lv_obj_is_hidden(sheet)) return;
-    lv_obj_t *pn = lv_obj_get_child(sheet, 0);
+    lv_obj_t *pn = ((sheet_t *)lv_obj_get_user_data(sheet))->panel;
     lv_obj_update_layout(sheet);
     lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
 }
@@ -407,7 +412,7 @@ lv_obj_t *ui_sheet_option(lv_obj_t *sheet, const char *label, ui_sheet_style_t s
     o->backdrop = sheet;
     o->cb = cb;
     o->user = user;
-    lv_obj_t *pn = lv_obj_get_child(sheet, 0);
+    lv_obj_t *pn = ((sheet_t *)lv_obj_get_user_data(sheet))->panel;
     lv_obj_t *b;
     if (style == UI_SHEET_TEXT) {
         /* a text button: 44 px, secondary, 15 px */
@@ -482,6 +487,19 @@ void ui_sheet_on_show(lv_obj_t *sheet, void (*pre)(void *user), void *user)
     sheet_t *s = lv_obj_get_user_data(sheet);
     s->pre = pre;
     s->pre_user = user;
+}
+
+lv_obj_t *ui_sheet_panel(lv_obj_t *sheet)
+{
+    sheet_t *s = sheet ? lv_obj_get_user_data(sheet) : NULL;
+    return s ? s->panel : NULL;
+}
+
+void ui_sheet_on_close(lv_obj_t *sheet, void (*pre)(void *user), void *user)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    s->pre_close = pre;
+    s->pre_close_user = user;
 }
 
 void ui_sheet_dock(lv_obj_t *sheet)
@@ -1588,6 +1606,7 @@ static void render_rows(ui_page_t *p)
                     .on_reveal = secret_shown, .on_link = link_tapped, .user = c,
                 };
                 rc.revealed = reveal_of(c, rc.key);
+                ui_file_bubble_line(h);
                 row = ui_file_bubble(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp, &rc);
                 if (row) lv_obj_set_user_data(row, ROW_FILE);
             } else if (out && (h->flags & HISTORY_FLAG_INFO_REC) && h->text[0] == 'F' && h->msg_id[0]) {
@@ -1595,6 +1614,7 @@ static void render_rows(ui_page_t *p)
                 if (ui_files_removed(c->idx, h->msg_id)) continue;
                 if (h->timestamp > 0) day_separator(c, h->timestamp);
                 list_break(c);
+                ui_file_bubble_line(h);
                 row = ui_file_bubble_out(c->list, c->idx, c->name, h->msg_id, h->text, h->text_len, h->timestamp,
                                          st_hist(h->delivery_status));
                 if (row) lv_obj_set_user_data(row, ROW_FILE);

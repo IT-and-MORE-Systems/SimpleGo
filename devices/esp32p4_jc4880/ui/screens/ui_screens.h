@@ -16,6 +16,7 @@
 #include "ui_spring.h"
 #include "widgets/ui_rich.h"
 #include "ui_bubbles.h"
+#include "simplego_core.h"
 #include "p4_wifi.h"
 
 /* Setup1Welcome, Setup2Name (arg 1: change the name from the menu),
@@ -68,6 +69,9 @@ bool ui_conv_test_parts(int mask);
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                          size_t len, int64_t ts, const ui_rich_cfg_t *caption);
 bool ui_files_tick(lv_obj_t *list);
+/** Phone 24b: the history line h of the file bubble made next (ui_file_bubble*): its
+ *  reactions show, and its message takes reactions from the menus. h must live until then. */
+void ui_file_bubble_line(const history_message_t *h);
 /* Phone 18f: a file the device sends, on the right in the gold: its
  * upload's ring (with the cancel cross) and "0.4 of 1.2 MB", then the
  * picture or file as sent; status: the chat line's ("sent") */
@@ -302,6 +306,10 @@ void ui_sheet_hide_title(lv_obj_t *sheet);
 /** Phone 24b: the menu rises out of the dock (its top line) and ends above it; GO is a red X meanwhile.
  *  Only for a page with a dock (ui_menu checks); hides Cancel. */
 void ui_sheet_dock(lv_obj_t *sheet);
+/** Phone 24b: pre(user) runs when the sheet starts to go down, before its pictures are taken */
+void ui_sheet_on_close(lv_obj_t *sheet, void (*pre)(void *user), void *user);
+/** Phone 24b: the sheet's panel */
+lv_obj_t *ui_sheet_panel(lv_obj_t *sheet);
 /** A GO gesture while such a menu shows: a tap closes it; true: swallowed */
 bool ui_sheet_dock_gesture(bool tap);
 lv_obj_t *ui_sheet_main_plate(lv_obj_t *sheet);

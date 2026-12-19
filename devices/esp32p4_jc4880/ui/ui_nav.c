@@ -114,6 +114,7 @@ static struct {
     ui_page_t *show;
     lv_area_t hole;             /* Phone 24b: a sheet's page rows shown undimmed (a live lift) */
     bool has_hole;
+    int32_t hole_band;          /* Phone 24b: the hole moves with this band (-1: it stays) */
     int32_t sheet_floor;        /* Phone 24b: the row the panel rests above (the dock's top, else UI_H) */
     int32_t sheet_y;            /* Phone 24b: a sheet's panel is opaque from this row (at rest) down: the page under it is not drawn */
     uint32_t total;             /* ms, slow motion included */
@@ -3292,11 +3293,15 @@ static void slide_live_draw(lv_layer_t *l)
 
 /* rows [sy, sy + h) of the new picture over the same rows of the old one at
  * opa, into the frame at y (one blend) */
-static void ppa_cross(int32_t y, int32_t sy, int32_t h, uint32_t opa)
+static void ppa_cross(int32_t y, int32_t sy, int32_t sny, int32_t h, uint32_t opa)
 {
     int32_t x = 0, sx = 0, w = UI_W;
     h = LV_MIN(h, (int32_t)s_tr.buf_under->header.h - sy);
+    h = LV_MIN(h, (int32_t)s_tr.buf_over->header.h - sny);
+    int32_t sy0 = sy;
     if (!ppa_clip(&x, &y, &sx, &sy, &w, &h)) return;
+    sny += sy - sy0;                    /* the rows the clip cut off the top */
+    if (sny < 0) return;
     const lv_draw_buf_t *o = s_tr.buf_under, *n = s_tr.buf_over;
     ppa_blend_oper_config_t c = {
         .in_bg = {
@@ -3318,7 +3323,7 @@ static void ppa_cross(int32_t y, int32_t sy, int32_t h, uint32_t opa)
             .block_w = (uint32_t)w,
             .block_h = (uint32_t)h,
             .block_offset_x = (uint32_t)sx,
-            .block_offset_y = (uint32_t)sy,
+            .block_offset_y = (uint32_t)sny,
             .blend_cm = FB_PPA,
         },
         .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
@@ -3612,6 +3617,9 @@ static void slide_stop(void)
 }
 
 /* a sheet's element at time v: false when it does not show */
+/* Phone 24b: how far the lifted message (the hole) is from its place this frame */
+static int32_t s_hole_dy;
+
 static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, int32_t *y, uint32_t *opa)
 {
     *x = el->x;
@@ -3628,6 +3636,7 @@ static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, i
     if (el->kind == EL_SHEET_FADE_IN || el->kind == EL_SHEET_FADE_OUT) {
         int32_t k = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
         *opa = (uint32_t)(255 * (el->kind == EL_SHEET_FADE_IN ? k : 1024 - k) / 1024);
+        *y += s_hole_dy;                /* the corners of the lifted message move with it */
         return *opa > 0;
     }
     /* Phone 24b: the parts are the panel's: the whole menu rises straight up
@@ -3725,7 +3734,8 @@ static void slide_layers(int32_t v)
              * motion (clamped: a spring's overshoot holds the end) */
             int32_t f = LV_CLAMP(0, k, 1024);
             s_sl.live_k = k;
-            if (s_row1 > s_row0 && b->y1 > b->y0) ppa_cross(b->y0, b->y0, b->y1 - b->y0, (uint32_t)(255 * f / 1024));
+            if (s_row1 > s_row0 && b->y1 > b->y0)
+                ppa_cross(b->y0 + dy, b->y0, b->y0 + b->fade_ny, b->y1 - b->y0, (uint32_t)(255 * f / 1024));
             continue;
         }
         if (b->layer && b->over) {
@@ -3794,12 +3804,28 @@ static void slide_layers(int32_t v)
     }
     s_row0 = r0;
     s_row1 = r1;
+    s_hole_dy = 0;
     if (s_tr.has_hole && s_tr.buf_under) {
-        /* Phone 24b: the live lift's rows stay as the page shows them, not dimmed */
-        int32_t ys = LV_MAX(s_tr.hole.y1, r0), ye = LV_MIN(s_tr.hole.y2 + 1, r1);
-        if (ye > ys)
-            ppa_page_c(s_tr.buf_under, s_tr.hole.x1, ys, s_tr.hole.x1, ys, lv_area_get_width(&s_tr.hole), ye - ys, 0,
-                       UI_C_DIM);
+        /* Phone 24b: the live lift's rows stay as the page shows them, not
+         * dimmed; with the chat moving, they move with it */
+        const lv_draw_buf_t *hs = s_tr.buf_under;
+        int32_t c0 = r0, c1 = r1;
+        if (s_tr.hole_band >= 0 && s_tr.hole_band < s_sl.n) {
+            const ui_band_t *hb = &s_sl.band[s_tr.hole_band];
+            int32_t k = band_k(hb, v);
+            s_hole_dy = hb->dy0 + (hb->dy1 - hb->dy0) * k / 1024;
+            if (hb->from_new) hs = s_tr.buf_over;
+            c0 = LV_MAX(c0, hb->clip0);
+            c1 = LV_MIN(c1, hb->clip1);
+        }
+        if (hs) {
+            s_row0 = c0;
+            s_row1 = c1;
+            ppa_page_c(hs, s_tr.hole.x1, s_tr.hole.y1 + s_hole_dy, s_tr.hole.x1, s_tr.hole.y1,
+                       lv_area_get_width(&s_tr.hole), lv_area_get_height(&s_tr.hole), 0, UI_C_DIM);
+            s_row0 = r0;
+            s_row1 = r1;
+        }
     }
     /* the messages scaled by the CPU while the PPA composes the bands */
     int32_t mdy[UI_RISE_MAX], mopa[UI_RISE_MAX];
@@ -4210,6 +4236,21 @@ static void panel_body(el_t *el)
     el->body_dy = strip;
 }
 
+/* Phone 24b: the chat moves with the sheet (the message menu brings its
+ * message above the panel, and back) */
+static struct {
+    lv_obj_t *list;
+    int32_t dy, y0, y1;
+} s_scr;
+
+void ui_nav_sheet_scroll(lv_obj_t *list, int32_t dy, int32_t y0, int32_t y1)
+{
+    s_scr.list = list;
+    s_scr.dy = dy;
+    s_scr.y0 = y0;
+    s_scr.y1 = y1;
+}
+
 bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, bool in, uint32_t ms)
 {
     return ui_nav_sheet_ex(p, bd, pn, parts, n, NULL, 0, NULL, false, in, ms);
@@ -4222,6 +4263,9 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
     /* Phone 24b: the menu rises as one block: its parts are in the panel's picture */
     n = 0;
     (void)parts;
+    lv_obj_t *sc_list = s_scr.list && lv_obj_is_valid(s_scr.list) && s_scr.dy ? s_scr.list : NULL;
+    int32_t sc_dy = s_scr.dy, sc0 = LV_MAX(s_scr.y0, 0), sc1 = LV_MIN(s_scr.y1, UI_H);
+    memset(&s_scr, 0, sizeof(s_scr));
     bool can = p && p == ui_nav_top() && bd && pn && !s_tr.on && !wait_pending() && n >= 0 && nf >= 0 &&
                n + nf < UI_RISE_MAX - 1 &&
                !lv_obj_is_hidden(p->root) && ppa_ready();
@@ -4236,6 +4280,7 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
     }
     bool dock = top && has_dock(p) && !dm;     /* dm: the dock stays live above the sheet */
     if (!can) {
+        if (sc_list) lv_obj_scroll_by(sc_list, 0, sc_dy, LV_ANIM_OFF);
         if (bd) lv_obj_set_hidden(bd, !in);
         if (p && in && !dm) sheet_cover(p, true);
         if (top && !dm) ui_go_set_mode(go_of(p));
@@ -4251,6 +4296,7 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
         s_tr.hole = *hole;
         s_tr.has_hole = true;
     }
+    s_tr.hole_band = -1;
     s_tr.sheet_y = lv_obj_get_y(pn) + UI_RADIUS_SHEET;
     s_tr.sheet_floor = dm ? ui_nav_dock_top(p) : UI_H;
     el_t *panel = &s_tr.el[0];
@@ -4261,6 +4307,13 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
         /* the page without the sheet; the panel without its parts, then
          * the parts */
         lv_obj_set_hidden(bd, true);
+        if (sc_list) {
+            /* the page before the chat moves (buf_over), then after it */
+            s_tr.buf_over = sheet_under(p, dock);
+            lv_obj_scroll_by(sc_list, 0, sc_dy, LV_ANIM_OFF);
+            lv_obj_update_layout(p->root);
+            if (!s_tr.buf_over) sc_list = NULL;
+        }
         s_tr.buf_under = sheet_under(p, dock);
         lv_obj_set_hidden(bd, false);
         if (!dm) {
@@ -4308,6 +4361,13 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
             }
         }
         lv_obj_set_hidden(bd, true);
+        if (ok && sc_list) {
+            /* Phone 24b: the chat moving back: the page before it moves, then after */
+            s_tr.buf_over = sheet_under(p, dock);
+            lv_obj_scroll_by(sc_list, 0, sc_dy, LV_ANIM_OFF);
+            lv_obj_update_layout(p->root);
+            if (!s_tr.buf_over) sc_list = NULL;
+        }
         if (ok) {
             s_tr.buf_under = sheet_under(p, dock);
             ok = s_tr.buf_under != NULL;
@@ -4319,12 +4379,27 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
         return false;
     }
     /* the dim: the page's picture veiled towards UI_C_DIM */
+    uint8_t v0 = in ? 0 : UI_C_DIM_OPA, v1 = in ? UI_C_DIM_OPA : 0;
     s_sl.band[0] = (ui_band_t){
-        .y0 = 0, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H,
-        .veil0 = in ? 0 : UI_C_DIM_OPA, .veil1 = in ? UI_C_DIM_OPA : 0,
-        .curve = UI_BAND_OUT,
+        .y0 = 0, .y1 = UI_H, .clip0 = 0, .clip1 = UI_H, .veil0 = v0, .veil1 = v1, .curve = UI_BAND_OUT,
     };
     s_sl.n = 1;
+    if (sc_list && sc1 > sc0) {
+        /* Phone 24b: the chat's rows move by sc_dy (the old picture out, the
+         * new one in after it), the rest of the page stays; both dim */
+        int16_t a0 = (int16_t)sc0, a1 = (int16_t)sc1, d = (int16_t)sc_dy;
+        s_sl.band[0] = (ui_band_t){ .y0 = 0, .y1 = a0, .clip0 = 0, .clip1 = a0, .veil0 = v0, .veil1 = v1,
+                                    .curve = UI_BAND_OUT };
+        s_sl.band[1] = (ui_band_t){ .y0 = a0, .y1 = a1, .dy0 = 0, .dy1 = d, .clip0 = a0, .clip1 = a1, .veil0 = v0,
+                                    .veil1 = v1, .from_new = true, .curve = UI_BAND_OUT };
+        s_sl.band[2] = (ui_band_t){ .y0 = a0, .y1 = a1, .dy0 = (int16_t)-d, .dy1 = 0, .clip0 = a0, .clip1 = a1,
+                                    .veil0 = v0, .veil1 = v1, .curve = UI_BAND_OUT };
+        s_sl.band[3] = (ui_band_t){ .y0 = a1, .y1 = UI_H, .clip0 = a1, .clip1 = UI_H, .veil0 = v0, .veil1 = v1,
+                                    .curve = UI_BAND_OUT };
+        s_sl.n = 4;
+        /* the lifted message: in the new picture opening (it arrives), in the old one closing (it leaves) */
+        s_tr.hole_band = in ? 2 : 1;
+    }
     s_sl.ms = ms;
     s_sl.q = false;
     bool go = slide_go(p, total, t);
@@ -5055,4 +5130,10 @@ void ui_nav_init(lv_obj_t *screen)
     lv_display_add_event_cb(lv_display_get_default(), render_cb, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(lv_display_get_default(), render_cb, LV_EVENT_RENDER_READY, NULL);
     lv_display_add_event_cb(lv_display_get_default(), render_cb, LV_EVENT_FLUSH_START, NULL);
+}
+
+/* tests (Phone 24b): a frame series grabs a frame only once the PPA has composed all of it */
+void ui_nav_ppa_wait(void)
+{
+    if (s_ppa_q) q_wait();
 }

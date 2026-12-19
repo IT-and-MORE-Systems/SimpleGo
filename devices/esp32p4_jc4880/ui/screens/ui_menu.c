@@ -68,7 +68,7 @@ static void item_deleted(lv_event_t *e)
 /* the sheet's panel: the backdrop's first child */
 static lv_obj_t *panel_of(lv_obj_t *menu)
 {
-    return lv_obj_get_child(menu, 0);
+    return ui_sheet_panel(menu);
 }
 
 /* the open card of a menu: the last child before Cancel when it is a card
@@ -104,6 +104,13 @@ lv_obj_t *ui_menu(lv_obj_t *page_root, const char *title, const char *sub)
 void ui_menu_group(lv_obj_t *menu)
 {
     open_card(menu, true);
+}
+
+lv_obj_t *ui_menu_card(lv_obj_t *menu)
+{
+    lv_obj_t *c = open_card(menu, true);
+    lv_obj_set_user_data(c, NULL);      /* its own content: no entry goes into it */
+    return c;
 }
 
 lv_obj_t *ui_menu_item(lv_obj_t *menu, const lv_image_dsc_t *icon, const char *title, const char *sub,

@@ -59,6 +59,7 @@ static const char *TAG = "UI_MENU";
 #define RBAR_PAD        6
 #define RBAR_H          (RBAR_CELL + 2 * RBAR_PAD)
 #define RBAR_IMG_SCALE  358         /* the 20 u emoji at 28 u */
+#define LIFT_R          14          /* Phone 24b: a bubble's corner radius (template section 12) */
 #define LIFT_MAX        (256 * 1024)    /* Phone 24a: the lifted picture never takes more */
 
 /* a message with a menu, held by its bubble */
@@ -403,51 +404,6 @@ static void entry_tapped(lv_event_t *e)
     down((int)(intptr_t)lv_event_get_user_data(e));
 }
 
-/* the lifted message's outline, 1 px outside it, its corners as the
- * picture has them (Phone 24: 14 u at the block's, none between cells) */
-static void rim_draw(lv_event_t *e)
-{
-    lv_obj_t *o = lv_event_get_current_target(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t a;
-    lv_obj_get_coords(o, &a);
-    int32_t tl = s.rr[0] ? s.rr[0] + 1 : 0, tr = s.rr[1] ? s.rr[1] + 1 : 0;
-    int32_t br = s.rr[2] ? s.rr[2] + 1 : 0, bl = s.rr[3] ? s.rr[3] + 1 : 0;
-    lv_draw_fill_dsc_t f;
-    lv_draw_fill_dsc_init(&f);
-    f.color = UI_COL(C_RIM);
-    lv_area_t edge[4] = {
-        { a.x1 + tl, a.y1, a.x2 - tr, a.y1 },
-        { a.x1 + bl, a.y2, a.x2 - br, a.y2 },
-        { a.x1, a.y1 + tl, a.x1, a.y2 - bl },
-        { a.x2, a.y1 + tr, a.x2, a.y2 - br },
-    };
-    for (int i = 0; i < 4; i++) {
-        if (edge[i].x2 >= edge[i].x1 && edge[i].y2 >= edge[i].y1) lv_draw_fill(layer, &f, &edge[i]);
-    }
-    lv_draw_arc_dsc_t d;
-    lv_draw_arc_dsc_init(&d);
-    d.color = UI_COL(C_RIM);
-    d.width = 1;
-    const struct {
-        int32_t x, y, r, from;
-    } arc[4] = {
-        { a.x1 + tl, a.y1 + tl, tl, 180 },
-        { a.x2 - tr, a.y1 + tr, tr, 270 },
-        { a.x2 - br, a.y2 - br, br, 0 },
-        { a.x1 + bl, a.y2 - bl, bl, 90 },
-    };
-    for (int i = 0; i < 4; i++) {
-        if (!arc[i].r) continue;
-        d.center.x = arc[i].x;
-        d.center.y = arc[i].y;
-        d.radius = (uint16_t)(arc[i].r + 1);
-        d.start_angle = arc[i].from;
-        d.end_angle = arc[i].from + 90;
-        lv_draw_arc(layer, &d);
-    }
-}
-
 static msg_t *msg_of(lv_obj_t *b);
 
 /* Phone 23b: SimpleX's eight reactions as Fluent emoji, the device's own
@@ -531,8 +487,12 @@ static void dim_rect(lv_obj_t *ov, int32_t x, int32_t y, int32_t w, int32_t h)
     lv_obj_set_style_bg_opa(d, DIM_OPA, 0);
 }
 
+/* the corner pictures of a live lift: they fade in with the dim (the hole is square) */
+static lv_obj_t *s_corner_obj[4];
+
 static void dim_around(lv_obj_t *ov, const lv_area_t *va, int32_t bottom, const int32_t r[4], const lv_area_t *ba)
 {
+    memset(s_corner_obj, 0, sizeof(s_corner_obj));
     int32_t vh = lv_area_get_height(va);
     dim_rect(ov, 0, 0, UI_W, va->y1);
     dim_rect(ov, 0, va->y2 + 1, UI_W, bottom - va->y2 - 1);
@@ -560,6 +520,7 @@ static void dim_around(lv_obj_t *ov, const lv_area_t *va, int32_t bottom, const 
         }
         s.corner[c] = b;
         lv_obj_t *im = lv_image_create(ov);
+        s_corner_obj[c] = im;
         lv_image_set_src(im, b);
         lv_obj_set_pos(im, left ? va->x1 : va->x2 + 1 - R, top ? va->y1 : va->y2 + 1 - R);
     }
@@ -588,6 +549,14 @@ static void lift_take(lv_obj_t *b, ui_page_t *p, lift_t *L)
     L->bottom = ui_conv_bottom(p);
     lv_obj_update_layout(p->root);
     ui_bub_look(b, &L->lk);
+    if (!L->lk.whole) {
+        /* Phone 24b (Sascha): the lifted message is its own bubble (template
+         * section 12): 14 u corners, the tail's corner square, the block's
+         * colour, no frame; not the square cell it is within its block */
+        L->lk.r[0] = L->lk.r[1] = LIFT_R;
+        L->lk.r[2] = s.m.out ? 0 : LIFT_R;
+        L->lk.r[3] = s.m.out ? LIFT_R : 0;
+    }
     lv_obj_t *lift = L->lk.lift ? L->lk.lift : b;
     lv_obj_get_coords(lift, &L->ba);
     lv_obj_get_coords(L->list, &L->la);
@@ -655,30 +624,27 @@ static void lift_build(lv_obj_t *ov, lift_t *L, const msg_t *m, int32_t low, int
         lv_obj_set_style_bg_opa(ov, DIM_OPA, 0);
     }
 
-    /* the bubble, as far as the list shows it */
-    lv_obj_t *clip = ui_box(ov);
-    int32_t cy0 = la.y1, cy1 = LV_MIN(la.y2, bottom - 1);
-    lv_obj_set_pos(clip, 0, cy0);
-    lv_obj_set_size(clip, UI_W, cy1 - cy0 + 1);
-    if (shift) {
-        /* a moved picture or live message may leave the list's rows: the
-         * clip follows it */
-        lv_area_t moved = { ba.x1, ba.y1 + shift, ba.x2, ba.y2 + shift };
-        int32_t y0 = LV_MIN(cy0, moved.y1), y1 = LV_MAX(cy1, moved.y2);
-        lv_obj_set_pos(clip, 0, y0);
-        lv_obj_set_size(clip, UI_W, y1 - y0 + 1);
-        cy0 = y0;
-    }
+    /* the bubble, as far as the list shows it: a picture lift only (a live
+     * one is the page's own rows, in the hole); no frame round it */
+    if (clip_out) *clip_out = NULL;
     if (s.pic) {
+        lv_obj_t *clip = ui_box(ov);
+        int32_t cy0 = la.y1, cy1 = LV_MIN(la.y2, bottom - 1);
+        lv_obj_set_pos(clip, 0, cy0);
+        lv_obj_set_size(clip, UI_W, cy1 - cy0 + 1);
+        if (shift) {
+            /* a moved picture may leave the list's rows: the clip follows it */
+            lv_area_t moved = { ba.x1, ba.y1 + shift, ba.x2, ba.y2 + shift };
+            int32_t y0 = LV_MIN(cy0, moved.y1), y1 = LV_MAX(cy1, moved.y2);
+            lv_obj_set_pos(clip, 0, y0);
+            lv_obj_set_size(clip, UI_W, y1 - y0 + 1);
+            cy0 = y0;
+        }
         lv_obj_t *im = lv_image_create(clip);
         lv_image_set_src(im, s.pic);
         lv_obj_set_pos(im, ba.x1, ba.y1 + shift - cy0);
+        if (clip_out) *clip_out = clip;
     }
-    lv_obj_t *rim = ui_box(clip);
-    lv_obj_set_pos(rim, ba.x1 - 1, ba.y1 + shift - 1 - cy0);
-    lv_obj_set_size(rim, lv_area_get_width(&ba) + 2, lv_area_get_height(&ba) + 2);
-    lv_obj_add_event_cb(rim, rim_draw, LV_EVENT_DRAW_POST, NULL);
-    if (clip_out) *clip_out = clip;
 
     if (bar) {
         lv_obj_t *rb = rbar_new(ov, m, react_cb);
@@ -781,7 +747,7 @@ static void react_tapped(lv_event_t *e)
     ui_menu_after(entry_run, (void *)(intptr_t)action);
 }
 
-static lv_obj_t *s_fades[2];
+static lv_obj_t *s_fades[6];
 
 /* the panel has its place: the room above it holds the message and the bar */
 static void lift_place(void *user)
@@ -802,6 +768,9 @@ static void lift_place(void *user)
     lv_obj_move_to_index(pn, -1);       /* the panel over the lifted message */
     if (clip) s_fades[nf++] = clip;
     if (rb) s_fades[nf++] = rb;
+    if (s_lift.live)
+        for (int c = 0; c < 4; c++)
+            if (s_corner_obj[c]) s_fades[nf++] = s_corner_obj[c];
     ui_sheet_layers(bd, s_fades, nf, s_lift.live && hole.x2 >= hole.x1 ? &hole : NULL);
     lv_obj_update_layout(bd);
     scroll_now();                       /* a live lift moves the chat before the page is taken */

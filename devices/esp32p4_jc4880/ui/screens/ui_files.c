@@ -22,6 +22,7 @@
  */
 #include "ui_screens.h"
 #include "ui_menu.h"
+#include "ui_msg_menu.h"
 #include "ui_spaces.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
@@ -390,6 +391,7 @@ static void fb_held(lv_event_t *e)
     fb_t *f = lv_event_get_user_data(e);
     ui_page_t *p = ui_nav_top();
     if (!f || !p || p->def != &ui_pg_conv || ui_nav_busy()) return;
+    if (f->b && !ui_bub_hold_ok(f->b)) return;      /* Phone 24b: one gesture, one thing */
     p4_file_t st;
     if (!p4_files_get(f->slot, f->id, &st) || st.state == P4_FILE_REMOVED) return;
     lv_indev_wait_release(lv_indev_active());
@@ -408,6 +410,11 @@ static void fb_held(lv_event_t *e)
     snprintf(text, sizeof(text), "%s · %s · %s", ty, sz, from);
     /* Phone 24b: the menu component (ui_menu.c) */
     lv_obj_t *s = ui_menu(p->root, name, text);
+    /* Phone 24b: the eight reactions on top, as in the message menu */
+    if (f->b) {
+        ui_msg_menu_react_card(s, f->b);
+        ui_menu_group(s);
+    }
     bool stored = st.state == P4_FILE_STORED;
     char sub[96];
     if (st.item) {
@@ -639,13 +646,17 @@ static void picture_body(fb_t *f, lv_obj_t *b)
 static void file_body(fb_t *f, lv_obj_t *b)
 {
     lv_obj_set_clickable(b, true);
-    lv_obj_add_event_cb(b, fb_tapped, LV_EVENT_CLICKED, f);
     lv_obj_t *row = ui_box(b);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(row, 12, 0);
-    lv_obj_set_clickable(row, false);
+    /* Phone 24b: a tap on the file's chip is the file's (load, retry); a tap
+     * on the rest of the bubble opens the bubble's menu. A long press passes
+     * on to the bubble (the file menu). */
+    lv_obj_set_clickable(row, true);
+    lv_obj_set_event_bubble(row, true);
+    lv_obj_add_event_cb(row, fb_tapped, LV_EVENT_CLICKED, f);
     p4_file_state_t st = f->f.state;
     bool voice = is_voice(f);
     if (f->out && (st == P4_FILE_LOADING || st == P4_FILE_QUEUED)) {
@@ -879,6 +890,14 @@ static bool fb_read(fb_t *f, p4_file_t *out)
 static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                             size_t len, int64_t ts, const ui_rich_cfg_t *caption, bool out, ui_bub_st_t st);
 
+/* Phone 24b: the history line of the next bubble (its reactions, its message for the menus) */
+static const history_message_t *s_next_h;
+
+void ui_file_bubble_line(const history_message_t *h)
+{
+    s_next_h = h;
+}
+
 lv_obj_t *ui_file_bubble(lv_obj_t *list, int slot, const char *contact, const char *msg_id, const char *record,
                          size_t len, int64_t ts, const ui_rich_cfg_t *caption)
 {
@@ -944,6 +963,12 @@ static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const
     f->next = s_live;
     s_live = f;
     fb_draw(f);
+    const history_message_t *h = s_next_h;
+    s_next_h = NULL;
+    if (h && strcmp(h->msg_id, msg_id) == 0) {
+        ui_bub_react(g, h->reactions, h->own_reactions);
+        ui_msg_menu_attach_file(b, slot, h);
+    }
     ui_bub_end(g, ts, st);
     return row;
 }

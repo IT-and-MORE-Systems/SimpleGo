@@ -2,12 +2,11 @@
  * SimpleGo - ui_msg_menu.c
  * Phone 23: the long press on a message (see ui_msg_menu.h).
  *
- * The menu is a layer over the conversation: the chat dims as under the
- * section row, a picture of the bubble lies over the dim where the bubble
- * is, with the gold rim, and the actions come up beside it. It comes and
- * goes composed (ui_nav_slide: the two pictures of the page blended with
- * the stage spring, the actions rising in). An action runs once the menu
- * has gone.
+ * Phone 24b: the menu is the one menu component (ui_menu.c), rising out of
+ * the dock. The message stays where it is, undimmed and shaped as its bubble
+ * (with its info bar when it is the block's last), the chat dims around it
+ * and the reaction bar stands above it. An action runs once the menu has
+ * gone.
  *
  * Select puts a layer over the header (how many are chosen), one over the
  * field (Copy, Delete) and a tappable mark over every message it can take.
@@ -60,7 +59,6 @@ static const char *TAG = "UI_MENU";
 #define RBAR_H          (RBAR_CELL + 2 * RBAR_PAD)
 #define RBAR_IMG_SCALE  358         /* the 20 u emoji at 28 u */
 #define LIFT_R          14          /* Phone 24b: a bubble's corner radius (template section 12) */
-#define LIFT_MAX        (256 * 1024)    /* Phone 24a: the lifted picture never takes more */
 
 /* a message with a menu, held by its bubble */
 typedef struct {
@@ -75,6 +73,7 @@ typedef struct {
      * aside: that is checked when the menu opens) */
     bool quotable, can_edit, can_del_all;
     char own[HISTORY_REACT_MAX];        /* the device's reactions (emoji) */
+    bool file;                  /* Phone 24b: a file's message (reactions only; the file menu has the rest) */
 } msg_t;
 
 /* in the order of the menu (the Phone 23 briefing); A_REACT + i: the
@@ -87,12 +86,12 @@ static struct {
     lv_obj_t *menu;             /* Phone 24b: the menu (ui_menu.c, a sheet) */
     bool armed;                 /* the menu waits for its entry; cleared by Cancel, a tap on the dim, a drop */
     int32_t top;                /* the panel's top edge (0: no panel, only the reaction bar) */
-    lv_draw_buf_t *pic;         /* the lifted bubble (NULL: it lifts live, see open_menu_ex) */
+    lv_draw_buf_t *pic;         /* Phone 24a's lifted picture: no longer taken (24b), always NULL */
     lv_draw_buf_t *corner[4];   /* live lift: the dim where a corner of the message is round */
     int action;                 /* runs once the menu is gone, -1 none */
     lv_timer_t *after;
     msg_t m;                    /* the message, its own copy */
-    int32_t rr[4];              /* the lifted picture's corner radii: top left, top right, bottom right, bottom left */
+    int32_t rr[4];              /* the lifted message's corner radii: top left, top right, bottom right, bottom left */
 } s = { .action = -1 };
 
 static struct {
@@ -154,11 +153,61 @@ static void ov_deleted(lv_event_t *e)
 static int32_t s_scroll;
 static lv_obj_t *s_list;
 
+/* Phone 24b: the chat moves so that the message stands above the menu, also
+ * where its end would not let it (room below the last message, for as long
+ * as the menu shows); it moves back when the menu has gone */
+static int32_t s_moved;         /* how far it moved */
+static int32_t s_pad;           /* the room added below the last message */
+static int32_t s_pad0;          /* the list's own room below */
+static lv_obj_t *s_pad_list;
+
 static void scroll_now(void)
 {
     if (!s_scroll || !s_list) return;
     lv_obj_scroll_by(s_list, 0, s_scroll, LV_ANIM_OFF);
+    s_moved += s_scroll;
+    s_pad_list = s_list;
     s_scroll = 0;
+}
+
+/* the menu's sheet: the chat moves with it, in its motion (ui_nav_sheet_scroll) */
+static void scroll_with_sheet(int32_t dy)
+{
+    if (!dy || !s_pad_list || !lv_obj_is_valid(s_pad_list)) return;
+    lv_area_t la;
+    lv_obj_get_coords(s_pad_list, &la);
+    ui_nav_sheet_scroll(s_pad_list, dy, la.y1, la.y2 + 1);
+}
+
+static void pad_off(void)
+{
+    if (s_pad && s_pad_list && lv_obj_is_valid(s_pad_list)) lv_obj_set_style_pad_bottom(s_pad_list, s_pad0, 0);
+    s_pad = 0;
+}
+
+/* the menu starts down: the chat goes back with it, in the same motion */
+static void lift_unscroll(void *user)
+{
+    (void)user;
+    if (!s_moved) return;
+    s_list = s_pad_list;
+    scroll_with_sheet(-s_moved);
+    s_moved = 0;
+}
+
+/* the menu has gone: the room below the chat goes (the chat is back already) */
+static void lift_back(void)
+{
+    if (!s_pad_list || !lv_obj_is_valid(s_pad_list)) {
+        s_moved = 0;
+        s_pad = 0;
+        s_pad_list = NULL;
+        return;
+    }
+    if (s_moved) lv_obj_scroll_by(s_pad_list, 0, -s_moved, LV_ANIM_OFF);
+    s_moved = 0;
+    pad_off();
+    s_pad_list = NULL;
 }
 
 static void show_change(ui_page_t *p)
@@ -245,22 +294,28 @@ static bool contact_ready(int slot)
 }
 
 /* Phone 23b: the i-th of SimpleX's reactions put or taken back */
-static void react(ui_page_t *p, int i)
+static void react_msg(const msg_t *m, int i, uint32_t seq)
 {
     const char *e = ui_conv_react_utf8((size_t)i);
-    if (!e || !s.m.id[0]) return;
-    bool has = strstr(s.m.own, e) != NULL;
+    if (!e || !m || !m->id[0]) return;
+    bool has = strstr(m->own, e) != NULL;
     int n = 0;
     for (size_t k = 0; k < 8; k++) {
         const char *o = ui_conv_react_utf8(k);
-        if (o && strstr(s.m.own, o)) n++;
+        if (o && strstr(m->own, o)) n++;
     }
     if (!has && n >= SG_MSG_REACT_MAX) {
         ui_toast(ui_str(S_REACT_MAX));
         return;
     }
-    if (!sg_msg_react(s.m.slot, s.m.id, e, !has, ui_conv_act_seq(p))) ui_toast(ui_str(S_ST_FAILED));
-    else ESP_LOGI(TAG, "a message of [%d]: reaction %d %s", s.m.slot, i, has ? "taken back" : "put");
+    if (!sg_msg_react(m->slot, m->id, e, !has, seq)) ui_toast(ui_str(S_ST_FAILED));
+    else ESP_LOGI(TAG, "a %s of [%d]: reaction %d %s", m->file ? "file" : "message", m->slot, i,
+                  has ? "taken back" : "put");
+}
+
+static void react(ui_page_t *p, int i)
+{
+    react_msg(&s.m, i, ui_conv_act_seq(p));
 }
 
 static const char *status_word(uint8_t st)
@@ -398,12 +453,6 @@ static void dim_tapped(lv_event_t *e)
     down(-1);
 }
 
-static void entry_tapped(lv_event_t *e)
-{
-    if (!menu_shows() || ui_nav_busy()) return;
-    down((int)(intptr_t)lv_event_get_user_data(e));
-}
-
 static msg_t *msg_of(lv_obj_t *b);
 
 /* Phone 23b: SimpleX's eight reactions as Fluent emoji, the device's own
@@ -446,32 +495,6 @@ static lv_obj_t *rbar_new(lv_obj_t *ov, const msg_t *m, lv_event_cb_t cb)
     }
     lv_obj_update_layout(rb);
     return rb;
-}
-
-/* the corners of the lifted picture: alpha by the coverage of a circle of
- * the radius r at each corner (top left, top right, bottom right, bottom
- * left); 0: square */
-static void pic_mask(lv_draw_buf_t *b, const int32_t r[4])
-{
-    int32_t w = (int32_t)b->header.w, h = (int32_t)b->header.h;
-    uint8_t *d = b->data;
-    for (int c = 0; c < 4; c++) {
-        int32_t R = r[c];
-        if (R <= 0 || R > w / 2 || R > h / 2) continue;
-        for (int32_t y = 0; y < R; y++) {
-            for (int32_t x = 0; x < R; x++) {
-                /* distance of the pixel's centre from the circle's centre */
-                float dx = (float)R - ((float)x + 0.5f), dy = (float)R - ((float)y + 0.5f);
-                float cov = (float)R - sqrtf(dx * dx + dy * dy) + 0.5f;
-                if (cov >= 1.0f) continue;
-                if (cov < 0.0f) cov = 0.0f;
-                int32_t px = (c == 0 || c == 3) ? x : w - 1 - x;
-                int32_t py = (c == 0 || c == 1) ? y : h - 1 - y;
-                uint8_t *a = d + (size_t)py * b->header.stride + (size_t)px * 4 + 3;
-                *a = (uint8_t)((float)*a * cov);
-            }
-        }
-    }
 }
 
 /* Phone 24a, a live lift: the dim lies around the lifted part (four bars),
@@ -538,11 +561,8 @@ typedef struct {
 
 static lift_t s_lift;
 
-/* what the screen shows of the message is all the lift is made of. A message
- * that shows whole and whose picture stays within LIFT_MAX is lifted as a
- * picture (it may move up or down to make room for the actions); a longer or
- * a cut-off one lifts live: it stays where it is, the chat around it dims,
- * and no picture is taken */
+/* what the screen shows of the message is all the lift is made of: its own
+ * rows, where they are (Phone 24b: no picture is taken any more) */
 static void lift_take(lv_obj_t *b, ui_page_t *p, lift_t *L)
 {
     L->list = ui_conv_list(p);
@@ -559,47 +579,40 @@ static void lift_take(lv_obj_t *b, ui_page_t *p, lift_t *L)
     }
     lv_obj_t *lift = L->lk.lift ? L->lk.lift : b;
     lv_obj_get_coords(lift, &L->ba);
+    /* Phone 24b (Sascha): the block's last message is lifted with its info
+     * bar (name, time), as the bubble shows it */
+    if (!L->lk.whole && L->lk.last && L->lk.blk) {
+        lv_area_t ka;
+        lv_obj_get_coords(L->lk.blk, &ka);
+        L->ba.y2 = LV_MAX(L->ba.y2, ka.y2);
+    }
     lv_obj_get_coords(L->list, &L->la);
     memcpy(s.rr, L->lk.r, sizeof(s.rr));
     lv_area_t seen = { L->la.x1, L->la.y1, L->la.x2, LV_MIN(L->la.y2, L->bottom - 1) }, vis;
     L->shows = lv_area_intersect(&vis, &L->ba, &seen);
-    bool whole_in = L->shows && vis.x1 == L->ba.x1 && vis.y1 == L->ba.y1 && vis.x2 == L->ba.x2 && vis.y2 == L->ba.y2;
-    uint32_t pic_bytes = L->shows ? (uint32_t)lv_area_get_width(&vis) * (uint32_t)lv_area_get_height(&vis) * 4 : 0;
-    L->live = !whole_in || pic_bytes > LIFT_MAX;
-    if (!L->live) {
-        if (!L->lk.whole) {
-            lv_obj_set_style_bg_color(lift, UI_COL(L->lk.ground), 0);
-            lv_obj_set_style_bg_opa(lift, LV_OPA_COVER, 0);
-        }
-        s.pic = lv_snapshot_take(lift, LV_COLOR_FORMAT_ARGB8888);
-        if (!L->lk.whole) {
-            lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_COLOR, 0);
-            lv_obj_remove_local_style_prop(lift, LV_STYLE_BG_OPA, 0);
-        }
-        if (s.pic) pic_mask(s.pic, L->lk.r);
-        else L->live = true;
-    }
-    ESP_LOGI(TAG, "lift: %s, %ld x %ld u, %u KB", L->live ? "live (no picture)" : "picture",
-             (long)lv_area_get_width(L->shows ? &vis : &L->ba), (long)lv_area_get_height(L->shows ? &vis : &L->ba),
-             L->live ? 0u : (unsigned)(s.pic->data_size / 1024));
-    L->va = L->live && L->shows ? vis : L->ba;       /* the part that is lifted */
+    /* Phone 24b (Sascha): the lifted message lies exactly on the original:
+     * no picture moved beside it. It lifts live: the page's own rows stay
+     * undimmed (the chat scrolls to make room where it can), the dim lies
+     * around them with the bubble's round corners */
+    L->live = true;
+    ESP_LOGI(TAG, "lift: on the message, %ld x %ld u", (long)lv_area_get_width(L->shows ? &vis : &L->ba),
+             (long)lv_area_get_height(L->shows ? &vis : &L->ba));
+    L->va = L->shows ? vis : L->ba;                  /* the part that is lifted */
 }
 
 /* the room for the message: top to bottom the reaction bar, the message, then
  * the actions (low: the room's lower edge). Where the message does not lie in
- * that room, it moves (its picture; a live one by scrolling the chat, as far
- * as the chat can); one taller than the room has its top under the bar and the
- * actions over its lower part. Builds, in ov: the dim around a live message,
- * the picture and the rim, the reaction bar. clip and rbar come back (they
- * fade with the dim); *hole: a live message's rows (screen), else none. */
+ * that room, the chat scrolls (as far as it can) so that it does; one taller
+ * than the room has its top under the bar and the actions over its lower part.
+ * Builds, in ov: the dim around the message (its corners round), the reaction
+ * bar. *clip_out: none any more; *hole: the message's rows (screen). */
 static void lift_build(lv_obj_t *ov, lift_t *L, const msg_t *m, int32_t low, int32_t dim_bottom, bool bar,
                        lv_event_cb_t react_cb, lv_obj_t **clip_out, lv_area_t *hole)
 {
     lv_obj_t *list = L->list;
-    int32_t bottom = L->bottom;
     s.rbar = NULL;
     int32_t hi0 = HEAD_H + GAP;
-    lv_area_t va = L->va, ba = L->ba, la = L->la;
+    lv_area_t va = L->va, ba = L->ba;
     bool live = L->live;
     int32_t bh = lv_area_get_height(&va), rbh = bar ? RBAR_H + GAP : 0;
     int32_t want = rbh + bh <= low - hi0 ? LV_CLAMP(hi0 + rbh, va.y1, low - bh) : hi0 + rbh;
@@ -607,6 +620,15 @@ static void lift_build(lv_obj_t *ov, lift_t *L, const msg_t *m, int32_t low, int
     if (live) {
         /* the chat can move down as far as it is scrolled, up as far as it has more */
         int32_t room = shift > 0 ? lv_obj_get_scroll_top(list) : -lv_obj_get_scroll_bottom(list);
+        if (shift < room && s.menu) {
+            /* Phone 24b: up past its end: room below the last message while the menu shows */
+            pad_off();
+            s_pad0 = lv_obj_get_style_pad_bottom(list, LV_PART_MAIN);
+            s_pad = room - shift;
+            lv_obj_set_style_pad_bottom(list, s_pad0 + s_pad, 0);
+            lv_obj_update_layout(list);
+            room = -lv_obj_get_scroll_bottom(list);
+        }
         shift = shift > 0 ? LV_MIN(shift, room) : LV_MAX(shift, room);
     }
     s_scroll = live ? shift : 0;
@@ -624,27 +646,7 @@ static void lift_build(lv_obj_t *ov, lift_t *L, const msg_t *m, int32_t low, int
         lv_obj_set_style_bg_opa(ov, DIM_OPA, 0);
     }
 
-    /* the bubble, as far as the list shows it: a picture lift only (a live
-     * one is the page's own rows, in the hole); no frame round it */
     if (clip_out) *clip_out = NULL;
-    if (s.pic) {
-        lv_obj_t *clip = ui_box(ov);
-        int32_t cy0 = la.y1, cy1 = LV_MIN(la.y2, bottom - 1);
-        lv_obj_set_pos(clip, 0, cy0);
-        lv_obj_set_size(clip, UI_W, cy1 - cy0 + 1);
-        if (shift) {
-            /* a moved picture may leave the list's rows: the clip follows it */
-            lv_area_t moved = { ba.x1, ba.y1 + shift, ba.x2, ba.y2 + shift };
-            int32_t y0 = LV_MIN(cy0, moved.y1), y1 = LV_MAX(cy1, moved.y2);
-            lv_obj_set_pos(clip, 0, y0);
-            lv_obj_set_size(clip, UI_W, y1 - y0 + 1);
-            cy0 = y0;
-        }
-        lv_obj_t *im = lv_image_create(clip);
-        lv_image_set_src(im, s.pic);
-        lv_obj_set_pos(im, ba.x1, ba.y1 + shift - cy0);
-        if (clip_out) *clip_out = clip;
-    }
 
     if (bar) {
         lv_obj_t *rb = rbar_new(ov, m, react_cb);
@@ -656,44 +658,6 @@ static void lift_build(lv_obj_t *ov, lift_t *L, const msg_t *m, int32_t low, int
         ESP_LOGI(TAG, "reaction bar at %ld %ld, cells %d from x %ld", (long)lv_obj_get_x(rb), (long)ry, RBAR_CELL + 2,
                  (long)(lv_obj_get_x(rb) + RBAR_PAD + 1));
     }
-}
-
-/* Phone 24, React in the quick row: the reactions over the lifted message,
- * no panel (the quick row is no context menu; it stays as it was) */
-static void open_bar(lv_obj_t *b)
-{
-    msg_t *m = msg_of(b);
-    ui_page_t *p = ui_nav_top();
-    if (!m || !p || p->def != &ui_pg_conv || ui_nav_busy() || s.ov || s.menu || s.after || s_sel.page) return;
-    s.page = p;
-    s.action = -1;
-    s.m = *m;
-    s.m.text = text_dup(m->text ? m->text : "", m->len);
-    lift_take(b, p, &s_lift);
-    int32_t bottom = s_lift.bottom;
-
-    lv_obj_t *ov = ui_box(p->root);
-    s.ov = ov;
-    s.top = 0;
-    lv_obj_set_ignore_layout(ov, true);
-    lv_obj_set_size(ov, UI_W, bottom);
-    lv_obj_set_pos(ov, 0, 0);
-    lv_obj_set_clickable(ov, true);
-    lv_obj_add_event_cb(ov, dim_tapped, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(ov, ov_deleted, LV_EVENT_DELETE, NULL);
-    bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
-    bool bar = m->quotable && words && contact_ready(m->slot);
-    lift_build(ov, &s_lift, m, bottom - ui_statusbar_over() - GAP, bottom, bar, entry_tapped, NULL, NULL);
-    lv_obj_update_layout(ov);
-    lv_obj_set_hidden(ov, true);
-    ESP_LOGI(TAG, "message menu [%d], %s", m->slot, m->out ? "own" : "received");
-    lv_obj_t *el[1] = { s.rbar };
-    if (!fade(p, show_change, el, s.rbar ? 1 : 0, "message menu opens")) {
-        lv_obj_set_hidden(ov, false);
-        scroll_now();
-        return;
-    }
-    s.after = lv_timer_create(opened_cb, 30, NULL);
 }
 
 /* ---- Phone 24b: the menu (ui_menu.c, the chat file menu's sheet) ---- */
@@ -710,6 +674,7 @@ static void menu_deleted(lv_event_t *e)
     if (lv_event_get_target_obj(e) != s.menu) return;
     s.menu = NULL;
     s.rbar = NULL;
+    lift_back();
     s.page = s.ov ? s.page : NULL;
     pic_free();
 }
@@ -755,10 +720,11 @@ static void lift_place(void *user)
     (void)user;
     if (!s.menu || !s.page) return;
     lv_obj_t *bd = s.menu;
-    lv_obj_t *pn = lv_obj_get_child(bd, 0);
+    lv_obj_t *pn = ui_sheet_panel(bd);
     msg_t *m = &s.m;
     bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
-    bool bar = m->quotable && words && contact_ready(m->slot);
+    bool bar = false;               /* Phone 24b: the reactions are the panel's top card */
+    (void)words;
     lv_obj_t *clip = NULL;
     lv_area_t hole;
     s.top = lv_obj_get_y(pn);
@@ -773,8 +739,122 @@ static void lift_place(void *user)
             if (s_corner_obj[c]) s_fades[nf++] = s_corner_obj[c];
     ui_sheet_layers(bd, s_fades, nf, s_lift.live && hole.x2 >= hole.x1 ? &hole : NULL);
     lv_obj_update_layout(bd);
-    scroll_now();                       /* a live lift moves the chat before the page is taken */
+    /* Phone 24b: the chat moves in the sheet's motion (the composer scrolls it between its two pictures) */
+    if (s_scroll && s_list) {
+        s_pad_list = s_list;
+        s_moved = s_scroll;
+        scroll_with_sheet(s_scroll);
+        s_scroll = 0;
+    }
     lv_obj_update_layout(bd);
+}
+
+/* ---- Phone 24b: the eight reactions as the panel's top card ---- */
+
+#define RC_H            60          /* the card's row */
+#define RC_CELL         44          /* a reaction's round (the device's own: a gold ring) */
+#define RC_IMG_SCALE    358         /* the 20 u emoji at 28 u */
+
+typedef struct {
+    ui_sheet_cb_t cb;
+    int user;
+    lv_obj_t *menu;
+} rc_t;
+
+static void rc_clicked(lv_event_t *e)
+{
+    rc_t *r = lv_event_get_user_data(e);
+    if (!r->menu || lv_obj_is_hidden(r->menu) || ui_nav_busy()) return;
+    ui_sheet_cb_t cb = r->cb;
+    void *user = (void *)(intptr_t)r->user;
+    ui_sheet_close(r->menu);
+    ui_menu_after(cb, user);
+}
+
+static void rc_deleted(lv_event_t *e)
+{
+    lv_free(lv_event_get_user_data(e));
+}
+
+/* the card: eight rounds evenly spread over its width, the same gap at both
+ * ends; a tap closes the menu, then cb(base + i) */
+static void react_card(lv_obj_t *menu, const char *own, ui_sheet_cb_t cb, int base)
+{
+    lv_obj_t *card = ui_menu_card(menu);
+    lv_obj_t *row = ui_box(card);
+    lv_obj_set_size(row, lv_pct(100), RC_H);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    for (int i = 0; i < 8; i++) {
+        const char *e = ui_conv_react_utf8((size_t)i);
+        bool mine = e && own && strstr(own, e);
+        lv_obj_t *c = ui_box(row);
+        lv_obj_set_size(c, RC_CELL, RC_CELL);
+        lv_obj_set_style_radius(c, RC_CELL / 2, 0);
+        lv_obj_set_clickable(c, true);
+        ui_style_pressable(c, C_PRESSED);
+        if (mine) {
+            lv_obj_set_style_border_width(c, 2, 0);
+            lv_obj_set_style_border_color(c, UI_COL(C_RIM), 0);
+            lv_obj_set_style_bg_color(c, UI_COL(0x2A2416), 0);
+            lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+        }
+        rc_t *r = lv_malloc_zeroed(sizeof(*r));
+        if (r) {
+            r->cb = cb;
+            r->user = base + i;
+            r->menu = menu;
+            lv_obj_add_event_cb(c, rc_clicked, LV_EVENT_CLICKED, r);
+            lv_obj_add_event_cb(c, rc_deleted, LV_EVENT_DELETE, r);
+        }
+        lv_obj_t *im = lv_image_create(c);
+        lv_image_set_src(im, ui_conv_react_img((size_t)i, UI_EMOJI_PX_TEXT));
+        lv_image_set_scale(im, RC_IMG_SCALE);
+        lv_obj_center(im);
+        lv_obj_set_clickable(im, false);
+    }
+    /* the same gap between the rounds and at both ends, to the pixel (flex's
+     * own spreading leaves the remainder at the end) */
+    lv_obj_update_layout(lv_obj_get_parent(card));
+    int32_t w = lv_obj_get_content_width(row), free = w - 8 * RC_CELL, g = free / 9, rem = free - 9 * g;
+    lv_obj_set_style_pad_column(row, g, 0);
+    lv_obj_set_style_pad_left(row, g + rem / 2, 0);
+    lv_obj_set_style_pad_right(row, g + rem - rem / 2, 0);
+}
+
+/* the file menu's card (ui_files.c): the message of cell, kept here until the menu is down */
+static msg_t s_rk;
+
+static void rk_run(void *user)
+{
+    ui_page_t *p = ui_nav_top();
+    if (p && p->def == &ui_pg_conv) react_msg(&s_rk, (int)(intptr_t)user, ui_conv_act_seq(p));
+    memset(&s_rk, 0, sizeof(s_rk));
+}
+
+void ui_msg_menu_react_card(lv_obj_t *menu, lv_obj_t *cell)
+{
+    msg_t *m = msg_of(cell);
+    if (!menu || !m || !(ui_msg_menu_caps(cell) & UI_MQ_CAP_REACT)) return;
+    s_rk = *m;
+    s_rk.text = NULL;
+    s_rk.len = 0;
+    react_card(menu, m->own, rk_run, 0);
+}
+
+bool ui_msg_menu_react_mine(lv_obj_t *cell, int i)
+{
+    msg_t *m = msg_of(cell);
+    const char *e = ui_conv_react_utf8((size_t)i);
+    return m && e && strstr(m->own, e);
+}
+
+void ui_msg_menu_react(lv_obj_t *cell, int i)
+{
+    msg_t *m = msg_of(cell);
+    ui_page_t *p = ui_nav_top();
+    if (!m || !p || p->def != &ui_pg_conv || !(ui_msg_menu_caps(cell) & UI_MQ_CAP_REACT)) return;
+    react_msg(m, i, ui_conv_act_seq(p));
 }
 
 static void entry_add(lv_obj_t *menu, action_t a, const lv_image_dsc_t *icon, ui_str_t text, unsigned flags)
@@ -798,6 +878,11 @@ static void open_menu(lv_obj_t *b)
     lv_obj_t *menu = ui_menu(p->root, NULL, NULL);
     s.menu = menu;
     s.armed = true;
+    /* Phone 24b (Sascha): the eight reactions are the panel's top card */
+    if (ui_msg_menu_caps(b) & UI_MQ_CAP_REACT) {
+        react_card(menu, m->own, entry_run, A_REACT);
+        ui_menu_group(menu);
+    }
     if (words && m->quotable && ready) entry_add(menu, A_REPLY, &ui_img_lr_reply_44, S_MENU_REPLY, 0);
     if (words) entry_add(menu, A_COPY, &ui_img_lr_copy_44, S_COPY, 0);
     if (words && m->out && m->can_edit && in_window(m) && ready)
@@ -813,6 +898,7 @@ static void open_menu(lv_obj_t *b)
     lv_obj_add_event_cb(menu, menu_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_add_event_cb(menu, menu_cancel, LV_EVENT_CANCEL, NULL);
     ui_sheet_on_show(menu, lift_place, NULL);
+    ui_sheet_on_close(menu, lift_unscroll, NULL);
     ESP_LOGI(TAG, "message menu [%d], %s", m->slot, m->out ? "own" : "received");
 }
 
@@ -822,6 +908,7 @@ static void held(lv_event_t *e)
 {
     lv_obj_t *b = lv_event_get_user_data(e);
     if (ui_bub_swiping()) return;       /* a finger that swipes is not holding */
+    if (!ui_bub_hold_ok(b)) return;     /* Phone 24b: one gesture, one thing */
     lv_indev_t *in = lv_indev_active();
     if (in) lv_indev_wait_release(in);      /* no tap with the lift: a link, a secret, "Tap to join" */
     open_menu(b);
@@ -893,6 +980,26 @@ void ui_msg_menu_attach(lv_obj_t *b, int slot, const history_message_t *h)
     m->own[sizeof(m->own) - 1] = '\0';
 }
 
+void ui_msg_menu_attach_file(lv_obj_t *b, int slot, const history_message_t *h)
+{
+    if (!b || !h || !h->msg_id[0]) return;
+    msg_t *m = lv_malloc_zeroed(sizeof(*m));
+    if (!m) return;
+    m->slot = slot;
+    m->file = true;
+    m->out = h->direction == HISTORY_DIR_SENT;
+    m->flags = h->flags;
+    m->status = h->delivery_status;
+    m->ts = h->timestamp;
+    memcpy(m->id, h->msg_id, sizeof(m->id));
+    m->id[sizeof(m->id) - 1] = '\0';
+    m->quotable = sg_msg_can_react(h);
+    memcpy(m->own, h->own_reactions, sizeof(m->own));
+    m->own[sizeof(m->own) - 1] = '\0';
+    /* the cell keeps its own press and long press (the file menu) */
+    lv_obj_add_event_cb(b, bubble_gone, LV_EVENT_DELETE, m);
+}
+
 void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts)
 {
     if (!b) return;
@@ -914,9 +1021,11 @@ uint8_t ui_msg_menu_caps(lv_obj_t *cell)
     bool words = !(m->flags & HISTORY_FLAG_DELETED) && m->len;
     bool ready = contact_ready(m->slot);
     uint8_t c = 0;
-    if (words && m->quotable && ready) c |= UI_MQ_CAP_REPLY | UI_MQ_CAP_REACT;
+    if (words && m->quotable && ready && !m->file) c |= UI_MQ_CAP_REPLY;
+    /* Phone 24b: a reaction needs no words (a file's message takes them too) */
+    if (!(m->flags & HISTORY_FLAG_DELETED) && m->quotable && ready) c |= UI_MQ_CAP_REACT;
     if (words && m->out && m->can_edit && in_window(m) && ready) c |= UI_MQ_CAP_EDIT;
-    if (m->id[0]) c |= UI_MQ_CAP_DELETE;
+    if (m->id[0] && !m->file) c |= UI_MQ_CAP_DELETE;
     return c;
 }
 
@@ -926,11 +1035,6 @@ void ui_msg_menu_quick(lv_obj_t *cell, int what)
     ui_page_t *p = ui_nav_top();
     if (!m || !p || p->def != &ui_pg_conv || s.ov || s.menu || s.after || s_sel.page) return;
     uint8_t caps = ui_msg_menu_caps(cell);
-    if (what == UI_MQ_REACT) {
-        if (!(caps & UI_MQ_CAP_REACT) || ui_nav_busy()) return;
-        open_bar(cell);
-        return;
-    }
     int action = what == UI_MQ_REPLY ? A_REPLY : what == UI_MQ_EDIT ? A_EDIT : what == UI_MQ_DELETE ? A_DELETE : -1;
     uint8_t need = what == UI_MQ_REPLY ? UI_MQ_CAP_REPLY : what == UI_MQ_EDIT ? UI_MQ_CAP_EDIT : UI_MQ_CAP_DELETE;
     if (action < 0 || !(caps & need)) return;

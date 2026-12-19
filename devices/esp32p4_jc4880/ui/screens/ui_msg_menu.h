@@ -27,6 +27,19 @@ void ui_msg_menu_attach(lv_obj_t *b, int slot, const history_message_t *m);
  *  is loaded again, so no Delete yet */
 void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts);
 
+/** Phone 24b: the file message of bubble cell b (its record h): reactions
+ *  only (the cell keeps the file's own tap and long press) */
+void ui_msg_menu_attach_file(lv_obj_t *b, int slot, const history_message_t *h);
+
+/** Phone 24b: the eight reactions as the top card of menu (a ui_menu), for
+ *  the message of cell; a tap closes the menu, then puts or takes back the
+ *  reaction. Nothing when the message takes none. */
+void ui_msg_menu_react_card(lv_obj_t *menu, lv_obj_t *cell);
+/** The device's own reaction i (0..7) is on the message of cell */
+bool ui_msg_menu_react_mine(lv_obj_t *cell, int i);
+/** Put or take back the device's reaction i on the message of cell (the bubble's menu) */
+void ui_msg_menu_react(lv_obj_t *cell, int i);
+
 /** Back, or a GO tap: the menu or the selection goes away; false when
  *  neither shows */
 bool ui_msg_menu_escape(void);

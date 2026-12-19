@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "ui_main.h"
@@ -70,7 +71,12 @@ static void probe_end(int k, const char *what)
 #define GRP_PAD_B       36
 #define BAR_H           26
 #define LINE_H          2
-#define QUICK_H         36
+#define QUICK_H         36              /* the menu in the bubble: its row of actions */
+#define Q_RX_H          52              /* ... its row of the eight reactions */
+#define Q_CELL          38              /* a reaction's round in it */
+#define Q_GAP_MIN       5               /* the least gap between two rounds and at both ends */
+#define Q_W             (8 * Q_CELL + 9 * Q_GAP_MIN)    /* the width the bubble opens to (349) */
+#define Q_IMG_SCALE     332             /* the 20 u emoji at 26 u */
 #define R_BLK           14
 #define R_SHIELD        10
 #define RX_H            28
@@ -84,6 +90,7 @@ static void probe_end(int k, const char *what)
 #define FLAG_QUICK      LV_OBJ_FLAG_USER_2
 #define FLAG_BLOCK      LV_OBJ_FLAG_USER_3
 #define FLAG_LINE       LV_OBJ_FLAG_USER_4
+#define FLAG_QROW       LV_OBJ_FLAG_USER_1      /* Phone 24b: the reactions' row in the bubble's menu (not a cell: a child of the menu) */
 
 struct ui_bub {
     bool out;
@@ -94,6 +101,7 @@ struct ui_bub {
     int n_cells;
     int64_t ts;
     ui_bub_st_t st;
+    int32_t wide;                       /* Phone 24b: the width it opens to for its menu (0: none) */
 };
 
 /* ---- colours: the gold ones follow the accent ---- */
@@ -287,6 +295,46 @@ static lv_obj_t *line_new(ui_bub_t *g)
     return l;
 }
 
+/* the message of blk nearest to the screen row y */
+static lv_obj_t *blk_cell_at(lv_obj_t *blk, int32_t y)
+{
+    lv_obj_t *best = NULL;
+    int32_t bd = INT32_MAX;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(blk); i++) {
+        lv_obj_t *o = lv_obj_get_child(blk, (int32_t)i);
+        if (!lv_obj_has_flag(o, FLAG_CELL)) continue;
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        int32_t d = y < a.y1 ? a.y1 - y : y > a.y2 ? y - a.y2 : 0;
+        if (d <= bd) {
+            bd = d;
+            best = o;
+        }
+    }
+    return best;
+}
+
+/* a press on the bubble outside its messages: the nearest message takes all
+ * of it (press, move, tap, long press, release), as if it were pressed */
+static lv_obj_t *s_touch_cell;
+
+static void blk_touch(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *blk = lv_event_get_current_target_obj(e);
+    if (lv_event_get_target_obj(e) != blk) return;     /* a child that takes presses of its own */
+    if (code == LV_EVENT_PRESSED) {
+        lv_indev_t *in = lv_indev_active();
+        lv_point_t p = { 0, 0 };
+        if (in) lv_indev_get_point(in, &p);
+        s_touch_cell = blk_cell_at(blk, p.y);
+    }
+    lv_obj_t *cell = s_touch_cell;
+    /* the list may have been built again since the press */
+    if (!cell || !lv_obj_is_valid(cell) || lv_obj_get_parent(cell) != blk) return;
+    lv_obj_send_event(cell, code, NULL);
+}
+
 ui_bub_t *ui_bub_begin(lv_obj_t *list, bool out, const char *name, const char *initial)
 {
     ui_bub_t *g = lv_malloc_zeroed(sizeof(*g));
@@ -315,6 +363,13 @@ ui_bub_t *ui_bub_begin(lv_obj_t *list, bool out, const char *name, const char *i
     lv_obj_set_style_bg_opa(blk, LV_OPA_COVER, 0);
     lv_obj_set_user_data(blk, g);
     lv_obj_add_event_cb(blk, blk_gone, LV_EVENT_DELETE, g);
+    /* Phone 24b: the whole bubble takes the finger (its bar, the lines
+     * between its messages, its padding): to the message nearest to it */
+    lv_obj_set_clickable(blk, true);
+    /* RELEASED comes before CLICKED: the cell stays chosen until the next press */
+    static const lv_event_code_t touch[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_LONG_PRESSED,
+                                             LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_CLICKED };
+    for (size_t i = 0; i < sizeof(touch) / sizeof(touch[0]); i++) lv_obj_add_event_cb(blk, blk_touch, touch[i], NULL);
     return g;
 }
 
@@ -331,8 +386,6 @@ ui_bub_t *ui_bub_resume(lv_obj_t *grp)
 /* ---- a cell: tap, press and swipe ---- */
 
 static void cell_clicked(lv_event_t *e);
-static void q_prep(lv_obj_t *cell);
-static void q_prep_expire(void *cell);
 static void cell_pressed(lv_event_t *e);
 static void cell_pressing(lv_event_t *e);
 static void cell_released(lv_event_t *e);
@@ -602,6 +655,7 @@ static void relayout(ui_bub_t *g)
         if (lv_obj_has_flag(o, FLAG_CELL)) bw = LV_MAX(bw, (int32_t)(intptr_t)lv_obj_get_user_data(o));
     }
     bw = LV_MAX(bw, bar_min(g));
+    bw = LV_MAX(bw, g->wide);
     bw = LV_MIN(bw, BLK_MAX);
     for (uint32_t i = 0; i < lv_obj_get_child_count(g->blk); i++) {
         lv_obj_t *o = lv_obj_get_child(g->blk, (int32_t)i);
@@ -815,13 +869,16 @@ void ui_bub_look(lv_obj_t *cell, ui_bub_look_t *lk)
     if (!g) return;
     lk->ground = C_GROUND(g->out);
     int ncells = 0;
-    lv_obj_t *first = NULL;
+    lv_obj_t *first = NULL, *last = NULL;
     for (uint32_t i = 0; i < lv_obj_get_child_count(blk); i++) {
         lv_obj_t *o = lv_obj_get_child(blk, (int32_t)i);
         if (!lv_obj_has_flag(o, FLAG_CELL)) continue;
         if (!first) first = o;
+        last = o;
         ncells++;
     }
+    lk->blk = blk;
+    lk->last = cell == last;
     bool shield = g->rx || g->reply;
     if (ncells == 1) {
         /* the whole block: its radii, the tail's corner square */
@@ -846,7 +903,8 @@ void ui_bub_look(lv_obj_t *cell, ui_bub_look_t *lk)
 
 static struct {
     lv_obj_t *cell, *qr;
-    lv_obj_t *prep, *prep_cell;         /* Phone 24a: the row built at the press, waiting for the tap */
+    lv_obj_t *prep, *prep_cell;         /* Phone 24a's row built at the press (24b: no more, nothing happens at a press) */
+    int32_t h;                          /* Phone 24b: the open menu's height */
 } s_q;
 
 static void q_gone(lv_event_t *e)
@@ -873,7 +931,7 @@ static int32_t bez(int32_t t)
 static void q_height(void *var, int32_t v)
 {
     lv_obj_t *qr = var;
-    lv_obj_set_height(qr, QUICK_H * v / 1024);
+    lv_obj_set_height(qr, s_q.h * v / 1024);
     lv_obj_set_style_opa(qr, (lv_opa_t)(255 * v / 1024), 0);
 }
 
@@ -894,6 +952,12 @@ static void q_closed(lv_anim_t *a)
         s_q.cell = NULL;
     }
     lv_obj_delete(qr);
+    ui_bub_t *g = of_block(blk);
+    if (g && g->wide) {
+        g->wide = 0;
+        relayout(g);
+        ui_bcache_dirty(blk);
+    }
     if (blk) ui_bcache_hold(blk, false);
 }
 
@@ -914,71 +978,160 @@ static struct {
     lv_obj_t *qr;
     bool open;
     int32_t yi, h;              /* where the row sits (its top) and its height */
+    int32_t sh;                 /* Phone 24b: how far the chat above moves */
 } s_qs;
+
+/* the same gap between the eight rounds and at both ends, to the pixel, for
+ * the width the bubble has now */
+static void q_even(lv_obj_t *qr)
+{
+    lv_obj_t *row = lv_obj_get_child(qr, 0);
+    if (!row || !lv_obj_has_flag(row, FLAG_QROW)) return;
+    int32_t w = lv_obj_get_width(lv_obj_get_parent(qr)), free = w - 8 * Q_CELL, g = free / 9, rem = free - 9 * g;
+    if (g < 0) g = rem = 0;
+    lv_obj_set_style_pad_column(row, g, 0);
+    lv_obj_set_style_pad_left(row, g + rem / 2, 0);
+    lv_obj_set_style_pad_right(row, g + rem - rem / 2, 0);
+}
+
+/* the bubble opens to Q_W (or closes to its own width) */
+static void q_wide(lv_obj_t *blk, bool open)
+{
+    ui_bub_t *g = of_block(blk);
+    if (!g) return;
+    int32_t w = open ? Q_W : 0;
+    if (g->wide == w) return;
+    g->wide = w;
+    relayout(g);
+    ui_bcache_dirty(blk);
+}
 
 static void q_slide_change(ui_page_t *p)
 {
-    (void)p;
     lv_obj_t *qr = s_qs.qr;
-    if (!qr) return;
+    if (!qr || !lv_obj_is_valid(qr)) {     /* the list was built again meanwhile */
+        s_qs.qr = NULL;
+        return;
+    }
+    lv_obj_t *blk = lv_obj_get_parent(qr);
     if (s_qs.open) {
-        lv_obj_set_height(qr, QUICK_H);
+        q_wide(blk, true);
+        q_even(qr);
+        lv_obj_set_height(qr, s_qs.h);
         lv_obj_remove_local_style_prop(qr, LV_STYLE_OPA, 0);
         lv_obj_update_layout(qr);
+        /* the chat moves up so that the open bubble shows whole */
+        lv_obj_t *list = p ? ui_conv_list(p) : NULL;
+        if (list && s_qs.sh) {
+            lv_obj_update_layout(list);
+            lv_obj_scroll_by(list, 0, s_qs.sh, LV_ANIM_OFF);
+        }
     } else {
         s_qs.qr = NULL;
         lv_obj_delete(qr);              /* q_gone clears s_q */
+        q_wide(blk, false);
+        /* the list's end comes up: the chat comes down now, as the motion showed */
+        lv_obj_t *list = p ? ui_conv_list(p) : NULL;
+        if (list) {
+            lv_obj_update_layout(list);
+            lv_obj_readjust_scroll(list, LV_ANIM_OFF);
+        }
     }
 }
 
 /* false: the composer cannot move it now (another transition, the page is
- * not on top): the caller animates it live */
+ * not on top): the caller animates it live.
+ * Phone 24b: one motion of QUICK_MS. Opening: the bubble's rows above the
+ * menu turn into the wider ones, the menu comes out from under the message,
+ * the rest of the bubble (its bar) and the rows below move down by its
+ * height; where the open bubble would reach under the list's end, the chat
+ * above moves up by what is missing, in the same motion. Closing: the
+ * reverse (the chat comes down where its end makes it). */
 static bool q_slide(lv_obj_t *qr, bool open)
 {
     ui_page_t *p = ui_nav_top();
     if (!p || p->def != &ui_pg_conv || ui_nav_busy() || ui_bub_swiping()) return false;
     lv_obj_t *list = ui_conv_list(p);
     if (!list || lv_obj_is_hidden(p->root)) return false;
+    lv_obj_t *blk = lv_obj_get_parent(qr);
     lv_obj_update_layout(p->root);
-    lv_area_t a;
+    lv_area_t a, ka, la;
     lv_obj_get_coords(qr, &a);
-    int32_t yi = open ? a.y1 : a.y1, bottom = ui_conv_bottom(p), q = QUICK_H;
-    lv_area_t la;
+    lv_obj_get_coords(blk, &ka);
     lv_obj_get_coords(list, &la);
+    /* the list ends at the field: the rows from there to the dock stay */
+    int32_t page_b = ui_conv_bottom(p), q = s_q.h, yi = a.y1;
+    int32_t bottom = LV_MIN(la.y2 + 1, page_b);
     int32_t top = LV_MAX(la.y1, 0);
-    if (yi >= bottom || yi < top) return false;            /* under the dock or above the list: nothing to see */
+    if (yi >= bottom || yi < top) return false;            /* under the field or above the list: nothing to see */
+    int32_t bb = ka.y2 + 1;                                 /* the bubble's bottom now */
+    int32_t sh = 0;                                         /* how far the chat above moves (screen rows) */
+    if (open) {
+        /* up by what the open bubble would reach under the list's end, as
+         * far as the chat can scroll then, the message staying on the list */
+        int32_t need = bb + q - bottom;
+        int32_t room = lv_obj_get_scroll_bottom(list) + q;
+        sh = -LV_CLAMP(0, LV_MIN(need, room), yi - top);
+    } else {
+        /* the rows gone: where the list's end was nearer than them, the chat comes down */
+        sh = LV_MAX(0, q - lv_obj_get_scroll_bottom(list));
+    }
     s_qs.qr = qr;
     s_qs.open = open;
     s_qs.yi = yi;
     s_qs.h = q;
-    ui_band_t b[5];
+    s_qs.sh = sh;
+    ui_band_t b[UI_BAND_MAX];
     memset(b, 0, sizeof(b));
     int n = 0;
-    int16_t Y = (int16_t)yi, B = (int16_t)bottom, Q = (int16_t)q;
-    int16_t Q1 = (int16_t)LV_MIN(yi + q, bottom);
-    b[n++] = (ui_band_t){ .y0 = 0, .y1 = Y, .clip0 = 0, .clip1 = Y, .curve = UI_BAND_PAGE };
+    int16_t Y = (int16_t)yi, B = (int16_t)bottom, Q = (int16_t)q, S = (int16_t)sh, T = (int16_t)top;
+    int16_t BY = (int16_t)LV_CLAMP(top, ka.y1, yi);                 /* the bubble's top on the list */
+    int16_t BB = (int16_t)LV_MIN(bb, bottom);
+    /* the header and the field: stay */
+    b[n++] = (ui_band_t){ .y0 = 0, .y1 = T, .clip0 = 0, .clip1 = T, .curve = UI_BAND_PAGE };
+    if (page_b > bottom)
+        b[n++] = (ui_band_t){ .y0 = B, .y1 = (int16_t)page_b, .clip0 = B, .clip1 = (int16_t)page_b, .curve = UI_BAND_PAGE };
     if (open) {
-        /* the rows below the row's place slide down by its height; the row itself comes out from under its cell */
-        b[n++] = (ui_band_t){ .y0 = Y, .y1 = B, .dy0 = 0, .dy1 = Q, .clip0 = Y, .clip1 = B, .curve = UI_BAND_PAGE };
-        /* it fades in over the 180 ms (the template's opacity): darkened towards the ground, going to none */
-        b[n++] = (ui_band_t){ .y0 = Y, .y1 = Q1, .dy0 = (int16_t)-Q, .dy1 = 0, .clip0 = Y, .clip1 = Q1,
-                              .veil0 = 255, .veil1 = 0, .from_new = true, .curve = UI_BAND_PAGE };
+        /* the rows below the bubble: down by the menu, up by the chat's move */
+        if (BB < B) b[n++] = (ui_band_t){ .y0 = BB, .y1 = B, .dy0 = 0, .dy1 = (int16_t)(Q + S), .clip0 = T, .clip1 = B,
+                                          .curve = UI_BAND_PAGE };
+        /* the rest of the bubble (its bar), as it is open, from where it was */
+        int16_t r0 = (int16_t)(Y + Q + S), r1 = (int16_t)(bb + Q + S);
+        if (r1 > r0) b[n++] = (ui_band_t){ .y0 = r0, .y1 = LV_MIN(r1, B), .dy0 = (int16_t)-(Q + S), .dy1 = 0,
+                                           .clip0 = T, .clip1 = B, .from_new = true, .curve = UI_BAND_PAGE };
+        /* the menu: with the message's bottom, out from under it, fading in */
+        b[n++] = (ui_band_t){ .y0 = (int16_t)(Y + S), .y1 = (int16_t)LV_MIN(Y + S + Q, B), .dy0 = (int16_t)-(Q + S),
+                              .dy1 = 0, .clip0 = T, .clip1 = B, .veil0 = 255, .veil1 = 0, .from_new = true,
+                              .curve = UI_BAND_PAGE };
     } else {
-        b[n++] = (ui_band_t){ .y0 = Y, .y1 = Q1, .dy0 = 0, .dy1 = (int16_t)-Q, .clip0 = Y, .clip1 = Q1,
-                              .veil0 = 0, .veil1 = 255, .curve = UI_BAND_PAGE };
-        if (Q1 < B) {
-            b[n++] = (ui_band_t){ .y0 = Q1, .y1 = B, .dy0 = 0, .dy1 = (int16_t)-Q, .clip0 = Y, .clip1 = B,
-                                  .curve = UI_BAND_PAGE };
-        }
+        /* the chat comes down: what it shows above comes in at the list's top */
+        if (S > 0) b[n++] = (ui_band_t){ .y0 = T, .y1 = (int16_t)LV_MIN(T + S, B), .dy0 = (int16_t)-S, .dy1 = 0,
+                                         .clip0 = T, .clip1 = B, .from_new = true, .curve = UI_BAND_PAGE };
         /* what the shorter list shows at its end comes up from below */
-        b[n++] = (ui_band_t){ .y0 = (int16_t)(B - Q), .y1 = B, .dy0 = Q, .dy1 = 0, .clip0 = (int16_t)(B - Q), .clip1 = B,
-                              .from_new = true, .curve = UI_BAND_PAGE };
+        int16_t g = (int16_t)(Q - S);
+        if (g > 0) b[n++] = (ui_band_t){ .y0 = (int16_t)(B - g), .y1 = B, .dy0 = g, .dy1 = 0, .clip0 = (int16_t)(B - g),
+                                         .clip1 = B, .from_new = true, .curve = UI_BAND_PAGE };
+        /* the rows below the bubble: up by the menu, down by the chat's move */
+        if (BB < B) b[n++] = (ui_band_t){ .y0 = BB, .y1 = B, .dy0 = 0, .dy1 = (int16_t)(S - Q), .clip0 = T, .clip1 = B,
+                                          .curve = UI_BAND_PAGE };
+        /* the rest of the bubble, as it is closed, from where it was */
+        int16_t r0 = (int16_t)(Y + S), r1 = (int16_t)(bb - Q + S);
+        if (r1 > r0) b[n++] = (ui_band_t){ .y0 = r0, .y1 = LV_MIN(r1, B), .dy0 = (int16_t)(Q - S), .dy1 = 0,
+                                           .clip0 = T, .clip1 = B, .from_new = true, .curve = UI_BAND_PAGE };
+        /* the menu goes in under the message, fading out */
+        b[n++] = (ui_band_t){ .y0 = Y, .y1 = (int16_t)LV_MIN(Y + Q, B), .dy0 = 0, .dy1 = (int16_t)(S - Q), .clip0 = T,
+                              .clip1 = B, .veil0 = 0, .veil1 = 255, .curve = UI_BAND_PAGE };
     }
-    /* the avatar lies over the row's place (its top above the cell's bottom): it moves as a piece of its own */
-    lv_obj_t *av = of_block(lv_obj_get_parent(qr)) ? of_block(lv_obj_get_parent(qr))->av : NULL;
+    /* over the menu: the chat above the bubble and the bubble's rows above
+     * the menu (narrow into wide, or back), moving with the chat */
+    if (BY > T) b[n++] = (ui_band_t){ .y0 = T, .y1 = BY, .dy0 = 0, .dy1 = S, .clip0 = T, .clip1 = B, .curve = UI_BAND_PAGE };
+    if (Y > BY) b[n++] = (ui_band_t){ .y0 = BY, .y1 = Y, .dy0 = 0, .dy1 = S, .clip0 = T, .clip1 = B, .fade = true,
+                                      .fade_ny = S, .curve = UI_BAND_PAGE };
+    /* the avatar lies over the bubble's bottom corner: it moves as a piece of its own */
+    lv_obj_t *av = of_block(blk) ? of_block(blk)->av : NULL;
     lv_obj_t *els[1] = { av && !lv_obj_is_hidden(av) ? av : NULL };
-    uint16_t dl[1] = { (uint16_t)q };
-    uint8_t kind[1] = { open ? UI_RISE_SHIFT_DOWN : UI_RISE_SHIFT_UP };
+    uint16_t dl[1] = { (uint16_t)LV_ABS(open ? q + sh : q - sh) };
+    uint8_t kind[1] = { (open ? q + sh : sh - q) >= 0 ? UI_RISE_SHIFT_DOWN : UI_RISE_SHIFT_UP };
     if (els[0]) lv_obj_set_style_opa(els[0], LV_OPA_TRANSP, 0);     /* not in the old picture */
     ui_home_fps(open ? "quick row opens" : "quick row closes", true);
     if (!ui_nav_slide(p, q_slide_change, b, n, els, dl, kind, els[0] ? 1 : 0, ui_ms(QUICK_MS))) ui_home_fps(NULL, false);
@@ -989,6 +1142,10 @@ static bool q_slide(lv_obj_t *qr, bool open)
 static void q_anim(lv_obj_t *qr, bool open)
 {
     lv_obj_t *blk = lv_obj_get_parent(qr);
+    if (open) {
+        q_wide(blk, true);
+        q_even(qr);
+    }
     if (blk) ui_bcache_hold(blk, true);
     probe_start(0);
     lv_anim_t a;
@@ -1051,44 +1208,95 @@ static lv_obj_t *q_button(lv_obj_t *qr, bool out, const lv_image_dsc_t *img, uin
     return b;
 }
 
-/* the row for a cell: its height and opacity 0, laid out, so that a tap only
- * has to animate it (Phone 24a: nothing is built in the first frame) */
+static void q_react(lv_event_t *e)
+{
+    lv_obj_t *cell = s_q.cell;
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (!cell) return;
+    ui_msg_menu_react(cell, i);
+    ui_bub_quick_close();
+}
+
+/* Phone 24b (Sascha, template section 12 "menu in the bubble"): under the
+ * tapped message, inside its bubble: the eight reactions evenly spread over
+ * the bubble's width (the same gap at both ends; the bubble opens to Q_W so
+ * that all eight fit), and under them Reply, Edit (own) and Delete */
 static lv_obj_t *q_make(lv_obj_t *cell)
 {
     lv_obj_t *blk = ui_bub_block(cell);
     ui_bub_t *g = of_block(blk);
     if (!g) return NULL;
     uint8_t caps = ui_msg_menu_caps(cell);
-    if (!caps) return NULL;
+    bool rx = caps & UI_MQ_CAP_REACT;
+    bool acts = caps & (UI_MQ_CAP_REPLY | UI_MQ_CAP_EDIT | UI_MQ_CAP_DELETE);
+    if (!rx && !acts) return NULL;
     lv_obj_t *qr = rect(blk, lv_obj_get_width(blk), 0, C_SHIELD(g->out), 0);
     lv_obj_add_flag(qr, FLAG_QUICK);
-    lv_obj_set_flex_flow(qr, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(qr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_flow(qr, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_opa(qr, 0, 0);
     lv_obj_add_event_cb(qr, q_gone, LV_EVENT_DELETE, NULL);
     lv_obj_move_to_index(qr, lv_obj_get_index(cell) + 1);
-    int k = 0;
-    uint32_t ic = C_QICON(g->out);
-    struct {
-        uint8_t cap;
-        const lv_image_dsc_t *img;
-        uint32_t col;
-        int what;
-        ui_str_t name;
-    } it[] = {
-        { UI_MQ_CAP_REPLY, &ui_img_q16_reply, ic, UI_MQ_REPLY, S_MENU_REPLY },
-        { UI_MQ_CAP_REACT, &ui_img_q16_react, ic, UI_MQ_REACT, S_MENU_REACT },
-        { UI_MQ_CAP_EDIT, &ui_img_q16_edit, ic, UI_MQ_EDIT, S_MENU_EDIT },
-        { UI_MQ_CAP_DELETE, &ui_img_q16_trash, C_DELETE, UI_MQ_DELETE, S_DELETE },
-    };
-    for (size_t i = 0; i < sizeof(it) / sizeof(it[0]); i++) {
-        if (!(caps & it[i].cap)) continue;
-        if (k++) {
-            lv_obj_t *d = rect(qr, 1, 16, C_DIV(g->out), 0);
-            lv_obj_set_style_margin_hor(d, 0, 0);
+    int32_t h = 0;
+    if (rx) {
+        lv_obj_t *row = ui_box(qr);
+        lv_obj_set_size(row, lv_pct(100), Q_RX_H);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_flag(row, FLAG_QROW);
+        for (int i = 0; i < 8; i++) {
+            lv_obj_t *c = ui_box(row);
+            lv_obj_set_size(c, Q_CELL, Q_CELL);
+            lv_obj_set_style_radius(c, Q_CELL / 2, 0);
+            lv_obj_set_clickable(c, true);
+            ui_style_pressable(c, C_DIV(g->out));
+            if (ui_msg_menu_react_mine(cell, i)) {
+                lv_obj_set_style_border_width(c, 2, 0);
+                lv_obj_set_style_border_color(c, UI_COL(tone(0xD4AF37)), 0);
+                lv_obj_set_style_bg_color(c, UI_COL(tone(0x2A2416)), 0);
+                lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+            }
+            lv_obj_add_event_cb(c, q_react, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            lv_obj_t *im = lv_image_create(c);
+            lv_image_set_src(im, ui_conv_react_img((size_t)i, UI_EMOJI_PX_TEXT));
+            lv_image_set_scale(im, Q_IMG_SCALE);
+            lv_obj_center(im);
+            ui_a11y_name(c, ui_conv_react_utf8((size_t)i));
         }
-        q_button(qr, g->out, it[i].img, it[i].col, it[i].what, ui_str(it[i].name));
+        h += Q_RX_H;
     }
+    if (rx && acts) {
+        rect(qr, lv_pct(100), 1, C_DIV(g->out), 0);
+        h += 1;
+    }
+    if (acts) {
+        lv_obj_t *row = ui_box(qr);
+        lv_obj_set_size(row, lv_pct(100), QUICK_H);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        int k = 0;
+        uint32_t ic = C_QICON(g->out);
+        struct {
+            uint8_t cap;
+            const lv_image_dsc_t *img;
+            uint32_t col;
+            int what;
+            ui_str_t name;
+        } it[] = {
+            { UI_MQ_CAP_REPLY, &ui_img_q16_reply, ic, UI_MQ_REPLY, S_MENU_REPLY },
+            { UI_MQ_CAP_EDIT, &ui_img_q16_edit, ic, UI_MQ_EDIT, S_MENU_EDIT },
+            { UI_MQ_CAP_DELETE, &ui_img_q16_trash, C_DELETE, UI_MQ_DELETE, S_DELETE },
+        };
+        for (size_t i = 0; i < sizeof(it) / sizeof(it[0]); i++) {
+            if (!(caps & it[i].cap)) continue;
+            if (k++) {
+                lv_obj_t *d = rect(row, 1, 16, C_DIV(g->out), 0);
+                lv_obj_set_style_margin_hor(d, 0, 0);
+            }
+            q_button(row, g->out, it[i].img, it[i].col, it[i].what, ui_str(it[i].name));
+        }
+        h += QUICK_H;
+    }
+    s_q.h = h;
     lv_obj_update_layout(qr);
     return qr;
 }
@@ -1098,18 +1306,6 @@ static void q_prep_drop(void)
     lv_obj_t *o = s_q.prep;
     s_q.prep = s_q.prep_cell = NULL;
     if (o) lv_obj_delete(o);
-}
-
-/* the press on a cell: the row is built before the finger lifts */
-static void q_prep(lv_obj_t *cell)
-{
-    if (s_q.prep && s_q.prep_cell == cell) return;
-    q_prep_drop();
-    if (s_q.qr && s_q.cell == cell) return;
-    lv_obj_t *qr = q_make(cell);
-    if (!qr) return;
-    s_q.prep = qr;
-    s_q.prep_cell = cell;
 }
 
 static void q_open(lv_obj_t *cell)
@@ -1127,17 +1323,24 @@ static void q_open(lv_obj_t *cell)
     if (!q_slide(qr, true)) q_anim(qr, true);
 }
 
-/* a press that did not end in a tap (a scroll, a long press, a swipe): the
- * row built for it goes, once the tap would have come */
-static void q_prep_expire(void *cell)
+/* Phone 24b: one gesture, one thing: a long press right after a tap on the
+ * same message (a finger that touched twice) does not open the long press
+ * menu over the bubble's menu */
+static lv_obj_t *s_tap_cell;
+static int64_t s_tap_t;
+
+bool ui_bub_hold_ok(lv_obj_t *cell)
 {
-    if (s_q.prep && s_q.prep_cell == (lv_obj_t *)cell) q_prep_drop();
+    if (s_q.qr && s_q.cell == cell) return false;
+    return !(cell == s_tap_cell && esp_timer_get_time() - s_tap_t < 700000);
 }
 
 static void cell_clicked(lv_event_t *e)
 {
     lv_obj_t *cell = lv_event_get_current_target_obj(e);
     if (ui_bub_swiping() || lv_event_get_target_obj(e) != cell) return;   /* a link or a secret took it */
+    s_tap_cell = cell;
+    s_tap_t = esp_timer_get_time();
     ui_page_t *p = ui_nav_top();
     if (!p || p->def != &ui_pg_conv || ui_nav_busy()) return;
     ui_conv_rest(p);                    /* as a tap beside the bubbles: the keyboard goes */
@@ -1276,7 +1479,7 @@ static void cell_pressed(lv_event_t *e)
     s_sw.p0 = p;
     ui_page_t *pg = ui_nav_top();
     if (!pg || pg->def != &ui_pg_conv || ui_nav_busy() || ui_msg_menu_shows()) return;
-    q_prep(cell);
+    /* Phone 24b: nothing is built at the press (a long press shows nothing of the tap's menu) */
     /* from the screen's edge: left to the system and other gestures */
     if (p.x < SWIPE_EDGE || p.x > UI_W - SWIPE_EDGE) return;
     if (!(ui_msg_menu_caps(cell) & UI_MQ_CAP_REPLY)) return;
@@ -1343,7 +1546,6 @@ static void cell_pressing(lv_event_t *e)
 
 static void cell_released(lv_event_t *e)
 {
-    if (s_q.prep) lv_async_call(q_prep_expire, lv_event_get_current_target_obj(e));
     if (s_sw.state == 1 || s_sw.state == 3) {
         s_sw.state = 0;
         return;

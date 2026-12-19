@@ -108,11 +108,17 @@ typedef struct {
     uint32_t ground;
     lv_obj_t *lift;
     bool whole;                         /* lift is the block */
+    lv_obj_t *blk;                      /* Phone 24b: the cell's block */
+    bool last;                          /* the cell is the block's last: the info bar is under it */
 } ui_bub_look_t;
 void ui_bub_look(lv_obj_t *cell, ui_bub_look_t *lk);
 
 /** A cell is the one pressed: the quick row, the swipe. */
 bool ui_bub_swiping(void);
+
+/** Phone 24b: a long press on cell may open the long press menu (not while
+ *  its bubble's menu is open, nor right after a tap on it) */
+bool ui_bub_hold_ok(lv_obj_t *cell);
 
 /** The quick row closes (a tap beside it, a scroll, the page goes) */
 void ui_bub_quick_close(void);

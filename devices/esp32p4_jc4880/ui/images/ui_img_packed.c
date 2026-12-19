@@ -238,7 +238,7 @@ extern const uint8_t ui_img_go_fill_cap_r_z[1203];
 extern const uint8_t ui_img_go_label_dark_z[482];
 extern const uint8_t ui_img_go_label_lit_z[1931];
 extern const uint8_t ui_img_go_smiley_z[424];
-extern const uint8_t ui_img_go_label_cancel_z[522];
+extern const uint8_t ui_img_go_label_cancel_z[640];
 extern const uint8_t ui_img_go52_rest_z[4118];
 extern const uint8_t ui_img_go52_lit_z[4490];
 extern const uint8_t ui_img_go52_gold_z[1465];
@@ -594,7 +594,7 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_go_label_dark, ui_img_go_label_dark_z, 482 },
     { &ui_img_go_label_lit, ui_img_go_label_lit_z, 1931 },
     { &ui_img_go_smiley, ui_img_go_smiley_z, 424 },
-    { &ui_img_go_label_cancel, ui_img_go_label_cancel_z, 522 },
+    { &ui_img_go_label_cancel, ui_img_go_label_cancel_z, 640 },
     { &ui_img_go52_rest, ui_img_go52_rest_z, 4118 },
     { &ui_img_go52_lit, ui_img_go52_lit_z, 4490 },
     { &ui_img_go52_gold, ui_img_go52_gold_z, 1465 },

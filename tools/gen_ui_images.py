@@ -965,21 +965,24 @@ def go_smiley_label():
 
 
 def go_cancel_label():
-    """Phone 24b: GO while a menu is open: a red X (cancel) centred on the
-    button; 80 x 64 as the labels."""
+    """Phone 24b: GO while a menu is open: a fine X in the menus' danger red
+    (#E8857B), 12.5 px across (no larger than "GO"), 2.5 px round-capped strokes, with a soft glow of
+    its own colour as "GO" has its gold one; 80 x 64 as the labels."""
     w, h = 80, 64
     k = 8
     big = Image.new('L', (w * k, h * k), 0)
     d = ImageDraw.Draw(big)
-    r = 12.5 * k
+    r = 6.25 * k
     cx, cy = w * k / 2, h * k / 2
-    sw = int(5.0 * k)
-    d.line([(cx - r, cy - r), (cx + r, cy + r)], fill=255, width=sw)
-    d.line([(cx - r, cy + r), (cx + r, cy - r)], fill=255, width=sw)
-    for ex, ey in ((cx - r, cy - r), (cx + r, cy + r), (cx - r, cy + r), (cx + r, cy - r)):
-        d.ellipse([ex - sw / 2, ey - sw / 2, ex + sw / 2, ey + sw / 2], fill=255)
+    sw = 2.5 * k
+    for a, b in (((cx - r, cy - r), (cx + r, cy + r)), ((cx - r, cy + r), (cx + r, cy - r))):
+        d.line([a, b], fill=255, width=int(sw))
+        for ex, ey in (a, b):
+            d.ellipse([ex - sw / 2, ey - sw / 2, ex + sw / 2, ey + sw / 2], fill=255)
     m = big.resize((w, h), Image.LANCZOS)
-    return layer((0xF2, 0x64, 0x5A), m)
+    glow = m.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.4))
+    a = ImageChops.lighter(m, glow)
+    return layer(MENU_DANGER, a)
 
 
 GO52_M = 28                    # margin of the 52 px GO images: 0 6px 18px

@@ -35,16 +35,24 @@
 
 /* ---- allocation ---------------------------------------------------------- */
 
-/* Every Rust allocation of the archive goes to PSRAM (its global allocator). */
-void *lab_alloc(size_t bytes, size_t alignment) { return heap_caps_aligned_alloc(alignment, bytes, PSRAM); }
+/* Every Rust allocation of the archive goes to PSRAM (its global allocator).
+ * #130: with a region (simplego_tor_set_arena) to the region only
+ * (sg_tor_arena.c). */
+extern void *sgtor_heap_alloc(size_t bytes, size_t align);
+extern void sgtor_heap_free(void *p);
+extern void *sgtor_heap_realloc(void *p, size_t bytes);
+extern size_t sgtor_heap_largest_free(void);
+extern void sgtor_heap_info(multi_heap_info_t *out);
+void *lab_alloc(size_t bytes, size_t alignment) { return sgtor_heap_alloc(bytes, alignment); }
+void lab_free(void *p) { sgtor_heap_free(p); }
 /* #112: the heap's own realloc (in place when it can be: always for a
  * shrink; null keeps the old block), and the largest block a request of 1 MiB
  * or more must fit before it is tried. */
-void *lab_realloc(void *p, size_t bytes) { return heap_caps_realloc(p, bytes, PSRAM); }
-size_t lab_largest_free(void) { return heap_caps_get_largest_free_block(PSRAM); }
+void *lab_realloc(void *p, size_t bytes) { return sgtor_heap_realloc(p, bytes); }
+size_t lab_largest_free(void) { return sgtor_heap_largest_free(); }
 
 /* The C libraries inside the archive (zstd, SQLite, ring; renamed by the
- * archive's build) allocate from PSRAM, counted. */
+ * archive's build) allocate from PSRAM, counted. #130: from the region. */
 static atomic_int_fast64_t c_now, c_peak, c_take;
 static void c_add(int64_t d)
 {
@@ -56,20 +64,22 @@ static void c_add(int64_t d)
 }
 void *tor_c_malloc(size_t bytes)
 {
-    void *p = heap_caps_malloc(bytes, PSRAM);
+    void *p = sgtor_heap_alloc(bytes, 0);
     if (p) c_add((int64_t)heap_caps_get_allocated_size(p));
     return p;
 }
 void *tor_c_calloc(size_t n, size_t bytes)
 {
-    void *p = heap_caps_calloc(n, bytes, PSRAM);
-    if (p) c_add((int64_t)heap_caps_get_allocated_size(p));
+    size_t total;
+    if (__builtin_mul_overflow(n, bytes, &total)) return NULL;
+    void *p = sgtor_heap_alloc(total, 0);
+    if (p) { memset(p, 0, total); c_add((int64_t)heap_caps_get_allocated_size(p)); }
     return p;
 }
 void *tor_c_realloc(void *old, size_t bytes)
 {
     int64_t before = old ? (int64_t)heap_caps_get_allocated_size(old) : 0;
-    void *p = heap_caps_realloc(old, bytes, PSRAM);
+    void *p = sgtor_heap_realloc(old, bytes);
     if (p) c_add((int64_t)heap_caps_get_allocated_size(p) - before);
     else if (bytes == 0 && old) c_add(-before);
     return p;
@@ -78,7 +88,7 @@ void tor_c_free(void *p)
 {
     if (!p) return;
     c_add(-(int64_t)heap_caps_get_allocated_size(p));
-    heap_caps_free(p);
+    sgtor_heap_free(p);
 }
 size_t tor_c_heap(size_t *out, size_t n)
 {
@@ -130,7 +140,7 @@ size_t tor_resources(int64_t *out, size_t n)
     if (n < 10) return 0;
     multi_heap_info_t in, ps;
     heap_caps_get_info(&in, INTERNAL);
-    heap_caps_get_info(&ps, PSRAM);
+    sgtor_heap_info(&ps);   /* #130: the region when Tor has one */
     out[0] = in.total_free_bytes; out[1] = in.minimum_free_bytes; out[2] = in.largest_free_block;
     out[3] = ps.total_free_bytes; out[4] = ps.minimum_free_bytes; out[5] = ps.largest_free_block;
     out[6] = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);

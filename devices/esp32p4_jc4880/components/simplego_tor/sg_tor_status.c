@@ -24,6 +24,7 @@
 #include "simplego_core.h"
 #include "sg_transport.h"
 #include "simplego_tor_status.h"
+#include "sg_tor_eta.h"
 
 /* rust/status.rs, Raw: same fields, same order (both sides check the size). */
 typedef struct {
@@ -86,6 +87,10 @@ static struct { uint8_t phase, pct, blocked; uint32_t ms; } s_hist[HISTORY];
 static unsigned s_hist_n;
 /* #105: when the current phase began (ms since boot), for the estimate. */
 static atomic_uint s_phase_since_ms;
+/* #133: Tor's channel kilobytes received when the phase began (the consensus's progress). */
+static atomic_uint s_rx_kib_at_phase;
+/* #139: the last phase before BLOCKED (the estimate while Arti retries). */
+static atomic_uint s_phase_before_block = SG_TOR_PHASE_OFF;
 static atomic_bool s_dir_stored;
 /* #105: the user asked for new circuits at this time (ms since boot, 0: no):
  * the RECONNECTING that follows is not counted in reconnects. */
@@ -158,6 +163,10 @@ static sg_tor_phase_t derive(const sgtor_raw_t *r, uint8_t *blocked)
     }
 }
 
+/* #137: the cold table by the consensus body's measured rate (sticky for the
+ * start, -1 until known: under load, #135's). */
+static atomic_int s_cold_quiet = -1;
+
 static void phase_task(void *arg)
 {
     (void)arg;
@@ -181,7 +190,10 @@ static void phase_task(void *arg)
             if (p == SG_TOR_PHASE_READY || !user_renew) atomic_store(&s_renew_ms, 0);
             atomic_store(&s_phase, p);
             uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
-            if (p != prev) atomic_store(&s_phase_since_ms, ms);
+            if (p != prev) { atomic_store(&s_phase_since_ms, ms); atomic_store(&s_rx_kib_at_phase, r.pad2); }
+            if (p != prev && p == SG_TOR_PHASE_BLOCKED && prev != SG_TOR_PHASE_BLOCKED) atomic_store(&s_phase_before_block, prev);
+            /* #137: a new start measures its download again. */
+            if (p != prev && (p == SG_TOR_PHASE_GUARDS_LOAD || p == SG_TOR_PHASE_CLOCK || p == SG_TOR_PHASE_OFF)) atomic_store(&s_cold_quiet, -1);
             portENTER_CRITICAL(&s_mux);
             if (s_hist_n < HISTORY) {
                 s_hist[s_hist_n].phase = (uint8_t)p;
@@ -284,22 +296,10 @@ void simplego_tor_status_public(sg_tor_status_public_t *out)
 
 static uint16_t sat16(uint32_t v) { return v > 0xFFFE ? 0xFFFE : (uint16_t)v; }
 
-/* #105: measured time from entering a phase to READY, in 0.1 s: the medians
- * of desk board starts (ESP32-P4, Ethernet, the home relay by its onion
- * address; experiments/arti-p4-desk/evidence): warm t103w1, t103w2, t103cw12,
- * t104sdw (n = 4), cold t103c, t103cc17 (n = 2). 0: not measured for that
- * kind of start. GUARDS_CONNECT was never seen as its own phase there: the
- * next phase's value stands for it. RECONNECTING uses RELAY_CONNECT's. */
-static const uint16_t s_eta_warm_ds[SG_TOR_PHASE_COUNT] = {
-    [SG_TOR_PHASE_GUARDS_LOAD] = 307, [SG_TOR_PHASE_CLOCK] = 302, [SG_TOR_PHASE_GUARDS_CONNECT] = 288,
-    [SG_TOR_PHASE_DIR_STORED] = 288, [SG_TOR_PHASE_DIR_CERTS] = 249, [SG_TOR_PHASE_DIR_MICRODESCS] = 212,
-    [SG_TOR_PHASE_FIRST_CIRCUIT] = 200, [SG_TOR_PHASE_RELAY_CONNECT] = 184, [SG_TOR_PHASE_RECONNECTING] = 184,
-};
-static const uint16_t s_eta_cold_ds[SG_TOR_PHASE_COUNT] = {
-    [SG_TOR_PHASE_GUARDS_LOAD] = 486, [SG_TOR_PHASE_CLOCK] = 483, [SG_TOR_PHASE_GUARDS_CONNECT] = 471,
-    [SG_TOR_PHASE_DIR_CONSENSUS] = 471, [SG_TOR_PHASE_DIR_CERTS] = 337, [SG_TOR_PHASE_DIR_MICRODESCS] = 296,
-    [SG_TOR_PHASE_FIRST_CIRCUIT] = 88, [SG_TOR_PHASE_RELAY_CONNECT] = 78, [SG_TOR_PHASE_RECONNECTING] = 78,
-};
+/* #105/#135: the measured phase times (sg_tor_eta.c; cold since #135: cold
+ * starts under load, #134 B and E). */
+#define s_eta_warm_ds (sgtor_eta_table(true))
+#define s_eta_cold_ds (sgtor_eta_table_cold(atomic_load(&s_cold_quiet) == 1))
 
 /* Seconds to READY for `phase`, entered `in_ms` ago; a warm start (stored
  * directory) uses the warm table, and the cold one for a phase it has no
@@ -325,6 +325,73 @@ static uint16_t eta(uint8_t phase, bool warm, uint32_t in_ms, uint8_t *basis)
     return (uint16_t)((left + 9) / 10);
 }
 
+/* #133: the expected compressed consensus, in KiB (#110: 758,951 B on the desk board); #137: the response body's own bytes. */
+#define SGTOR_ETA_CONSENSUS_KIB 742
+
+/* #133: the estimate revised from the phase's progress (sg_tor_eta.c). */
+static uint16_t eta_progress(uint8_t phase, bool warm, uint32_t in_ms, const sgtor_raw_t *r, sg_tor_eta_t *e)
+{
+    /* #139: blocked while Arti retries by itself: the phase it blocked in, begun again at the block. */
+    unsigned why = atomic_load(&s_blocked);
+    if (phase == SG_TOR_PHASE_BLOCKED && (why == SG_TOR_BLOCKED_DIR_EXPIRED || why == SG_TOR_BLOCKED_FAILED)) {
+        uint8_t rp = sgtor_eta_retry_phase((uint8_t)atomic_load(&s_phase_before_block));
+        if (rp < SG_TOR_PHASE_COUNT) {
+            uint16_t s = eta_progress(rp, warm, in_ms, r, e);
+            if (s != SG_TOR_ETA_UNKNOWN) e->uncertain = 1;
+            return s;
+        }
+    }
+    uint8_t basis;
+    uint16_t old = eta(phase, warm, in_ms, &basis);
+    e->eta_basis = basis;
+    e->uncertain = 0;
+    e->phase_permille = 0xFFFF;
+    if (old == SG_TOR_ETA_UNKNOWN || phase == SG_TOR_PHASE_READY || phase == SG_TOR_PHASE_DIR_UPDATE) return old;
+    const uint16_t *t = basis == SG_TOR_ETA_WARM ? s_eta_warm_ds : s_eta_cold_ds;
+    uint16_t ds = t[phase], next = 0;
+    for (unsigned p = phase + 1u; p <= SG_TOR_PHASE_RELAY_CONNECT; p++)
+        if (t[p] && t[p] < ds) { next = t[p]; break; }
+    int32_t done = -1, total = 0;
+    if (phase == SG_TOR_PHASE_DIR_CONSENSUS) {
+        done = (int32_t)(r->pad2 - atomic_load(&s_rx_kib_at_phase));
+        total = SGTOR_ETA_CONSENSUS_KIB;
+        /* #137: the body's rate picks the cold table (the first known rate, kept for the start). */
+        if (basis == SG_TOR_ETA_COLD && atomic_load(&s_cold_quiet) < 0) {
+            int q = sgtor_eta_quiet(done, in_ms);
+            if (q >= 0) {
+                atomic_store(&s_cold_quiet, q);
+                t = s_eta_cold_ds;
+                ds = t[phase];
+                next = 0;
+                for (unsigned p = phase + 1u; p <= SG_TOR_PHASE_RELAY_CONNECT; p++)
+                    if (t[p] && t[p] < ds) { next = t[p]; break; }
+            }
+        }
+    } else if ((phase == SG_TOR_PHASE_DIR_CERTS || phase == SG_TOR_PHASE_DIR_MICRODESCS) && r->stage_total > 0) {
+        done = (int32_t)r->stage_done;
+        total = (int32_t)r->stage_total;
+    }
+    uint8_t by_progress = 0;
+    /* #137: the consensus phase's figure is the response body's own bytes (#135: every channel's, the floor). */
+    uint8_t flags = phase == SG_TOR_PHASE_DIR_CONSENSUS ? SGTOR_ETA_BODY : 0;
+    uint16_t s = sgtor_eta_calc(ds, next, in_ms, done, total, flags, &e->uncertain, &by_progress, &e->phase_permille);
+    if (by_progress) e->eta_basis = SG_TOR_ETA_PROGRESS;
+    return s;
+}
+
+void simplego_tor_status_eta(sg_tor_eta_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    sgtor_raw_t r;
+    raw_now(&r);
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    uint32_t in_ms = now - atomic_load(&s_phase_since_ms);
+    out->version = SG_TOR_ETA_VERSION;
+    out->phase = (uint8_t)atomic_load(&s_phase);
+    out->eta_s = eta_progress(out->phase, atomic_load(&s_dir_stored), in_ms, &r, out);
+}
+
 void simplego_tor_status_public_v2(sg_tor_status_public_v2_t *out)
 {
     if (!out) return;
@@ -335,7 +402,15 @@ void simplego_tor_status_public_v2(sg_tor_status_public_v2_t *out)
     out->version = SG_TOR_STATUS_PUBLIC_V2_VERSION;
     uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     uint32_t in_ms = now - atomic_load(&s_phase_since_ms);
-    out->eta_s = eta(v1.phase, atomic_load(&s_dir_stored), in_ms, &out->eta_basis);
+    /* #133: the same estimate as simplego_tor_status_eta (revised from the
+     * phase's progress); the basis stays warm or cold here (v2's values). */
+    sgtor_raw_t r;
+    raw_now(&r);
+    sg_tor_eta_t e;
+    uint8_t basis;
+    (void)eta(v1.phase, atomic_load(&s_dir_stored), in_ms, &basis);
+    out->eta_s = eta_progress(v1.phase, atomic_load(&s_dir_stored), in_ms, &r, &e);
+    out->eta_basis = basis;
 }
 
 /* #105: new circuits (simplego_tor_start.h). */

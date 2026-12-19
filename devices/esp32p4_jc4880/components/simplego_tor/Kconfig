@@ -45,15 +45,102 @@ menu "SimpleGo Tor"
             allocation failure. Measured lowest passing values on the desk board
             (#103): warm 12 MiB, cold 17 MiB.
 
+    config SIMPLEGO_TOR_REGION_BYTES
+        int "Size of Tor's region, in bytes (simplego_tor_set_arena)"
+        range 2097152 33554432
+        default 8000000
+        help
+            #130: the size a device gives simplego_tor_set_arena() (the same
+            value as SIMPLEGO_TOR_ARENA_MIN_BYTES). The region holds all of
+            Tor: its Rust heap of every size, its C heap and the stacks of its
+            threads; nothing of Tor's comes from the device's heaps. 8,000,000
+            B: Tor's peak measured in the region plus its margin,
+            docs/engineering/130-one-region-results.md. The component does not
+            reserve the region itself; the device takes it at boot (one block
+            of its PSRAM heap) and passes this size.
+
+    config SIMPLEGO_TOR_REGION_LARGE_BYTES
+        int "Large place at the start of Tor's region, in bytes (0: none)"
+        range 0 16777216
+        default 0
+        help
+            #133: a part of the region, at its start, kept for Tor's requests
+            of 256 KiB or more (a heap of its own). Small requests go to the
+            rest of the region; each side falls back to the other before a
+            request is refused, so the region holds as much as without it.
+            Lab only, for a board comparison: on the host it did not keep
+            large requests from being refused once the small side was full;
+            #133 removed the large requests at their source instead. 0
+            (default): the region as in #131.
+            docs/engineering/133-region-clean-results.md, section 1.3.
+
+    config SIMPLEGO_TOR_ZONES_141
+        bool "Two zones in Tor's region (lab)"
+        default n
+        help
+            #141: the region (its length unchanged) as two heaps of Tor's own
+            bits: a large zone at its start (PID6) for requests of
+            SIMPLEGO_TOR_ZONE_MIN_BYTES or more, a small zone (PID7) for the
+            rest, Tor's stacks, mutexes, condvars and the card's DMA buffers.
+            A zone that cannot serve a request hands it to the other
+            (counted); a request is refused only when neither can. Lab only
+            until the board has proven it.
+            docs/engineering/141-zones-tags-leak-results.md, section 2.
+
+    config SIMPLEGO_TOR_ZONE_LARGE_BYTES
+        int "Large zone, in bytes"
+        depends on SIMPLEGO_TOR_ZONES_141
+        range 262144 16777216
+        default 5500000
+
+    config SIMPLEGO_TOR_ZONE_MIN_BYTES
+        int "Requests of this size or more go to the large zone"
+        depends on SIMPLEGO_TOR_ZONES_141
+        range 4096 1048576
+        default 65536
+
+    config SIMPLEGO_TOR_TAGS_141
+        bool "Caller tags of large requests and leftover tags (lab)"
+        default n
+        help
+            #141: every request of 64 KiB or more in the region is tagged with
+            code addresses from its caller's stack, its size and lifetime; the
+            blocks a start leaves after its stop are listed by caller. Rows
+            only (desk lab); costs a stack scan per region request while on.
+
+    config SIMPLEGO_TOR_LABELS_145
+        bool "Activity labels of region blocks (lab)"
+        default n
+        help
+            #145: Tor's code names its current activity per thread at its phase
+            boundaries (download, decode, parse, netdir build, refresh apply,
+            netdir swap, save, compact, store, circuit, start); every region
+            block carries the activity that made it. Per activity: requests,
+            bytes, live blocks and bytes, peak, what it held at the region's
+            peak, refusals and their sizes; after a stop the live figures are
+            what the start left. Rows only (desk lab); a hash table of 512 KiB
+            in the device's PSRAM outside the region, one probe per request.
+            Replaces SIMPLEGO_TOR_TAGS_141 in the lab image.
+
+    config SIMPLEGO_TOR_STACKS_133
+        bool "Tor's thread stacks at the sizes of #133 (lab)"
+        default n
+        help
+            #133: tor-main 16 KiB (#135: 20 KiB), tor-dirpre 36 KiB, tor-dirsnap 36 KiB (the
+            larger of twice #132's high-water marks and #115's ratio of 2.62,
+            rounded up to 4 KiB, never below 12 KiB; the runtime's 200 KiB
+            unchanged). Off
+            (default): the sizes as before (48 KiB each). Lab only until a
+            board series has proven them (#115: a stack cut caused a boot
+            loop).
+
     config SIMPLEGO_TOR_ARENA_THRESHOLD_KB
-        int "Allocations of Tor from this size on go to the arena, in KiB"
+        int "Allocations of Tor from this size on go to the arena, in KiB (no effect since #130)"
         range 256 16384
         default 1024
         help
-            Only with a region from simplego_tor_set_arena(): every Tor
-            allocation of at least this size is made in the region, never in
-            the normal heap; smaller ones stay in the normal PSRAM heap. Without
-            a region this has no effect.
+            #113/#114 only. Since #130 every allocation of Tor is made in the
+            region whatever its size; this value is not used.
 
     config SIMPLEGO_TOR_TASK_PRIORITY
         int "FreeRTOS priority of Tor's threads"

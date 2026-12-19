@@ -1,12 +1,12 @@
 # simplego_tor (copy)
 
-The Tor transport of the Native Tor team, copied unchanged for the Phone build (Phone 19t; 0.115.0 since Phone 19v; 0.117.0 since Phone 19w; 0.122.0 since Phone 19x; 0.127.0 since Phone 19z).
+The Tor transport of the Native Tor team, copied unchanged for the Phone build (Phone 19t; 0.115.0 since Phone 19v; 0.117.0 since Phone 19w; 0.122.0 since Phone 19x; 0.127.0 since Phone 19z; 0.145.0 since Phone 19z5).
 
-- Source: `IT-and-MORE-Systems/arti-esp32p4`, `components/simplego_tor` at `a7a4740e` (merge of #41, archive 0.127.0, microdescriptor responses through the card, two card files at most)
+- Source: `IT-and-MORE-Systems/arti-esp32p4`, `components/simplego_tor` at `e8064350` (main after PR #43, archive 0.145.0: one 8,000,000 B region for all of Tor, region wipe, link wraps, revised ETA, save gate)
   (C side, Kconfig, headers, platform layer, `profiles/phone.defaults`, `prebuilt/archive.cmake`).
   Not copied: `rust/` and `test/` (the archive is prebuilt).
-- Archive: `prebuilt/libsimplego_tor-0.127.0-esp32p4-idf6.1.1.a`, SHA-256
-  `bb76df66d4a1853bfa228049da9c966ff19524e619cbcdae75ab555946c35863`, 65,186,582 B, not in git
+- Archive: `prebuilt/libsimplego_tor-0.145.0-esp32p4-idf6.1.1.a`, SHA-256
+  `070bbbcdc7b12c668613f35509b14a8fbf881c1882378d83145f187764c0ef26`, 65,392,514 B, not in git
   (`prebuilt/*.a`): take it from the Native Tor team's handover next to the pin and put it here.
   `CMakeLists.txt` refuses any file whose SHA-256 differs from `prebuilt/archive.cmake`.
 - Guide: `docs/integration-phone.md` of the same repository.

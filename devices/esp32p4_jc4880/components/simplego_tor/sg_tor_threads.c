@@ -7,7 +7,8 @@
  * CPU 0 long enough for the task watchdog. sgtor_thread_next() is called by the
  * archive right before it spawns a thread: the thread gets its own name,
  * CONFIG_SIMPLEGO_TOR_TASK_PRIORITY, CONFIG_SIMPLEGO_TOR_TASK_CORE (-1: no
- * affinity) and a PSRAM stack; threads it spawns inherit that.
+ * affinity) and a PSRAM stack; threads it spawns inherit that. #130: with a
+ * region (simplego_tor_set_arena) the stack comes from the region.
  *
  * sgtor_stdio_write(): the archive's builds send every libc write() of the
  * archive here (objcopy --redefine-sym write=sgtor_stdio_write). A failed
@@ -39,6 +40,10 @@
 #define CONFIG_SIMPLEGO_TOR_TASK_CORE -1
 #endif
 
+/* #130: with a region the stacks come from it (sg_tor_arena.c). */
+extern uint32_t sgtor_heap_caps(void);
+extern void sgtor_region_thread_name(const char *name);
+
 void sgtor_thread_next(const char *name, size_t stack)
 {
     esp_pthread_cfg_t cfg = esp_pthread_get_default_config();
@@ -47,7 +52,8 @@ void sgtor_thread_next(const char *name, size_t stack)
     cfg.prio = CONFIG_SIMPLEGO_TOR_TASK_PRIORITY;
     cfg.pin_to_core = CONFIG_SIMPLEGO_TOR_TASK_CORE < 0 ? tskNO_AFFINITY : CONFIG_SIMPLEGO_TOR_TASK_CORE;
     cfg.inherit_cfg = true;
-    cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    cfg.stack_alloc_caps = sgtor_heap_caps();
+    sgtor_region_thread_name(name);
     (void)esp_pthread_set_cfg(&cfg);
 }
 

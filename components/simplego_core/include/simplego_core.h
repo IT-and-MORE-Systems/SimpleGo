@@ -414,7 +414,8 @@ void sg_history_set_preview_filter(sg_preview_filter_t filter);
 int simplego_core_send_msg(int slot, const char *text, uint32_t ui_seq, const char *quote_id, bool forwarded);
 
 /** What the menus offer for a message as a batch carries it (any task;
- *  now: Unix s, as the history's times) */
+ *  now: Unix s, as the history's times). Phone 24b: a file's line takes
+ *  reactions too (sent ones once the contact has them). */
 bool sg_msg_can_edit(const history_message_t *m, int64_t now);
 bool sg_msg_can_delete_for_all(const history_message_t *m, int64_t now);
 bool sg_msg_can_react(const history_message_t *m);

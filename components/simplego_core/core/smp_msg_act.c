@@ -67,9 +67,18 @@ bool sg_msg_can_edit(const history_message_t *m, int64_t now)
     return sg_msg_can_delete_for_all(m, now) && !(m->flags & HISTORY_FLAG_FORWARDED);
 }
 
+/* Phone 24b: a file's line (an info record 'F', sent or received) is a chat
+ * message of its own in SimpleX (x.msg.new with the file): it takes
+ * reactions as a text does, by its shared message id */
+static bool file_rec(const history_message_t *m)
+{
+    return (m->flags & HISTORY_FLAG_INFO) && (m->flags & HISTORY_FLAG_INFO_REC) && m->text[0] == 'F' &&
+           !(m->flags & (HISTORY_FLAG_DELETED | HISTORY_FLAG_REMOVED));
+}
+
 bool sg_msg_can_react(const history_message_t *m)
 {
-    if (!m || !m->msg_id[0] || !plain(m)) return false;
+    if (!m || !m->msg_id[0] || !(plain(m) || file_rec(m))) return false;
     return m->direction == HISTORY_DIR_SENT ? own_sent(m) : true;
 }
 

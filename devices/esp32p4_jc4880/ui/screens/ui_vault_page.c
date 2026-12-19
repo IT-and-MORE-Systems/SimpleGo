@@ -17,6 +17,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "ui_menu.h"
 #include "ui_level2.h"
 #include "ui_home.h"
 #include "ui_apps.h"
@@ -101,14 +102,12 @@ static void pick_area(int what)
     ui_page_t *top = ui_nav_top();
     if (!top || ui_nav_busy()) return;
     s_pick_for = what;
-    lv_obj_t *s = ui_sheet(top->root, NULL, ui_str(what ? S_VP_NEW_FOLDER : S_VP_SELECT), ui_str(S_VP_PICK_AREA),
-                           NULL, false, NULL, NULL);
+    lv_obj_t *s = ui_menu(top->root, ui_str(what ? S_VP_NEW_FOLDER : S_VP_SELECT), ui_str(S_VP_PICK_AREA));
     for (int i = 0; i < 7; i++) {
         if (what == 1 && AREAS[i].area == SG_AREA_NOTES) continue;     /* notes have no folders of their own */
-        ui_sheet_option(s, ui_vault_area_name(AREAS[i].area), UI_SHEET_OUTLINE, area_picked,
-                        (void *)(intptr_t)AREAS[i].area);
+        ui_menu_item(s, &ui_img_lr_folder_44, ui_vault_area_name(AREAS[i].area), NULL, UI_MENU_CHEVRON, area_picked,
+                     (void *)(intptr_t)AREAS[i].area);
     }
-    ui_sheet_dim_closes(s);
 }
 
 static void act_select(lv_event_t *e)

@@ -24,6 +24,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "ui_menu.h"
 #include "widgets/ui_keyboard.h"
 #include "fonts/ui_fonts.h"
 #include "p4_files.h"
@@ -442,12 +443,13 @@ static void hold_node(lv_event_t *e)
     if (sg_files_get(id, &n) == SG_FILES_OK && !n.folder) {
         s_ctx_item = id;
         s_ctx_page = p->def;
-        lv_obj_t *s = ui_sheet(p->root, NULL, ui_str(S_VF_FILE_T), NULL, ui_str(S_VF_COPY_FOLDERS), false,
-                               ctx_copy_folders, NULL);
-        ui_sheet_hide_text(s);
-        ui_sheet_option(s, ui_str(S_VF_COPY_SPACE), UI_SHEET_OUTLINE, ctx_copy_space, NULL);
-        ui_sheet_option(s, ui_str(S_VF_SEVERAL), UI_SHEET_TEXT, ctx_several, NULL);
-        ui_sheet_dim_closes(s);
+        /* Phone 24b: the menu component (ui_menu.c) */
+        char sub[96];
+        item_sub(&n, sub, sizeof(sub));
+        lv_obj_t *s = ui_menu(p->root, n.name, sub);
+        ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_VF_COPY_FOLDERS), NULL, UI_MENU_CHEVRON, ctx_copy_folders, NULL);
+        ui_menu_item(s, &ui_img_lr_space_44, ui_str(S_VF_COPY_SPACE), NULL, UI_MENU_CHEVRON, ctx_copy_space, NULL);
+        ui_menu_item(s, &ui_img_lr_select_44, ui_str(S_VF_SEVERAL), NULL, 0, ctx_several, NULL);
         ESP_LOGI(TAG, "vault: a file's long press");
         return;
     }
@@ -1262,9 +1264,11 @@ static void folder_menu(lv_event_t *e)
     if (ui_nav_busy()) return;
     sg_files_node_t n;
     if (sg_files_get(c->parent, &n) != SG_FILES_OK) return;
-    lv_obj_t *s = ui_sheet(p->root, NULL, n.name, NULL, NULL, false, NULL, NULL);
-    ui_sheet_option(s, ui_str(S_RENAME), UI_SHEET_OUTLINE, folder_rename, (void *)(uintptr_t)c->parent);
-    ui_sheet_option(s, ui_str(S_DELETE), UI_SHEET_DANGER, folder_delete, (void *)(uintptr_t)c->parent);
+    lv_obj_t *s = ui_menu(p->root, n.name, NULL);
+    ui_menu_item(s, &ui_img_lr_pencil_44, ui_str(S_RENAME), NULL, 0, folder_rename, (void *)(uintptr_t)c->parent);
+    ui_menu_group(s);
+    ui_menu_item(s, &ui_img_lr_trash_danger_44, ui_str(S_DELETE), NULL, UI_MENU_DANGER_ROW, folder_delete,
+                 (void *)(uintptr_t)c->parent);
 }
 
 /* ======================================================================

@@ -589,7 +589,8 @@ static bool eta_used_up(const p4_tor_view_t *v, bool est, int64_t now)
         s_t.eta_val = v->remaining_s;
         s_t.eta_t0 = now;
     }
-    return v->remaining_s == 0 || now - s_t.eta_t0 >= LONGER_US;
+    /* Phone 19z5: only when Tor itself calls the estimate uncertain */
+    return v->uncertain && (v->remaining_s == 0 || now - s_t.eta_t0 >= LONGER_US);
 }
 
 static void finish_async(void *arg);

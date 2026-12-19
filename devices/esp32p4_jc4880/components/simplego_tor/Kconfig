@@ -122,6 +122,18 @@ menu "SimpleGo Tor"
             in the device's PSRAM outside the region, one probe per request.
             Replaces SIMPLEGO_TOR_TAGS_141 in the lab image.
 
+    config SIMPLEGO_TOR_GENS_150
+        bool "Generation tags of region blocks (lab)"
+        depends on SIMPLEGO_TOR_LABELS_145
+        default n
+        help
+            #150: every region block also carries the start that made it. The
+            label table is kept across starts (only the per-activity figures
+            restart), so after a stop the board lists the live blocks by the
+            start that made them and their activity: which earlier start's
+            blocks survive, and under which label they were made. Rows only
+            (desk lab); another 256 KiB of the device's PSRAM outside the region.
+
     config SIMPLEGO_TOR_STACKS_133
         bool "Tor's thread stacks at the sizes of #133 (lab)"
         default n

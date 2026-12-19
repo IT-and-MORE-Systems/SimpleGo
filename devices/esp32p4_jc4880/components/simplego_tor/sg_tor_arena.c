@@ -54,6 +54,7 @@
  */
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "sdkconfig.h"
@@ -1524,14 +1525,32 @@ size_t sgtor_leak_groups(sgtor_leak_group_t *out, size_t max, uint32_t *total, u
 typedef struct {
     uint32_t req, kib, live_n, live_b, peak_b, at_peak_b, refused, refused_max;
 } sgtor_label_row_t;
+/* #150: generation tags (lab, Kconfig SIMPLEGO_TOR_GENS_150, with labels):
+ * every region block also carries the start that made it (1 for the first
+ * start of the boot, 0 before it). The label table is no longer cleared at a
+ * start, only its per-activity figures: a block of an earlier start keeps its
+ * activity and its start, and the board lists after a stop which starts'
+ * blocks survive, under which activity they were made. Another 256 KiB of the
+ * device's PSRAM outside the region. */
+#ifndef CONFIG_SIMPLEGO_TOR_GENS_150
+#define CONFIG_SIMPLEGO_TOR_GENS_150 0
+#endif
+#define SGTOR_GENS (CONFIG_SIMPLEGO_TOR_LABELS_145 && CONFIG_SIMPLEGO_TOR_GENS_150)
+/* One group of live blocks: the start that made them, their activity, count and bytes. */
+typedef struct { uint32_t gen, act, n, bytes; } sgtor_gen_row_t;
 #if CONFIG_SIMPLEGO_TOR_LABELS_145
 static __thread uint8_t label_cur;   /* the calling thread's activity (0: none set) */
+static atomic_uint label_gen;        /* #150: the current start (0 before the first) */
 static struct sgtor_labels {
     atomic_uint req[SGTOR_LABELS], kib[SGTOR_LABELS], live_n[SGTOR_LABELS], live_b[SGTOR_LABELS], peak_b[SGTOR_LABELS];
     atomic_uint at_peak_b[SGTOR_LABELS], refused[SGTOR_LABELS], refused_max[SGTOR_LABELS];
     atomic_uint lost, unknown_free, rlog_n;
+    atomic_uint old_free;                 /* #150: frees of blocks of an earlier start (found by their tag) */
     atomic_uint rlog[SGTOR_LABEL_RLOG];   /* refused request: size << 4 | activity */
     atomic_uint tab[SGTOR_LABEL_SLOTS];   /* 0 empty, 1 gone, else key << 8 | activity */
+#if SGTOR_GENS
+    atomic_ushort gen[SGTOR_LABEL_SLOTS]; /* #150: the start that made the slot's block */
+#endif
 } *LB;
 
 uint8_t sgtor_label_set(uint8_t a)
@@ -1560,6 +1579,10 @@ static void label_made(void *p)
         atomic_uint *e = &LB->tab[(h + i) & (SGTOR_LABEL_SLOTS - 1u)];
         unsigned v = atomic_load_explicit(e, memory_order_relaxed);
         if ((v == 0 || v == 1) && atomic_compare_exchange_strong(e, &v, (k << 8) | a)) {
+#if SGTOR_GENS
+            atomic_store_explicit(&LB->gen[(h + i) & (SGTOR_LABEL_SLOTS - 1u)],
+                                  (unsigned short)atomic_load_explicit(&label_gen, memory_order_relaxed), memory_order_relaxed);
+#endif
             atomic_fetch_add_explicit(&LB->live_n[a], 1, memory_order_relaxed);
             unsigned live = atomic_fetch_add_explicit(&LB->live_b[a], sz, memory_order_relaxed) + sz;
             unsigned m = atomic_load_explicit(&LB->peak_b[a], memory_order_relaxed);
@@ -1579,6 +1602,15 @@ static void label_gone(void *p)
         if (v == 0) break;
         if (v != 1 && (v >> 8) == k && atomic_compare_exchange_strong(e, &v, 1u)) {
             unsigned a = v & 0xffu;
+#if SGTOR_GENS
+            unsigned short g = atomic_load_explicit(&LB->gen[(h + i) & (SGTOR_LABEL_SLOTS - 1u)], memory_order_relaxed);
+            if (g != (unsigned short)atomic_load_explicit(&label_gen, memory_order_relaxed)) {
+                /* made by an earlier start: this start's figures never counted it */
+                atomic_fetch_add(&LB->old_free, 1);
+                atomic_fetch_add(&LB->unknown_free, 1);   /* as #145 counted it */
+                return;
+            }
+#endif
             uint32_t sz = (uint32_t)heap_caps_get_allocated_size(p);
             atomic_fetch_sub_explicit(&LB->live_n[a], 1, memory_order_relaxed);
             unsigned b = atomic_load_explicit(&LB->live_b[a], memory_order_relaxed);
@@ -1606,8 +1638,14 @@ static void label_peak(void)
 }
 static void labels_begin(void)
 {
+    atomic_fetch_add(&label_gen, 1);
     if (!LB) return;
+#if SGTOR_GENS
+    /* #150: the figures restart; the table (and every block's start) stays. */
+    memset(LB, 0, offsetof(struct sgtor_labels, tab));
+#else
     memset(LB, 0, sizeof *LB);
+#endif
 }
 #else
 uint8_t sgtor_label_set(uint8_t a) { (void)a; return 0; }
@@ -1636,6 +1674,44 @@ int sgtor_label_row(unsigned a, sgtor_label_row_t *out)
     return 1;
 #else
     (void)a; (void)out;
+    return 0;
+#endif
+}
+/* #150: the region's live blocks grouped by the start that made them and
+ * their activity (at most `max` groups, oldest start first in table order is
+ * not promised); misc = [current start, live blocks followed, frees of blocks
+ * of earlier starts since this start, groups that did not fit]. Returns the
+ * groups written; 0 with generation tags off. Read it while Tor is stopped
+ * (or accept a moving picture): it walks the 128 Ki slots. */
+size_t sgtor_label_gens(sgtor_gen_row_t *out, size_t max, uint32_t misc[4])
+{
+    misc[0] = misc[1] = misc[2] = misc[3] = 0;
+#if SGTOR_GENS
+    if (!LB || !out) return 0;
+    misc[0] = atomic_load(&label_gen);
+    misc[2] = atomic_load(&LB->old_free);
+    size_t k = 0;
+    for (uint32_t i = 0; i < SGTOR_LABEL_SLOTS; i++) {
+        unsigned v = atomic_load_explicit(&LB->tab[i], memory_order_relaxed);
+        if (v <= 1) continue;
+        uint32_t g = atomic_load_explicit(&LB->gen[i], memory_order_relaxed), a = v & 0xffu;
+        uint32_t key = v >> 8;
+        void *p = (void *)(R.lo + ((uintptr_t)(key - 2u) << 2));
+        uint32_t sz = (uint32_t)heap_caps_get_allocated_size(p);
+        misc[1]++;
+        size_t j = 0;
+        while (j < k && !(out[j].gen == g && out[j].act == a)) j++;
+        if (j == k) {
+            if (k == max) { misc[3]++; continue; }
+            out[k].gen = g; out[k].act = a; out[k].n = 0; out[k].bytes = 0;
+            k++;
+        }
+        out[j].n++;
+        out[j].bytes += sz;
+    }
+    return k;
+#else
+    (void)out; (void)max;
     return 0;
 #endif
 }

@@ -1,5 +1,5 @@
 /* Phone 19d, v2 since Phone 19g, updated in Phone 19z5: a copy of the Native Tor chat's
- * status interface, from arti-esp32p4 at e8064350 (archive 0.145.0,
+ * status interface, from arti-esp32p4 at 74cad205 (archive 0.150.0,
  * components/simplego_tor/include/simplego_tor_status.h), unchanged below this comment.
  * Builds without the Tor component need it (the component's own header
  * is the same file); keep both in step. */

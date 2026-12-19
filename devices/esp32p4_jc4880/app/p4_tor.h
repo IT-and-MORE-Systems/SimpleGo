@@ -29,6 +29,7 @@
 typedef struct {
     sg_tor_status_public_v2_t pub;  /* PUBLIC class only */
     int32_t remaining_s;            /* estimated seconds to ready, -1: no estimate */
+    bool uncertain;                 /* Phone 19z5: Tor's estimate is rough (past its measured time or an early rate) */
     bool sim;                       /* from the test simulator */
 } p4_tor_view_t;
 
@@ -44,12 +45,12 @@ bool p4_tor_view(p4_tor_view_t *out);
 
 /** Once at boot, before the first simplego_core_init() */
 void p4_tor_init(void);
-/** Phone 19v: Tor's PSRAM region (SIMPLEGO_TOR_ARENA_MIN_BYTES, 7 MiB),
+/** Phone 19v: Tor's PSRAM region (SIMPLEGO_TOR_ARENA_MIN_BYTES, 8,000,000 B),
  *  reserved at boot right after the shared block, only when the stored
  *  mode is TOR_STRICT; false if not reserved. Handed to Tor with
  *  simplego_tor_set_arena() before its first start. */
 bool p4_tor_region_reserve(void);
-#define P4_TOR_REGION_BYTES 7340032u    /* SIMPLEGO_TOR_ARENA_MIN_BYTES */
+#define P4_TOR_REGION_BYTES 8000000u    /* SIMPLEGO_TOR_ARENA_MIN_BYTES (Kconfig SIMPLEGO_TOR_REGION_BYTES) */
 bool p4_tor_region(void **base, size_t *len);
 /** Test builds: the region's figures (simplego_tor_arena_stats), numbers only */
 void p4_tor_arena_log(void);

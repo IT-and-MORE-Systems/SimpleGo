@@ -1,9 +1,8 @@
-/* Phone 19d, v2 since Phone 19g: a copy of the Native Tor chat's status
- * interface, from arti-esp32p4 at 426b311, the last change of this file in
- * archive 0.105.1 (components/simplego_tor/include/simplego_tor_status.h),
- * unchanged below this comment. The P4 reads the PUBLIC v2 snapshot and,
- * unlocked, the UNLOCKED v2 one (p4_tor.c). Remove this copy when the Tor
- * component is linked: its own header replaces it. */
+/* Phone 19d, v2 since Phone 19g, updated in Phone 19z5: a copy of the Native Tor chat's
+ * status interface, from arti-esp32p4 at e8064350 (archive 0.145.0,
+ * components/simplego_tor/include/simplego_tor_status.h), unchanged below this comment.
+ * Builds without the Tor component need it (the component's own header
+ * is the same file); keep both in step. */
 /**
  * simplego_tor_status.h - what Tor does, for the device's screens (#096)
  *
@@ -127,6 +126,8 @@ typedef enum {
     SG_TOR_ETA_NONE = 0,       /* no estimate (eta_s is SG_TOR_ETA_UNKNOWN) */
     SG_TOR_ETA_WARM,           /* from the measured phase times of warm starts */
     SG_TOR_ETA_COLD,           /* from the measured phase times of cold starts */
+    SG_TOR_ETA_PROGRESS,       /* #133: the phase's rest from its progress so far
+                                * (simplego_tor_status_eta only; v2 keeps WARM or COLD) */
 } sg_tor_eta_basis_t;
 
 /** #105: eta_s when there is no estimate: Tor off, waiting for the network
@@ -221,6 +222,28 @@ void simplego_tor_status_public(sg_tor_status_public_t *out);
 /** #105: fill the PUBLIC snapshot, v2 (with the estimate). Any task; cheap. */
 void simplego_tor_status_public_v2(sg_tor_status_public_v2_t *out);
 
+/** #133: the estimate to READY with its basis and an "uncertain" flag. PUBLIC
+ *  (may be shown on a locked device). eta_s is the same value as v2's, which
+ *  since #133 is revised inside a phase from real progress: the consensus's
+ *  kilobytes received against its expected size, certificates and
+ *  microdescriptors fetched against needed; once a phase runs past its
+ *  measured time without progress figures the estimate grows with the
+ *  overrun. It never stands still while the phase goes on. uncertain = 1:
+ *  past the measured time, or from an early rate (under 20 % progress): a
+ *  display should say "about" or show no number. */
+#define SG_TOR_ETA_VERSION 1
+typedef struct {
+    uint16_t version;          /* SG_TOR_ETA_VERSION */
+    uint8_t  phase;            /* sg_tor_phase_t */
+    uint8_t  eta_basis;        /* sg_tor_eta_basis_t (PROGRESS when revised from progress) */
+    uint16_t eta_s;            /* seconds to READY, or SG_TOR_ETA_UNKNOWN */
+    uint8_t  uncertain;        /* 1: the estimate is rough (see above) */
+    uint8_t  reserved;         /* 0 */
+    uint16_t phase_permille;   /* the phase's progress, 0..1000, or 0xFFFF: none */
+    uint16_t reserved2;        /* 0 */
+} sg_tor_eta_t;
+void simplego_tor_status_eta(sg_tor_eta_t *out);
+
 /** Fill the UNLOCKED snapshot. Any task; cheap. The caller decides that
  *  the device is unlocked. */
 void simplego_tor_status_unlocked(sg_tor_status_unlocked_t *out);
@@ -229,7 +252,9 @@ void simplego_tor_status_unlocked(sg_tor_status_unlocked_t *out);
  *  that the device is unlocked. */
 void simplego_tor_status_unlocked_v2(sg_tor_status_unlocked_v2_t *out);
 
-/** One callback for phase changes (NULL removes it). */
+/** One callback for phase changes (NULL removes it). With
+ * CONFIG_SIMPLEGO_TOR_STATUS_STACK_PSRAM (default off) it runs on a PSRAM stack and
+ * must not write flash or NVS. */
 void simplego_tor_status_set_callback(sg_tor_phase_cb_t cb, void *ctx);
 
 /** The device reports its link (PHY, cable) and its type. The address

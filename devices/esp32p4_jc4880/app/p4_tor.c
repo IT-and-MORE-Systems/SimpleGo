@@ -97,7 +97,7 @@ static void rebuild_follow(uint8_t phase)
  * estimate whose basis is known (warm or cold measurements) */
 static int32_t eta_of(const sg_tor_status_public_v2_t *p)
 {
-    bool known = p->eta_basis == SG_TOR_ETA_WARM || p->eta_basis == SG_TOR_ETA_COLD;
+    bool known = p->eta_basis == SG_TOR_ETA_WARM || p->eta_basis == SG_TOR_ETA_COLD || p->eta_basis == SG_TOR_ETA_PROGRESS;
     return known && p->eta_s != SG_TOR_ETA_UNKNOWN ? (int32_t)p->eta_s : -1;
 }
 
@@ -365,6 +365,7 @@ bool p4_tor_view(p4_tor_view_t *out)
             out->pub.eta_basis = SG_TOR_ETA_NONE;
         }
         out->remaining_s = eta_of(&out->pub);
+        out->uncertain = true;
         rebuild_follow(out->pub.phase);
         return true;
     }
@@ -387,7 +388,13 @@ bool p4_tor_view(p4_tor_view_t *out)
     }
 #endif
     simplego_tor_status_public_v2(&out->pub);
+    /* Phone 19z5: the estimate revised from the phase's real progress (#133) with its "uncertain" flag */
+    sg_tor_eta_t eta = {0};
+    simplego_tor_status_eta(&eta);
+    out->pub.eta_s = eta.eta_s;
+    out->pub.eta_basis = eta.eta_basis;
     out->remaining_s = eta_of(&out->pub);
+    out->uncertain = eta.uncertain != 0;
     rebuild_follow(out->pub.phase);
     return true;
 }
@@ -868,12 +875,18 @@ static void ctl_task(void *arg)
             }
             s_tor_started = false;
             ESP_LOGI(TAG, "Tor stopped (rc %d) in %lld ms", rc, (long long)((esp_timer_get_time() - t0) / 1000));
-            /* nothing of Tor points into the region any more: zero it as the
-             * shared block */
+            /* Phone 19z5: the region is a heap with its own records now: Tor's
+             * wipe zeroes every free byte and checks itself (never memset) */
             if (rc == 0 && s_arena_set && s_region) {
                 int64_t z = esp_timer_get_time();
-                memset(s_region, 0, s_region_len);
-                ESP_LOGI(TAG, "Tor region zeroed in %lld ms", (long long)((esp_timer_get_time() - z) / 1000));
+                simplego_tor_region_wipe_t w;
+                memset(&w, 0, sizeof(w));
+                esp_err_t wr = simplego_tor_region_wipe(&w);
+                ESP_LOGI(TAG, "Tor region wipe %s in %lld ms: wiped %u, not_wiped %u, intact %u, left %u blocks / %u B, "
+                         "threads_alive %u, escaped_live %u", wr == ESP_OK ? "ok" : esp_err_to_name(wr),
+                         (long long)((esp_timer_get_time() - z) / 1000), (unsigned)w.wiped, (unsigned)w.not_wiped,
+                         (unsigned)w.intact, (unsigned)w.left_blocks, (unsigned)w.left_bytes,
+                         (unsigned)w.threads_alive, (unsigned)w.escaped_live);
             }
         }
         xSemaphoreGive(s_ctl_done);
@@ -1322,6 +1335,12 @@ void p4_tor_init(void)
 #if P4_TOR_LINKED
     s_ctl_mu = xSemaphoreCreateMutex();
     s_ctl_done = xSemaphoreCreateBinary();
+    /* Phone 19z5: the region before Tor's init (its first blocks must land in
+     * it); p4_tor_region_reserve() took it at boot when the Tor App is active */
+    if (s_region && !lab_noregion() && !s_arena_set && simplego_tor_set_arena(s_region, s_region_len) == ESP_OK) {
+        s_arena_set = true;
+        ESP_LOGI(TAG, "Tor region handed over before init: %u KB", (unsigned)(s_region_len / 1024));
+    }
     /* the store (/sdcard/tor) and the start ceiling come from Kconfig */
     simplego_tor_init();
     /* Phone 19t: the leak counters from lwIP (sg_netleaks.h): a TCP connect

@@ -151,6 +151,20 @@ extern const uint8_t ui_img_lr_folder_44_z[3825];
 extern const uint8_t ui_img_lr_info_44_z[3899];
 extern const uint8_t ui_img_lr_info_40_z[3062];
 extern const uint8_t ui_img_lr_trash_44_z[3738];
+extern const uint8_t ui_img_lr_reply_44_z[3602];
+extern const uint8_t ui_img_lr_copy_44_z[3871];
+extern const uint8_t ui_img_lr_forward_44_z[3618];
+extern const uint8_t ui_img_lr_select_44_z[3999];
+extern const uint8_t ui_img_lr_space_44_z[3840];
+extern const uint8_t ui_img_lr_read_44_z[3630];
+extern const uint8_t ui_img_lr_unread_44_z[3745];
+extern const uint8_t ui_img_lr_person_44_z[3683];
+extern const uint8_t ui_img_lr_clear_44_z[3801];
+extern const uint8_t ui_img_lr_open_44_z[3572];
+extern const uint8_t ui_img_lr_settings_44_z[3760];
+extern const uint8_t ui_img_lr_power_44_z[3786];
+extern const uint8_t ui_img_lr_order_44_z[3834];
+extern const uint8_t ui_img_lr_trash_danger_44_z[3883];
 extern const uint8_t ui_img_doc_48_z[158];
 extern const uint8_t ui_img_mic_48_z[379];
 extern const uint8_t ui_img_lr_move_52_z[4393];
@@ -492,6 +506,20 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_lr_info_44, ui_img_lr_info_44_z, 3899 },
     { &ui_img_lr_info_40, ui_img_lr_info_40_z, 3062 },
     { &ui_img_lr_trash_44, ui_img_lr_trash_44_z, 3738 },
+    { &ui_img_lr_reply_44, ui_img_lr_reply_44_z, 3602 },
+    { &ui_img_lr_copy_44, ui_img_lr_copy_44_z, 3871 },
+    { &ui_img_lr_forward_44, ui_img_lr_forward_44_z, 3618 },
+    { &ui_img_lr_select_44, ui_img_lr_select_44_z, 3999 },
+    { &ui_img_lr_space_44, ui_img_lr_space_44_z, 3840 },
+    { &ui_img_lr_read_44, ui_img_lr_read_44_z, 3630 },
+    { &ui_img_lr_unread_44, ui_img_lr_unread_44_z, 3745 },
+    { &ui_img_lr_person_44, ui_img_lr_person_44_z, 3683 },
+    { &ui_img_lr_clear_44, ui_img_lr_clear_44_z, 3801 },
+    { &ui_img_lr_open_44, ui_img_lr_open_44_z, 3572 },
+    { &ui_img_lr_settings_44, ui_img_lr_settings_44_z, 3760 },
+    { &ui_img_lr_power_44, ui_img_lr_power_44_z, 3786 },
+    { &ui_img_lr_order_44, ui_img_lr_order_44_z, 3834 },
+    { &ui_img_lr_trash_danger_44, ui_img_lr_trash_danger_44_z, 3883 },
     { &ui_img_doc_48, ui_img_doc_48_z, 158 },
     { &ui_img_mic_48, ui_img_mic_48_z, 379 },
     { &ui_img_lr_move_52, ui_img_lr_move_52_z, 4393 },

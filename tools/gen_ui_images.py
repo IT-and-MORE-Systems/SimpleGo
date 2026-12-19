@@ -92,7 +92,7 @@ NEUTRAL = {
     'ui_img_lr_amber_96', 'ui_img_eye_amber_16', 'ui_img_chevron_14', 'ui_img_check_dark_16',
     'ui_img_sec_refresh_dark',
     # Phone 23: the menus' Delete is red on every accent
-    'ui_img_m20_trash',
+    'ui_img_m20_trash', 'ui_img_lr_trash_danger_44',
     # Phone 24: white glyphs, recoloured when they are placed (quick row, swipe arrow, ticks, shield arrow)
     'ui_img_q16_reply', 'ui_img_q16_react', 'ui_img_q16_edit', 'ui_img_q16_trash', 'ui_img_sw_reply_24',
     'ui_img_q_open_12', 'ui_img_tick1_14', 'ui_img_tick2_14',
@@ -1151,6 +1151,8 @@ TPL_ICONS = {
                '<path d="M8.6 10.2l6.2 6.2M12.5 19H20"/>',
 }
 MENU_RED = (0xF2, 0x64, 0x5A)      # Phone 23: the long-press menus' Delete
+MENU_DANGER = (0xE8, 0x85, 0x7B)   # Phone 24b: the danger row of every context menu
+MENU_DANGER_LIGHT = (0xFF, 0xD9, 0xD3)
 TPL_RING_BACK = (0x6B, 0x54, 0x18)
 TPL_RING_OFF = (0x4A, 0x3D, 0x16)
 
@@ -1580,6 +1582,9 @@ def write_c(name, img, fmt, accent=False):
 
 
 def main() -> int:
+    # Phone 24b: the menu rings use icons the template release defined
+    for k in ('spaces', 'm_read', 'm_person', 'm_unread', 'm_clear', 'north_east', 'order'):
+        ICONS.setdefault(k, TPL_ICONS[k])
     if len(sys.argv) != 2:
         print('usage: gen_ui_images.py FONT_DIR', file=sys.stderr)
         return 2
@@ -1765,6 +1770,22 @@ def main() -> int:
         ('ui_img_lr_info_44', leuchtring(44, 2, 'info', 20), 'ConvFileSheet: details'),
         ('ui_img_lr_info_40', leuchtring(40, 2, 'info_i', 20, 2.4), 'Viewer: details and metadata (Phone 18s)'),
         ('ui_img_lr_trash_44', leuchtring(44, 2, 'trash18', 20), 'ConvFileSheet: delete from this chat'),
+        # Phone 24b: the one context-menu component (ui_menu.c): every row has a Leuchtring 44
+        ('ui_img_lr_reply_44', leuchtring(44, 2, 'reply', 20), 'Menu: reply'),
+        ('ui_img_lr_copy_44', leuchtring(44, 2, 'copy', 20), 'Menu: copy'),
+        ('ui_img_lr_forward_44', leuchtring(44, 2, 'forward', 20), 'Menu: forward'),
+        ('ui_img_lr_select_44', leuchtring(44, 2, 'r_check', 20), 'Menu: select, choose several'),
+        ('ui_img_lr_space_44', leuchtring(44, 2, 'spaces', 20), 'Menu: add to Space'),
+        ('ui_img_lr_read_44', leuchtring(44, 2, 'm_read', 20), 'Menu: mark as read'),
+        ('ui_img_lr_unread_44', leuchtring(44, 2, 'm_unread', 20), 'Menu: mark as unread'),
+        ('ui_img_lr_person_44', leuchtring(44, 2, 'm_person', 20), 'Menu: contact info'),
+        ('ui_img_lr_clear_44', leuchtring(44, 2, 'm_clear', 20), 'Menu: clear history'),
+        ('ui_img_lr_open_44', leuchtring(44, 2, 'north_east', 20), 'Menu: open'),
+        ('ui_img_lr_settings_44', leuchtring(44, 2, 'settings', 20), 'Menu: settings'),
+        ('ui_img_lr_power_44', leuchtring(44, 2, 'sec_power', 20, centre=True), 'Menu: activate, deactivate'),
+        ('ui_img_lr_order_44', leuchtring(44, 2, 'order', 20), 'Menu: order'),
+        ('ui_img_lr_trash_danger_44', leuchtring(44, 2, 'trash18', 20, tone=(MENU_DANGER, MENU_DANGER_LIGHT)),
+         'Menu: the danger row (delete, remove)'),
         ('ui_img_doc_48', plain_icon('document', 48, GOLD_SOFT, 1.6), 'FileDetail: a file'),
         ('ui_img_mic_48', plain_icon('mic', 48, GOLD_SOFT, 1.6), 'FileDetail: a voice message'),
         ('ui_img_lr_move_52', leuchtring(52, 2.5, 'folder_move', 22), 'FileDetail, VaultSelect: move'),

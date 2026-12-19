@@ -200,6 +200,20 @@ extern lv_image_dsc_t ui_img_lr_folder_44;   /* 72x72, ConvFileSheet: save to an
 extern lv_image_dsc_t ui_img_lr_info_44;   /* 72x72, ConvFileSheet: details (accent) */
 extern lv_image_dsc_t ui_img_lr_info_40;   /* 68x68, Viewer: details and metadata (Phone 18s) (accent) */
 extern lv_image_dsc_t ui_img_lr_trash_44;   /* 72x72, ConvFileSheet: delete from this chat (accent) */
+extern lv_image_dsc_t ui_img_lr_reply_44;   /* 72x72, Menu: reply (accent) */
+extern lv_image_dsc_t ui_img_lr_copy_44;   /* 72x72, Menu: copy (accent) */
+extern lv_image_dsc_t ui_img_lr_forward_44;   /* 72x72, Menu: forward (accent) */
+extern lv_image_dsc_t ui_img_lr_select_44;   /* 72x72, Menu: select, choose several (accent) */
+extern lv_image_dsc_t ui_img_lr_space_44;   /* 72x72, Menu: add to Space (accent) */
+extern lv_image_dsc_t ui_img_lr_read_44;   /* 72x72, Menu: mark as read (accent) */
+extern lv_image_dsc_t ui_img_lr_unread_44;   /* 72x72, Menu: mark as unread (accent) */
+extern lv_image_dsc_t ui_img_lr_person_44;   /* 72x72, Menu: contact info (accent) */
+extern lv_image_dsc_t ui_img_lr_clear_44;   /* 72x72, Menu: clear history (accent) */
+extern lv_image_dsc_t ui_img_lr_open_44;   /* 72x72, Menu: open (accent) */
+extern lv_image_dsc_t ui_img_lr_settings_44;   /* 72x72, Menu: settings (accent) */
+extern lv_image_dsc_t ui_img_lr_power_44;   /* 72x72, Menu: activate, deactivate (accent) */
+extern lv_image_dsc_t ui_img_lr_order_44;   /* 72x72, Menu: order (accent) */
+extern lv_image_dsc_t ui_img_lr_trash_danger_44;   /* 72x72, Menu: the danger row (delete, remove) */
 extern lv_image_dsc_t ui_img_doc_48;   /* 48x48, FileDetail: a file (accent) */
 extern lv_image_dsc_t ui_img_mic_48;   /* 48x48, FileDetail: a voice message (accent) */
 extern lv_image_dsc_t ui_img_lr_move_52;   /* 80x80, FileDetail, VaultSelect: move (accent) */
@@ -426,7 +440,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 339
+#define UI_IMG_PACKED_N 353
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -435,7 +449,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 232
+#define UI_IMG_ACCENT_N 245
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

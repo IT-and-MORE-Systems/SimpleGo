@@ -51,6 +51,8 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
 {
     ui_page_t *top = ui_nav_top();
     if (!top) return;
+    /* Phone 24b: a menu out of the dock shows: GO is its X */
+    if (ui_sheet_dock_gesture(gesture == UI_GO_TAP)) return;
     /* the chat menu shows: a GO tap puts it away */
     if (gesture == UI_GO_TAP && ui_chat_menu_close()) return;
     /* anything else takes the screen: without the long-press menus */

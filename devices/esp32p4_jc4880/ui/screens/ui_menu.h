@@ -3,7 +3,7 @@
  * Phone 24b: the one component of every context menu. The look is the file
  * menu of a chat (Phone 18): the bottom sheet over the dimmed page with its
  * grabber, a title and a line under it, the entries in rounded cards (a
- * Leuchtring of 44 u, the entry, a line under it, a chevron where it opens
+ * Leuchtring of 34 u with 12 u of air on all four sides, the entry, a line under it, a chevron where it opens
  * something), the danger entry in its own card in #E8857B, and Cancel. It
  * rises and goes down in the composer (ui_nav_sheet). Only the entries
  * differ from menu to menu.
@@ -33,7 +33,7 @@ lv_obj_t *ui_menu(lv_obj_t *page_root, const char *title, const char *sub);
  *  entry). */
 void ui_menu_group(lv_obj_t *menu);
 
-/** An entry. sub NULL: a short row (56 u), else 72 u as the file menu's.
+/** An entry. sub NULL: a short row (58 u), else about 74 u.
  *  flags: UI_MENU_CHEVRON, UI_MENU_DANGER_ROW. Returns the row. */
 lv_obj_t *ui_menu_item(lv_obj_t *menu, const lv_image_dsc_t *icon, const char *title, const char *sub,
                        unsigned flags, ui_sheet_cb_t cb, void *user);

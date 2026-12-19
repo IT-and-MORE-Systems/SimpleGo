@@ -8,6 +8,10 @@
  */
 #include "ui_menu.h"
 
+/* Phone 24b: a smaller ring, the same distance round it (top, bottom, left, right) */
+#define MENU_RING   34
+#define MENU_PAD    12
+
 typedef struct {
     lv_obj_t *menu;
     ui_sheet_cb_t cb;
@@ -90,6 +94,8 @@ lv_obj_t *ui_menu(lv_obj_t *page_root, const char *title, const char *sub)
 {
     lv_obj_t *s = ui_sheet(page_root, NULL, title ? title : "", sub, NULL, false, NULL, NULL);
     ui_sheet_dim_closes(s);
+    ui_page_t *pg = ui_nav_page_of(page_root);
+    if (pg && ui_nav_dock_top(pg) < UI_H) ui_sheet_dock(s);       /* out of the dock, GO is the X */
     if (!title) ui_sheet_hide_title(s);
     if (!sub) ui_sheet_hide_text(s);
     return s;
@@ -108,9 +114,8 @@ lv_obj_t *ui_menu_item(lv_obj_t *menu, const lv_image_dsc_t *icon, const char *t
     bool first = lv_obj_get_child_count(card) == 0;
     lv_obj_t *r = ui_box(card);
     lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_min_height(r, sub ? 72 : 56, 0);
-    lv_obj_set_style_pad_hor(r, 16, 0);
-    lv_obj_set_style_pad_ver(r, sub ? 12 : 6, 0);
+    /* the same air on all four sides of the ring and the text */
+    lv_obj_set_style_pad_all(r, MENU_PAD, 0);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(r, 14, 0);
@@ -130,7 +135,7 @@ lv_obj_t *ui_menu_item(lv_obj_t *menu, const lv_image_dsc_t *icon, const char *t
         lv_obj_add_event_cb(r, item_clicked, LV_EVENT_CLICKED, it);
         lv_obj_add_event_cb(r, item_deleted, LV_EVENT_DELETE, it);
     }
-    if (icon) ui_icon(r, icon, 44);
+    if (icon) ui_icon(r, icon, MENU_RING);
     lv_obj_t *col = ui_box(r);
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_height(col, LV_SIZE_CONTENT);

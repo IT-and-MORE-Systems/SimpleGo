@@ -72,6 +72,7 @@ typedef enum {
     UI_GO_LOOK_GOLD,    /* text in the field */
     UI_GO_LOOK_SMILEY,  /* the emoji palette open */
     UI_GO_LOOK_LIT,     /* the attachment tiles open */
+    UI_GO_LOOK_CANCEL,  /* Phone 24b: a menu is open: a red X (a tap closes it) */
 } ui_go_look_t;
 
 /** A gesture; x, y: where its wave and circle start (screen) */

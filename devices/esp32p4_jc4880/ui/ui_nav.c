@@ -114,6 +114,7 @@ static struct {
     ui_page_t *show;
     lv_area_t hole;             /* Phone 24b: a sheet's page rows shown undimmed (a live lift) */
     bool has_hole;
+    int32_t sheet_floor;        /* Phone 24b: the row the panel rests above (the dock's top, else UI_H) */
     int32_t sheet_y;            /* Phone 24b: a sheet's panel is opaque from this row (at rest) down: the page under it is not drawn */
     uint32_t total;             /* ms, slow motion included */
     int64_t t0;
@@ -3619,7 +3620,7 @@ static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, i
     if (el->kind == EL_SHEET_IN || el->kind == EL_SHEET_OUT) {
         /* from (to) the snapshot's top at the screen's bottom edge */
         int32_t k = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
-        int32_t way = UI_H - el->y;
+        int32_t way = s_tr.sheet_floor - el->y;
         *panel_dy = el->kind == EL_SHEET_IN ? way * (1024 - k) / 1024 : way * k / 1024;
         *y += *panel_dy;
         return true;
@@ -3629,13 +3630,10 @@ static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, i
         *opa = (uint32_t)(255 * (el->kind == EL_SHEET_FADE_IN ? k : 1024 - k) / 1024);
         return *opa > 0;
     }
-    int32_t t = v - (int32_t)ui_ms(el->delay);
-    if (t <= 0) return false;
-    int32_t r = t >= (int32_t)ui_ms(ROW_WAY) ? 1024 : ui_spring_at(UI_SPRING_ITEM, t);
-    *x += (el->kind == EL_SHEET_ROW_L ? -ROW_DX : ROW_DX) * (1024 - r) / 1024;
+    /* Phone 24b: the parts are the panel's: the whole menu rises straight up
+     * from the bottom as one block, nothing comes in from the sides */
     *y += *panel_dy;
-    *opa = (uint32_t)(255 * EASE(prog(v, el->delay, ROW_FADE)) / 1024);
-    return *opa > 0;
+    return true;
 }
 
 /* Phone 22a: the screen rows [a, b) of band i that no later band covers
@@ -4121,9 +4119,42 @@ ui_page_t *ui_nav_page_of(const lv_obj_t *root)
     return NULL;
 }
 
-void ui_nav_sheet_gone(ui_page_t *p)
+/* Phone 24b: the dock's top row, UI_H when the page's dock is not showing */
+int32_t ui_nav_dock_top(ui_page_t *p)
+{
+    lv_obj_t *dock = ui_go_dock();
+    if (!p || p != ui_nav_top() || !has_dock(p) || !dock || lv_obj_is_hidden(dock)) return UI_H;
+    lv_area_t a;
+    lv_obj_get_coords(dock, &a);
+    return LV_CLAMP(0, a.y1, UI_H);
+}
+
+/* GO is a red X while a menu out of the dock is open; the look it had comes back */
+static ui_go_look_t s_dm_look = UI_GO_LOOK_REST;
+static bool s_dm_on;
+
+static void dm_look(ui_page_t *p, bool open)
+{
+    /* the page's own look is the X meanwhile: whatever shows the page again keeps it */
+    if (open) {
+        if (!s_dm_on) s_dm_look = p->go_look;
+        s_dm_on = true;
+        p->go_look = UI_GO_LOOK_CANCEL;
+        ui_go_pose(go_of(p), UI_GO_LOOK_CANCEL);
+    } else if (s_dm_on) {
+        s_dm_on = false;
+        p->go_look = s_dm_look;
+        ui_go_pose(go_of(p), s_dm_look);
+    }
+}
+
+void ui_nav_sheet_gone(ui_page_t *p, bool dm)
 {
     if (!p) return;
+    if (dm) {
+        dm_look(p, false);
+        return;
+    }
     sheet_cover(p, false);
     if (p == ui_nav_top() && !s_tr.on) ui_go_set_mode(go_of(p));
 }
@@ -4149,7 +4180,7 @@ static void panel_body(el_t *el)
         return;
     }
     /* the rows that lie on the screen at rest (the panel's rounded lower corners lie below it) */
-    int32_t hb = LV_MIN(el->h - strip, UI_H - el->y - strip);
+    int32_t hb = LV_MIN(el->h - strip, s_tr.sheet_floor - el->y - strip);
     if (hb <= 0) return;
     lv_draw_buf_t *b = ui_big_buf(UI_W, (uint32_t)hb, FB_CF);
     if (!b) return;
@@ -4181,25 +4212,33 @@ static void panel_body(el_t *el)
 
 bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, bool in, uint32_t ms)
 {
-    return ui_nav_sheet_ex(p, bd, pn, parts, n, NULL, 0, NULL, in, ms);
+    return ui_nav_sheet_ex(p, bd, pn, parts, n, NULL, 0, NULL, false, in, ms);
 }
 
 bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, lv_obj_t *const *fades,
-                     int nf, const lv_area_t *hole, bool in, uint32_t ms)
+                     int nf, const lv_area_t *hole, bool dm, bool in, uint32_t ms)
 {
     live_stop();
+    /* Phone 24b: the menu rises as one block: its parts are in the panel's picture */
+    n = 0;
+    (void)parts;
     bool can = p && p == ui_nav_top() && bd && pn && !s_tr.on && !wait_pending() && n >= 0 && nf >= 0 &&
                n + nf < UI_RISE_MAX - 1 &&
                !lv_obj_is_hidden(p->root) && ppa_ready();
     /* the sheet covers the page's dock too: the dock is in the page's
      * picture under the dim, and off while the sheet shows */
-    if (p && !in) sheet_cover(p, false);
     bool top = p && p == ui_nav_top();
-    bool dock = top && has_dock(p);
+    dm = dm && top && has_dock(p) && ui_nav_dock_top(p) < UI_H;
+    if (p && !in && !dm) sheet_cover(p, false);
+    if (dm) {
+        dm_look(p, in);
+        lv_refr_now(NULL);      /* the dock is kept as the screen shows it: it shows GO or the X first */
+    }
+    bool dock = top && has_dock(p) && !dm;     /* dm: the dock stays live above the sheet */
     if (!can) {
         if (bd) lv_obj_set_hidden(bd, !in);
-        if (p && in) sheet_cover(p, true);
-        if (top) ui_go_set_mode(go_of(p));
+        if (p && in && !dm) sheet_cover(p, true);
+        if (top && !dm) ui_go_set_mode(go_of(p));
         return false;
     }
     int64_t t = esp_timer_get_time();
@@ -4213,6 +4252,7 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
         s_tr.has_hole = true;
     }
     s_tr.sheet_y = lv_obj_get_y(pn) + UI_RADIUS_SHEET;
+    s_tr.sheet_floor = dm ? ui_nav_dock_top(p) : UI_H;
     el_t *panel = &s_tr.el[0];
     memset(panel, 0, sizeof(*panel));
     bool ok;
@@ -4223,8 +4263,10 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
         lv_obj_set_hidden(bd, true);
         s_tr.buf_under = sheet_under(p, dock);
         lv_obj_set_hidden(bd, false);
-        sheet_cover(p, true);
-        ui_go_set_mode(go_of(p));
+        if (!dm) {
+            sheet_cover(p, true);
+            ui_go_set_mode(go_of(p));
+        }
         lv_obj_update_layout(p->root);
         for (int i = 0; i < n; i++) lv_obj_set_style_opa(parts[i], LV_OPA_TRANSP, 0);
         ok = s_tr.buf_under && snap_el(pn, panel);
@@ -4238,8 +4280,6 @@ bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *
                 memset(el, 0, sizeof(*el));
                 if (!snap_el(parts[i], el)) continue;
                 el->kind = (s_tr.n_el - 1) & 1 ? EL_SHEET_ROW_L : EL_SHEET_ROW;
-                el->delay = (uint16_t)((s_tr.n_el - 1) * ROW_STAGGER);
-                total = LV_MAX(total, (uint32_t)el->delay + ROW_WAY);
                 s_tr.n_el++;
             }
             for (int i = 0; i < nf; i++) {

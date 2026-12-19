@@ -198,7 +198,11 @@ typedef struct {
     bool has_hole;
     void (*pre)(void *user);
     void *pre_user;
+    bool want_dock;             /* Phone 24b: a menu out of the dock (ui_menu) */
+    bool dm;                    /* ... and the page has a dock: it rises out of it */
 } sheet_t;
+
+static lv_obj_t *s_dm;          /* the menu out of the dock that shows, if any */
 
 typedef struct {
     lv_obj_t *backdrop;
@@ -231,7 +235,7 @@ void ui_sheet_close(lv_obj_t *sheet)
     lv_obj_set_clickable(sheet, false);
     if (!lv_obj_is_hidden(sheet))
         ui_nav_sheet_ex(sheet_page(sheet), sheet, lv_obj_get_child(sheet, 0), NULL, 0, s->fade, s->n_fade,
-                        s->has_hole ? &s->hole : NULL, false, SHEET_MS);
+                        s->has_hole ? &s->hole : NULL, s->dm, false, SHEET_MS);
     lv_obj_set_hidden(sheet, true);
     /* not now: the press that closes it may be one of its own */
     lv_async_call(sheet_free, sheet);
@@ -265,7 +269,13 @@ static void sheet_open(void *arg)
     lv_obj_t *pn = lv_obj_get_child(bd, 0);
     lv_obj_set_hidden(bd, false);
     lv_obj_update_layout(bd);
-    lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
+    int32_t floor = UI_H;
+    if (s->want_dock) {
+        floor = ui_nav_dock_top(sheet_page(bd));
+        s->dm = floor < UI_H;
+        if (s->dm) s_dm = bd;
+    }
+    lv_obj_set_y(pn, floor - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
     lv_obj_update_layout(bd);
     if (s->pre) s->pre(s->pre_user);
     /* its parts; the grabber stays with the panel */
@@ -276,7 +286,7 @@ static void sheet_open(void *arg)
         if (lv_obj_is_hidden(o) || lv_obj_get_height(o) <= 1) continue;
         parts[n++] = o;
     }
-    ui_nav_sheet_ex(sheet_page(bd), bd, pn, parts, n, s->fade, s->n_fade, s->has_hole ? &s->hole : NULL, true,
+    ui_nav_sheet_ex(sheet_page(bd), bd, pn, parts, n, s->fade, s->n_fade, s->has_hole ? &s->hole : NULL, s->dm, true,
                     SHEET_MS);
 }
 
@@ -287,7 +297,8 @@ static void sheet_deleted(lv_event_t *e)
     lv_async_call_cancel(sheet_open, backdrop);
     lv_async_call_cancel(sheet_free, backdrop);
     /* gone while it showed (its page rebuilt): the dock it covered is back */
-    if (s && !s->closing && !lv_obj_is_hidden(backdrop)) ui_nav_sheet_gone(sheet_page(backdrop));
+    if (s_dm == backdrop) s_dm = NULL;
+    if (s && !s->closing && !lv_obj_is_hidden(backdrop)) ui_nav_sheet_gone(sheet_page(backdrop), s->dm);
     lv_free(s);
 }
 
@@ -471,6 +482,21 @@ void ui_sheet_on_show(lv_obj_t *sheet, void (*pre)(void *user), void *user)
     sheet_t *s = lv_obj_get_user_data(sheet);
     s->pre = pre;
     s->pre_user = user;
+}
+
+void ui_sheet_dock(lv_obj_t *sheet)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    s->want_dock = true;
+    lv_obj_set_hidden(s->cancel, true);
+    sheet_relayout(sheet);
+}
+
+bool ui_sheet_dock_gesture(bool tap)
+{
+    if (!s_dm) return false;
+    if (tap && !ui_nav_busy()) ui_sheet_close(s_dm);
+    return true;
 }
 
 void ui_sheet_hide_title(lv_obj_t *sheet)

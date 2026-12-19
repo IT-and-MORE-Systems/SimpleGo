@@ -344,7 +344,7 @@ static void go_apply(void)
     else if (axis == 'x') gx = -g->dir * out * 34 / 1024;
     int blur = g->dragging ? (int)((out * 3 + 512) / 1024) : 0;     /* blur has no transition */
     static const lv_image_dsc_t *const look_label[] = {
-        NULL, &ui_img_go_label_dark, &ui_img_go_smiley, &ui_img_go_label_lit,
+        NULL, &ui_img_go_label_dark, &ui_img_go_smiley, &ui_img_go_label_lit, &ui_img_go_label_cancel,
     };
     const lv_image_dsc_t *lsrc = g->look != UI_GO_LOOK_REST ? look_label[g->look]
                                : st_shows(UI_GO_ST_OFFLINE) ? &ui_img_go_label_off : s_label_img[blur];

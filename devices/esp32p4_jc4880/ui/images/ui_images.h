@@ -292,6 +292,7 @@ extern lv_image_dsc_t ui_img_go_fill_cap_r;   /* 36x72, GO, text in the field: r
 extern lv_image_dsc_t ui_img_go_label_dark;   /* 80x64, GO, text in the field: label (accent) */
 extern lv_image_dsc_t ui_img_go_label_lit;   /* 80x64, GO, attachments open: label (accent) */
 extern lv_image_dsc_t ui_img_go_smiley;   /* 80x64, GO held while typing: the smiley (accent) */
+extern lv_image_dsc_t ui_img_go_label_cancel;   /* 80x64, GO while a menu is open: the red X */
 extern lv_image_dsc_t ui_img_go52_rest;   /* 108x108, GO in the field (52 px) (accent) */
 extern lv_image_dsc_t ui_img_go52_lit;   /* 108x108, GO in the field, attachments open (accent) */
 extern lv_image_dsc_t ui_img_go52_gold;   /* 108x108, GO in the field, text typed (accent) */
@@ -440,7 +441,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 353
+#define UI_IMG_PACKED_N 354
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked

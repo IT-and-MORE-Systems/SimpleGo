@@ -299,6 +299,11 @@ void ui_sheet_hide_cancel(lv_obj_t *sheet);
 void ui_sheet_hide_text(lv_obj_t *sheet);
 /** Phone 24b: the title line hidden too (a menu without a heading) */
 void ui_sheet_hide_title(lv_obj_t *sheet);
+/** Phone 24b: the menu rises out of the dock (its top line) and ends above it; GO is a red X meanwhile.
+ *  Only for a page with a dock (ui_menu checks); hides Cancel. */
+void ui_sheet_dock(lv_obj_t *sheet);
+/** A GO gesture while such a menu shows: a tap closes it; true: swallowed */
+bool ui_sheet_dock_gesture(bool tap);
 lv_obj_t *ui_sheet_main_plate(lv_obj_t *sheet);
 void ui_sheet_dim_closes(lv_obj_t *sheet);
 void ui_sheet_relayout(lv_obj_t *sheet);

@@ -343,11 +343,16 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
  *  reaction bar), and a hole: page rows (screen coordinates) that show
  *  undimmed from the page's own picture (a live lift). */
 bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, lv_obj_t *const *fades,
-                     int nf, const lv_area_t *hole, bool in, uint32_t ms);
+                     int nf, const lv_area_t *hole, bool dm, bool in, uint32_t ms);
+
+/** Phone 24b: dm: a menu that rises out of the dock (its top line) and ends
+ *  above it; the dock stays and GO shows a red X meanwhile */
+/** The top row of p's dock (UI_H if it has none showing) */
+int32_t ui_nav_dock_top(ui_page_t *p);
 
 /** A sheet that showed over p is gone without going down (deleted with
- *  its page's content): p's dock is back */
-void ui_nav_sheet_gone(ui_page_t *p);
+ *  its page's content): p's dock is back (dm: GO is GO again) */
+void ui_nav_sheet_gone(ui_page_t *p, bool dm);
 
 /* ---- Phone 17c: a small piece over the live screen (a key's turn) ---- */
 

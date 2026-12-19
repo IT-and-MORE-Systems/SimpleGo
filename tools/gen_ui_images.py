@@ -92,7 +92,7 @@ NEUTRAL = {
     'ui_img_lr_amber_96', 'ui_img_eye_amber_16', 'ui_img_chevron_14', 'ui_img_check_dark_16',
     'ui_img_sec_refresh_dark',
     # Phone 23: the menus' Delete is red on every accent
-    'ui_img_m20_trash', 'ui_img_lr_trash_danger_44',
+    'ui_img_m20_trash', 'ui_img_lr_trash_danger_44', 'ui_img_go_label_cancel',
     # Phone 24: white glyphs, recoloured when they are placed (quick row, swipe arrow, ticks, shield arrow)
     'ui_img_q16_reply', 'ui_img_q16_react', 'ui_img_q16_edit', 'ui_img_q16_trash', 'ui_img_sw_reply_24',
     'ui_img_q_open_12', 'ui_img_tick1_14', 'ui_img_tick2_14',
@@ -962,6 +962,24 @@ def go_smiley_label():
     m = smiley_mask(w, w / 2, h / 2, 'M-16.6 6.9Q0 24.9 16.6 6.9', 'M-11.1 -9.7v2.8M11.1 -9.7v2.8', 4.2, 5.8,
                     GO_PX / 72)
     return layer(SMILE_INK, m.crop((0, 0, w, h)))
+
+
+def go_cancel_label():
+    """Phone 24b: GO while a menu is open: a red X (cancel) centred on the
+    button; 80 x 64 as the labels."""
+    w, h = 80, 64
+    k = 8
+    big = Image.new('L', (w * k, h * k), 0)
+    d = ImageDraw.Draw(big)
+    r = 12.5 * k
+    cx, cy = w * k / 2, h * k / 2
+    sw = int(5.0 * k)
+    d.line([(cx - r, cy - r), (cx + r, cy + r)], fill=255, width=sw)
+    d.line([(cx - r, cy + r), (cx + r, cy - r)], fill=255, width=sw)
+    for ex, ey in ((cx - r, cy - r), (cx + r, cy + r), (cx - r, cy + r), (cx + r, cy - r)):
+        d.ellipse([ex - sw / 2, ey - sw / 2, ex + sw / 2, ey + sw / 2], fill=255)
+    m = big.resize((w, h), Image.LANCZOS)
+    return layer((0xF2, 0x64, 0x5A), m)
 
 
 GO52_M = 28                    # margin of the 52 px GO images: 0 6px 18px
@@ -1868,6 +1886,7 @@ def main() -> int:
         ('ui_img_go_label_dark', go_label_tone(font_dir, GO_ON_GOLD), 'GO, text in the field: label'),
         ('ui_img_go_label_lit', go_label_tone(font_dir, GOLD_LIGHT, 16, 0.95), 'GO, attachments open: label'),
         ('ui_img_go_smiley', go_smiley_label(), 'GO held while typing: the smiley'),
+        ('ui_img_go_label_cancel', go_cancel_label(), 'GO while a menu is open: the red X'),
         ('ui_img_go52_rest', go52(font_dir, 'rest'), 'GO in the field (52 px)'),
         ('ui_img_go52_lit', go52(font_dir, 'lit'), 'GO in the field, attachments open'),
         ('ui_img_go52_gold', go52(font_dir, 'gold'), 'GO in the field, text typed'),

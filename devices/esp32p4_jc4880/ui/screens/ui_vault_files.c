@@ -447,8 +447,11 @@ static void hold_node(lv_event_t *e)
         char sub[96];
         item_sub(&n, sub, sizeof(sub));
         lv_obj_t *s = ui_menu(p->root, n.name, sub);
-        ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_VF_COPY_FOLDERS), NULL, UI_MENU_CHEVRON, ctx_copy_folders, NULL);
-        ui_menu_item(s, &ui_img_lr_space_44, ui_str(S_VF_COPY_SPACE), NULL, UI_MENU_CHEVRON, ctx_copy_space, NULL);
+        /* Phone 24b: one name for each action in every menu (the chat file menu's) */
+        ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_VF_COPY_FOLDERS), ui_str(S_FS_SAVE_SUB), UI_MENU_CHEVRON,
+                     ctx_copy_folders, NULL);
+        ui_menu_item(s, &ui_img_lr_space_44, ui_str(S_VF_COPY_SPACE), ui_str(S_FS_SPACE_SUB), UI_MENU_CHEVRON,
+                     ctx_copy_space, NULL);
         ui_menu_item(s, &ui_img_lr_select_44, ui_str(S_VF_SEVERAL), NULL, 0, ctx_several, NULL);
         ESP_LOGI(TAG, "vault: a file's long press");
         return;

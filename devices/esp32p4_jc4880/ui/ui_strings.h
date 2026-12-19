@@ -495,7 +495,7 @@ typedef enum {
     S_VAULT_TOO_DEEP,
     S_FS_SHOW,
     S_FS_SAVE,
-    S_FS_SAVE_SUB,                  /* %s: the area */
+    S_FS_SAVE_SUB,
     S_FS_SPACE,
     S_FS_SPACE_SUB,
     S_FS_DETAILS,

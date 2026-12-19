@@ -419,8 +419,7 @@ static void fb_held(lv_event_t *e)
         ui_menu_item(s, &ui_img_lr_vault_44, ui_str(S_FS_SHOW), sub, UI_MENU_CHEVRON, fs_show, NULL);
     }
     if (stored) {
-        snprintf(sub, sizeof(sub), ui_str(S_FS_SAVE_SUB), ui_vault_area_name(s_fs.area));
-        ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_FS_SAVE), sub, UI_MENU_CHEVRON, fs_save, NULL);
+        ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_FS_SAVE), ui_str(S_FS_SAVE_SUB), UI_MENU_CHEVRON, fs_save, NULL);
     }
     if (st.item)
         ui_menu_item(s, &ui_img_lr_space_44, ui_str(S_FS_SPACE), ui_str(S_FS_SPACE_SUB), UI_MENU_CHEVRON, fs_space, NULL);

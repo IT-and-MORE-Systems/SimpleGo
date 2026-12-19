@@ -496,6 +496,8 @@ typedef enum {
     S_FS_SHOW,
     S_FS_SAVE,
     S_FS_SAVE_SUB,                  /* %s: the area */
+    S_FS_SPACE,
+    S_FS_SPACE_SUB,
     S_FS_DETAILS,
     S_FS_DETAILS_SUB,
     S_VIEWER_INFO,              /* Phone 18s: the viewer's "i" (its accessible name) */

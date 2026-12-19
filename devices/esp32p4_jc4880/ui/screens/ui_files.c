@@ -21,6 +21,8 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "ui_menu.h"
+#include "ui_spaces.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
 #include "ui_preview.h"
@@ -267,37 +269,33 @@ static struct {
     char contact[40];
     uint32_t item;
     int area;
-    lv_obj_t *sheet;
 } s_fs;
 
-static void fs_close(void)
+static void fs_show(void *u)
 {
-    if (s_fs.sheet) ui_sheet_close(s_fs.sheet);
-    s_fs.sheet = NULL;
-}
-
-static void fs_show(lv_event_t *e)
-{
-    (void)e;
+    (void)u;
     uint32_t item = s_fs.item;
-    fs_close();
     sg_files_node_t n;
     if (!item || sg_files_get(item, &n) != SG_FILES_OK) return;
     if (n.parent) ui_nav_push(&ui_pg_vault_folder, (intptr_t)n.parent, UI_TR_PUSH);
     else ui_nav_push(&ui_pg_vault_area, n.area, UI_TR_PUSH);
 }
 
-static void fs_save(lv_event_t *e)
+static void fs_save(void *u)
 {
-    (void)e;
-    fs_close();
+    (void)u;
     ui_vault_save_chat(s_fs.slot, s_fs.id, s_fs.area);
 }
 
-static void fs_details(lv_event_t *e)
+static void fs_space(void *u)
 {
-    (void)e;
-    fs_close();
+    (void)u;
+    if (s_fs.item) ui_spaces_add_file_sheet(s_fs.item);
+}
+
+static void fs_details(void *u)
+{
+    (void)u;
     ui_vault_file_detail(s_fs.item, s_fs.slot, s_fs.id, s_fs.contact);
 }
 
@@ -365,10 +363,9 @@ static void rm_done(void *arg)
 /* "Delete from this chat": the whole message leaves this chat on this
  * device (the history marks it removed, the attachment's reference goes,
  * the vault copy stays); its row collapses once the sheet is down */
-static void fs_delete(lv_event_t *e)
+static void fs_delete(void *u)
 {
-    (void)e;
-    fs_close();
+    (void)u;
     p4_file_t st;
     if (p4_files_get(s_fs.slot, s_fs.id, &st) && st.state == P4_FILE_LOADING) return;    /* not while it loads */
     rm_job_t *j = lv_malloc_zeroed(sizeof(*j));
@@ -386,38 +383,6 @@ static void fs_delete(lv_event_t *e)
             break;
         }
     }
-}
-
-static lv_obj_t *fs_row(lv_obj_t *card, const lv_image_dsc_t *icon, const char *title, const char *sub, bool chev,
-                        lv_event_cb_t cb)
-{
-    lv_obj_t *r = ui_box(card);
-    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_min_height(r, 72, 0);
-    lv_obj_set_style_pad_hor(r, 16, 0);
-    lv_obj_set_style_pad_ver(r, 12, 0);
-    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(r, 14, 0);
-    lv_obj_set_clickable(r, true);
-    ui_style_pressable(r, UI_C_LINE);
-    ui_overflow(r, 16);
-    lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, NULL);
-    ui_icon(r, icon, 44);
-    lv_obj_t *col = ui_box(r);
-    lv_obj_set_flex_grow(col, 1);
-    lv_obj_set_height(col, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, 3, 0);
-    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, title);
-    lv_obj_set_width(t, lv_pct(100));
-    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_t *s = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);
-    ui_meta(s);
-    lv_obj_set_width(s, lv_pct(100));
-    lv_label_set_long_mode(s, LV_LABEL_LONG_MODE_DOTS);
-    if (chev) lv_image_set_src(lv_image_create(r), &ui_img_chevron_row);
-    return r;
 }
 
 static void fb_held(lv_event_t *e)
@@ -441,14 +406,9 @@ static void fb_held(lv_event_t *e)
     ui_size_text(st.size, sz, sizeof(sz));
     snprintf(from, sizeof(from), ui_str(S_FS_FROM), f->contact);
     snprintf(text, sizeof(text), "%s · %s · %s", ty, sz, from);
-    lv_obj_t *s = ui_sheet(p->root, NULL, name, text, NULL, false, NULL, NULL);
-    s_fs.sheet = s;
-    lv_obj_t *pn = lv_obj_get_child(s, 0);
-    uint32_t at = lv_obj_get_child_count(pn) - 1;          /* before Cancel */
+    /* Phone 24b: the menu component (ui_menu.c) */
+    lv_obj_t *s = ui_menu(p->root, name, text);
     bool stored = st.state == P4_FILE_STORED;
-    lv_obj_t *card = ui_card(pn);
-    lv_obj_set_width(card, lv_pct(100));
-    lv_obj_move_to_index(card, (int32_t)at);
     char sub[96];
     if (st.item) {
         sg_files_node_t n;
@@ -456,19 +416,20 @@ static void fb_held(lv_event_t *e)
         if (sg_files_get(st.item, &n) == SG_FILES_OK) sg_files_folder_path(st.item, path, sizeof(path));
         if (path[0]) snprintf(sub, sizeof(sub), "%s / %s", ui_vault_area_name(s_fs.area), path);
         else snprintf(sub, sizeof(sub), "%s", ui_vault_area_name(s_fs.area));
-        fs_row(card, &ui_img_lr_vault_44, ui_str(S_FS_SHOW), sub, true, fs_show);
+        ui_menu_item(s, &ui_img_lr_vault_44, ui_str(S_FS_SHOW), sub, UI_MENU_CHEVRON, fs_show, NULL);
     }
     if (stored) {
         snprintf(sub, sizeof(sub), ui_str(S_FS_SAVE_SUB), ui_vault_area_name(s_fs.area));
-        fs_row(card, &ui_img_lr_folder_44, ui_str(S_FS_SAVE), sub, true, fs_save);
+        ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_FS_SAVE), sub, UI_MENU_CHEVRON, fs_save, NULL);
     }
-    fs_row(card, &ui_img_lr_info_44, ui_str(S_FS_DETAILS), ui_str(S_FS_DETAILS_SUB), true, fs_details);
+    if (st.item)
+        ui_menu_item(s, &ui_img_lr_space_44, ui_str(S_FS_SPACE), ui_str(S_FS_SPACE_SUB), UI_MENU_CHEVRON, fs_space, NULL);
+    ui_menu_item(s, &ui_img_lr_info_44, ui_str(S_FS_DETAILS), ui_str(S_FS_DETAILS_SUB), UI_MENU_CHEVRON, fs_details,
+                 NULL);
     if (st.state != P4_FILE_LOADING) {
-        lv_obj_t *c2 = ui_card(pn);
-        lv_obj_set_width(c2, lv_pct(100));
-        lv_obj_move_to_index(c2, (int32_t)at + 1);
-        fs_row(c2, &ui_img_lr_trash_44, ui_str(S_FS_DELETE), ui_str(st.item ? S_FS_DELETE_SUB : S_FS_DELETE_SUB_GONE),
-               false, fs_delete);
+        ui_menu_group(s);
+        ui_menu_item(s, &ui_img_lr_trash_danger_44, ui_str(S_FS_DELETE),
+                     ui_str(st.item ? S_FS_DELETE_SUB : S_FS_DELETE_SUB_GONE), UI_MENU_DANGER_ROW, fs_delete, NULL);
     }
 }
 

@@ -183,11 +183,21 @@ static uint32_t s_seq = 0x10000;
  * sheets
  * ====================================================================*/
 
+#define SHEET_FADES 8
+
 typedef struct {
     ui_sheet_cb_t on_main;
     void *user;
     lv_obj_t *title, *text, *main, *cancel;
     bool closing;
+    /* Phone 24b: layers that fade with the dim (a lifted message), a page
+     * hole, and a call just before it rises (ui_menu.c, the message menu) */
+    lv_obj_t *fade[SHEET_FADES];
+    int n_fade;
+    lv_area_t hole;
+    bool has_hole;
+    void (*pre)(void *user);
+    void *pre_user;
 } sheet_t;
 
 typedef struct {
@@ -220,7 +230,8 @@ void ui_sheet_close(lv_obj_t *sheet)
     s->closing = true;
     lv_obj_set_clickable(sheet, false);
     if (!lv_obj_is_hidden(sheet))
-        ui_nav_sheet(sheet_page(sheet), sheet, lv_obj_get_child(sheet, 0), NULL, 0, false, SHEET_MS);
+        ui_nav_sheet_ex(sheet_page(sheet), sheet, lv_obj_get_child(sheet, 0), NULL, 0, s->fade, s->n_fade,
+                        s->has_hole ? &s->hole : NULL, false, SHEET_MS);
     lv_obj_set_hidden(sheet, true);
     /* not now: the press that closes it may be one of its own */
     lv_async_call(sheet_free, sheet);
@@ -256,6 +267,7 @@ static void sheet_open(void *arg)
     lv_obj_update_layout(bd);
     lv_obj_set_y(pn, UI_H - lv_obj_get_height(pn) + UI_RADIUS_SHEET);
     lv_obj_update_layout(bd);
+    if (s->pre) s->pre(s->pre_user);
     /* its parts; the grabber stays with the panel */
     lv_obj_t *parts[UI_RISE_MAX - 1];
     int n = 0;
@@ -264,7 +276,8 @@ static void sheet_open(void *arg)
         if (lv_obj_is_hidden(o) || lv_obj_get_height(o) <= 1) continue;
         parts[n++] = o;
     }
-    ui_nav_sheet(sheet_page(bd), bd, pn, parts, n, true, SHEET_MS);
+    ui_nav_sheet_ex(sheet_page(bd), bd, pn, parts, n, s->fade, s->n_fade, s->has_hole ? &s->hole : NULL, true,
+                    SHEET_MS);
 }
 
 static void sheet_deleted(lv_event_t *e)
@@ -441,6 +454,29 @@ void ui_sheet_dim_closes(lv_obj_t *sheet)
 
 void ui_sheet_relayout(lv_obj_t *sheet)
 {
+    sheet_relayout(sheet);
+}
+
+void ui_sheet_layers(lv_obj_t *sheet, lv_obj_t *const *fades, int nf, const lv_area_t *hole)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    s->n_fade = LV_MIN(nf, SHEET_FADES);
+    for (int i = 0; i < s->n_fade; i++) s->fade[i] = fades[i];
+    s->has_hole = hole != NULL;
+    if (hole) s->hole = *hole;
+}
+
+void ui_sheet_on_show(lv_obj_t *sheet, void (*pre)(void *user), void *user)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    s->pre = pre;
+    s->pre_user = user;
+}
+
+void ui_sheet_hide_title(lv_obj_t *sheet)
+{
+    sheet_t *s = lv_obj_get_user_data(sheet);
+    lv_obj_set_hidden(s->title, true);
     sheet_relayout(sheet);
 }
 

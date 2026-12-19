@@ -338,6 +338,13 @@ int ui_nav_tr_now(void);
  *  the same). LVGL task. */
 bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, bool in, uint32_t ms);
 
+/** Phone 24b: ui_nav_sheet with layers that stay where they are and fade
+ *  in (out) with the dim (fades, children of bd: the lifted message, the
+ *  reaction bar), and a hole: page rows (screen coordinates) that show
+ *  undimmed from the page's own picture (a live lift). */
+bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, lv_obj_t *const *fades,
+                     int nf, const lv_area_t *hole, bool in, uint32_t ms);
+
 /** A sheet that showed over p is gone without going down (deleted with
  *  its page's content): p's dock is back */
 void ui_nav_sheet_gone(ui_page_t *p);

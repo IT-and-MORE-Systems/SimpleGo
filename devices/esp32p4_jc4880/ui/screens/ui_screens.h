@@ -297,9 +297,16 @@ void ui_sheet_hide_cancel(lv_obj_t *sheet);
  * it); a tap on the dim closes the sheet like Cancel (LV_EVENT_CANCEL);
  * the panel placed again after its content changed */
 void ui_sheet_hide_text(lv_obj_t *sheet);
+/** Phone 24b: the title line hidden too (a menu without a heading) */
+void ui_sheet_hide_title(lv_obj_t *sheet);
 lv_obj_t *ui_sheet_main_plate(lv_obj_t *sheet);
 void ui_sheet_dim_closes(lv_obj_t *sheet);
 void ui_sheet_relayout(lv_obj_t *sheet);
+/* Phone 24b (ui_menu.c): layers over the dim that fade with it, up to 8 (a lifted
+ * message, the reaction bar), and page rows (screen coordinates) that stay
+ * undimmed; and a call after the panel is placed, just before it rises */
+void ui_sheet_layers(lv_obj_t *sheet, lv_obj_t *const *fades, int nf, const lv_area_t *hole);
+void ui_sheet_on_show(lv_obj_t *sheet, void (*pre)(void *user), void *user);
 
 /* Phone 18f (ui_send.c): the files chosen in the picker for the contact
  * in slot, read by p4_send_prepare: one file gets the send sheet, a file

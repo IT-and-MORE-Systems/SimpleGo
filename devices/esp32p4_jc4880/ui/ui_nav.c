@@ -75,6 +75,11 @@ typedef struct {
     lv_draw_buf_t *sbuf;
     int32_t qx, qy, qw, qh;
     float qs;
+    /* Phone 24b: a sheet's panel below its rounded top is opaque: that part as the
+     * framebuffer's own format (a cheaper blend than the ARGB picture's) */
+    bool ring;                  /* Phone 24b: a hollow outline (a live lift's rim): only its edges are blended */
+    lv_draw_buf_t *body;
+    int32_t body_dy;            /* its first row below the panel's top (el->y) */
     /* REVEAL: where it is drawn in s_canvas (l) and where it goes now (n) */
     int32_t ly, ny;
     uint8_t lopa, nopa;
@@ -107,6 +112,9 @@ static struct {
     int32_t cx, cy;
     bool wave;
     ui_page_t *show;
+    lv_area_t hole;             /* Phone 24b: a sheet's page rows shown undimmed (a live lift) */
+    bool has_hole;
+    int32_t sheet_y;            /* Phone 24b: a sheet's panel is opaque from this row (at rest) down: the page under it is not drawn */
     uint32_t total;             /* ms, slow motion included */
     int64_t t0;
     uint32_t frames0;
@@ -3003,6 +3011,7 @@ static void tr_free(void)
     for (int i = 0; i < s_tr.n_el; i++) {
         drop_buf(&s_tr.el[i].buf);
         drop_buf(&s_tr.el[i].sbuf);
+        drop_buf(&s_tr.el[i].body);
     }
     s_tr.n_el = 0;
     reveal_free();
@@ -3241,6 +3250,8 @@ static bool fade_setup(void)
 #define EL_SHEET_OUT    101     /* it goes down */
 #define EL_SHEET_ROW    102     /* a part from the right (delay: its stagger) */
 #define EL_SHEET_ROW_L  103     /* from the left */
+#define EL_SHEET_FADE_IN  104   /* Phone 24b: a layer that stays where it is and fades in with the dim */
+#define EL_SHEET_FADE_OUT 105   /* and out */
 
 static struct {
     ui_band_t band[UI_BAND_MAX];
@@ -3613,6 +3624,11 @@ static bool sheet_el(const el_t *el, int32_t v, int32_t *panel_dy, int32_t *x, i
         *y += *panel_dy;
         return true;
     }
+    if (el->kind == EL_SHEET_FADE_IN || el->kind == EL_SHEET_FADE_OUT) {
+        int32_t k = SHEET_E(prog(v, 0, (int32_t)s_sl.ms));
+        *opa = (uint32_t)(255 * (el->kind == EL_SHEET_FADE_IN ? k : 1024 - k) / 1024);
+        return *opa > 0;
+    }
     int32_t t = v - (int32_t)ui_ms(el->delay);
     if (t <= 0) return false;
     int32_t r = t >= (int32_t)ui_ms(ROW_WAY) ? 1024 : ui_spring_at(UI_SPRING_ITEM, t);
@@ -3667,9 +3683,36 @@ static int band_runs(int i, int32_t v, int32_t a, int32_t b, int32_t *ra, int32_
     return n;
 }
 
+/* Phone 24b: a layer that is only an outline (the live lift's rim) is
+ * blended by its edges: the corner bands and the side strips, not the whole
+ * empty block */
+#define RING_BAND   18
+#define RING_SIDE   4
+static void el_ring(el_t *el)
+{
+    const lv_draw_buf_t *b = el->buf;
+    if (!b || el->w < 4 * RING_BAND || el->h < 4 * RING_BAND) return;
+    size_t st = b->header.stride;
+    int32_t xs[3] = { el->w / 4, el->w / 2, el->w * 3 / 4 };
+    for (int i = 0; i < 3; i++) {
+        int32_t y = el->sy + el->h / 2, x = el->sx + xs[i];
+        if (b->data[(size_t)y * st + (size_t)x * 4 + 3] >= 2) return;
+    }
+    el->ring = true;
+}
+
 static void slide_layers(int32_t v)
 {
     int32_t r0 = s_row0, r1 = s_row1;
+    /* Phone 24b: a sheet's panel is opaque below its rounded top: the page is
+     * drawn only above it (half the screen's blend less per frame) */
+    int32_t sheet_lim = INT32_MAX;
+    if (s_tr.sheet_y > 0 && s_tr.n_el > 0 && s_tr.el[0].kind >= EL_SHEET_IN) {
+        int32_t pdy = 0, x, y;
+        uint32_t o;
+        sheet_el(&s_tr.el[0], v, &pdy, &x, &y, &o);
+        sheet_lim = s_tr.sheet_y + pdy;
+    }
     for (int i = 0; i < s_sl.n; i++) {
         const ui_band_t *b = &s_sl.band[i];
         const lv_draw_buf_t *src = b->from_new && !b->layer ? s_tr.buf_over : s_tr.buf_under;
@@ -3678,7 +3721,7 @@ static void slide_layers(int32_t v)
         int32_t dx = b->dx0 + (b->dx1 - b->dx0) * k / 1024;
         int32_t veil = b->veil0 + ((int32_t)b->veil1 - b->veil0) * k / 1024;
         s_row0 = LV_MAX(r0, b->clip0);
-        s_row1 = LV_MIN(r1, b->clip1);
+        s_row1 = LV_MIN(LV_MIN(r1, b->clip1), sheet_lim);
         if (b->fade) {
             /* Phone 22a: the old rows turn into the new ones over the
              * motion (clamped: a spring's overshoot holds the end) */
@@ -3753,6 +3796,13 @@ static void slide_layers(int32_t v)
     }
     s_row0 = r0;
     s_row1 = r1;
+    if (s_tr.has_hole && s_tr.buf_under) {
+        /* Phone 24b: the live lift's rows stay as the page shows them, not dimmed */
+        int32_t ys = LV_MAX(s_tr.hole.y1, r0), ye = LV_MIN(s_tr.hole.y2 + 1, r1);
+        if (ye > ys)
+            ppa_page_c(s_tr.buf_under, s_tr.hole.x1, ys, s_tr.hole.x1, ys, lv_area_get_width(&s_tr.hole), ye - ys, 0,
+                       UI_C_DIM);
+    }
     /* the messages scaled by the CPU while the PPA composes the bands */
     int32_t mdy[UI_RISE_MAX], mopa[UI_RISE_MAX];
     bool scaled[UI_RISE_MAX];
@@ -3775,7 +3825,22 @@ static void slide_layers(int32_t v)
         if (el->kind >= EL_SHEET_IN) {
             int32_t x, y;
             uint32_t o;
-            if (sheet_el(el, v, &panel_dy, &x, &y, &o)) ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, x, y, o);
+            if (sheet_el(el, v, &panel_dy, &x, &y, &o)) {
+                if (el->body && el->kind <= EL_SHEET_OUT) {
+                    ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->body_dy, x, y, o);
+                    ppa_page_c(el->body, 0, y + el->body_dy, 0, 0, UI_W, (int32_t)el->body->header.h, 0, UI_C_DIM);
+                } else if (el->ring) {
+                    int32_t mid = el->h - 2 * RING_BAND;
+                    ppa_argb_blk(el->buf, el->sx, el->sy, el->w, RING_BAND, x, y, o);
+                    ppa_argb_blk(el->buf, el->sx, el->sy + RING_BAND, RING_SIDE, mid, x, y + RING_BAND, o);
+                    ppa_argb_blk(el->buf, el->sx + el->w - RING_SIDE, el->sy + RING_BAND, RING_SIDE, mid,
+                                 x + el->w - RING_SIDE, y + RING_BAND, o);
+                    ppa_argb_blk(el->buf, el->sx, el->sy + el->h - RING_BAND, el->w, RING_BAND, x,
+                                 y + el->h - RING_BAND, o);
+                } else {
+                    ppa_argb_blk(el->buf, el->sx, el->sy, el->w, el->h, x, y, o);
+                }
+            }
             continue;
         }
         if (el_is_msg(el)) {
@@ -4072,10 +4137,59 @@ static lv_draw_buf_t *sheet_under(ui_page_t *p, bool dock)
     return b;
 }
 
+/* Phone 24b: the panel's rows below its rounded corners, opaque, in the
+ * framebuffer's format; the ARGB picture is then drawn for the top strip only */
+static void panel_body(el_t *el)
+{
+    lv_draw_buf_t *src = el->buf;
+    if (!src || el->x > 0) return;
+    int32_t strip = s_tr.sheet_y + 2 - el->y;          /* the rows above the body: shadow, the rounded top */
+    int32_t col0 = el->sx - el->x;                     /* the screen's column 0 in the picture */
+    if (strip < 0 || strip >= el->h - 8 || col0 < 0 || col0 + UI_W > (int32_t)src->header.w) {
+        return;
+    }
+    /* the rows that lie on the screen at rest (the panel's rounded lower corners lie below it) */
+    int32_t hb = LV_MIN(el->h - strip, UI_H - el->y - strip);
+    if (hb <= 0) return;
+    lv_draw_buf_t *b = ui_big_buf(UI_W, (uint32_t)hb, FB_CF);
+    if (!b) return;
+    bool opaque = true;
+    size_t st = src->header.stride, dt = b->header.stride;
+    for (int32_t y = 0; y < hb && opaque; y++) {
+        const uint8_t *s = src->data + (size_t)(el->sy + strip + y) * st + (size_t)col0 * 4;
+        uint8_t *d = b->data + (size_t)y * dt;
+        for (int32_t x = 0; x < UI_W; x++) {
+            if (s[3] != 255) {
+                opaque = false;
+                break;
+            }
+            d[0] = s[0];
+            d[1] = s[1];
+            d[2] = s[2];
+            s += 4;
+            d += 3;
+        }
+    }
+    if (!opaque) {
+        lv_draw_buf_destroy(b);
+        return;
+    }
+    cache_out(b, 0, b->header.h - 1);
+    el->body = b;
+    el->body_dy = strip;
+}
+
 bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, bool in, uint32_t ms)
 {
+    return ui_nav_sheet_ex(p, bd, pn, parts, n, NULL, 0, NULL, in, ms);
+}
+
+bool ui_nav_sheet_ex(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *parts, int n, lv_obj_t *const *fades,
+                     int nf, const lv_area_t *hole, bool in, uint32_t ms)
+{
     live_stop();
-    bool can = p && p == ui_nav_top() && bd && pn && !s_tr.on && !wait_pending() && n >= 0 && n < UI_RISE_MAX &&
+    bool can = p && p == ui_nav_top() && bd && pn && !s_tr.on && !wait_pending() && n >= 0 && nf >= 0 &&
+               n + nf < UI_RISE_MAX - 1 &&
                !lv_obj_is_hidden(p->root) && ppa_ready();
     /* the sheet covers the page's dock too: the dock is in the page's
      * picture under the dim, and off while the sheet shows */
@@ -4094,6 +4208,11 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
     s_tr.tr = UI_TR_SLIDE;
     s_tr.show = p;
     s_tr.dock_live = true;
+    if (hole) {
+        s_tr.hole = *hole;
+        s_tr.has_hole = true;
+    }
+    s_tr.sheet_y = lv_obj_get_y(pn) + UI_RADIUS_SHEET;
     el_t *panel = &s_tr.el[0];
     memset(panel, 0, sizeof(*panel));
     bool ok;
@@ -4109,6 +4228,7 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
         lv_obj_update_layout(p->root);
         for (int i = 0; i < n; i++) lv_obj_set_style_opa(parts[i], LV_OPA_TRANSP, 0);
         ok = s_tr.buf_under && snap_el(pn, panel);
+        if (ok) panel_body(panel);
         for (int i = 0; i < n; i++) lv_obj_remove_local_style_prop(parts[i], LV_STYLE_OPA, 0);
         if (ok) {
             panel->kind = EL_SHEET_IN;
@@ -4122,14 +4242,33 @@ bool ui_nav_sheet(ui_page_t *p, lv_obj_t *bd, lv_obj_t *pn, lv_obj_t *const *par
                 total = LV_MAX(total, (uint32_t)el->delay + ROW_WAY);
                 s_tr.n_el++;
             }
+            for (int i = 0; i < nf; i++) {
+                el_t *el = &s_tr.el[s_tr.n_el];
+                memset(el, 0, sizeof(*el));
+                if (!snap_el(fades[i], el)) continue;
+                el_ring(el);
+                el->kind = EL_SHEET_FADE_IN;
+                s_tr.n_el++;
+            }
         }
     } else {
         /* the panel as it is, then the page without the sheet */
         ok = snap_el(pn, panel);
-        lv_obj_set_hidden(bd, true);
+        if (ok) panel_body(panel);
         if (ok) {
             panel->kind = EL_SHEET_OUT;
             s_tr.n_el = 1;
+            for (int i = 0; i < nf; i++) {
+                el_t *el = &s_tr.el[s_tr.n_el];
+                memset(el, 0, sizeof(*el));
+                if (!snap_el(fades[i], el)) continue;
+                el_ring(el);
+                el->kind = EL_SHEET_FADE_OUT;
+                s_tr.n_el++;
+            }
+        }
+        lv_obj_set_hidden(bd, true);
+        if (ok) {
             s_tr.buf_under = sheet_under(p, dock);
             ok = s_tr.buf_under != NULL;
         }

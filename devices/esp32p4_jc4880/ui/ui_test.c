@@ -2150,11 +2150,28 @@ static void sendpk_run(void *arg)
     ESP_LOGI(TAG, "SENDPK submit: rc %d", rc);
 }
 
+/* Phone 24b "owns CALC": is CALC a calculation of the OPEN profile? Logs only
+ * yes/no/error (the calculation is never echoed). The tests unlock with key B
+ * and must see B: yes and A: no, so the profile is confirmed from the console,
+ * not from what the screen shows. */
+static char s_owns_calc[SG_CALC_MAX + 1];
+
+static void owns_run(void *arg)
+{
+    (void)arg;
+    int rc = sg_profile_check(s_owns_calc);
+    sodium_memzero(s_owns_calc, sizeof(s_owns_calc));
+    ESP_LOGI(TAG, "OWNS: %s", rc == 1 ? "yes" : rc == 0 ? "no" : "error");
+}
+
 bool ui_test_line(const char *line)
 {
     int a, b, c, d, e;
     bool ok = true;
-    if (strcmp(line, "stackpk") == 0) {
+    if (strncmp(line, "owns ", 5) == 0) {
+        snprintf(s_owns_calc, sizeof(s_owns_calc), "%s", line + 5);
+        if (!ui_work(owns_run, NULL, NULL)) ESP_LOGI(TAG, "OWNS: busy");
+    } else if (strcmp(line, "stackpk") == 0) {
         stackpk();
     } else if (strcmp(line, "sendpk del") == 0 || sscanf(line, "sendpk %d", &a) == 1) {
         if (strcmp(line, "sendpk del") == 0) a = -1;

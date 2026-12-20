@@ -23,6 +23,8 @@
  *   msgst N                  the last msgout message takes the state N
  *                            (1 sending, 2 sent, 3 delivered, 4 failed)
  *   type TEXT                type into the open on-screen keyboard
+ *   fill N                   Phone 27: N bytes ("abcdefghij" repeated) into the
+ *                            open keyboard's field; fill 0 empties it
  *   typepass                 type the test Wi-Fi password (the overlay's)
  *   wifipick                 choose the test network in the network list
  *   action                   the keyboard's action key (Join, Done, Send)
@@ -1230,11 +1232,13 @@ static bool do_type(const char *s)
 }
 
 /* Phone 27: "fill N": N bytes typed into the visible keyboard's field in
- * one go: "abcdefghij" repeated (the lab knows its SHA-256), cut to N */
+ * one go: "abcdefghij" repeated (the lab knows its SHA-256), cut to N;
+ * "fill 0" empties the field */
 static bool do_fill(const char *arg)
 {
     long n = strtol(arg, NULL, 10);
-    if (n <= 0 || n > 20000) return false;
+    if (n == 0) return ui_kb_clear_test();          /* "fill 0": the field empty */
+    if (n < 0 || n > 20000) return false;
     char *t = heap_caps_malloc((size_t)n + 1, MALLOC_CAP_SPIRAM);
     if (!t) return false;
     for (long i = 0; i < n; i++) t[i] = (char)('a' + i % 10);

@@ -2094,6 +2094,11 @@ static bool s_test_out;
 static int s_test_ago;
 static lv_obj_t *s_test_row;        /* the last test message's block (msgst) */
 
+static void test_row_gone(lv_event_t *e)
+{
+    if (s_test_row == lv_event_get_target_obj(e)) s_test_row = NULL;
+}
+
 static void test_build(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
@@ -2107,12 +2112,13 @@ static void test_build(ui_page_t *p)
     scroll_bottom(c);
     in_add(c, row, s_test_out);
     s_test_row = row;
+    if (row) lv_obj_add_event_cb(row, test_row_gone, LV_EVENT_DELETE, NULL);
 }
 
 /* tests (Phone 24c): the last test message of the open conversation takes a state (1 sending .. 4 failed) */
 bool ui_conv_test_status(int st)
 {
-    if (!s_test_row || !lv_obj_is_valid(s_test_row) || st < UI_BUB_ST_PENDING || st > UI_BUB_ST_FAILED) return false;
+    if (!s_test_row || st < UI_BUB_ST_PENDING || st > UI_BUB_ST_FAILED) return false;
     ui_bub_set_status(s_test_row, (ui_bub_st_t)st);
     return true;
 }

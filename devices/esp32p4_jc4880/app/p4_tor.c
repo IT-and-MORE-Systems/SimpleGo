@@ -1310,6 +1310,16 @@ void p4_tor_app_set_removed(bool on)
     ESP_LOGI(TAG, "Tor App %s", on ? "noted removed" : "installed again");
 }
 
+void p4_tor_stop_wait(void)
+{
+#if P4_TOR_LINKED
+    int64_t t0 = esp_timer_get_time();
+    ctl_stop_wait();
+    ESP_LOGI(TAG, "Tor App: Tor stopped (waited %lld ms), started %d", (long long)((esp_timer_get_time() - t0) / 1000),
+             s_tor_started);
+#endif
+}
+
 int p4_tor_app_wipe(void)
 {
 #if P4_TOR_LINKED

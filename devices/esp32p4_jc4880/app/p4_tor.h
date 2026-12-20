@@ -68,6 +68,10 @@ bool p4_tor_app_removed(void);
 int p4_tor_app_wipe(void);
 /** The device's note that the Tor App is removed (its record) */
 void p4_tor_app_set_removed(bool on);
+/** Phone 26: the Tor App's stop waits for Tor's real stop (a start still
+ *  on its way included): an Activate right after it finds Tor's memory
+ *  back. Not on the LVGL task (up to about 12 s). */
+void p4_tor_stop_wait(void);
 
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);

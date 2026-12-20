@@ -7,7 +7,7 @@
  * 56 KB internal RAM (Phone 19z3: tor-rt 32 to 43 KB at the lowest point,
  * tor-main's 4 KB stack, the 8 KB card buffer while the directory is read
  * or written) and the 8,000,000 B region reserved at boot while the App is
- * active. Deactivate stops it (STOP_KEEP_DATA); a Deactivated lock and a
+ * active. Deactivate stops it and waits for the real stop (STOP_KEEP_DATA); a Deactivated lock and a
  * profile switch end its start (p4_tor_end). Hooks: settings_page (the
  * security centre), status_line ("Connected over Tor" and "Connecting over
  * Tor" in the header), wipe (the "tor_state" partition and /sdcard/tor),
@@ -46,9 +46,14 @@ static sg_app_err_t tor_start(void *ctx)
 static void tor_stop(void *ctx)
 {
     (void)ctx;
-    if (simplego_core_transport_mode() != SG_TRANSPORT_TOR_STRICT) return;
-    int rc = simplego_core_set_transport_mode(SG_TRANSPORT_DIRECT, MODE_MS);
-    ESP_LOGI(TAG, "Tor App: mode switch to DIRECT rc %d", rc);  // log-ok: a code
+    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) {
+        int rc = simplego_core_set_transport_mode(SG_TRANSPORT_DIRECT, MODE_MS);
+        ESP_LOGI(TAG, "Tor App: mode switch to DIRECT rc %d", rc);  // log-ok: a code
+    }
+    /* Sascha 2026-12-20: Deactivate returns when Tor has really stopped
+     * (its start too, if one was on its way), so an Activate right after it
+     * finds Tor's memory back and is not refused */
+    p4_tor_stop_wait();
 }
 
 static void tor_on_lock(sg_lock_state_t st, void *ctx)

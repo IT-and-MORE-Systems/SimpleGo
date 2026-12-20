@@ -10,6 +10,7 @@
 #include "p4_tor.h"
 #include "ui_dock.h"
 #include "simplego_core.h"
+#include "sg_app_payload.h"     /* Phone 27: the payload hook's routes */
 #include "sg_transport.h"
 
 #include <stdatomic.h>
@@ -17,6 +18,7 @@
 #include <string.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "sodium.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_lvgl_port.h"
@@ -107,8 +109,8 @@ static int bit_of(const sg_app_desc_t *d)
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 
-static sg_app_rec_t s_lab_rec[3];
-static bool s_lab_rec_set[3];
+static sg_app_rec_t s_lab_rec[4];     /* LAB[] below (Phone 27: lab.payload the 4th) */
+static bool s_lab_rec_set[4];
 static bool s_lab_show;
 
 /* lab.fail: two services, the second fails its start when asked; hooks of
@@ -228,11 +230,40 @@ static const sg_app_desc_t LAB_CONFLICT = {
     .conflicts = LABCONF_WITH, .conflict_reason_key = "S_APP_LAB_CONFLICT", .remove_warning_key = "S_APP_LAB_LOST",
 };
 
-static const sg_app_desc_t *const LAB[] = { &LAB_FAIL, &LAB_ORDER, &LAB_CONFLICT };
+/* Phone 27: an App with a payload hook; it logs what reaches it (a hash) */
+static void lab_payload(int slot, const uint8_t *data, size_t len, void *ctx)
+{
+    (void)ctx;
+    uint8_t h[32];
+    char hex[65];
+    crypto_hash_sha256(h, data, len);
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+    ESP_LOGI(TAG, "TEST: lab.payload got from [%d] len %u sha256 %s", slot, (unsigned)len, hex);
+}
+
+static void lab_pay_status(int slot, uint32_t seq, uint8_t st, void *ctx)
+{
+    (void)ctx;
+    ESP_LOGI(TAG, "TEST: lab.payload seq %lu to [%d] %s", (unsigned long)seq, slot, st == 0 ? "SENT" : "FAILED");
+}
+
+static const sg_hook_payload_ops_t LAB_PAY = { lab_payload, lab_pay_status };
+static const sg_hook_t LABPAY_HOOKS[] = {
+    { SG_HOOK_SETTINGS_PAGE, NULL, &LAB_SETTINGS, NULL },
+    { SG_HOOK_WIPE, NULL, &LAB_WIPE, (void *)"lab.payload" },
+    { SG_HOOK_PAYLOAD, NULL, &LAB_PAY, NULL },
+};
+static const sg_app_desc_t LAB_PAYLOAD = {
+    .sdk_version = SG_APP_SDK_VERSION, .id = "lab.payload", .name_key = "S_APP_LAB_ORDER", .version = 1,
+    .default_state = SG_APP_INSTALLED, .deactivate_policy = SG_APP_STOP_KEEP_DATA,
+    .hooks = LABPAY_HOOKS, .n_hooks = SG_APP_COUNT_OF(LABPAY_HOOKS), .remove_warning_key = "S_APP_LAB_LOST",
+};
+
+static const sg_app_desc_t *const LAB[] = { &LAB_FAIL, &LAB_ORDER, &LAB_CONFLICT, &LAB_PAYLOAD };
 
 static int lab_of(const sg_app_desc_t *d)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < (int)SG_APP_COUNT_OF(LAB); i++) {
         if (LAB[i] == d) return i;
     }
     return -1;
@@ -442,8 +473,42 @@ static const sg_apphost_port_t PORT = {
  * section row, the header's status, the Dock, the Apps page), refreshed on
  * the LVGL task after the lifecycle step (ui_apps.c) ---- */
 
+/* Phone 27: the payload hook is the App's route in the core: payloads of
+ * its ID reach it only while the hook is registered (the App is active) */
+static void pay_payload(int slot, const uint8_t *data, size_t len, void *ctx)
+{
+    const sg_hook_t *h = ctx;
+    const sg_hook_payload_ops_t *o = h->ops;
+    o->on_payload(slot, data, len, h->ctx);
+}
+
+static void pay_status(int slot, uint32_t seq, sg_app_pay_status_t st, void *ctx)
+{
+    const sg_hook_t *h = ctx;
+    const sg_hook_payload_ops_t *o = h->ops;
+    if (o->on_status) o->on_status(slot, seq, st == SG_APP_PAY_SENT ? 0 : 1, h->ctx);
+}
+
+static sg_app_err_t pay_route_add(const sg_app_desc_t *d, const sg_hook_t *h)
+{
+    const sg_hook_payload_ops_t *o = h->ops;
+    if (!o || !o->on_payload) return SG_APP_E_ARG;
+    /* the descriptor and its hooks are static: h stays valid while registered */
+    sg_app_route_t r = { .on_payload = pay_payload, .on_status = pay_status, .ctx = (void *)h };
+    int rc = sg_app_route_register(d->id, &r);
+    if (rc != SG_APP_PAY_OK) {
+        ESP_LOGE(TAG, "payload route of %s refused: %s", d->id, sg_app_pay_err_name(rc));  // log-ok: an App ID
+        return SG_APP_E_FAIL;
+    }
+    return SG_APP_OK;
+}
+
 static sg_app_err_t hook_add(const sg_app_desc_t *d, const sg_hook_t *h)
 {
+    if (h->type == SG_HOOK_PAYLOAD) {
+        sg_app_err_t e = pay_route_add(d, h);
+        if (e != SG_APP_OK) return e;
+    }
     atomic_fetch_or(&s_dirty, 1u << h->type);
     ESP_LOGI(TAG, "hook %s of %s registered", sg_hook_type_name(h->type), d->id);  // log-ok: fixed words, an App ID
     refresh_request();
@@ -452,6 +517,7 @@ static sg_app_err_t hook_add(const sg_app_desc_t *d, const sg_hook_t *h)
 
 static void hook_remove(const sg_app_desc_t *d, const sg_hook_t *h)
 {
+    if (h->type == SG_HOOK_PAYLOAD) sg_app_route_unregister(d->id);   /* returns once no call runs */
     atomic_fetch_or(&s_dirty, 1u << h->type);
     ESP_LOGI(TAG, "hook %s of %s removed", sg_hook_type_name(h->type), d->id);  // log-ok: fixed words, an App ID
     refresh_request();
@@ -503,7 +569,7 @@ void p4_apps_init(void)
     if (e == SG_APP_OK) e = sg_apphost_add(&p4_app_incognito);
     if (e != SG_APP_OK) ESP_LOGE(TAG, "an App's descriptor was refused: %s", sg_apphost_err_name(e));
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < (int)SG_APP_COUNT_OF(LAB); i++) {
         if (sg_apphost_add(LAB[i]) != SG_APP_OK) ESP_LOGE(TAG, "lab App %d refused", i);
     }
 #endif

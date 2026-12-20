@@ -27,6 +27,7 @@
 #include "smp_tasks.h"
 #include "smp_types.h"
 #include "smp_timed.h"      // Phone 18s: disappearing messages
+#include "sg_app_payload_int.h" // Phone 27: App payloads
 
 static const char *TAG = "CHAT_RX";
 
@@ -488,6 +489,11 @@ static void on_event(const chat_event_t *ev, void *vctx)
         xftp_rx_on_chat_event(idx, ev);
         break;
     }
+
+    case CHAT_EV_APP:
+        /* Phone 27: to the App that registered the ID; never in the chat */
+        if (!rx->handshake) app_payload_received(idx, ev->app_id, ev->app_data, ev->app_data_len);
+        break;
 
     case CHAT_EV_FILE_DESCR:
     case CHAT_EV_FILE_CANCEL:

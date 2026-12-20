@@ -46,6 +46,10 @@ typedef enum {
     CHAT_EV_FILE_DESCR,    /* x.msg.file.descr: ref_id, descr_* (one part of
                             * the XFTP description of the file of ref_id) */
     CHAT_EV_FILE_CANCEL,   /* x.file.cancel: ref_id (the sender cancelled) */
+    CHAT_EV_APP,           /* Phone 27: x.msg.new of type CHAT_APP_CTYPE: app_id,
+                            * app_data (base64, app_data_len characters); a
+                            * malformed one (no valid App ID or data) is
+                            * CHAT_EV_IGNORED */
 } chat_ev_type_t;
 
 /* Reactions the apps allow, as one code letter each */
@@ -90,6 +94,11 @@ typedef struct {
     bool quote_sent;          /* the quoted message is one the sender sent */
     const char *quote_text;   /* the quoted content's text, "" if none */
     bool forwarded;
+
+    /* Phone 27, CHAT_EV_APP */
+    const char *app_id;
+    const char *app_data;     /* base64 as it came */
+    size_t app_data_len;
 } chat_event_t;
 
 typedef void (*chat_event_cb)(const chat_event_t *ev, void *ctx);
@@ -133,6 +142,41 @@ size_t smp_chat_json_escaped_len(const char *s);
  *  character) whose escaped length is at most budget. */
 size_t smp_chat_fit_escaped(const char *s, size_t max, size_t budget);
 
+/* ---- Phone 27: App payloads ----
+ *
+ * An App's bytes travel as a chat message of a content type SimpleX does
+ * not know, so the apps keep it as it came (simplex-chat MCUnknown: the
+ * object is stored and given to bots unchanged; a chat shows its "text"):
+ *   x.msg.new  params {"content":{"type":"simplego.app","app":<appId>,
+ *              "data":<base64>,"text":"SimpleGo app data"}}
+ * appId: 1..SG_APP_ID_MAX characters of [a-z0-9._-] (the App's catalog
+ * ID, "simplego.track"); data: standard base64 with padding (RFC 4648 4).
+ * The decoder takes the standard and the URL alphabet, with or without
+ * padding, and nothing else. */
+#define CHAT_APP_CTYPE       "simplego.app"
+#define CHAT_APP_FALLBACK    "SimpleGo app data"
+#define CHAT_APP_ID_MAX      48        /* characters, without the NUL */
+
+/** True if id is a valid App ID */
+bool smp_chat_app_id_ok(const char *id);
+
+/** The body's length for a payload of len bytes with an App ID of id_len
+ *  characters (msg_id: 16 characters). */
+size_t smp_chat_app_msg_len(size_t id_len, size_t len);
+
+/** The x.msg.new of an App payload. Returns the length, or -1 if it does
+ *  not fit or an argument is wrong (out is then empty). */
+int smp_chat_app_msg_json(char *out, size_t cap, const char *msg_id, const char *app_id,
+                          const uint8_t *data, size_t len);
+
+/** Base64 (standard alphabet, padded) of len bytes into out: 4*ceil(len/3)
+ *  characters and a NUL. Returns the length, or -1 if cap is too small. */
+int smp_chat_b64_encode(const uint8_t *data, size_t len, char *out, size_t cap);
+
+/** Strict base64 decode (standard or URL alphabet, padding optional, no
+ *  other characters). Returns the byte count, or -1 if malformed or over
+ *  cap. */
+int smp_chat_b64_decode(const char *s, size_t n, uint8_t *out, size_t cap);
 
 /* Phone 18f: a file the device sends (x.msg.new with its file invitation;
  * the description follows in x.msg.file.descr parts, as the apps send

@@ -30,6 +30,8 @@
 #include "smp_peer.h"      // peer_send_chat_message()
 #include "smp_outbox.h"    // messages that wait for their contact's relay
 #include "smp_msg_act.h"   // Phone 23b: replies, forwards, edits, deletions, reactions
+#include "sg_app_payload_int.h" // Phone 27: App payloads
+#include "sg_test_payload.h"   // Phone 27: test builds' msgtest and apptest
 #include "smp_chat_local.h"   // Phone 23c: unread, clear history, security code
 #include "sg_outfile.h"    // Phone 18f: files that wait to be sent
 #include "smp_handshake.h" // handshake_get_last_msg_id()
@@ -2185,6 +2187,7 @@ bool simplego_core_test_line(const char *line)
         notify_link(SG_EVT_LINK_PASTE, line + 5, 0);
         return true;
     }
+    if (sg_test_payload_line(line)) return true;     /* Phone 27: msgtest, apptest */
     if (strcmp(line, "join") == 0) {
         ESP_LOGI(TAG_APP, "TEST: join confirmed over serial");
         notify_link(SG_EVT_LINK_CONFIRM, NULL, 0);
@@ -2532,6 +2535,7 @@ static void app_store_pending(void)
 {
     app_send_queue_store();          /* Phone 18t: typed, not yet sent: pending */
     msg_act_drop();                  /* Phone 23b: edits, deletions, reactions not sent: nothing changed */
+    app_payload_drop();              /* Phone 27: App payloads not sent (the Apps keep their own) */
     chat_local_drop();               /* Phone 23c: nothing of them was done, the code is wiped */
 #if CONFIG_SIMPLEGO_FILES
     sg_outfile_stop();               /* Phone 18f: the queued files stored, the RAM wiped */
@@ -3051,6 +3055,7 @@ void smp_app_run(void)
          * outbox (stored), and is sent after the next connection */
         app_process_send_queue();
         msg_act_process(app_offline());          /* Phone 23b: edits, deletions, reactions */
+        app_payload_process(app_offline());      /* Phone 27: App payloads */
         if (chat_local_process() && core_events_on()) {      /* Phone 23c: unread, clear history, security code */
             sg_event_t evt = {0};
             evt.type = SG_EVT_CHATS_CHANGED;

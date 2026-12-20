@@ -91,7 +91,7 @@ const char *smp_chat_reaction_emoji(char code)
 bool smp_chat_wants_receipt(chat_ev_type_t type)
 {
     /* x.msg.new, x.grp.inv and x.call.inv, as in the apps */
-    return type == CHAT_EV_TEXT || type == CHAT_EV_FILE ||
+    return type == CHAT_EV_TEXT || type == CHAT_EV_FILE || type == CHAT_EV_APP ||
            type == CHAT_EV_GROUP_INV || type == CHAT_EV_CALL;
 }
 
@@ -192,6 +192,114 @@ static int jb_end(jbuf_t *j)
 {
     if (j->bad) { if (j->cap) j->b[0] = '\0'; return -1; }
     return (int)j->n;
+}
+
+/* ---- Phone 27: App payloads ---- */
+
+static const char s_b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+bool smp_chat_app_id_ok(const char *id)
+{
+    if (!id || !id[0]) return false;
+    size_t n = 0;
+    for (const char *c = id; *c; c++, n++) {
+        if (n >= CHAT_APP_ID_MAX) return false;
+        bool ok = (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '.' || *c == '_' || *c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+int smp_chat_b64_encode(const uint8_t *data, size_t len, char *out, size_t cap)
+{
+    size_t need = (len + 2) / 3 * 4;
+    if (!out || cap <= need || (!data && len)) {
+        if (out && cap) out[0] = '\0';
+        return -1;
+    }
+    size_t o = 0;
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t v = (uint32_t)data[i] << 16;
+        if (i + 1 < len) v |= (uint32_t)data[i + 1] << 8;
+        if (i + 2 < len) v |= data[i + 2];
+        out[o++] = s_b64[(v >> 18) & 63];
+        out[o++] = s_b64[(v >> 12) & 63];
+        out[o++] = i + 1 < len ? s_b64[(v >> 6) & 63] : '=';
+        out[o++] = i + 2 < len ? s_b64[v & 63] : '=';
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+static int b64_val(char c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+}
+
+int smp_chat_b64_decode(const char *s, size_t n, uint8_t *out, size_t cap)
+{
+    if (!s) return -1;
+    /* padding: at most two '=' at the end, and only to a multiple of 4 */
+    size_t pad = 0;
+    while (n > 0 && s[n - 1] == '=' && pad < 2) { n--; pad++; }
+    if (pad && (n + pad) % 4 != 0) return -1;
+    if (n % 4 == 1) return -1;
+    size_t bytes = n / 4 * 3 + (n % 4 == 3 ? 2 : n % 4 == 2 ? 1 : 0);
+    if (bytes > cap || (!out && bytes)) return -1;
+    uint32_t acc = 0;
+    int bits = 0;
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        int v = b64_val(s[i]);
+        if (v < 0) return -1;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[o++] = (uint8_t)(acc >> bits);
+        }
+    }
+    /* the bits left over must be zero (one encoding per payload) */
+    if (bits && (acc & ((1u << bits) - 1u))) return -1;
+    return (int)o;
+}
+
+#define APP_HEAD_1 "{\"v\":\"1-16\",\"msgId\":"
+#define APP_HEAD_2 ",\"event\":\"x.msg.new\",\"params\":{\"content\":{\"type\":\"" CHAT_APP_CTYPE "\",\"app\":\""
+#define APP_HEAD_3 "\",\"data\":\""
+#define APP_TAIL   "\",\"text\":\"" CHAT_APP_FALLBACK "\"}}}"
+
+size_t smp_chat_app_msg_len(size_t id_len, size_t len)
+{
+    return sizeof(APP_HEAD_1) - 1 + 18 + sizeof(APP_HEAD_2) - 1 + id_len + sizeof(APP_HEAD_3) - 1 +
+           (len + 2) / 3 * 4 + sizeof(APP_TAIL) - 1;
+}
+
+int smp_chat_app_msg_json(char *out, size_t cap, const char *msg_id, const char *app_id,
+                          const uint8_t *data, size_t len)
+{
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    if (!msg_id || !msg_id[0] || !smp_chat_app_id_ok(app_id) || (!data && len))
+        return -1;
+    jbuf_t j = { out, 0, cap, false };
+    jb_raw(&j, APP_HEAD_1);
+    jb_str(&j, msg_id);
+    jb_raw(&j, APP_HEAD_2);
+    jb_raw(&j, app_id);         /* [a-z0-9._-] */
+    jb_raw(&j, APP_HEAD_3);
+    if (!j.bad) {
+        int e = smp_chat_b64_encode(data, len, j.b + j.n, j.cap - j.n);
+        if (e < 0) j.bad = true;
+        else j.n += (size_t)e;
+    }
+    jb_raw(&j, APP_TAIL);
+    return jb_end(&j);
 }
 
 int smp_chat_file_msg_json(char *out, size_t cap, const chat_file_msg_t *m)
@@ -533,7 +641,19 @@ static void emit_json(const cJSON *msg, chat_event_cb cb, void *ctx)
             ev.quote_text = qt ? qt : "";
         }
         ev.forwarded = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(params, "forward"));
-        if (file) {
+        const char *ct = content ? jstr(content, "type") : NULL;
+        if (!file && ct && strcmp(ct, CHAT_APP_CTYPE) == 0) {
+            /* Phone 27: an App's payload, never shown as text */
+            const char *app = jstr(content, "app");
+            const char *data = jstr(content, "data");
+            ev.text = "";
+            if (smp_chat_app_id_ok(app) && data) {
+                ev.type = CHAT_EV_APP;
+                ev.app_id = app;
+                ev.app_data = data;
+                ev.app_data_len = strlen(data);
+            }
+        } else if (file) {
             const char *fname = jstr(file, "fileName");
             const cJSON *fsize = cJSON_GetObjectItemCaseSensitive(file, "fileSize");
             ev.type = CHAT_EV_FILE;

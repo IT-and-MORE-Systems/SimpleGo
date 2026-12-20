@@ -43,25 +43,33 @@ static sg_app_err_t tor_start(void *ctx)
     return rc == SG_STREAM_ERR_ARG ? SG_APP_E_FAIL : SG_APP_OK;
 }
 
-static void tor_stop(void *ctx)
+/* Sascha 2026-12-20: Deactivate returns when Tor has really stopped, also
+ * while it saves its directory (its start too, if one was on its way), at
+ * most 120 s; then "Tor did not stop" with "Try again" */
+static uint32_t s_stop_limit_ms = APP_TOR_STOP_LIMIT_MS;
+
+void app_tor_test_stop_limit(uint32_t ms)
+{
+    s_stop_limit_ms = ms ? ms : APP_TOR_STOP_LIMIT_MS;
+    ESP_LOGW(TAG, "test: Tor's stop is waited for %lu ms", (unsigned long)s_stop_limit_ms);
+}
+
+static sg_app_err_t tor_stop(void *ctx)
 {
     (void)ctx;
     if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) {
         int rc = simplego_core_set_transport_mode(SG_TRANSPORT_DIRECT, MODE_MS);
         ESP_LOGI(TAG, "Tor App: mode switch to DIRECT rc %d", rc);  // log-ok: a code
     }
-    /* Sascha 2026-12-20: Deactivate returns when Tor has really stopped
-     * (its start too, if one was on its way), so an Activate right after it
-     * finds Tor's memory back and is not refused */
-    p4_tor_stop_wait();
+    return p4_tor_stop_wait_ms(s_stop_limit_ms) ? SG_APP_OK : SG_APP_E_STOP;
 }
 
 static void tor_on_lock(sg_lock_state_t st, void *ctx)
 {
     (void)ctx;
     /* Standby: the messenger stays connected, Tor keeps running.
-     * Deactivated and a profile switch: Tor's start ends with the profile
-     * (main task, the lock's teardown) */
+     * Deactivated and a profile switch: Tor's stop begins and finishes in
+     * the background (Sascha 2026-12-20: the lock never waits) */
     if (st != SG_LOCK_STANDBY) p4_tor_end();
 }
 

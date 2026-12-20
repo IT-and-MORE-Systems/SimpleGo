@@ -1310,13 +1310,28 @@ void p4_tor_app_set_removed(bool on)
     ESP_LOGI(TAG, "Tor App %s", on ? "noted removed" : "installed again");
 }
 
-void p4_tor_stop_wait(void)
+bool p4_tor_stopped(void)
+{
+#if P4_TOR_LINKED
+    return !s_tor_started && !s_start_queued && s_stops_pending == 0;
+#else
+    return true;
+#endif
+}
+
+bool p4_tor_stop_wait_ms(uint32_t ms)
 {
 #if P4_TOR_LINKED
     int64_t t0 = esp_timer_get_time();
-    ctl_stop_wait();
-    ESP_LOGI(TAG, "Tor App: Tor stopped (waited %lld ms), started %d", (long long)((esp_timer_get_time() - t0) / 1000),
-             s_tor_started);
+    if (!p4_tor_stopped()) ctl(CTL_STOP);
+    while (!p4_tor_stopped() && esp_timer_get_time() - t0 < (int64_t)ms * 1000) vTaskDelay(pdMS_TO_TICKS(100));
+    bool ok = p4_tor_stopped();
+    ESP_LOGI(TAG, "Tor App: Tor %s (waited %lld ms of %lu)", ok ? "stopped" : "has NOT stopped",
+             (long long)((esp_timer_get_time() - t0) / 1000), (unsigned long)ms);
+    return ok;
+#else
+    (void)ms;
+    return true;
 #endif
 }
 
@@ -1627,7 +1642,9 @@ void p4_tor_begin(void)
 void p4_tor_end(void)
 {
 #if P4_TOR_LINKED
-    ctl_stop_wait();
+    /* Phone 26 (Sascha 2026-12-20): the lock never waits; Tor finishes its
+     * stop (and a save) in the background */
+    if (!p4_tor_stopped()) ctl(CTL_STOP);
 #endif
     s_strict = false;
     s_offline = false;

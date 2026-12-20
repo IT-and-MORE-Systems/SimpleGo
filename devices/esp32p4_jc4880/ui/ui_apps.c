@@ -27,6 +27,9 @@
 #include "esp_heap_caps.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
+#include "esp_lvgl_port.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "UI_APPS";
 
@@ -219,28 +222,58 @@ typedef struct {
 } job_t;
 
 static const char *const OP_NAME[] = { "activate", "deactivate", "remove" };
+static volatile bool s_job_busy;
 
-/* Sascha 2026-12-20: while an App's wipe runs its cell says "Removing…"
- * with a spinner (not "Off"); it goes when the wipe is confirmed, a failed
- * wipe brings the switch back with the sheet's "Try again" */
-#define REMOVING_MAX 4
-static const sg_app_desc_t *volatile s_removing[REMOVING_MAX];
+/* Sascha 2026-12-20: a cell's state while a step runs, instead of its
+ * switch: "Removing…" with a spinner while the wipe runs (it goes when the
+ * wipe is confirmed; a failed wipe brings the switch back with the sheet's
+ * "Try again"); "Stopping…" with a spinner while a service's stop is
+ * waited for; "<App> did not stop" with "Try again" when it did not stop
+ * in its time (never a silent stop in the background) */
+typedef enum { CS_NONE = 0, CS_REMOVING, CS_STOPPING, CS_NOSTOP } cell_state_t;
 
-static bool removing(const sg_app_desc_t *d)
+#define CELLS_MAX 4
+static struct {
+    const sg_app_desc_t *d;
+    uint8_t st;                 /* cell_state_t */
+    uint8_t op;                 /* CS_NOSTOP: the step to try again (op_t) */
+} s_cells[CELLS_MAX];
+
+static cell_state_t cell_state(const sg_app_desc_t *d)
 {
-    for (int i = 0; i < REMOVING_MAX; i++) {
-        if (s_removing[i] == d) return true;
+    for (int i = 0; i < CELLS_MAX; i++) {
+        if (s_cells[i].d == d) return (cell_state_t)s_cells[i].st;
     }
-    return false;
+    return CS_NONE;
 }
 
-static void removing_set(const sg_app_desc_t *d, bool on)
+static void cell_state_set(const sg_app_desc_t *d, cell_state_t st, op_t op)
 {
-    for (int i = 0; i < REMOVING_MAX; i++) {
-        if (on ? s_removing[i] == NULL : s_removing[i] == d) {
-            s_removing[i] = on ? d : NULL;
-            if (on) return;
-        }
+    int k = -1;
+    for (int i = 0; i < CELLS_MAX && k < 0; i++) {
+        if (s_cells[i].d == d) k = i;
+    }
+    for (int i = 0; i < CELLS_MAX && k < 0; i++) {
+        if (!s_cells[i].d) k = i;
+    }
+    if (k < 0) return;
+    s_cells[k].d = st == CS_NONE ? NULL : d;
+    s_cells[k].st = (uint8_t)st;
+    s_cells[k].op = (uint8_t)op;
+}
+
+/* the page again, on the LVGL task (any task may ask) */
+static void refresh_async_cb(void *u)
+{
+    (void)u;
+    if (sg_apphost_is_open()) refresh();
+}
+
+static void refresh_async(void)
+{
+    if (lvgl_port_lock(0)) {
+        lv_async_call(refresh_async_cb, NULL);
+        lvgl_port_unlock();
     }
 }
 
@@ -295,12 +328,40 @@ static void retry_remove(void *user)
     job_start(OP_REMOVE, user, false, false);
 }
 
+static void retry_stop(void *user)
+{
+    const sg_app_desc_t *d = user;
+    for (int i = 0; i < CELLS_MAX; i++) {
+        if (s_cells[i].d == d) {
+            job_start((op_t)s_cells[i].op, d, false, false);
+            return;
+        }
+    }
+}
+
+/* the App did not stop in its time: the sheet with "Try again" */
+static void ask_nostop(const sg_app_desc_t *d)
+{
+    ui_page_t *top = ui_nav_top();
+    if (!top) return;
+    char t[96], body[256];
+    snprintf(t, sizeof(t), ui_str(S_APP_NOSTOP_T), app_name(d));
+    snprintf(body, sizeof(body), ui_str(S_APP_NOSTOP), app_name(d));
+    ui_sheet(top->root, &ui_img_lr_warning_72, t, body, ui_str(S_APP_RETRY), true, retry_stop, (void *)d);
+}
+
 static void job_done(void *arg)
 {
     job_t *j = arg;
     ESP_LOGI(TAG, "APPOP %s %s: %s in %lld ms", OP_NAME[j->op], j->d->id, sg_apphost_err_name(j->rc),
              (long long)(j->us / 1000));  // log-ok: an App ID and a result
-    if (j->op == OP_REMOVE) removing_set(j->d, false);
+    s_job_busy = false;
+    cell_state_set(j->d, j->rc == SG_APP_E_STOP ? CS_NOSTOP : CS_NONE, j->op);
+    if (!sg_apphost_is_open()) {
+        /* the profile closed meanwhile (a lock): nothing to show */
+        heap_caps_free(j);
+        return;
+    }
     refresh();
     ui_page_t *top = j->quiet ? NULL : ui_nav_top();
     char t[96], body[256];
@@ -323,6 +384,9 @@ static void job_done(void *arg)
             ui_sheet(top->root, &ui_img_lr_warning_72, t, body, ui_str(S_APP_RETRY), true, retry_remove,
                      (void *)j->d);
             break;
+        case SG_APP_E_STOP:
+            ask_nostop(j->d);
+            break;
         case SG_APP_E_BUSY:
             ui_toast(ui_str(S_APP_BUSY));
             break;
@@ -335,20 +399,53 @@ static void job_done(void *arg)
     heap_caps_free(j);
 }
 
+/* Phone 26: a lifecycle step runs on a task of its own, made for it (a
+ * service's stop may be waited for up to 120 s: the UI worker stays free
+ * for everything else, and no lock waits for it); its end is shown on the
+ * LVGL task. One step at a time. The stack is internal RAM (a wipe writes
+ * the flash), only while the step runs. */
+#define JOB_STACK 8192
+
+static void job_done_cb(void *arg)
+{
+    job_done(arg);
+}
+
+static void job_task(void *arg)
+{
+    job_run(arg);
+    if (lvgl_port_lock(0)) {
+        lv_async_call(job_done_cb, arg);
+        lvgl_port_unlock();
+    }
+    vTaskDelete(NULL);
+}
+
 static bool job_start(op_t op, const sg_app_desc_t *d, bool confirmed, bool quiet)
 {
+    if (s_job_busy) {
+        if (!quiet) ui_toast(ui_str(S_APP_BUSY));
+        return false;
+    }
     job_t *j = heap_caps_calloc(1, sizeof(job_t), MALLOC_CAP_SPIRAM);
     if (!j) return false;
     *j = (job_t){ .op = op, .d = d, .confirmed = confirmed, .quiet = quiet };
-    /* the cell says "Removing…" from the first refresh on (the App's hooks
-     * go when Remove begins, and the page is built again then) */
-    if (op == OP_REMOVE && !removing(d)) removing_set(d, true);
-    if (!ui_work(job_run, job_done, j)) {
-        if (op == OP_REMOVE) removing_set(d, false);
+    /* the cell's state from the first refresh on: "Removing…" (the App's
+     * hooks go when Remove begins), "Stopping…" while a running service of
+     * a stopping App is waited for */
+    bool stops = op == OP_DEACT && d->deactivate_policy == SG_APP_STOP_KEEP_DATA && sg_apphost_running(d->id) > 0;
+    cell_state_t was = cell_state(d);
+    if (op == OP_REMOVE) cell_state_set(d, CS_REMOVING, op);
+    else if (stops || was == CS_NOSTOP) cell_state_set(d, CS_STOPPING, op);
+    s_job_busy = true;
+    if (xTaskCreatePinnedToCore(job_task, "appjob", JOB_STACK, j, 4, NULL, tskNO_AFFINITY) != pdPASS) {
+        s_job_busy = false;
+        cell_state_set(d, was, op);
         heap_caps_free(j);
         if (!quiet) ui_toast(ui_str(S_APP_BUSY));
         return false;
     }
+    refresh_async();
     return true;
 }
 
@@ -475,7 +572,13 @@ static void cell_long(lv_event_t *e)
 {
     const sg_app_desc_t *d = lv_event_get_user_data(e);
     ui_page_t *top = ui_nav_top();
-    if (!top || ui_nav_busy() || removing(d)) return;
+    if (!top || ui_nav_busy()) return;
+    cell_state_t cs = cell_state(d);
+    if (cs == CS_NOSTOP) {
+        ask_nostop(d);
+        return;
+    }
+    if (cs != CS_NONE) return;
     s_ctx = d;
     char sub[48];
     snprintf(sub, sizeof(sub), "v%s · SimpleGo", version());
@@ -498,7 +601,12 @@ static void cell_long(lv_event_t *e)
 static void cell_click(lv_event_t *e)
 {
     const sg_app_desc_t *d = lv_event_get_user_data(e);
-    if (ui_nav_busy() || !sg_apphost_active(d->id)) return;
+    if (ui_nav_busy()) return;
+    if (cell_state(d) == CS_NOSTOP) {
+        ask_nostop(d);
+        return;
+    }
+    if (cell_state(d) != CS_NONE || !sg_apphost_active(d->id)) return;
     app_open(d);
 }
 
@@ -668,17 +776,24 @@ static void apps_build(ui_l2_t *l)
         bool built = d != &p4_app_tor || p4_tor_linked();
         /* Phone 26: both Apps of a conflict are marked while it applies */
         bool conflict = sg_apphost_conflict_applies(d->id);
-        bool gone = removing(d);
+        cell_state_t cs = cell_state(d);
+        if (cs != CS_NONE) on = false;      /* removing, stopping, did not stop: shown off */
+        char nostop[64];
+        snprintf(nostop, sizeof(nostop), ui_str(S_APP_ST_NOSTOP), app_name(d));
         ui_l2_cell_t c = {
             .ring = on ? &ui_img_ring40_on : &ui_img_ring40_off,
             .icon = k >= 0 ? (on ? APP[k].icon : APP[k].icon_off) : &ui_img_a18_settings,
             .name = app_name(d),
             .tech = tech,
-            .status = ui_str(gone ? S_APP_ST_REMOVING
-                             : !built ? S_APP_NOT_BUILT
-                             : conflict ? S_APP_ST_CONFLICT
-                             : req ? S_APP_ST_REQUIRED : on ? S_APP_ST_ACTIVE : S_APP_ST_OFF),
-            .status_color = gone || !built ? C_OFF_NAME : conflict ? C_CONFLICT : !on ? C_OFF_NAME : req ? C_REQUIRED : C_ACTIVE,
+            .status = cs == CS_NOSTOP ? nostop
+                      : ui_str(cs == CS_REMOVING ? S_APP_ST_REMOVING
+                               : cs == CS_STOPPING ? S_APP_ST_STOPPING
+                               : !built ? S_APP_NOT_BUILT
+                               : conflict ? S_APP_ST_CONFLICT
+                               : req ? S_APP_ST_REQUIRED : on ? S_APP_ST_ACTIVE : S_APP_ST_OFF),
+            .status_color = cs == CS_NOSTOP ? C_CONFLICT
+                            : cs != CS_NONE || !built ? C_OFF_NAME : conflict ? C_CONFLICT : !on ? C_OFF_NAME
+                            : req ? C_REQUIRED : C_ACTIVE,
             .active = on,
             .clicked = cell_click,
             .long_pressed = cell_long,
@@ -691,8 +806,9 @@ static void apps_build(ui_l2_t *l)
             lv_obj_t *col = lv_obj_get_child(cell, 1);
             if (col) lv_obj_set_style_text_color(lv_obj_get_child(col, 0), UI_COL(C_OFF_NAME), 0);
         }
-        if (gone) app_spinner(ui_l2_cell_right(cell), d);
-        else app_switch(ui_l2_cell_right(cell), d);
+        /* the switch is not offered while a step runs or did not end */
+        if (cs == CS_REMOVING || cs == CS_STOPPING) app_spinner(ui_l2_cell_right(cell), d);
+        else if (cs == CS_NONE) app_switch(ui_l2_cell_right(cell), d);
     }
     ui_l2_action(l, 0, &ui_img_a18_sec_refresh, ui_str(S_APPS_UPDATES), soon, NULL);
     ui_l2_action(l, 1, &ui_img_a18_bag, ui_str(S_APPS_STORE), soon, NULL);

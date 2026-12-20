@@ -68,10 +68,12 @@ bool p4_tor_app_removed(void);
 int p4_tor_app_wipe(void);
 /** The device's note that the Tor App is removed (its record) */
 void p4_tor_app_set_removed(bool on);
-/** Phone 26: the Tor App's stop waits for Tor's real stop (a start still
- *  on its way included): an Activate right after it finds Tor's memory
- *  back. Not on the LVGL task (up to about 12 s). */
-void p4_tor_stop_wait(void);
+/** Phone 26 (Sascha 2026-12-20): Tor has really stopped: no start task
+ *  waits, no stop runs, Tor is not started (its directory saved) */
+bool p4_tor_stopped(void);
+/** A stop, and wait until Tor has really stopped (also while it saves its
+ *  directory), at most ms; true: stopped. Not on the LVGL task. */
+bool p4_tor_stop_wait_ms(uint32_t ms);
 
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);
@@ -85,8 +87,10 @@ void p4_tor_ip(bool up);
 /** After the unlock: Tor's start begins. Main task. */
 void p4_tor_begin(void);
 
-/** The profile closes (a Deactivated lock): the simulated start stops.
- *  Main task. */
+/** The profile closes (a Deactivated lock): Tor's stop begins and goes on
+ *  in the background (Phone 26: the lock never waits for it; an unlock
+ *  during it waits for the stop and then starts Tor), the simulated start
+ *  stops. Main task. */
 void p4_tor_end(void);
 
 /** Addendum 1: Cancel on the start screen. Tor's start stops and the

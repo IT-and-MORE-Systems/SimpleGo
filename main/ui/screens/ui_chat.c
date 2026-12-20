@@ -450,8 +450,15 @@ static void do_send_message(void)
         }
     }
 
-    int send_len = (int)strlen(text);
-    ESP_LOGI(TAG, "Send: %d bytes", send_len);
+    /* Phone 27: the core refuses a text over SG_TEXT_MAX as sent (nothing
+     * is cut): it stays in the field and the placeholder says why once the
+     * user clears it */
+    if (simplego_core_text_cost(text) > SG_TEXT_MAX) {
+        ESP_LOGW(TAG, "Send refused: too long for one message");
+        lv_textarea_set_placeholder_text(input_area, "Too long for one message");
+        return;
+    }
+    lv_textarea_set_placeholder_text(input_area, "> message...");
 
     uint32_t seq = chat_bubble_next_seq();
     (void)seq;

@@ -28,7 +28,9 @@ extern "C" {
 
 /** What happened. text and contact_idx as noted; other fields are 0. */
 typedef enum {
-    SG_EVT_MESSAGE = 0,     /* chat message: text, is_outgoing, msg_seq, contact_idx */
+    SG_EVT_MESSAGE = 0,     /* chat message: text, is_outgoing, msg_seq, contact_idx;
+                             * Phone 27: text is the message's first 252 bytes and an
+                             * ellipsis if it is longer (the history holds it whole) */
     SG_EVT_SET_CONTACT,     /* contact name for the chat header: text */
     SG_EVT_DELIVERY_STATUS, /* outgoing message msg_seq has a new status; contact_idx */
     SG_EVT_SHOW_QR,         /* own invitation to show: text = link (short if made) */
@@ -194,10 +196,48 @@ int simplego_core_selftest(void);
  * COMMANDS (UI -> core)
  *==========================================================================*/
 
+/*----------------------------------------------------------------------------
+ * LIMITS (Phone 27)
+ *
+ * One chat message carries one body: the JSON chat message inside the
+ * agent message, which the double ratchet pads to a fixed size. With the
+ * post-quantum ratchet (the default) 13618 bytes are padded; less the
+ * length prefix and the agent header (43 bytes) 13573 bytes of body fit.
+ * The core takes SimpleX's own limit for a body under the post-quantum
+ * ratchet (simplex-chat maxEncodedMsgLengthPQ, 13380), so every body it
+ * builds fits either ratchet with room to spare.
+ *
+ * A text message counts as sent: its UTF-8 bytes after JSON escaping (a
+ * quote, a backslash and a newline take two bytes, another control
+ * character six). Up to SG_TEXT_MAX; the envelope around it (message id,
+ * event, a reply's quote) takes the rest of the body.
+ *
+ * Nothing is cut: a text over the limit is refused (SG_SEND_E_TOO_LONG)
+ * before anything of it is queued, stored or encrypted.
+ *--------------------------------------------------------------------------*/
+
+#define SG_CHAT_BODY_MAX   13380    /* one chat message body (JSON), bytes */
+#define SG_TEXT_MAX        12000    /* one text message, bytes as sent */
+
+/** What a send request returns (0: queued) */
+typedef enum {
+    SG_SEND_OK = 0,
+    SG_SEND_E_QUEUE_FULL = -1,      /* the queue to the App Task is full: try again */
+    SG_SEND_E_TOO_LONG = -2,        /* over SG_TEXT_MAX as sent: nothing queued */
+    SG_SEND_E_ARG = -3,             /* empty text, no such contact, a bad quote id */
+    SG_SEND_E_NO_MEMORY = -4,
+} sg_send_err_t;
+
+/** The bytes text takes in a message as sent (JSON-escaped UTF-8), the
+ *  figure SG_TEXT_MAX limits. Any task; text NULL: 0. */
+size_t simplego_core_text_cost(const char *text);
+
 /** Send text to the active contact. ui_seq is the UI's number of the
  *  message (SG_EVT_DELIVERY_STATUS refers to it; 0 if the UI does not
- *  track it). Copies the text; any task. Returns 0 if queued, -1 if the
- *  queue is full or the text is empty. */
+ *  track it). Copies the text; any task. Returns 0 (SG_SEND_OK) if queued,
+ *  or an sg_send_err_t: SG_SEND_E_TOO_LONG if it is over SG_TEXT_MAX as
+ *  sent (simplego_core_text_cost), SG_SEND_E_QUEUE_FULL, SG_SEND_E_ARG for
+ *  an empty text. Nothing of a refused text is kept. */
 int simplego_core_send_text(const char *text, uint32_t ui_seq);
 
 /** Test builds (CONFIG_SIMPLEGO_TEST_LINK_PASTE): handle a serial console
@@ -293,7 +333,10 @@ bool sl_find(const char *text, size_t *off, size_t *len);
  * sets smp_history_batch_count to 0 when done.
  *==========================================================================*/
 
-#define HISTORY_MAX_TEXT       4096
+/* Phone 27: the whole text of any message SimpleX sends in one body (its
+ * largest body, 15602 bytes, is shorter), so neither an own text up to
+ * SG_TEXT_MAX nor a received one is cut when it is stored or loaded */
+#define HISTORY_MAX_TEXT       16000
 #define HISTORY_DISPLAY_TEXT   512   /* Max displayed chars in LVGL bubble (UI truncation) */
 
 // Directions
@@ -409,8 +452,11 @@ void sg_history_set_preview_filter(sg_preview_filter_t filter);
  *  simplego_core_send_text) as a reply quoting quote_id (a message of that
  *  chat; NULL or "": none), or marked forwarded (not both). The quote is
  *  read from the history when the message goes; one that is gone by then is
- *  left out. ui_seq as for simplego_core_send_text (0: not tracked).
- *  Returns 0 if queued, -1 if the queue is full or an argument is wrong. */
+ *  left out, and a quoted text that does not fit the body beside the new
+ *  text is sent shortened (the quote is a copy of a message the contact
+ *  has; the new text itself is never shortened). ui_seq as for
+ *  simplego_core_send_text (0: not tracked). Returns 0 if queued, or an
+ *  sg_send_err_t as simplego_core_send_text. */
 int simplego_core_send_msg(int slot, const char *text, uint32_t ui_seq, const char *quote_id, bool forwarded);
 
 /** What the menus offer for a message as a batch carries it (any task;

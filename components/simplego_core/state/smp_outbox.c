@@ -23,6 +23,7 @@
 #include <string.h>
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_heap_caps.h"
 #include "sodium.h"
 
 static const char *TAG = "OUTBOX";
@@ -81,11 +82,34 @@ static bool extra_any(const outbox_extra_t *x)
 static uint8_t s_count[SG_MAX_CONTACTS];
 static uint32_t s_session;
 
+/* Phone 27: a record holds up to SG_TEXT_MAX bytes: PSRAM, not the
+ * internal heap */
+static obx_any_t *rec_alloc(void)
+{
+    return heap_caps_calloc(1, sizeof(obx_any_t), MALLOC_CAP_SPIRAM);
+}
+
 static void rec_free(obx_any_t *r)
 {
     sodium_memzero(r, sizeof(*r));
-    free(r);
+    heap_caps_free(r);
 }
+
+static outbox_msg_t *msg_alloc(void)
+{
+    return heap_caps_calloc(1, sizeof(outbox_msg_t), MALLOC_CAP_SPIRAM);
+}
+
+static void msg_free(outbox_msg_t *m)
+{
+    sodium_memzero(m, sizeof(*m));
+    heap_caps_free(m);
+}
+
+static uint32_t s_bytes;            /* waiting text, all slots (Phone 27) */
+
+/* the text length a stored record holds, -1 if it does not read */
+static int rec_text_len(int slot, int id);
 
 static bool slot_ok(int slot) { return slot >= 0 && slot < SG_MAX_CONTACTS; }
 
@@ -125,6 +149,7 @@ static bool idx_save(int slot, const obx_index_t *ix)
 void outbox_load(void)
 {
     if (s_session == 0) s_session = esp_random() | 1u;
+    s_bytes = 0;
     int total = 0, slots = 0;
     for (int i = 0; i < SG_MAX_CONTACTS; i++) {
         obx_index_t ix;
@@ -133,6 +158,10 @@ void outbox_load(void)
         if (ix.n) {
             total += ix.n;
             slots++;
+            for (int k = 0; k < ix.n; k++) {
+                int len = rec_text_len(i, ix.ids[k]);
+                if (len > 0) s_bytes += (uint32_t)len;
+            }
         }
     }
     if (total) ESP_LOGI(TAG, "%d message(s) of %d contact(s) wait to be sent", total, slots);
@@ -143,6 +172,7 @@ static void flush_reset(void);
 void outbox_reset(void)
 {
     memset(s_count, 0, sizeof(s_count));
+    s_bytes = 0;
     s_session = 0;
     flush_reset();
 }
@@ -150,6 +180,27 @@ void outbox_reset(void)
 int outbox_count(int slot)
 {
     return slot_ok(slot) ? s_count[slot] : 0;
+}
+
+uint32_t outbox_bytes(void)
+{
+    return s_bytes;
+}
+
+static int rec_text_len(int slot, int id)
+{
+    obx_any_t *a = rec_alloc();
+    if (!a) return -1;
+    char k[12];
+    rec_key(slot, id, k, sizeof(k));
+    size_t got = 0;
+    int len = -1;
+    if (smp_storage_load_blob(k, a, sizeof(*a), &got) == ESP_OK && got >= 1) {
+        if (a->magic == MSG_MAGIC_X && got >= REC_X_HEAD) len = (int)(got - REC_X_HEAD);
+        else if (a->magic == MSG_MAGIC && got >= REC_HEAD) len = (int)(got - REC_HEAD);
+    }
+    rec_free(a);
+    return len;
 }
 
 int outbox_next_slot(int from)
@@ -169,11 +220,14 @@ outbox_result_t outbox_add(int slot, const outbox_msg_t *m)
     obx_index_t ix;
     if (!idx_load(slot, &ix)) return OUTBOX_ERR;
     if (ix.n >= OUTBOX_MAX) return OUTBOX_FULL;
+    /* Phone 27: a whole text or nothing */
+    size_t len = strnlen(m->text, OUTBOX_TEXT_MAX);
+    if (len >= OUTBOX_TEXT_MAX) return OUTBOX_ERR;
+    if (s_bytes + len > OUTBOX_BYTES_MAX) return OUTBOX_FULL;
 
-    obx_any_t *a = calloc(1, sizeof(*a));
+    obx_any_t *a = rec_alloc();
     if (!a) return OUTBOX_ERR;
     obx_rec_x_t *rx = &a->x;
-    size_t len = strnlen(m->text, OUTBOX_TEXT_MAX - 1);
     size_t rec_len;
     if (extra_any(&m->extra)) {
         rx->magic = MSG_MAGIC_X;
@@ -219,6 +273,7 @@ outbox_result_t outbox_add(int slot, const outbox_msg_t *m)
         return OUTBOX_ERR;
     }
     s_count[slot] = ix.n;
+    s_bytes += (uint32_t)len;
     return OUTBOX_OK;
 }
 
@@ -230,7 +285,7 @@ bool outbox_peek(int slot, outbox_msg_t *out)
         s_count[slot] = ix.n;
         return false;
     }
-    obx_any_t *a = calloc(1, sizeof(*a));
+    obx_any_t *a = rec_alloc();
     if (!a) return false;
     obx_rec_t *r = &a->m;
     obx_rec_x_t *rx = &a->x;
@@ -278,6 +333,7 @@ void outbox_pop(int slot)
         return;
     }
     uint8_t id = ix.ids[0];
+    int len = rec_text_len(slot, id);
     memmove(ix.ids, ix.ids + 1, (size_t)(ix.n - 1));
     ix.n--;
     ix.ids[ix.n] = 0;
@@ -289,6 +345,7 @@ void outbox_pop(int slot)
     rec_key(slot, id, k, sizeof(k));
     smp_storage_delete(k);
     s_count[slot] = ix.n;
+    if (len > 0) s_bytes = s_bytes > (uint32_t)len ? s_bytes - (uint32_t)len : 0;
 }
 
 void outbox_delete(int slot)
@@ -296,6 +353,10 @@ void outbox_delete(int slot)
     if (!slot_ok(slot)) return;
     obx_index_t ix;
     idx_load(slot, &ix);
+    for (int i = 0; i < ix.n; i++) {
+        int len = rec_text_len(slot, ix.ids[i]);
+        if (len > 0) s_bytes = s_bytes > (uint32_t)len ? s_bytes - (uint32_t)len : 0;
+    }
     char k[12];
     for (int id = 0; id < REC_IDS; id++) {           /* named or not */
         rec_key(slot, id, k, sizeof(k));
@@ -340,13 +401,15 @@ void outbox_store_ex(int slot, uint32_t seq, const char *text, const outbox_extr
 {
     if (!s_ops || !text) return;
     if (!x) x = &s_none;
-    outbox_msg_t *m = calloc(1, sizeof(*m));
+    outbox_msg_t *m = msg_alloc();
     outbox_result_t r = OUTBOX_ERR;
-    if (m && s_ops->new_msg_id(m->msg_id)) {
+    size_t len = strlen(text);
+    /* Phone 27: never cut; the core refuses longer texts before this */
+    if (m && len < sizeof(m->text) && s_ops->new_msg_id(m->msg_id)) {
         m->ui_seq = seq;
         m->timestamp = s_ops->unix_time();
         m->extra = *x;
-        snprintf(m->text, sizeof(m->text), "%s", text);
+        memcpy(m->text, text, len + 1);
         r = outbox_add(slot, m);
     }
     if (r == OUTBOX_OK) {
@@ -355,13 +418,10 @@ void outbox_store_ex(int slot, uint32_t seq, const char *text, const outbox_extr
         s_ops->pending(slot, seq, text, m->msg_id, m->timestamp, x);
     } else {
         ESP_LOGE(TAG, "contact [%d]: message refused, %s", slot,
-                 r == OUTBOX_FULL ? "32 messages already wait" : "not stored");
+                 r == OUTBOX_FULL ? "too many messages wait" : "not stored");
         s_ops->failed(slot, seq, text, NULL, r == OUTBOX_FULL, x);
     }
-    if (m) {
-        sodium_memzero(m, sizeof(*m));
-        free(m);
-    }
+    if (m) msg_free(m);
 }
 
 void outbox_submit(int slot, uint32_t seq, const char *text, bool offline)
@@ -398,7 +458,7 @@ void outbox_flush(bool offline)
         outbox_delete(slot);                          /* the contact is gone */
         return;
     }
-    outbox_msg_t *m = calloc(1, sizeof(*m));
+    outbox_msg_t *m = msg_alloc();
     if (!m) return;
     if (outbox_peek(slot, m)) {
         ESP_LOGI(TAG, "contact [%d]: %d waiting, sending the oldest", slot, outbox_count(slot));
@@ -416,8 +476,7 @@ void outbox_flush(bool offline)
             s_from = slot;
         }
     }
-    sodium_memzero(m, sizeof(*m));
-    free(m);
+    msg_free(m);
 }
 
 static void flush_reset(void)

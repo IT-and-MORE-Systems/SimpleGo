@@ -26,6 +26,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_memory_utils.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -244,6 +245,14 @@ static esp_err_t rec_ref(const char *key, rec_ref_t *r)
     return ESP_OK;
 }
 
+/* Phone 27: a record of a few KB (a waiting long text) is buffered in
+ * PSRAM, not in the internal heap; free() takes either */
+static void *buf_alloc(size_t n)
+{
+    void *p = n > 2048 ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : NULL;
+    return p ? p : malloc(n);
+}
+
 static esp_err_t blob_write(const rec_ref_t *r, const void *data, size_t len, uint8_t **stored, size_t *stored_len)
 {
     const void *v = data;
@@ -251,7 +260,7 @@ static esp_err_t blob_write(const rec_ref_t *r, const void *data, size_t len, ui
     uint8_t *buf = NULL;
     if (r->sealed) {
         n = len + SG_SEAL_OVERHEAD;
-        buf = malloc(n);
+        buf = buf_alloc(n);
         if (!buf) return ESP_ERR_NO_MEM;
         if (sg_profile_rec_seal(r->name, data, len, buf) != 0) {
             free(buf);
@@ -262,7 +271,7 @@ static esp_err_t blob_write(const rec_ref_t *r, const void *data, size_t len, ui
     esp_err_t ret = nvs_set_blob(r->h, r->name, v, n);
     if (ret == ESP_OK) ret = nvs_commit(r->h);
     if (stored && ret == ESP_OK) {
-        *stored = buf ? buf : malloc(n);
+        *stored = buf ? buf : buf_alloc(n);
         if (!buf && *stored) memcpy(*stored, data, n);
         *stored_len = n;
         buf = NULL;
@@ -327,7 +336,7 @@ static esp_err_t load_blob_here(const char *key, void *buf, size_t buf_len, size
         ESP_LOGE(TAG, "Buffer too small for '%s': need %zu, have %zu", key, pt_len, buf_len);
         return ESP_ERR_INVALID_SIZE;
     }
-    uint8_t *raw = malloc(required_size);
+    uint8_t *raw = buf_alloc(required_size);
     if (!raw) return ESP_ERR_NO_MEM;
     ret = nvs_get_blob(r.h, r.name, raw, &required_size);
     if (ret == ESP_OK && sg_profile_rec_open(r.name, raw, required_size, buf) != 0) {
@@ -389,7 +398,7 @@ static esp_err_t save_blob_sync_here(const char *key, const void *data, size_t l
     }
 
     /* read back what was written (sealed bytes for a record) */
-    uint8_t *verify_buf = malloc(n);
+    uint8_t *verify_buf = buf_alloc(n);
     if (!verify_buf) {
         ESP_LOGE(TAG, "SYNC verify malloc failed (%zu bytes)", n);
         sodium_memzero(stored, n);
@@ -409,7 +418,7 @@ static esp_err_t save_blob_sync_here(const char *key, const void *data, size_t l
     }
 
     int64_t elapsed_us = esp_timer_get_time() - t_start;
-    ESP_LOGI(TAG, "SYNC save: '%s' (%zu bytes) verified in %lld us", key, len, elapsed_us);
+    ESP_LOGI(TAG, "SYNC save: '%s' verified in %lld us", key, elapsed_us);
     return ESP_OK;
 }
 

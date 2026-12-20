@@ -222,12 +222,14 @@ void smp_notify_boot_status(const char *text, int progress)
     h(&evt, s_evt_ctx);
 }
 
-// Text to send (UI -> App Task), created on first use
+// Text to send (UI -> App Task), created on first use. Phone 27: the text
+// travels as a PSRAM copy of its own length (up to SG_TEXT_MAX as sent);
+// whoever takes an entry from the queue wipes and frees it.
 typedef struct {
     uint32_t ui_seq;
     int16_t slot;               /* Phone 23b: the contact, -1 the active one */
     outbox_extra_t extra;       /* Phone 23b: a reply's quote, the forwarded mark */
-    char text[256];
+    char *text;                 /* PSRAM, NUL-terminated */
 } core_outgoing_t;
 static QueueHandle_t s_send_queue = NULL;
 static portMUX_TYPE s_send_queue_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -244,6 +246,20 @@ static QueueHandle_t send_queue(void)
     return s_send_queue;
 }
 
+static void outgoing_free(core_outgoing_t *m)
+{
+    if (m->text) {
+        sodium_memzero(m->text, strlen(m->text));
+        heap_caps_free(m->text);
+    }
+    sodium_memzero(m, sizeof(*m));
+}
+
+size_t simplego_core_text_cost(const char *text)
+{
+    return text ? smp_chat_json_escaped_len(text) : 0;
+}
+
 int simplego_core_send_text(const char *text, uint32_t ui_seq)
 {
     return simplego_core_send_msg(-1, text, ui_seq, NULL, false);
@@ -251,16 +267,25 @@ int simplego_core_send_text(const char *text, uint32_t ui_seq)
 
 int simplego_core_send_msg(int slot, const char *text, uint32_t ui_seq, const char *quote_id, bool forwarded)
 {
+    if (!text || text[0] == '\0' || slot < -1 || slot >= SG_MAX_CONTACTS) return SG_SEND_E_ARG;
+    if (quote_id && (strlen(quote_id) >= OUTBOX_QUOTE_MAX || (quote_id[0] && forwarded))) return SG_SEND_E_ARG;
+    /* refused whole, before anything of it is copied (Phone 27) */
+    if (simplego_core_text_cost(text) > SG_TEXT_MAX) return SG_SEND_E_TOO_LONG;
     QueueHandle_t q = send_queue();
-    if (!q || !text || text[0] == '\0' || slot < -1 || slot >= SG_MAX_CONTACTS) return -1;
-    if (quote_id && (strlen(quote_id) >= OUTBOX_QUOTE_MAX || (quote_id[0] && forwarded))) return -1;
+    if (!q) return SG_SEND_E_NO_MEMORY;
+    size_t len = strlen(text);
     core_outgoing_t m = { .ui_seq = ui_seq, .slot = (int16_t)slot };
+    m.text = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+    if (!m.text) return SG_SEND_E_NO_MEMORY;
+    memcpy(m.text, text, len + 1);
     if (quote_id) memcpy(m.extra.quote_id, quote_id, strlen(quote_id) + 1);
     m.extra.forwarded = forwarded;
-    snprintf(m.text, sizeof(m.text), "%s", text);
-    BaseType_t ok = xQueueSend(q, &m, 0);
-    sodium_memzero(&m, sizeof(m));
-    return ok == pdTRUE ? 0 : -1;
+    if (xQueueSend(q, &m, 0) != pdTRUE) {
+        outgoing_free(&m);
+        return SG_SEND_E_QUEUE_FULL;
+    }
+    sodium_memzero(&m, sizeof(m));      /* the queue owns the copy now */
+    return SG_SEND_OK;
 }
 
 // seq <-> msg_id mapping for delivery receipt matching. Room for a full
@@ -875,7 +900,18 @@ void smp_notify_ui_message(const char *text, bool is_outgoing, uint32_t msg_seq,
     evt.msg_seq = msg_seq;
     evt.contact_idx = contact_idx;
     evt.status = is_outgoing ? MSG_STATUS_SENDING : MSG_STATUS_DELIVERED;
-    strncpy(evt.text, text, sizeof(evt.text) - 1);
+    /* Phone 27: the event carries at most 255 bytes; a longer text is cut
+     * visibly (at a character, with an ellipsis): the whole text is in the
+     * history */
+    size_t n = strlen(text);
+    if (n < sizeof(evt.text)) {
+        memcpy(evt.text, text, n + 1);
+    } else {
+        size_t k = sizeof(evt.text) - 4;
+        while (k && ((uint8_t)text[k] & 0xC0) == 0x80) k--;
+        memcpy(evt.text, text, k);
+        memcpy(evt.text + k, "\xE2\x80\xA6", 4);
+    }
     core_emit(&evt);
 }
 
@@ -2701,7 +2737,7 @@ static void ob_failed(int slot, uint32_t seq, const char *text, const char *wait
 {
     ESP_LOGE(TAG_APP, "   Send failed! seq=%lu", (unsigned long)seq);
     if (seq) smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED, slot);
-    if (full) smp_notify_ui_status("32 messages wait for this contact: not sent");
+    if (full) smp_notify_ui_status("Too many messages wait to be sent: not sent");
     // Persist failed message to SD - survives restart with red X
     if (waited_id) app_history_set_status(slot, waited_id, HISTORY_STATUS_FAILED);
     else app_history_outgoing(slot, text, NULL, HISTORY_STATUS_FAILED, time(NULL), x);
@@ -2728,12 +2764,10 @@ static const outbox_ops_t s_outbox_ops = {
 
 static void app_process_send_queue(void)
 {
-    static core_outgoing_t out;
-    char *kbd_msg = out.text;
+    core_outgoing_t out;
     QueueHandle_t q = s_send_queue;
     while (q && xQueueReceive(q, &out, 0) == pdTRUE) {
-        int send_bytes = (int)strnlen(kbd_msg, sizeof(out.text));
-        ESP_LOGI(TAG_APP, "Sending: %d bytes", send_bytes);
+        ESP_LOGD(TAG_APP, "Sending a text");
         uint32_t seq = out.ui_seq;
         /* Read once: the user may open another chat while this one sends
          * (Phone 23b: a forward names its contact) */
@@ -2742,25 +2776,25 @@ static void app_process_send_queue(void)
         if (!ob_active(msg_idx)) {
             ESP_LOGE(TAG_APP, "   [FAIL] Active contact [%d] is not active!", msg_idx);
             smp_notify_ui_delivery_status(seq, MSG_STATUS_FAILED, msg_idx);
-            continue;
+        } else {
+            /* sent now, or it waits (no relay connection, nothing of it
+             * encrypted), or refused (smp_outbox.h) */
+            outbox_submit_ex(msg_idx, seq, out.text, &out.extra, app_offline());
         }
-        /* sent now, or it waits (no relay connection, nothing of it
-         * encrypted), or refused (smp_outbox.h) */
-        outbox_submit_ex(msg_idx, seq, kbd_msg, &out.extra, app_offline());
+        outgoing_free(&out);
     }
-    sodium_memzero(&out, sizeof(out));
 }
 
 /* The core stops (a profile lock): what the UI queued is stored as pending */
 static void app_send_queue_store(void)
 {
-    static core_outgoing_t out;
+    core_outgoing_t out;
     QueueHandle_t q = s_send_queue;
     while (q && xQueueReceive(q, &out, 0) == pdTRUE) {
         int slot = out.slot >= 0 ? out.slot : s_active_contact_idx;
         if (ob_active(slot)) outbox_store_ex(slot, out.ui_seq, out.text, &out.extra);
+        outgoing_free(&out);
     }
-    sodium_memzero(&out, sizeof(out));
 }
 
 /* ===== Handshake completion =====
@@ -3338,6 +3372,8 @@ int smp_tasks_stop(void)
         app_to_net_buf = NULL;
     }
     if (s_send_queue) {
+        core_outgoing_t out;
+        while (xQueueReceive(s_send_queue, &out, 0) == pdTRUE) outgoing_free(&out);
         vQueueDelete(s_send_queue);
         s_send_queue = NULL;
     }

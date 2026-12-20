@@ -29,7 +29,7 @@
 static const char *TAG = "MSG_ACT";
 
 #define QUOTE_SEND_MAX  2048    /* the quoted text sent with a reply, cut at a character */
-#define BODY_CAP        15000   /* a chat body that fits the ratchet's message */
+#define BODY_CAP        (SG_CHAT_BODY_MAX + 1)   /* Phone 27: a body and its NUL */
 #define ACT_MAX         4
 
 /* ============================================================
@@ -156,8 +156,13 @@ static bool extra_any(const outbox_extra_t *x)
 peer_send_result_t msg_act_send_text(int slot, const char *text, const char *msg_id, const outbox_extra_t *x)
 {
     contact_t *c = &contacts_db.contacts[slot];
-    if (!extra_any(x)) return peer_send_chat_message_ex(c, text, msg_id);
-
+    /* Phone 27: every text goes as a whole body built here, within
+     * SG_CHAT_BODY_MAX, so nothing of it is cut on the way; one that does
+     * not fit is refused before the message counter or the ratchet moves */
+    if (smp_chat_json_escaped_len(text) > SG_TEXT_MAX) {
+        ESP_LOGE(TAG, "a text over the limit was not sent");
+        return PEER_SEND_FAILED;
+    }
     char id[OUTBOX_ID_MAX];
     if (msg_id && strlen(msg_id) == OUTBOX_ID_MAX - 1) {
         memcpy(id, msg_id, OUTBOX_ID_MAX);
@@ -168,7 +173,7 @@ peer_send_result_t msg_act_send_text(int slot, const char *text, const char *msg
     quote_t q = { .cap = QUOTE_SEND_MAX };
     chat_quote_t cq = { 0 };
     bool has_q = false;
-    if (x->quote_id[0]) {
+    if (extra_any(x) && x->quote_id[0]) {
         q.text = heap_caps_malloc(q.cap, MALLOC_CAP_SPIRAM);
         if (q.text && quote_read(slot, x->quote_id, &q)) {
             cq.msg_id = x->quote_id;
@@ -180,12 +185,27 @@ peer_send_result_t msg_act_send_text(int slot, const char *text, const char *msg
             ESP_LOGW(TAG, "reply to contact [%d]: the quoted message is gone, sent without it", slot);
         }
     }
+    bool fwd = extra_any(x) && x->forwarded && !has_q;
     char *body = heap_caps_malloc(BODY_CAP, MALLOC_CAP_SPIRAM);
-    int n = body ? smp_chat_text_msg_json(body, BODY_CAP, id, text, has_q ? &cq : NULL, x->forwarded && !has_q) : -1;
+    int n = body ? smp_chat_text_msg_json(body, BODY_CAP, id, text, has_q ? &cq : NULL, fwd) : -1;
+    if (n < 0 && body && has_q) {
+        /* the quoted copy shortens to the room the new text leaves (the
+         * text alone always fits: SG_TEXT_MAX leaves room for the envelope) */
+        int bare = smp_chat_text_msg_json(body, BODY_CAP, id, text, NULL, false);
+        size_t qlen = strlen(q.text);
+        size_t qcost = smp_chat_json_escaped_len(q.text);
+        /* the quote's own envelope: msgRef with the id and time, content */
+        size_t env = 160 + smp_chat_json_escaped_len(x->quote_id);
+        size_t room = bare > 0 && (size_t)bare + env < SG_CHAT_BODY_MAX ? SG_CHAT_BODY_MAX - (size_t)bare - env : 0;
+        if (qcost > room) q.text[smp_chat_fit_escaped(q.text, qlen, room)] = '\0';
+        n = smp_chat_text_msg_json(body, BODY_CAP, id, text, &cq, false);
+        if (n > 0) ESP_LOGI(TAG, "reply to contact [%d]: the quoted text was shortened to fit", slot);
+    }
     peer_send_result_t r = n > 0 ? peer_send_chat_json_as(c, body, (size_t)n, id) : PEER_SEND_FAILED;
     if (n <= 0) ESP_LOGE(TAG, "message to contact [%d] not built", slot);
-    else ESP_LOGI(TAG, "%s to contact [%d]: %s", has_q ? "reply" : "forward", slot,
-                  r == PEER_SEND_OK ? "sent" : r == PEER_SEND_NO_CONNECTION ? "no connection" : "failed");
+    else if (extra_any(x))
+        ESP_LOGI(TAG, "%s to contact [%d]: %s", has_q ? "reply" : "forward", slot,
+                 r == PEER_SEND_OK ? "sent" : r == PEER_SEND_NO_CONNECTION ? "no connection" : "failed");
     if (body) {
         sodium_memzero(body, BODY_CAP);
         heap_caps_free(body);
@@ -225,8 +245,17 @@ typedef struct {
     int16_t slot;
     uint32_t ui_seq;
     char id[HISTORY_MSG_ID_MAX];
-    char text[OUTBOX_TEXT_MAX];
+    char *text;             /* an edit: PSRAM copy (Phone 27), freed with the entry */
 } act_t;
+
+static void act_free(act_t *a)
+{
+    if (a->text) {
+        sodium_memzero(a->text, strlen(a->text));
+        heap_caps_free(a->text);
+    }
+    sodium_memzero(a, sizeof(*a));
+}
 
 static act_t *s_q;          /* ACT_MAX, PSRAM, made by the first request */
 static int s_n;
@@ -272,11 +301,16 @@ static bool act_new(uint8_t kind, int slot, const char *msg_id, uint32_t ui_seq,
 bool sg_msg_edit(int slot, const char *msg_id, const char *text, uint32_t ui_seq)
 {
     act_t a;
-    if (!text || !text[0] || strlen(text) >= OUTBOX_TEXT_MAX || !act_new(ACT_EDIT, slot, msg_id, ui_seq, &a))
+    if (!text || !text[0] || smp_chat_json_escaped_len(text) > SG_TEXT_MAX ||
+        !act_new(ACT_EDIT, slot, msg_id, ui_seq, &a))
         return false;
-    memcpy(a.text, text, strlen(text) + 1);
+    size_t len = strlen(text);
+    a.text = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+    if (!a.text) return false;
+    memcpy(a.text, text, len + 1);
     bool ok = act_queue(&a);
-    sodium_memzero(&a, sizeof(a));
+    if (!ok) act_free(&a);
+    else sodium_memzero(&a, sizeof(a));     /* the queue owns the copy */
     return ok;
 }
 
@@ -298,10 +332,17 @@ bool sg_msg_react(int slot, const char *msg_id, const char *emoji, bool add, uin
 
 void msg_act_drop(void)
 {
+    char *texts[ACT_MAX] = { 0 };
     portENTER_CRITICAL(&s_lock);
+    for (int i = 0; s_q && i < s_n; i++) texts[i] = s_q[i].text;
     if (s_q) sodium_memzero(s_q, ACT_MAX * sizeof(act_t));
     s_n = 0;
     portEXIT_CRITICAL(&s_lock);
+    for (int i = 0; i < ACT_MAX; i++) {
+        if (!texts[i]) continue;
+        sodium_memzero(texts[i], strlen(texts[i]));
+        heap_caps_free(texts[i]);
+    }
 }
 
 /* ============================================================
@@ -327,7 +368,7 @@ static bool apply_change(history_message_t *m, void *ctx)
     if (m->direction != HISTORY_DIR_SENT && a->kind != ACT_REACT) return false;
     switch (a->kind) {
     case ACT_EDIT: {
-        size_t len = strnlen(a->text, sizeof(a->text) - 1);
+        size_t len = a->text ? strnlen(a->text, sizeof(m->text) - 1) : 0;
         sodium_memzero(m->text, sizeof(m->text));
         memcpy(m->text, a->text, len);
         m->text_len = (uint16_t)len;
@@ -454,7 +495,7 @@ void msg_act_process(bool offline)
         bool ok = act_run(&a, offline);
         int slot = a.slot;
         uint32_t seq = a.ui_seq;
-        sodium_memzero(&a, sizeof(a));
+        act_free(&a);
         if (seq) smp_notify_ui_delivery_status(seq, ok ? MSG_STATUS_SENT : MSG_STATUS_FAILED, slot);
         /* the open chat shows what is stored now */
         if (smp_get_active_contact() == slot && !smp_history_show_new(slot)) smp_request_load_history(slot);

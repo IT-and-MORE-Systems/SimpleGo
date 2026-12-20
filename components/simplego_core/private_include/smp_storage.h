@@ -50,7 +50,7 @@
 #define SMP_STORAGE_SD_MSG_DIR      "/sdcard/simplego/msgs"
 
 #define SMP_STORAGE_MAX_KEY_LEN     15              // NVS key length limit
-#define SMP_STORAGE_MAX_BLOB_SIZE   4096            // Max single NVS blob (safety limit)
+#define SMP_STORAGE_MAX_BLOB_SIZE   16384           // Max single NVS blob (safety limit; Phone 27: a waiting text of SG_TEXT_MAX)
 
 // ============== Lifecycle ==============
 

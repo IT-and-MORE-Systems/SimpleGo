@@ -1047,6 +1047,18 @@ void pq_hkdf_kat_test(void) {
 
 // ============== Encrypt Message ==============
 
+size_t ratchet_max_plaintext(size_t padded_msg_len)
+{
+    if (!ratchet_state.initialized) return 0;
+    bool is_pq = (ratchet_state.pq.pq_active && smp_settings_get_pq_enabled());
+    size_t pq_overhead = MSG_HEADER_PQ_PADDED_LEN - MSG_HEADER_PADDED_LEN;
+    if (is_pq) {
+        if (padded_msg_len <= pq_overhead + 256) return 0;
+        padded_msg_len -= pq_overhead;
+    }
+    return padded_msg_len > 2 ? padded_msg_len - 2 : 0;
+}
+
 int ratchet_encrypt(const uint8_t *plaintext, size_t pt_len,
                     uint8_t *output, size_t *out_len,
                     size_t padded_msg_len) {
@@ -1076,6 +1088,13 @@ int ratchet_encrypt(const uint8_t *plaintext, size_t pt_len,
             ESP_LOGE(TAG, "PQ: padded_msg_len %zu too small for PQ overhead %zu!", padded_msg_len, pq_overhead);
             return -1;
         }
+    }
+
+    /* Phone 27: the plaintext and its length prefix must fit the padded
+     * size; checked before the chain key moves */
+    if (pt_len > 0xFFFF || pt_len + 2 > padded_msg_len) {
+        ESP_LOGE(TAG, "Encrypt: message too large for one ratchet message");
+        return -1;
     }
 
     ESP_LOGD(TAG, "Encrypt: msg_num=%" PRIu32 " pq=%d kem_state=%d hdr=%zu",

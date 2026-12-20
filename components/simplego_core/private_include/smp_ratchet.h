@@ -275,6 +275,14 @@ bool ratchet_has_send_chain(void);
 // ============== Encryption/Decryption ==============
 
 /**
+ * Phone 27: the most plaintext ratchet_encrypt() takes for padded_msg_len
+ * with the active ratchet as it is now (the post-quantum header takes 2222
+ * bytes of the padded size): the padded size less the 2-byte length.
+ * 0 if no ratchet is active.
+ */
+size_t ratchet_max_plaintext(size_t padded_msg_len);
+
+/**
  * Encrypt a message using the Double Ratchet
  * 
  * Output format (Version 3, non-PQ):

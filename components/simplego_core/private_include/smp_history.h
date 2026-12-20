@@ -72,7 +72,7 @@ typedef struct __attribute__((packed)) {
 /*
  * Plaintext message structure (history_message_t, simplego_core.h): this
  * gets encrypted before writing, and is the output when loading messages.
- * Session 40a: text[] holds full message (up to HISTORY_MAX_TEXT = 4096).
+ * Session 40a: text[] holds full message (up to HISTORY_MAX_TEXT = 16000 since Phone 27).
  * On SD, records may contain longer text (up to HISTORY_MAX_PAYLOAD).
  * UI truncation to HISTORY_DISPLAY_TEXT (512) happens in the bubble layer,
  * NOT here. Full text is preserved in the PSRAM cache for future use.

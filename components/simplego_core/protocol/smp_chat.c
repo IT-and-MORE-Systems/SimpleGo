@@ -125,6 +125,35 @@ int smp_chat_json_escape(const char *s, char *out, size_t cap)
     return (int)n;
 }
 
+/* Phone 27: what a byte costs escaped (as smp_chat_json_escape writes it) */
+static size_t esc_cost(unsigned char c)
+{
+    if (c == '"' || c == '\\' || c == '\n') return 2;
+    return c < 0x20 ? 6 : 1;
+}
+
+size_t smp_chat_json_escaped_len(const char *s)
+{
+    size_t n = 0;
+    for (const unsigned char *c = (const unsigned char *)(s ? s : ""); *c; c++) n += esc_cost(*c);
+    return n;
+}
+
+size_t smp_chat_fit_escaped(const char *s, size_t max, size_t budget)
+{
+    size_t n = 0, cost = 0;
+    if (!s) return 0;
+    while (n < max && s[n]) {
+        size_t k = esc_cost((unsigned char)s[n]);
+        if (cost + k > budget) break;
+        cost += k;
+        n++;
+    }
+    /* back to a character's start (a continuation byte is 10xxxxxx) */
+    while (n && s[n] && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return n;
+}
+
 /* ---- Phone 18f: a file's chat messages ---- */
 
 typedef struct {

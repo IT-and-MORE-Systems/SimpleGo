@@ -16,8 +16,10 @@
  * counts as queued, so a restart or a lock loses nothing; nothing of it
  * stays in RAM.
  *
- * At most OUTBOX_MAX messages per contact: the next one is refused at once
- * (the caller shows it as failed), never dropped silently.
+ * At most OUTBOX_MAX messages per contact, and (Phone 27) at most
+ * OUTBOX_BYTES_MAX bytes of waiting text over all contacts, so long texts
+ * cannot fill the device's key store: the next one is refused at once (the
+ * caller shows it as failed), never dropped or cut silently.
  *
  * App Task only.
  *
@@ -29,9 +31,11 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "simplego_core.h"      /* SG_TEXT_MAX */
 
 #define OUTBOX_MAX       32     /* pending messages per contact */
-#define OUTBOX_TEXT_MAX  256    /* = the core's outgoing text (NUL included) */
+#define OUTBOX_TEXT_MAX  (SG_TEXT_MAX + 1)  /* a whole text (NUL included), Phone 27 */
+#define OUTBOX_BYTES_MAX 65536u /* waiting text, all contacts together (Phone 27) */
 #define OUTBOX_ID_MAX    17     /* chat message id (16 characters + NUL) */
 #define OUTBOX_QUOTE_MAX 32     /* Phone 23b: a quoted message's id + NUL (= HISTORY_MSG_ID_MAX) */
 
@@ -52,7 +56,7 @@ typedef struct {
 
 typedef enum {
     OUTBOX_OK = 0,
-    OUTBOX_FULL = -1,                /* OUTBOX_MAX wait already */
+    OUTBOX_FULL = -1,                /* OUTBOX_MAX wait already, or OUTBOX_BYTES_MAX would be passed */
     OUTBOX_ERR = -2,                 /* not stored (storage, arguments) */
 } outbox_result_t;
 
@@ -62,6 +66,9 @@ void outbox_load(void);
 
 /** Pending messages of a slot (0 if none or not a slot). */
 int outbox_count(int slot);
+
+/** Bytes of waiting text, all slots (Phone 27). */
+uint32_t outbox_bytes(void);
 
 /** The next slot at or after from (wrapping) with a pending message, -1
  *  if none has one. */
@@ -105,7 +112,8 @@ typedef struct {
     void (*pending)(int slot, uint32_t seq, const char *text, const char *msg_id, int64_t ts,
                     const outbox_extra_t *x);
     /* not sent: the UI's failed mark, the history (waited_id as for sent);
-     * full: refused because OUTBOX_MAX wait already */
+     * full: refused because OUTBOX_MAX wait already or the waiting text
+     * would pass OUTBOX_BYTES_MAX */
     void (*failed)(int slot, uint32_t seq, const char *text, const char *waited_id, bool full,
                    const outbox_extra_t *x);
     bool (*new_msg_id)(char out[OUTBOX_ID_MAX]);

@@ -129,6 +129,9 @@ void handshake_use_chat_body(const char *json, size_t len) {
 }
 
 #define CHAT_BODY_MAX 15000     /* a body that still fits the ratchet's padded message */
+#define AGENT_MSG_PADDED 15840  /* e2eEncAgentMsgLength without PQ (smp_ratchet.c takes 2222 off for PQ) */
+/* 'M' + agentMsgId(8) + prevMsgHash(1+32) + 'M': the agent message around a body */
+#define AGENT_MSG_HEAD 43
 
 static int build_chat_message(const char *message, uint8_t *output, int max_len) {
     int p = 0;
@@ -221,7 +224,7 @@ static int build_agent_msg_envelope(
     
     // encAgentMessage (Tail = no length prefix!)
     size_t enc_len = 0;
-    if (ratchet_encrypt(plaintext, plain_len, &output[p], &enc_len, 15840) != 0) {
+    if (ratchet_encrypt(plaintext, plain_len, &output[p], &enc_len, AGENT_MSG_PADDED) != 0) {
         ESP_LOGE(TAG, "   [FAIL] Ratchet encryption failed!");
         return -1;
     }
@@ -585,7 +588,11 @@ bool send_chat_message(
     // Build A_MSG plaintext (msgId and JSON escaping included). Phone 18f:
     // a whole body (a file's message, its description) needs more room.
     size_t plain_cap = s_raw_body ? s_raw_len + 128 : 1024;
-    if (s_raw_body && s_raw_len > CHAT_BODY_MAX) {
+    /* Phone 27: a body that does not fit this contact's ratchet message is
+     * refused here, before the message id or the ratchet moves */
+    size_t body_room = ratchet_max_plaintext(AGENT_MSG_PADDED);
+    body_room = body_room > AGENT_MSG_HEAD ? body_room - AGENT_MSG_HEAD : 0;
+    if (s_raw_body && (s_raw_len > CHAT_BODY_MAX || s_raw_len > body_room)) {
         ESP_LOGE(TAG, "   [FAIL] chat body too large");
         s_raw_body = NULL;
         return false;

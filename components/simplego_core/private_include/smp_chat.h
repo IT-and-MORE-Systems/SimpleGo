@@ -125,6 +125,15 @@ void smp_chat_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *));
  */
 int smp_chat_json_escape(const char *s, char *out, size_t cap);
 
+/** Phone 27: the length smp_chat_json_escape writes for s (no NUL), without
+ *  writing it: what a text costs in a body. s NULL: 0. */
+size_t smp_chat_json_escaped_len(const char *s);
+
+/** Phone 27: the longest prefix of s (at most max bytes, cut at a UTF-8
+ *  character) whose escaped length is at most budget. */
+size_t smp_chat_fit_escaped(const char *s, size_t max, size_t budget);
+
+
 /* Phone 18f: a file the device sends (x.msg.new with its file invitation;
  * the description follows in x.msg.file.descr parts, as the apps send
  * it after the upload) */

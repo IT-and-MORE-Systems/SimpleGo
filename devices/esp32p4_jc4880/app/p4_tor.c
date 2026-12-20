@@ -47,6 +47,7 @@ extern bool sgtor_service_is_tor_target(uint32_t ip_be, uint16_t port);
 extern void simplego_tor_status_public_v2(sg_tor_status_public_v2_t *out) __attribute__((weak));
 extern void simplego_tor_status_unlocked_v2(sg_tor_status_unlocked_v2_t *out) __attribute__((weak));
 extern int sgtor_new_circuits(void) __attribute__((weak));     /* simplego_tor_start.h */
+extern void simplego_tor_status_eta(sg_tor_eta_t *out) __attribute__((weak));
 #endif
 
 static bool real_tor(void)
@@ -398,7 +399,11 @@ bool p4_tor_view(p4_tor_view_t *out)
     simplego_tor_status_public_v2(&out->pub);
     /* Phone 19z5: the estimate revised from the phase's real progress (#133) with its "uncertain" flag */
     sg_tor_eta_t eta = {0};
+#if P4_TOR_LINKED
     simplego_tor_status_eta(&eta);
+#else
+    if (simplego_tor_status_eta) simplego_tor_status_eta(&eta);    /* weak without the component */
+#endif
     out->pub.eta_s = eta.eta_s;
     out->pub.eta_basis = eta.eta_basis;
     out->remaining_s = eta_of(&out->pub);

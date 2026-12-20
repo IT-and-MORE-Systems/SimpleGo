@@ -544,10 +544,13 @@ static bool ctl(ctl_op_t op);
 /* Phone 26 (Sascha 2026-12-20): Tor counts as stopped only when every Tor
  * thread is gone. Tor's threads are FreeRTOS tasks named "tor..." by its
  * platform layer (sgtor_thread_next), their stacks in the region; the
- * Phone's own Tor tasks (torctl, torreport, tormem, tormeas) are not Tor's.
+ * Phone's own Tor tasks (torctl, torreport, tormem, tormeas) and the
+ * component's status task (torstat) are not Tor's.
  * -1: this build cannot see the tasks (no FreeRTOS trace facility). */
 #if P4_TOR_LINKED
 static volatile int64_t s_lock_stop_us;    /* when a lock began Tor's stop (the wipe's time is measured from it) */
+
+static char s_alive_names[80];         /* the counted tasks' names, for the log (names only) */
 
 static int tor_threads_alive(void)
 {
@@ -557,17 +560,23 @@ static int tor_threads_alive(void)
     if (!t) return -1;
     UBaseType_t n = uxTaskGetSystemState(t, cap, NULL);
     int alive = 0;
+    size_t at = 0;
+    s_alive_names[0] = 0;
     uintptr_t lo = (uintptr_t)s_region, hi = lo + s_region_len;
     for (UBaseType_t i = 0; i < n; i++) {
         const char *nm = t[i].pcTaskName;
-        /* the Phone's own Tor tasks never count, whatever their stack (the
-         * stop task's PSRAM stack can lie in the region: it would wait for
-         * itself) */
+        /* the Phone's own Tor tasks and the status task of Tor's component
+         * ("torstat", made at init, it lives as long as the chip) never
+         * count, whatever their stack */
         if (strcmp(nm, "torctl") == 0 || strcmp(nm, "torreport") == 0 || strcmp(nm, "tormem") == 0 ||
-            strcmp(nm, "tormeas") == 0)
+            strcmp(nm, "tormeas") == 0 || strcmp(nm, "torstat") == 0)
             continue;
         uintptr_t st = (uintptr_t)t[i].pxStackBase;
-        if (strncmp(nm, "tor", 3) == 0 || (s_region && st >= lo && st < hi)) alive++;
+        if (strncmp(nm, "tor", 3) == 0 || (s_region && st >= lo && st < hi)) {
+            alive++;
+            int w = snprintf(s_alive_names + at, sizeof(s_alive_names) - at, "%s%s", at ? "," : "", nm);
+            if (w > 0 && (size_t)w < sizeof(s_alive_names) - at) at += (size_t)w;
+        }
     }
     heap_caps_free(t);
     return alive;
@@ -939,8 +948,9 @@ static void ctl_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(200));
                 alive = tor_threads_alive();
             }
-            ESP_LOGI(TAG, "Tor's threads %s %lld ms after its stop began", alive == 0 ? "gone" : alive < 0
-                     ? "not visible in this build" : "STILL THERE", (long long)((esp_timer_get_time() - t0) / 1000));
+            ESP_LOGI(TAG, "Tor's threads %s %lld ms after its stop began%s%s", alive == 0 ? "gone" : alive < 0
+                     ? "not visible in this build" : "STILL THERE", (long long)((esp_timer_get_time() - t0) / 1000),
+                     alive > 0 ? ": " : "", alive > 0 ? s_alive_names : "");  // log-ok: task names
             if (alive > 0) stop_ok = false;
             /* Phone 19z5: the region is a heap with its own records now: Tor's
              * wipe zeroes every free byte and checks itself (never memset) */
@@ -1384,8 +1394,10 @@ bool p4_tor_stop_wait_ms(uint32_t ms)
     if (!p4_tor_stopped()) ctl(CTL_STOP);
     while (!p4_tor_stopped() && esp_timer_get_time() - t0 < (int64_t)ms * 1000) vTaskDelay(pdMS_TO_TICKS(100));
     bool ok = p4_tor_stopped();
-    ESP_LOGI(TAG, "Tor App: Tor %s (waited %lld ms of %lu; Tor threads %d)", ok ? "stopped" : "has NOT stopped",
-             (long long)((esp_timer_get_time() - t0) / 1000), (unsigned long)ms, tor_threads_alive());
+    int alive = tor_threads_alive();
+    ESP_LOGI(TAG, "Tor App: Tor %s (waited %lld ms of %lu; Tor threads %d%s%s)", ok ? "stopped" : "has NOT stopped",
+             (long long)((esp_timer_get_time() - t0) / 1000), (unsigned long)ms, alive, alive > 0 ? ": " : "",
+             alive > 0 ? s_alive_names : "");  // log-ok: task names
     return ok;
 #else
     (void)ms;

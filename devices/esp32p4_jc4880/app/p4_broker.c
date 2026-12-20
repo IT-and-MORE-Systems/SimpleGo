@@ -218,3 +218,93 @@ void p4_broker_report(void)
              (unsigned)(heap_caps_get_free_size(PSRAM_CAPS) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(PSRAM_CAPS) / 1024));
 }
+
+/* ======================================================================
+ * Phone 26: grants for the App host's services (p4_broker.h)
+ * ====================================================================*/
+
+#define INTERNAL_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+
+static struct {
+    const char *who;
+    size_t internal, psram;
+    bool used, region;
+} s_g[P4_BROKER_GRANTS_MAX];
+static size_t s_led_int, s_led_ps;
+static int s_led_n;
+static portMUX_TYPE s_g_mux = portMUX_INITIALIZER_UNLOCKED;
+
+int p4_broker_grant(const char *who, size_t internal, size_t psram, bool region, bool resume)
+{
+    size_t fi = heap_caps_get_free_size(INTERNAL_CAPS), fp = heap_caps_get_free_size(PSRAM_CAPS);
+    bool fit_int = internal + P4_BROKER_INTERNAL_FLOOR <= fi;
+    bool fit_ps = psram == 0 || region || psram <= fp;
+    bool ok = resume || (fit_int && fit_ps);
+    int h = -1;
+    if (ok) {
+        portENTER_CRITICAL(&s_g_mux);
+        for (int i = 0; i < P4_BROKER_GRANTS_MAX; i++) {
+            if (s_g[i].used) continue;
+            s_g[i].used = true;
+            s_g[i].who = who;
+            s_g[i].internal = internal;
+            s_g[i].psram = psram;
+            s_g[i].region = region;
+            s_led_int += internal;
+            s_led_ps += psram;
+            s_led_n++;
+            h = i;
+            break;
+        }
+        portEXIT_CRITICAL(&s_g_mux);
+    }
+    ESP_LOGI(TAG, "grant %s: internal %u KB, PSRAM %u KB%s (free internal %u KB, floor %u KB; PSRAM %u KB): %s; "
+             "ledger internal %u KB, PSRAM %u KB, %d grant(s)",
+             who, (unsigned)(internal / 1024), (unsigned)(psram / 1024), region ? " in its region" : "",
+             (unsigned)(fi / 1024), (unsigned)(P4_BROKER_INTERNAL_FLOOR / 1024), (unsigned)(fp / 1024),
+             h >= 0 ? (resume ? "booked (resumed)" : "granted") : !ok ? (fit_int ? "REFUSED (PSRAM)" : "REFUSED (internal)")
+                                                                     : "REFUSED (no slot)",
+             (unsigned)(s_led_int / 1024), (unsigned)(s_led_ps / 1024), s_led_n);
+    return h;
+}
+
+void p4_broker_grant_release(int h)
+{
+    if (h < 0 || h >= P4_BROKER_GRANTS_MAX) return;
+    const char *who = NULL;
+    portENTER_CRITICAL(&s_g_mux);
+    if (s_g[h].used) {
+        who = s_g[h].who;
+        s_led_int -= s_g[h].internal;
+        s_led_ps -= s_g[h].psram;
+        s_led_n--;
+        memset(&s_g[h], 0, sizeof(s_g[h]));
+    }
+    portEXIT_CRITICAL(&s_g_mux);
+    if (who) ESP_LOGI(TAG, "grant %s released; ledger internal %u KB, PSRAM %u KB, %d grant(s)", who,
+                      (unsigned)(s_led_int / 1024), (unsigned)(s_led_ps / 1024), s_led_n);
+}
+
+void p4_broker_ledger(size_t *internal, size_t *psram, int *grants)
+{
+    portENTER_CRITICAL(&s_g_mux);
+    if (internal) *internal = s_led_int;
+    if (psram) *psram = s_led_ps;
+    if (grants) *grants = s_led_n;
+    portEXIT_CRITICAL(&s_g_mux);
+}
+
+void p4_broker_ledger_report(void)
+{
+    size_t li, lp;
+    int n;
+    p4_broker_ledger(&li, &lp, &n);
+    ESP_LOGI(TAG, "LEDGER internal %u B, PSRAM %u B, grants %d; free internal %u B (lowest %u B), PSRAM %u B", (unsigned)li,
+             (unsigned)lp, n, (unsigned)heap_caps_get_free_size(INTERNAL_CAPS),
+             (unsigned)heap_caps_get_minimum_free_size(INTERNAL_CAPS),
+             (unsigned)heap_caps_get_free_size(PSRAM_CAPS));
+    for (int i = 0; i < P4_BROKER_GRANTS_MAX; i++) {
+        if (s_g[i].used) ESP_LOGI(TAG, "grant %d: %s internal %u B, PSRAM %u B%s", i, s_g[i].who,
+                                  (unsigned)s_g[i].internal, (unsigned)s_g[i].psram, s_g[i].region ? " (region)" : "");
+    }
+}

@@ -87,4 +87,24 @@ bool p4_broker_enabled(void);
 /** Test console: release every holder now, as a need would */
 void p4_broker_release_all(const char *why);
 
+/* ---- Phone 26: grants for the App host's services ----
+ * A service (sg_app.h) asks for its budgets when its App is activated: a
+ * grant books them in a ledger of internal RAM next to the PSRAM. A grant
+ * fits when the internal heap keeps P4_BROKER_INTERNAL_FLOOR free after the
+ * service's internal budget, and the PSRAM budget is covered by the
+ * service's own region (reserved at boot) or by the free PSRAM. A start
+ * that does not fit is refused (-1, nothing booked): the App shows a clear
+ * state, nothing aborts. A resumed service (it runs already, after an
+ * unlock) is booked without the check. Released when the service stops. */
+#define P4_BROKER_GRANTS_MAX        8
+#define P4_BROKER_INTERNAL_FLOOR    (64u * 1024u)
+
+/** who: "<appId>/<service>" (kept, static); the handle >= 0, or -1 */
+int p4_broker_grant(const char *who, size_t internal, size_t psram, bool region, bool resume);
+void p4_broker_grant_release(int handle);
+/** The ledger: bytes granted now (internal, PSRAM), the grants held */
+void p4_broker_ledger(size_t *internal, size_t *psram, int *grants);
+/** The ledger and every grant in the log (numbers and App IDs only) */
+void p4_broker_ledger_report(void);
+
 #endif /* P4_BROKER_H */

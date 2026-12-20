@@ -136,8 +136,8 @@ typedef struct sg_service_desc {
  * ====================================================================*/
 
 /** The hook types. The host registers an Activate's hooks in this order
- *  (section 4: settings_page to boot_entry, then wipe, lock_state and
- *  radio_claim) and removes them in the reverse order. */
+ *  (section 4: settings_page to boot_entry, then wipe, lock_state,
+ *  radio_claim and payload) and removes them in the reverse order. */
 typedef enum {
     SG_HOOK_SETTINGS_PAGE = 0,
     SG_HOOK_SECTION_ENTRY,
@@ -150,6 +150,7 @@ typedef enum {
     SG_HOOK_WIPE,
     SG_HOOK_LOCK_STATE,
     SG_HOOK_RADIO_CLAIM,
+    SG_HOOK_PAYLOAD,                /* Phone 27: the App's payloads from contacts */
     SG_HOOK_TYPE_COUNT,
 } sg_hook_type_t;
 
@@ -188,6 +189,17 @@ typedef struct {
 typedef struct {
     void (*on_lock)(sg_lock_state_t state, void *ctx);
 } sg_hook_lock_state_ops_t;
+
+/** payload (Phone 27): while the hook is registered (the App is active),
+ *  the core hands the App the payloads contacts send under the App's ID
+ *  (its descriptor's id), and the App may send its own (the core's
+ *  sg_app_payload.h). on_payload: data valid only during the call, on the
+ *  core's App Task, do not block. on_status (optional): status 0 sent, 1
+ *  failed, for the seq the send returned. */
+typedef struct {
+    void (*on_payload)(int slot, const uint8_t *data, size_t len, void *ctx);
+    void (*on_status)(int slot, uint32_t seq, uint8_t status, void *ctx);
+} sg_hook_payload_ops_t;
 
 /* lock_surface, lock_unlock_path, lock_hint, boot_entry and radio_claim are
  * declared; their ops come with the host lock (build step 2) and Incognito

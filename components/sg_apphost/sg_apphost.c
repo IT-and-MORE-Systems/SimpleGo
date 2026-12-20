@@ -70,7 +70,7 @@ static void U(void)
 
 static const char *const HOOK_NAME[SG_HOOK_TYPE_COUNT] = {
     "settings_page", "section_entry", "status_line", "quick_fn", "lock_hint", "lock_unlock_path",
-    "lock_surface", "boot_entry", "wipe", "lock_state", "radio_claim",
+    "lock_surface", "boot_entry", "wipe", "lock_state", "radio_claim", "payload",
 };
 
 const char *sg_hook_type_name(sg_hook_type_t t)

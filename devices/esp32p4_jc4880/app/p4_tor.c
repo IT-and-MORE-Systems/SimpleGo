@@ -560,10 +560,14 @@ static int tor_threads_alive(void)
     uintptr_t lo = (uintptr_t)s_region, hi = lo + s_region_len;
     for (UBaseType_t i = 0; i < n; i++) {
         const char *nm = t[i].pcTaskName;
-        bool named = strncmp(nm, "tor", 3) == 0 && strcmp(nm, "torctl") != 0 && strcmp(nm, "torreport") != 0 &&
-                     strcmp(nm, "tormem") != 0 && strcmp(nm, "tormeas") != 0;
+        /* the Phone's own Tor tasks never count, whatever their stack (the
+         * stop task's PSRAM stack can lie in the region: it would wait for
+         * itself) */
+        if (strcmp(nm, "torctl") == 0 || strcmp(nm, "torreport") == 0 || strcmp(nm, "tormem") == 0 ||
+            strcmp(nm, "tormeas") == 0)
+            continue;
         uintptr_t st = (uintptr_t)t[i].pxStackBase;
-        if (named || (s_region && st >= lo && st < hi)) alive++;
+        if (strncmp(nm, "tor", 3) == 0 || (s_region && st >= lo && st < hi)) alive++;
     }
     heap_caps_free(t);
     return alive;

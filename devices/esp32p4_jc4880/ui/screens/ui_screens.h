@@ -50,6 +50,7 @@ void ui_conv_remove_row(lv_obj_t *row);
 bool ui_conv_test_in(const char *text, bool out);
 /* Phone 24 tests: the same, stamped ago seconds in the past (the 5-minute edge of a group) */
 bool ui_conv_test_in_ago(const char *text, bool out, int ago);
+bool ui_conv_test_status(int st);       /* Phone 24c: the last test message's state, 1 sending .. 4 failed */
 /** Phone 18s, test builds: in the open conversation the row shown at the
  *  top (where 0), in the middle (1) or at the bottom (2) of the visible
  *  rows of a kind (pic: attachments, else messages) leaves with the delete

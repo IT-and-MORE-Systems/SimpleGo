@@ -20,6 +20,8 @@
  *   back                     the back button of the top page
  *   setup                    open the welcome page on top (its plate pushes
  *                            the name page; nothing is erased)
+ *   msgst N                  the last msgout message takes the state N
+ *                            (1 sending, 2 sent, 3 delivered, 4 failed)
  *   type TEXT                type into the open on-screen keyboard
  *   typepass                 type the test Wi-Fi password (the overlay's)
  *   wifipick                 choose the test network in the network list
@@ -1020,6 +1022,14 @@ static void budget(const char *arg)
 
 /* a UI command under the LVGL lock */
 static bool locked(bool (*fn)(const char *), const char *arg)
+{
+    lvgl_port_lock(0);
+    bool ok = fn(arg);
+    lvgl_port_unlock();
+    return ok;
+}
+
+static bool locked_int(bool (*fn)(int), int arg)
 {
     lvgl_port_lock(0);
     bool ok = fn(arg);
@@ -2554,6 +2564,9 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "msgin ", 6) == 0) {
         ok = locked(do_msg_in, line + 6);
         ESP_LOGI(TAG, "msgin%s", ok ? "" : ": no conversation");
+    } else if (strncmp(line, "msgst ", 6) == 0) {
+        ok = locked_int(ui_conv_test_status, atoi(line + 6));
+        ESP_LOGI(TAG, "msgst%s", ok ? "" : ": no test message");
     } else if (strncmp(line, "msgout ", 7) == 0) {
         ok = locked(do_msg_out, line + 7);
         ESP_LOGI(TAG, "msgout%s", ok ? "" : ": no conversation");

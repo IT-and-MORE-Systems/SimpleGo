@@ -2092,6 +2092,7 @@ bool ui_conv_test_remove(int where, bool pic)
 static const char *s_test_text;
 static bool s_test_out;
 static int s_test_ago;
+static lv_obj_t *s_test_row;        /* the last test message's block (msgst) */
 
 static void test_build(ui_page_t *p)
 {
@@ -2105,6 +2106,15 @@ static void test_build(ui_page_t *p)
     if (cell) ui_msg_menu_attach_new(cell, c->idx, s_test_text, now);
     scroll_bottom(c);
     in_add(c, row, s_test_out);
+    s_test_row = row;
+}
+
+/* tests (Phone 24c): the last test message of the open conversation takes a state (1 sending .. 4 failed) */
+bool ui_conv_test_status(int st)
+{
+    if (!s_test_row || !lv_obj_is_valid(s_test_row) || st < UI_BUB_ST_PENDING || st > UI_BUB_ST_FAILED) return false;
+    ui_bub_set_status(s_test_row, (ui_bub_st_t)st);
+    return true;
 }
 
 bool ui_conv_test_in(const char *text, bool out)

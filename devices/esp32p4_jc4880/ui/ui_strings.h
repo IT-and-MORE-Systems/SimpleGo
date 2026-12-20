@@ -589,6 +589,8 @@ typedef enum {
     S_SEC_HIDE_ADDR,
     /* Phone 19j: formatted messages */
     S_SECRET, S_MSG_LINK, S_LINK_COPIED, S_PASTE_TOO_LONG,
+    /* Phone 27: a message over the core's limit */
+    S_MSG_TOO_LONG, S_FWD_TOO_LONG,
     /* Phone 18f: sending files */
     S_PICK_TITLE, S_PICK_SELECTED, S_PICK_CLEANED, S_PICK_SEND, S_PICK_EMPTY, S_PICK_MAX, S_PICK_PREPARING,
     S_SEND_TITLE, S_SEND, S_SEND_REMOVED, S_SEND_NOTHING, S_SEND_DIMS, S_SEND_FAILED_PREP,

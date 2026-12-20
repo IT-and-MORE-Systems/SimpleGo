@@ -41,7 +41,7 @@
 static const char *TAG = "UI_CONV";
 
 #define TRACK_MAX       16
-#define SEND_MAX_BYTES  255     /* the core's send queue entry */
+#define SEND_MAX_BYTES  SG_TEXT_MAX     /* Phone 27: the core's limit, bytes as sent */
 
 /* Phone 17: the field. Main layout: a strip above the dock, the keyboard
  * and the palette between them, the attachment tiles above the strip.
@@ -63,7 +63,7 @@ static const char *TAG = "UI_CONV";
 #define PAL_ALT_H       356             /* its sections and tabs (ConvEmoji) */
 #define DIM_OPA         153     /* rgba(5,5,6,.6) */
 #define MAX_LINES       4
-#define COUNT_FROM      30      /* bytes left when the counter shows */
+#define COUNT_FROM      500     /* bytes left when the counter shows (Phone 27) */
 #define SLIDE_MS        360
 #define GO52_HOLD_MS    420
 #define GO52_DOUBLE_MS  280
@@ -900,6 +900,20 @@ static void link_tapped(const char *url, void *user)
     lv_obj_add_event_cb(c->sheet, link_sheet_gone, LV_EVENT_DELETE, c);
 }
 
+/* Phone 27: what the field's display text costs as sent: each emoji as its
+ * sequence (ui_emoji_expand), then escaped as the core counts it
+ * (simplego_core_text_cost); an emoji sequence has nothing to escape */
+static size_t field_cost(const char *disp)
+{
+    if (!disp) return 0;
+    size_t n = ui_emoji_expand(disp, NULL, 0);
+    for (const unsigned char *s = (const unsigned char *)disp; *s; s++) {
+        if (*s == '"' || *s == '\\' || *s == '\n') n += 1;
+        else if (*s < 0x20) n += 5;
+    }
+    return n;
+}
+
 /* holding the field pastes the copied address */
 static void field_held(lv_event_t *e)
 {
@@ -907,7 +921,7 @@ static void field_held(lv_event_t *e)
     conv_ctx_t *c = p->ctx;
     const char *clip = ui_clip_get();
     if (!clip || !c->can_send) return;
-    if (ui_emoji_expand(lv_textarea_get_text(c->ta), NULL, 0) + strlen(clip) > SEND_MAX_BYTES) {
+    if (field_cost(lv_textarea_get_text(c->ta)) + simplego_core_text_cost(clip) > SEND_MAX_BYTES) {
         ui_toast(ui_str(S_PASTE_TOO_LONG));
         return;
     }
@@ -1857,7 +1871,8 @@ void ui_conv_status_bar_changed(void)
 }
 
 /* the field grows with its text up to four lines, then scrolls; the
- * counter shows near the core's 255 bytes */
+ * counter shows near the core's limit (SG_TEXT_MAX bytes as sent) and below
+ * zero past it: the text stays as typed, sending it is refused */
 static void field_measure(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
@@ -1866,7 +1881,7 @@ static void field_measure(ui_page_t *p)
     int32_t lh = line_h(c);
     int32_t h = lv_obj_get_height(lbl);
     uint8_t lines = (uint8_t)LV_CLAMP(1, (h + lh / 2) / lh, MAX_LINES);
-    size_t used = ui_emoji_expand(lv_textarea_get_text(c->ta), NULL, 0);   /* as sent */
+    size_t used = field_cost(lv_textarea_get_text(c->ta));   /* as sent */
     int left = SEND_MAX_BYTES - (int)used;
     if (left <= COUNT_FROM) {
         lv_label_set_text_fmt(c->count, "%d", left);
@@ -2206,14 +2221,15 @@ static bool send_now(ui_page_t *p, const char *t, bool clear)
 {
     conv_ctx_t *c = p->ctx;
     if (!t || !t[0] || !c->can_send) return false;
-    if (strlen(t) > SEND_MAX_BYTES) {
-        ui_toast(ui_str(S_ST_FAILED));
+    if (simplego_core_text_cost(t) > SEND_MAX_BYTES) {
+        ui_toast(ui_str(S_MSG_TOO_LONG));
         return false;
     }
     bool reply = clear && c->mode == MODE_REPLY && c->mode_id[0];
     uint32_t seq = ++s_seq;
-    if (simplego_core_send_msg(-1, t, seq, reply ? c->mode_id : NULL, false) != 0) {
-        ui_toast(ui_str(S_ST_FAILED));
+    int rc = simplego_core_send_msg(-1, t, seq, reply ? c->mode_id : NULL, false);
+    if (rc != SG_SEND_OK) {
+        ui_toast(ui_str(rc == SG_SEND_E_TOO_LONG ? S_MSG_TOO_LONG : S_ST_FAILED));
         return false;
     }
     /* the quote for the new bubble: the line (and its copy) goes before
@@ -2373,7 +2389,7 @@ static void edit_send(ui_page_t *p, const char *t)
     conv_ctx_t *c = p->ctx;
     uint32_t seq = ++s_seq;
     if (!sg_msg_edit(c->idx, c->mode_id, t, seq)) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(simplego_core_text_cost(t) > SEND_MAX_BYTES ? S_MSG_TOO_LONG : S_ST_FAILED));
         return;
     }
     act_note(c, seq);
@@ -2385,24 +2401,32 @@ static void send_field(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
     if (!has_text(c)) return;
-    char t[SEND_MAX_BYTES + 1];
-    if (ui_emoji_expand(lv_textarea_get_text(c->ta), t, sizeof(t)) > SEND_MAX_BYTES) {
+    const char *disp = lv_textarea_get_text(c->ta);
+    /* Phone 27: over the limit the text stays in the field, as typed */
+    if (field_cost(disp) > SEND_MAX_BYTES) {
+        ui_toast(ui_str(S_MSG_TOO_LONG));
+        return;
+    }
+    size_t n = ui_emoji_expand(disp, NULL, 0) + 1;
+    char *t = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (!t) {
         ui_toast(ui_str(S_ST_FAILED));
         return;
     }
-    if (!t[0]) return;
-    if (c->mode == MODE_EDIT) edit_send(p, t);
-    else send_now(p, t, true);
+    ui_emoji_expand(disp, t, n);
+    if (t[0]) {
+        if (c->mode == MODE_EDIT) edit_send(p, t);
+        else send_now(p, t, true);
+    }
+    memset(t, 0, n);
+    heap_caps_free(t);
 }
 
 static void ta_changed(lv_event_t *e)
 {
     ui_page_t *p = lv_event_get_user_data(e);
-    conv_ctx_t *c = p->ctx;
-    /* the limit counts the text as sent (an emoji: its sequence) */
-    while (ui_emoji_expand(lv_textarea_get_text(c->ta), NULL, 0) > SEND_MAX_BYTES &&
-           lv_textarea_get_cursor_pos(c->ta) > 0)
-        lv_textarea_delete_char(c->ta);
+    /* Phone 27: nothing typed is taken away; the counter shows the limit
+     * (as sent: an emoji counts its sequence) and GO refuses past it */
     field_measure(p);
     look_update(p);
 }

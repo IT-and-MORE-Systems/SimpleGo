@@ -1229,6 +1229,21 @@ static bool do_type(const char *s)
     return ui_kb_type_test(s);
 }
 
+/* Phone 27: "fill N": N bytes typed into the visible keyboard's field in
+ * one go: "abcdefghij" repeated (the lab knows its SHA-256), cut to N */
+static bool do_fill(const char *arg)
+{
+    long n = strtol(arg, NULL, 10);
+    if (n <= 0 || n > 20000) return false;
+    char *t = heap_caps_malloc((size_t)n + 1, MALLOC_CAP_SPIRAM);
+    if (!t) return false;
+    for (long i = 0; i < n; i++) t[i] = (char)('a' + i % 10);
+    t[n] = '\0';
+    bool ok = ui_kb_type_test(t);
+    heap_caps_free(t);
+    return ok;
+}
+
 /* "bigblocks": every used PSRAM block of 256 KB or more (size, place):
  * what holds the PSRAM between two moments. Collected first, logged
  * after the walk (the walk holds the heap's lock). */
@@ -2561,6 +2576,9 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "type ", 5) == 0) {
         ok = locked(do_type, line + 5);
         ESP_LOGI(TAG, "type: %u bytes%s", (unsigned)strlen(line + 5), ok ? "" : ", no keyboard");
+    } else if (strncmp(line, "fill ", 5) == 0) {
+        ok = locked(do_fill, line + 5);
+        ESP_LOGI(TAG, "fill: %ld bytes%s", strtol(line + 5, NULL, 10), ok ? "" : ", no keyboard");
     } else if (strncmp(line, "msgin ", 6) == 0) {
         ok = locked(do_msg_in, line + 6);
         ESP_LOGI(TAG, "msgin%s", ok ? "" : ": no conversation");

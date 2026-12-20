@@ -982,6 +982,11 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_LINK_COPIED]     = { "Copied. Hold the message field to paste.",
                             "Kopiert. Zum Einfügen das Nachrichtenfeld gedrückt halten." },
     [S_PASTE_TOO_LONG]  = { "Too long for one message.", "Zu lang für eine Nachricht." },
+    /* Phone 27: the counter shows by how much; nothing is cut */
+    [S_MSG_TOO_LONG]    = { "Too long for one message. Shorten it to send it.",
+                            "Zu lang für eine Nachricht. Kürze sie, um sie zu senden." },
+    [S_FWD_TOO_LONG]    = { "Too long to forward as one message.",
+                            "Zu lang, um sie als eine Nachricht weiterzuleiten." },
     /* Phone 18f: sending files (18s section 2.8 and the picker) */
     [S_PICK_TITLE]      = { "Choose for %s", "Auswahl für %s" },
     [S_PICK_SELECTED]   = { "%d selected · %s", "%d ausgewählt · %s" },
@@ -1310,7 +1315,8 @@ static const struct {
     { "Relay change failed", "Relay-Wechsel fehlgeschlagen", UI_STEP_PROBLEM },
     { "Contact's queue is full", "Warteschlange des Kontakts ist voll", UI_STEP_PROBLEM },
     /* found by grep beyond the briefing's table */
-    { "32 messages wait for this contact: not sent", "32 Nachrichten warten auf diesen Kontakt: nicht gesendet",
+    /* Phone 27: 32 messages, or 64 KB of waiting text over all contacts */
+    { "Too many messages wait to be sent: not sent", "Zu viele Nachrichten warten auf das Senden: nicht gesendet",
       UI_STEP_PROBLEM },
     { "Connected", "Verbunden", UI_STEP_DONE },
     { "Relay SMP version not supported", "SMP-Version des Relays nicht unterstützt", UI_STEP_PROBLEM },

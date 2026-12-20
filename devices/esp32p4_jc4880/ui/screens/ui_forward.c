@@ -29,7 +29,7 @@
 static const char *TAG = "UI_FWD";
 
 #define ROW_H       68
-#define TEXT_MAX    256         /* the core's outgoing text (NUL included) */
+#define TEXT_MAX    (HISTORY_MAX_TEXT + 1)  /* Phone 27: a stored message's text (NUL included) */
 
 static char *s_text;            /* PSRAM, TEXT_MAX, zeroed when it goes */
 static int s_from = -1;
@@ -51,8 +51,9 @@ static void back(lv_event_t *e)
 static void forward_to(int slot)
 {
     if (ui_nav_busy() || !s_text || !s_text[0]) return;
-    if (simplego_core_send_msg(slot, s_text, 0, NULL, true) != 0) {
-        ui_toast(ui_str(S_ST_FAILED));
+    int rc = simplego_core_send_msg(slot, s_text, 0, NULL, true);
+    if (rc != SG_SEND_OK) {
+        ui_toast(ui_str(rc == SG_SEND_E_TOO_LONG ? S_FWD_TOO_LONG : S_ST_FAILED));
         return;
     }
     ESP_LOGI(TAG, "a message of [%d] forwarded to [%d]", s_from, slot);
@@ -159,6 +160,12 @@ void ui_forward_open(int from, const char *text)
 {
     if (!text || !text[0] || strlen(text) >= TEXT_MAX || ui_nav_busy()) {
         ui_toast(ui_str(S_ST_FAILED));
+        return;
+    }
+    /* Phone 27: a received text can be longer than one sent message may
+     * be: said before a contact is chosen, nothing is cut */
+    if (simplego_core_text_cost(text) > SG_TEXT_MAX) {
+        ui_toast(ui_str(S_FWD_TOO_LONG));
         return;
     }
     text_drop();

@@ -75,6 +75,8 @@ struct fb {
     p4_pic_state_t pic_st, prev_st;
     lv_obj_t *img, *arc, *chip, *pct, *sub;
     lv_obj_t *dl, *vl;          /* Phone 24c: the download state's line, the Vault path's line (a tap opens it) */
+    sg_files_node_t vn;         /* the file's node in the Vault as of the last draw (one lookup per draw) */
+    bool vok;                   /* vn is a stored file */
     bool vdirty;                /* the Vault's side changed since it was drawn */
     uint32_t vsig;              /* the Vault's side of it as drawn (mark, place), 0: not in the Vault */
     lv_obj_t *ringc, *plate;    /* a picture's own targets: cancel, Load */
@@ -261,11 +263,24 @@ static lv_obj_t *info_label(lv_obj_t *parent, const char *text, uint32_t color)
 }
 
 /* a stored file's Vault side: 0 not in the Vault, else a number that changes with its mark and place */
+static uint32_t node_sig(const sg_files_node_t *n)
+{
+    return 1u + n->mark * 31u + n->area * 131u + n->parent * 2654435761u;
+}
+
 static uint32_t vault_sig(uint32_t item)
 {
     sg_files_node_t n;
     if (!item || sg_files_get(item, &n) != SG_FILES_OK || n.folder) return 0;
-    return 1u + n.mark * 31u + n.area * 131u + n.parent * 2654435761u;
+    return node_sig(&n);
+}
+
+/* one look into the Vault per draw (its lock may be held by a task that reads the card) */
+static void vault_fetch(fb_t *f)
+{
+    f->vok = f->f.item && sg_files_get(f->f.item, &f->vn) == SG_FILES_OK && !f->vn.folder;
+    f->vsig = f->vok ? node_sig(&f->vn) : 0;
+    f->vdirty = false;
 }
 
 /* a tap on the Vault line: the folder the file lies in */
@@ -283,9 +298,7 @@ static void type_size_text(const fb_t *f, char *out, size_t cap)
 {
     char ty[12], sz[16];
     /* a stored file's type is what its content says (as the picker names it), else the name's ending */
-    const char *label = NULL;
-    sg_files_node_t n;
-    if (f->f.item && sg_files_get(f->f.item, &n) == SG_FILES_OK && !n.folder) label = sg_ftype_label((sg_ftype_t)n.ftype);
+    const char *label = f->vok ? sg_ftype_label((sg_ftype_t)f->vn.ftype) : NULL;
     if (label) snprintf(ty, sizeof(ty), "%s", label);
     else type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
     ui_size_text(f->known ? f->f.size : f->rec_size, sz, sizeof(sz));
@@ -298,10 +311,8 @@ static void info_lines(fb_t *f, lv_obj_t *col, int32_t avail)
 {
     static const ui_str_t area[] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE, S_AREA_VIDEOS,
                                      S_AREA_DOCUMENTS, S_AREA_AUDIO };
-    sg_files_node_t n;
-    bool in_vault = f->f.item && sg_files_get(f->f.item, &n) == SG_FILES_OK && !n.folder;
-    f->vsig = in_vault ? vault_sig(f->f.item) : 0;
-    f->vdirty = false;
+    const sg_files_node_t n = f->vn;
+    bool in_vault = f->vok;
     f->dl = f->vl = NULL;
     /* 2. the metadata status: the Vault's own check (the mark it kept). Not on a file the device
      * sent: the mark describes the Vault's original, and the copy that went out may have been
@@ -1002,6 +1013,7 @@ static void fb_draw(fb_t *f)
     f->ringc = f->plate = NULL;
     lv_obj_t *blk = ui_bub_block(b);
     f->dl = f->vl = NULL;
+    vault_fetch(f);
     if (is_picture(f)) {
         picture_body(f, b);
         picture_info(f, b);

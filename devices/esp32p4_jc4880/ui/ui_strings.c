@@ -1097,6 +1097,10 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_APP_NOSTOP_T] = { "%s did not stop", "%s hat nicht gestoppt" },
     [S_APP_NOSTOP] = { "%s is switched off but has not finished stopping. Try again to wait for it.", "%s ist ausgeschaltet, hat aber noch nicht fertig gestoppt. Mit „Noch einmal“ wird weiter gewartet." },
     [S_TOR_STOPPING_SCREEN] = { "Stopping Tor…", "Tor wird gestoppt…" },
+    [S_RESTART] = { "Restart", "Neu starten" },
+    [S_RESTART_SUB] = { "Start the phone again", "Das Telefon neu starten" },
+    [S_RESTART_T] = { "Restart the phone?", "Telefon neu starten?" },
+    [S_RESTART_TEXT] = { "If Tor is running, it first finishes saving its directory. This can take up to two minutes.", "Läuft Tor, speichert es zuerst sein Verzeichnis fertig. Das kann bis zu zwei Minuten dauern." },
     /* Template release 1: the Vault page */
     [S_VF_FILE_T] = { "File", "Datei" },
     [S_VF_COPY_FOLDERS] = { "Copy to Vault folder", "In Tresorordner kopieren" },

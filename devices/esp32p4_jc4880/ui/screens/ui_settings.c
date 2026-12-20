@@ -295,6 +295,26 @@ static void start_tor(lv_event_t *e)
     ui_torstart_restart();
 }
 
+/* Phone 26 (Sascha 2026-12-20): Settings > Device > Restart, asked
+ * first; the restart waits for Tor's stop and save ("Stopping Tor…").
+ * No Power off: the board cannot cut its own power (no latch, no PMIC; the
+ * C6 and the panel stay on the USB supply) */
+static void restart_yes(void *user)
+{
+    (void)user;
+    ESP_LOGW(TAG, "Settings: restart");
+    ui_restart();
+}
+
+static void restart_ask(lv_event_t *e)
+{
+    (void)e;
+    ui_page_t *top = ui_nav_top();
+    if (!top) return;
+    ui_sheet(top->root, &ui_img_lr_power_44, ui_str(S_RESTART_T), ui_str(S_RESTART_TEXT), ui_str(S_RESTART), false,
+             restart_yes, NULL);
+}
+
 static void open_page(lv_event_t *e)
 {
     ui_nav_push(lv_event_get_user_data(e), 0, UI_TR_PUSH);
@@ -374,6 +394,7 @@ static void settings_build(ui_page_t *p)
             &c->display_sub);
     nav_row(card, &ui_img_lr_storage_44, S_STORAGE, "", open_page, (void *)&ui_pg_set_storage, &c->storage_sub);
     nav_row(card, &ui_img_lr_about_44, S_ABOUT, ui_str(S_ABOUT_SUB), open_page, (void *)&ui_pg_set_about, NULL);
+    nav_row(card, &ui_img_lr_power_44, S_RESTART, ui_str(S_RESTART_SUB), restart_ask, NULL, NULL);
     relays_check(false);
     storage_check();
     settings_paint(p);

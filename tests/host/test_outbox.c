@@ -90,7 +90,14 @@ static bool g_fail_after_encrypt;   /* the next send fails after encryption */
 static int g_active[SG_MAX_CONTACTS];
 
 #define LOG_MAX 256
-static struct { int slot; char text[64]; char id[OUTBOX_ID_MAX]; outbox_extra_t x; } g_peer[LOG_MAX];
+static struct { int slot; char text[64]; char id[OUTBOX_ID_MAX]; outbox_extra_t x; size_t len; uint32_t sum; } g_peer[LOG_MAX];
+
+/* Phone 27: a long text is compared by its length and an FNV-1a sum */
+static uint32_t fnv(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
 static int g_peer_n, g_tries;
 static int g_sent_ev, g_pending_ev, g_failed_ev, g_full_ev, g_sent_waited;
 static uint32_t g_last_sent_seq;
@@ -107,6 +114,8 @@ static outbox_send_t t_send(int slot, const char *text, const char *msg_id, cons
         snprintf(g_peer[g_peer_n].text, sizeof(g_peer[0].text), "%s", text);
         snprintf(g_peer[g_peer_n].id, sizeof(g_peer[0].id), "%s", msg_id ? msg_id : "");
         g_peer[g_peer_n].x = *x;
+        g_peer[g_peer_n].len = strlen(text);
+        g_peer[g_peer_n].sum = fnv(text);
         g_peer_n++;
     }
     return OUTBOX_SEND_OK;
@@ -331,6 +340,50 @@ int main(void) {
     outbox_submit_ex(7, 503, "now", &fx, false);
     check(g_peer_n == 1 && g_peer[0].x.forwarded && g_sent_x.forwarded && outbox_count(7) == 0,
           "a forward sent at once: marked, nothing stored");
+
+    /* 9. Phone 27: a long text waits whole; the waiting text of all
+     * contacts is capped at OUTBOX_BYTES_MAX, past it refused visibly */
+    reset_counts();
+    g_offline = true;
+    char *lt = malloc(SG_TEXT_MAX + 1);
+    for (int i = 0; i < SG_TEXT_MAX; i++) lt[i] = (char)('A' + i % 26);
+    lt[SG_TEXT_MAX] = '\0';
+    type(3, 600, lt);
+    check(outbox_count(3) == 1 && g_pending_ev == 1 && outbox_bytes() == SG_TEXT_MAX,
+          "a text of SG_TEXT_MAX bytes waits whole");
+    outbox_reset();
+    outbox_set_ops(&OPS);
+    outbox_load();
+    check(outbox_bytes() == SG_TEXT_MAX, "restart: the waiting bytes are counted again");
+    for (int k = 2; k <= 6; k++) type(3, 600 + (uint32_t)k, lt);
+    check(outbox_count(3) == 5 && g_failed_ev == 1 && g_full_ev == 1 && outbox_bytes() == 5u * SG_TEXT_MAX,
+          "the 6th long text would pass 64 KB of waiting text: refused at once, visibly");
+    type(7, 610, "short");
+    check(outbox_count(7) == 1 && outbox_bytes() == 5u * SG_TEXT_MAX + 5, "a short one still fits beside them");
+    g_offline = false;
+    g_link_up = true;
+    outbox_connected();
+    reset_counts();
+    turns(10);
+    int whole = 0;
+    for (int i = 0; i < g_peer_n; i++)
+        if (g_peer[i].slot == 3 && g_peer[i].len == SG_TEXT_MAX && g_peer[i].sum == fnv(lt)) whole++;
+    check(whole == 5 && peer_count(7, "short") == 1 && outbox_bytes() == 0,
+          "back online: the 5 long texts arrive whole (length and sum), the count is 0");
+    {
+        /* longer than a record holds: refused, never cut */
+        char *over = malloc(OUTBOX_TEXT_MAX + 1);
+        memset(over, 'o', OUTBOX_TEXT_MAX);
+        over[OUTBOX_TEXT_MAX] = '\0';
+        reset_counts();
+        g_offline = true;
+        type(3, 620, over);
+        check(outbox_count(3) == 0 && g_failed_ev == 1 && g_pending_ev == 0 && outbox_bytes() == 0,
+              "a text longer than a record: refused, nothing stored, nothing cut");
+        g_offline = false;
+        free(over);
+    }
+    free(lt);
 
     check(kv_count() == 0, "nothing left in the store once all went out");
 

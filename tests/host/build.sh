@@ -28,9 +28,14 @@
 #                 is due goes, a restart, no clock, a full list (Phone 18s)
 # test_outbox     a message sent without a connection waits (PENDING) and
 #                 goes out once, in order, also after a restart; the 33rd
-#                 waiting one is refused
+#                 waiting one is refused; Phone 27: long texts wait whole,
+#                 at most 64 KB of waiting text, a longer one refused
 # test_smp_cmd    SMP command encoding by version (NEW, IDS, SKEY, LKEY, LGET, LNK, authorised
 #                 SEND, private header, queue info, queue URI mode, retry)
+# test_app_payload  Phone 27: a text's cost as sent, every body of a text up
+#                 to SG_TEXT_MAX within SG_CHAT_BODY_MAX (a reply's quote
+#                 shortened), App payload bodies at SG_APP_PAYLOAD_MAX, base64,
+#                 App IDs, the decoder, the routes (one App per ID)
 # test_smp_chat   chat message bodies: JSON, JSON batch, compressed batch
 #                 ('X', zstd), the events the device handles, limits
 # test_ratchet_sync  ratchet resync: AgentRatchetKey and EREADY encoding,
@@ -134,6 +139,11 @@ J="$IDF_PATH/components/json/cJSON"
 gcc -c -O2 -w -I "$R/components/zstd/include" "$R/components/zstd/zstd.c" -o "$OUT/zstd.o"
 gcc -c -O1 -w "$J/cJSON.c" -o "$OUT/cJSON.o"
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -I "$R/components/zstd/include" -I "$J"     "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_smp_chat.c" "$OUT/zstd.o" "$OUT/cJSON.o"     -o "$OUT/test_smp_chat"
+# Phone 27: limits and App payloads (smp_chat.c, util/sg_app_route.c)
+gcc -O1 -Wall -Wextra -idirafter "$HERE/stub" -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
+    -I "$R/components/zstd/include" -I "$J" "$R/components/simplego_core/protocol/smp_chat.c" \
+    "$R/components/simplego_core/util/sg_app_route.c" "$HERE/test_app_payload.c" "$OUT/zstd.o" "$OUT/cJSON.o" \
+    -o "$OUT/test_app_payload"
 
 # libsodium for the host: the parts the short link code uses
 SODIUM="${SODIUM:-$R/managed_components/espressif__libsodium}"
@@ -330,4 +340,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode"
+echo "built: $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode"

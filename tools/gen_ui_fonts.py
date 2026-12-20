@@ -53,6 +53,9 @@ OUT = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'fonts')
 # languages), and the punctuation messages and the UI strings use: en dash
 # (in user text only), quotes, bullet, ellipsis, euro
 TEXT_RANGES = '0x20-0x7E,0xA0-0x17F,0x2013,0x2018-0x201E,0x2022,0x2026,0x20AC'
+# Phone 24c: the file bubble's Vault path (Vault > Anna > Files) uses the single
+# right angle quote as its separator, in the 11 px detail font only
+PATH_RANGES = TEXT_RANGES + ',0x203A'
 # Initials in large circles: letters and digits only
 INITIAL_RANGES = '0x30-0x39,0x41-0x5A,0x61-0x7A,0xC0-0xD6,0xD8-0xF6,0xF8-0xFF'
 # The calculator: digits, separators, operators, parentheses, percent, and
@@ -104,7 +107,7 @@ SIZES = {
     'mono_400': [(14, TEXT_RANGES)],                        # Phone 19j: code in bubbles
     'sg_400': [(34, CALC_RANGES), (44, CALC_RANGES), (64, CALC_RANGES),
                (100, TOR_CLOCK_RANGES)],                    # Phone 19d: the Tor start screen's countdown
-    'sg_500': [(11, TEXT_RANGES)],                         # template release 1: technical lines, counts
+    'sg_500': [(11, PATH_RANGES)],                         # template release 1: technical lines, counts
     'sg_600': [(10, TEXT_RANGES),                          # Phone 24: the reaction shield's count
                (15, TEXT_RANGES), (18, INITIAL_RANGES), (19, TEXT_RANGES),       # 19: initials, note titles
                (20, TEXT_RANGES), (22, TEXT_RANGES), (24, TEXT_RANGES), (26, TEXT_RANGES),

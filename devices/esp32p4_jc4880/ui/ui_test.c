@@ -1176,6 +1176,8 @@ static void do_app(const char *arg)
         if (xTaskCreatePinnedToCore(app_cycle_task, "appcyc", 8192, NULL, 4, NULL, 1) != pdPASS) s_cyc_busy = false;
     } else if (strcmp(a, "wipefail") == 0 && n >= 2) {
         p4_apps_test_wipe_fail(b, n >= 3 ? atoi(c3) : 1);
+    } else if (strcmp(a, "torstoplimit") == 0 && n >= 2) {
+        app_tor_test_stop_limit((uint32_t)atoi(b));
     } else if (strcmp(a, "wipeslow") == 0 && n >= 2) {
         p4_apps_test_wipe_delay(b, n >= 3 ? atoi(c3) : 0);
     } else if (strcmp(a, "failstart") == 0 && n >= 2) {
@@ -1208,7 +1210,7 @@ static void do_app(const char *arg)
         ESP_LOGI(TAG, "app dockset %s: %s", b, ok ? "stored" : "refused");  // log-ok: a Dock key
     } else {
         ESP_LOGW(TAG, "app report|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
-                 "wipeslow ID MS|failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
+                 "torstoplimit MS|wipeslow ID MS|failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
     }
 }
 
@@ -2647,6 +2649,11 @@ bool ui_test_line(const char *line)
     } else if (strcmp(line, "tor") == 0 || strncmp(line, "tor ", 4) == 0) {
         /* Phone 19t: tor [cold|dirclear] */
         p4_tor_console(line + 3);
+    } else if (strcmp(line, "reboot") == 0) {
+        /* Phone 26: a restart that waits for Tor's stop and save */
+        lvgl_port_lock(0);
+        ui_restart();
+        lvgl_port_unlock();
     } else if (strcmp(line, "standby") == 0) {
         locked(do_standby, "");
     } else if (strcmp(line, "deactivate") == 0) {

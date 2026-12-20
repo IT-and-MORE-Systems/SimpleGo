@@ -123,6 +123,12 @@ int64_t ui_lock_started_us(void);
  *  emergency calculation typed on standby: a profile switch) */
 bool ui_lock_closing_is_switch(void);
 
+/** Phone 26 (Sascha 2026-12-20): a restart that waits until Tor has
+ *  stopped and saved its directory, with "Stopping Tor…" on the screen, at
+ *  most 120 s; then the chip restarts. LVGL task. (The Phone's Settings have
+ *  no Restart or Power off yet; the test console's "reboot" uses it.) */
+void ui_restart(void);
+
 /** app_main, the core stopped: the UI's part of the lock. Jobs of the
  *  worker end, every page and image cache goes, the buffers that held
  *  pages and the free stack of the LVGL task and the worker are zeroed,

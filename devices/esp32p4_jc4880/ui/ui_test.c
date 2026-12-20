@@ -1176,6 +1176,8 @@ static void do_app(const char *arg)
         if (xTaskCreatePinnedToCore(app_cycle_task, "appcyc", 8192, NULL, 4, NULL, 1) != pdPASS) s_cyc_busy = false;
     } else if (strcmp(a, "wipefail") == 0 && n >= 2) {
         p4_apps_test_wipe_fail(b, n >= 3 ? atoi(c3) : 1);
+    } else if (strcmp(a, "wipeslow") == 0 && n >= 2) {
+        p4_apps_test_wipe_delay(b, n >= 3 ? atoi(c3) : 0);
     } else if (strcmp(a, "failstart") == 0 && n >= 2) {
         p4_apps_test_fail_start(atoi(b) != 0);
     } else if (strcmp(a, "incwipe") == 0 && n >= 2) {
@@ -1206,7 +1208,7 @@ static void do_app(const char *arg)
         ESP_LOGI(TAG, "app dockset %s: %s", b, ok ? "stored" : "refused");  // log-ok: a Dock key
     } else {
         ESP_LOGW(TAG, "app report|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
-                 "failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
+                 "wipeslow ID MS|failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
     }
 }
 

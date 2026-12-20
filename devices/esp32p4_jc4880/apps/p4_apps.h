@@ -66,6 +66,9 @@ void p4_apps_set_refresh(void (*fn)(void));
 
 /** Tests: the next wipe of the App fails (n times), its Remove shows it */
 void p4_apps_test_wipe_fail(const char *id, int n);
+/** Tests: the next wipes of the App take ms longer (its "Removing…"
+ *  state can be seen); 0 ends it */
+void p4_apps_test_wipe_delay(const char *id, int ms);
 /** Tests: lab.fail's second service fails its start (on) */
 void p4_apps_test_fail_start(bool on);
 /** Tests: the lab Apps on the Apps page */

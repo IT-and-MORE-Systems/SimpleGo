@@ -552,8 +552,20 @@ void p4_apps_test_wipe_fail(const char *id, int n)
     ESP_LOGW(TAG, "test: the next %d wipe(s) of %s fail", s_wipe_fail_n, d ? d->id : "-");  // log-ok: an App ID
 }
 
+static const char *s_wipe_slow_id;
+static int s_wipe_slow_ms;
+
+void p4_apps_test_wipe_delay(const char *id, int ms)
+{
+    const sg_app_desc_t *d = sg_apphost_find(id);
+    s_wipe_slow_id = d && ms > 0 ? d->id : NULL;
+    s_wipe_slow_ms = d && ms > 0 ? ms : 0;
+    ESP_LOGW(TAG, "test: the wipes of %s take %d ms longer", d ? d->id : "-", s_wipe_slow_ms);  // log-ok: an App ID
+}
+
 bool p4_apps_wipe_should_fail(const char *id)
 {
+    if (s_wipe_slow_ms > 0 && s_wipe_slow_id && strcmp(id, s_wipe_slow_id) == 0) vTaskDelay(pdMS_TO_TICKS(s_wipe_slow_ms));
     if (s_wipe_fail_n <= 0 || !s_wipe_fail_id || strcmp(id, s_wipe_fail_id) != 0) return false;
     s_wipe_fail_n--;
     ESP_LOGW(TAG, "test: the wipe of %s fails (as asked)", id);  // log-ok: an App ID

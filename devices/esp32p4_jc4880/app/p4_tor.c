@@ -108,6 +108,11 @@ static size_t s_region_len;
 static bool s_arena_set;                /* simplego_tor_set_arena() done (once per boot) */
 static volatile bool s_tor_started;     /* simplego_tor_start() since the last stop */
 static volatile bool s_start_queued;    /* a start task exists and has not run yet */
+/* Phone 19z5: a stop that is queued or running; a start asked meanwhile (an
+ * unlock during a slow stop) waits for it and then runs (it was dropped) */
+static portMUX_TYPE s_stop_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int s_stops_pending;
+static volatile bool s_start_after_stop;
 static bool region_take(void);
 static bool lab_noregion(void);
 
@@ -525,6 +530,7 @@ bool p4_tor_start_pending(void)
 #define TORCTL_STOP_MS 10000
 
 typedef enum { CTL_START, CTL_STOP } ctl_op_t;
+static bool ctl(ctl_op_t op);
 
 static SemaphoreHandle_t s_ctl_mu;      /* one start or stop at a time */
 static SemaphoreHandle_t s_ctl_done;    /* a stop someone waits for */
@@ -861,6 +867,7 @@ static void meas_task(void *arg)
 static void ctl_task(void *arg)
 {
     ctl_op_t op = (ctl_op_t)(uintptr_t)arg;
+    bool stop_ok = true;
     xSemaphoreTake(s_ctl_mu, portMAX_DELAY);
     int64_t t0 = esp_timer_get_time();
     if (op == CTL_STOP) {
@@ -869,11 +876,12 @@ static void ctl_task(void *arg)
             /* a cancel during the stored directory's load can take longer (Phone 19v:
              * rc -1 after 10 s, stopped some 20 s later): ask again until it has
              * returned 0, so the region can be zeroed */
-            for (int again = 0; rc != 0 && again < 6; again++) {
+            for (int again = 0; rc != 0 && again < 12; again++) {   /* Phone 19z5: a stop in a refresh waits for its save, 50 to 70 s seen */
                 ESP_LOGW(TAG, "Tor is still stopping (rc %d), waiting", rc);
                 rc = sgtor_start_cancel(TORCTL_STOP_MS);
             }
             s_tor_started = false;
+            stop_ok = rc == 0;
             ESP_LOGI(TAG, "Tor stopped (rc %d) in %lld ms", rc, (long long)((esp_timer_get_time() - t0) / 1000));
             /* Phone 19z5: the region is a heap with its own records now: Tor's
              * wipe zeroes every free byte and checks itself (never memset) */
@@ -949,8 +957,20 @@ static void ctl_task(void *arg)
         }
     }
     if (op == CTL_START) s_start_queued = false;
+    bool again = false;
+    if (op == CTL_STOP) {
+        portENTER_CRITICAL(&s_stop_mux);
+        s_stops_pending--;
+        again = s_stops_pending == 0 && s_start_after_stop;
+        if (s_stops_pending == 0) s_start_after_stop = false;
+        portEXIT_CRITICAL(&s_stop_mux);
+    }
     xSemaphoreGive(s_ctl_mu);
     if (op == CTL_STOP) {               /* PSRAM stack: never prov_confirm() (NVS) */
+        if (again && stop_ok && s_strict && !s_offline) {
+            ESP_LOGI(TAG, "the start that waited for the stop begins");
+            ctl(CTL_START);
+        }
         vTaskDeleteWithCaps(NULL);
         return;
     }
@@ -964,10 +984,20 @@ static bool ctl(ctl_op_t op)
     if (op == CTL_START) {
         /* the unlock asks twice (p4_tor_begin, then the stored mode in
          * simplego_core_load): one start task, not two stacks at once */
+        if (s_stops_pending > 0) {
+            s_start_after_stop = true;
+            ESP_LOGI(TAG, "Tor is still stopping: the start follows the stop");
+            return true;
+        }
         if (s_tor_started || s_start_queued) return true;
         s_start_queued = true;
     }
-    if (op == CTL_STOP) xSemaphoreTake(s_ctl_done, 0);
+    if (op == CTL_STOP) {
+        xSemaphoreTake(s_ctl_done, 0);
+        portENTER_CRITICAL(&s_stop_mux);
+        s_stops_pending++;
+        portEXIT_CRITICAL(&s_stop_mux);
+    }
     uint32_t stack = op == CTL_START && s_prov == 1 ? TORCTL_START_STACK : TORCTL_STACK;
     BaseType_t made = op == CTL_STOP
         ? xTaskCreatePinnedToCoreWithCaps(ctl_task, "torctl", stack, (void *)(uintptr_t)op, 4, NULL,
@@ -976,6 +1006,11 @@ static bool ctl(ctl_op_t op)
     if (made != pdPASS) {
         ESP_LOGE(TAG, "no task for Tor's %s", op == CTL_STOP ? "stop" : "start");
         if (op == CTL_START) s_start_queued = false;
+        if (op == CTL_STOP) {
+            portENTER_CRITICAL(&s_stop_mux);
+            s_stops_pending--;
+            portEXIT_CRITICAL(&s_stop_mux);
+        }
         return false;
     }
     return true;

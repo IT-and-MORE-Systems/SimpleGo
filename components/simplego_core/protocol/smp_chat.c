@@ -377,8 +377,14 @@ void smp_chat_utc_time(int64_t t, char out[21])
     int64_t m = mp < 10 ? mp + 3 : mp - 9;
     if (m <= 2) y++;
     if (y < 0 || y > 9999) { y = 1970; m = 1; d = 1; sec = 0; }
-    snprintf(out, 21, "%04d-%02d-%02dT%02d:%02d:%02dZ", (int)y, (int)m, (int)d, (int)(sec / 3600),
+    /* Phone 27: written into room the compiler can prove (an App project's
+     * -Og build stops at -Wformat-truncation otherwise); the values are
+     * in range, so the 20 characters are the same */
+    char b[64];
+    snprintf(b, sizeof(b), "%04d-%02d-%02dT%02d:%02d:%02dZ", (int)y, (int)m, (int)d, (int)(sec / 3600),
              (int)(sec / 60 % 60), (int)(sec % 60));
+    memcpy(out, b, 20);
+    out[20] = '\0';
 }
 
 static void jb_head(jbuf_t *j, const char *msg_id, const char *event)

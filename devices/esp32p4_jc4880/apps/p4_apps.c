@@ -341,8 +341,12 @@ static sg_app_err_t port_grant(const sg_app_desc_t *d, const sg_service_desc_t *
     (void)d;
     /* the service's own region: only Tor has one (reserved at boot) */
     bool region = (s->flags & SG_SVC_PSRAM_REGION) && p4_tor_region(NULL, NULL);
-    static char who[P4_BROKER_GRANTS_MAX][SG_TOKEN_MAX];
+    /* the broker keeps the name: one per grant slot, in PSRAM (internal
+     * RAM is the scarce one) */
+    static char (*who)[SG_TOKEN_MAX];
     static int k;
+    if (!who) who = heap_caps_calloc(P4_BROKER_GRANTS_MAX, SG_TOKEN_MAX, MALLOC_CAP_SPIRAM);
+    if (!who) return SG_APP_E_NO_MEMORY;
     char *w = who[k++ % P4_BROKER_GRANTS_MAX];
     snprintf(w, SG_TOKEN_MAX, "%s/%s", d->id, s->id);
     int h = p4_broker_grant(w, s->budget_internal, s->budget_psram, region, resume);

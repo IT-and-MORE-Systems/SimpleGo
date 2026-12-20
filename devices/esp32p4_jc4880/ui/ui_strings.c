@@ -1079,6 +1079,18 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_APPS_ORDER_T] = { "Order", "Reihenfolge" },
     [S_APPS_ORDER] = { "Tap an App to put it first.", "Tippe auf eine App, um sie nach vorn zu setzen." },
     [S_APPS_SETTINGS_OF] = { "%s settings", "Einstellungen: %s" },
+    /* Phone 26: the App host */
+    [S_APP_CONFLICT_T] = { "%s cannot run beside %s", "%s läuft nicht neben %s" },
+    [S_APP_CONFLICT_REQ] = { "%s is required on this device, so %s cannot be activated.", "%s ist auf diesem Gerät erforderlich, darum lässt sich %s nicht aktivieren." },
+    [S_APP_ST_CONFLICT] = { "Conflict", "Konflikt" },
+    [S_APP_NO_MEM_T] = { "Not enough memory", "Nicht genug Speicher" },
+    [S_APP_NO_MEM] = { "%s cannot start now: the memory it needs is not free. Nothing was changed.", "%s kann jetzt nicht starten: Der Speicher, den es braucht, ist nicht frei. Es wurde nichts geändert." },
+    [S_APP_START_FAIL] = { "%s did not start. Nothing was changed.", "%s ist nicht gestartet. Es wurde nichts geändert." },
+    [S_APP_WIPE_FAIL_T] = { "Remove did not finish", "Entfernen nicht abgeschlossen" },
+    [S_APP_WIPE_FAIL] = { "Not everything of %s could be deleted. %s is off and still installed.", "Nicht alles von %s ließ sich löschen. %s ist aus und noch installiert." },
+    [S_APP_RETRY] = { "Try again", "Noch einmal" },
+    [S_APP_LAB_CONFLICT] = { "Lab test: while this App runs, Tor cannot start. Your messages then go directly, not over Tor.", "Labortest: Solange diese App läuft, kann Tor nicht starten. Deine Nachrichten gehen dann direkt, nicht über Tor." },
+    [S_APP_LAB_LOST] = { "Lab test App: it stores nothing.", "Labortest-App: Sie speichert nichts." },
     /* Template release 1: the Vault page */
     [S_VF_FILE_T] = { "File", "Datei" },
     [S_VF_COPY_FOLDERS] = { "Copy to Vault folder", "In Tresorordner kopieren" },

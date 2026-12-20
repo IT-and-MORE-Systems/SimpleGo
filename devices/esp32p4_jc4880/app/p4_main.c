@@ -40,6 +40,7 @@
 #include "p4_send.h"
 #include "p4_memwatch.h"
 #include "p4_tor.h"
+#include "p4_apps.h"
 #include "p4_console.h"
 #include "p4_scrub.h"
 #include "ui_main.h"
@@ -230,7 +231,11 @@ static bool lock_in_place(void)
     if (!p4_files_stop()) return false;
     /* Phone 18f: no upload either (a queued file is uploaded again later) */
     if (!p4_send_stop()) return false;
-    /* Phone 19d: Tor's start (simulated in test builds) ends */
+    /* Phone 26: the Apps' running services hear the lock (Tor's ends its
+     * start), in the reverse order of activation; their hooks and grants go */
+    p4_apps_close(ui_lock_closing_is_switch() ? SG_LOCK_PROFILE_SWITCH : SG_LOCK_DEACTIVATED);
+    /* Phone 19d: Tor's start (simulated in test builds) ends; done already
+     * when the Tor App runs (its lock_state), needed for the simulator */
     p4_tor_end();
     p4_events_stop();
     int64_t te = esp_timer_get_time();

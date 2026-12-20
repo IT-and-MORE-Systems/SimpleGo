@@ -69,10 +69,12 @@ enum { ST_TOR = 0, ST_DIRECT, ST_TOR_WAIT, ST_WAIT, ST_OFF };
 static int status_now(void)
 {
     ui_go_status_t g = ui_go_status();
-    bool tor = simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT;
-    if (g == UI_GO_ST_ONLINE) return tor && !smp_relay_transport_not_ready() ? ST_TOR : tor ? ST_TOR_WAIT : ST_DIRECT;
-    if (g == UI_GO_ST_CONNECTING) return tor ? ST_TOR_WAIT : ST_WAIT;
-    return ST_OFF;
+    if (g != UI_GO_ST_ONLINE && g != UI_GO_ST_CONNECTING) return ST_OFF;
+    /* Phone 26: an App's status_line hook first (Tor's: "Connected over
+     * Tor" or "Connecting over Tor"); else the host's own line */
+    uint8_t tone;
+    if (ui_apps_status_line(&tone)) return tone >= 2 ? ST_TOR : ST_TOR_WAIT;
+    return g == UI_GO_ST_ONLINE ? ST_DIRECT : ST_WAIT;
 }
 
 void ui_home_status_sync(void)
@@ -113,7 +115,7 @@ void ui_home_title(const char *name, int dot)
 static void tiles_place(void)
 {
     home_t *h = &s_h;
-    bool show[UI_SEC_COUNT] = { ui_app_active(UI_APP_VAULT), true, true };
+    bool show[UI_SEC_COUNT] = { ui_apps_section(UI_SEC_VAULT), true, true };
     int n = 0;
     for (int i = 0; i < UI_SEC_COUNT; i++) n += show[i];
     int32_t w = UI_W / LV_MAX(n, 1), k = 0;
@@ -401,7 +403,7 @@ void ui_home_apps_changed(void)
     home_t *h = &s_h;
     if (!h->row) return;
     /* the Vault's page goes with its App */
-    if (h->active == UI_SEC_VAULT && !ui_app_active(UI_APP_VAULT)) l2_close_now();
+    if (h->active == UI_SEC_VAULT && !ui_apps_section(UI_SEC_VAULT)) l2_close_now();
     tiles_place();
     if (h->active >= 0 && h->l2 && !lv_obj_is_hidden(h->l2)) {
         lv_obj_t *els[UI_SLIDE_EL_MAX];
@@ -462,7 +464,7 @@ void ui_home_section(int sec)
 {
     home_t *h = &s_h;
     if (!h->row || sec < 0 || sec >= UI_SEC_COUNT) return;
-    if (sec == UI_SEC_VAULT && !ui_app_active(UI_APP_VAULT)) return;    /* hidden with its App */
+    if (sec == UI_SEC_VAULT && !ui_apps_section(UI_SEC_VAULT)) return;    /* hidden with its App */
     int was = h->active;
     s_next = sec == was ? -1 : sec;
     s_n_els = 0;

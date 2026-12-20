@@ -5,6 +5,7 @@
 
 set(DEVICE_SRC_DIRS
     "${DEVICE_DIR}/app"
+    "${DEVICE_DIR}/apps"
     "${DEVICE_DIR}/board"
     "${DEVICE_DIR}/platform"
     "${DEVICE_DIR}/ui"
@@ -16,6 +17,7 @@ set(DEVICE_SRC_DIRS
 )
 set(DEVICE_INCLUDE_DIRS
     "${DEVICE_DIR}/app"
+    "${DEVICE_DIR}/apps"
     "${DEVICE_DIR}/board"
     "${DEVICE_DIR}/platform"
     "${DEVICE_DIR}/ui"
@@ -53,6 +55,7 @@ set(DEVICE_REQUIRES
     sg_mem
     sg_image
     sg_markdown
+    sg_apphost
 )
 # Phone 19t: the Tor transport, in a build with sdkconfig.defaults.devtor
 # (the root CMakeLists.txt adds the component and sets this property)

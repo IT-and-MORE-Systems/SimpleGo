@@ -20,6 +20,7 @@
 #include "ui_preview.h"
 #include "ui_home.h"
 #include "ui_apps.h"
+#include "ui_dock.h"
 #include "ui_spaces.h"
 #include "ui_chat_menu.h"
 #include "ui_msg_menu.h"
@@ -59,8 +60,9 @@ void ui_go_gesture(ui_go_gesture_t gesture, int x, int y)
     ui_chat_menu_drop();
     if (!(top->go == UI_GO_CHAT && (gesture == UI_GO_TAP || gesture == UI_GO_HOLD))) ui_msg_menu_drop();
     if (gesture == UI_GO_DOUBLE) {
-        /* the calculator lock: lock now (nothing without it) */
-        if (sg_profile_calc_enabled()) ui_lock_now();
+        /* the calculator lock: the Dock's key dock.double_tap (Phone 26;
+         * nothing without the calculator) */
+        ui_dock_double_tap();
         return;
     }
     /* Phone 19d: the Tor start screen: GO opens nothing (the Dock's
@@ -850,8 +852,9 @@ static void menu_build(ui_page_t *p)
     ui_nav_rise(p, tile(grid, &ui_img_lr_scan_54, ui_str(S_TILE_SCAN), menu_scan), delay[1], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_settings_54, ui_str(S_TILE_SETTINGS), menu_settings), delay[2],
                 UI_RISE_ITEM);
-    /* template release 1: the Vault's tile only while its App is active */
-    if (ui_app_active(UI_APP_VAULT))
+    /* template release 1: the Vault's tile only while its App is active
+     * (Phone 26: while its section_entry hook is registered) */
+    if (ui_apps_section(UI_SEC_VAULT))
         ui_nav_rise(p, tile(grid, &ui_img_lr_vault_54, ui_str(S_VAULT), menu_vault), delay[3], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_chats_54, ui_str(S_TILE_CHATS), menu_chats), delay[4], UI_RISE_ITEM);
 

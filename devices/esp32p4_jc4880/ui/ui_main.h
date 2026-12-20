@@ -119,6 +119,9 @@ void ui_lock_wait_closed(void);
 /** When the last Deactivated lock began (esp_timer us: the tap, or the
  *  call of ui_lock_now), for the lock's timings */
 int64_t ui_lock_started_us(void);
+/** Phone 26: the profile that closes now closes for another one (the
+ *  emergency calculation typed on standby: a profile switch) */
+bool ui_lock_closing_is_switch(void);
 
 /** app_main, the core stopped: the UI's part of the lock. Jobs of the
  *  worker end, every page and image cache goes, the buffers that held

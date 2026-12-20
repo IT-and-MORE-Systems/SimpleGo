@@ -1,7 +1,7 @@
 /**
  * SimpleGo - ui_apps.c
  * Template release 1, section 7: the App system and the Apps page (see
- * ui_apps.h).
+ * ui_apps.h); Phone 26: on the App host.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -14,130 +14,154 @@
 #include "screens/ui_home.h"
 #include "screens/ui_level2.h"
 #include "theme/ui_theme.h"
+#include "widgets/ui_go.h"
 #include "simplego_core.h"
-#include "sg_transport.h"
 #include "sg_files.h"
-#include "sg_profile.h"
 #include "p4_tor.h"
-#include "ui_spaces.h"
+#include "p4_apps.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_app_desc.h"
+#include "esp_timer.h"
 
 static const char *TAG = "UI_APPS";
-
-#define APPS_KEY        "ui_apps"
-#define APPS_VERSION    1
 
 #define C_ACTIVE        0x8FD9A8
 #define C_REQUIRED      0xEACB6B
 #define C_OFF_NAME      0x8A8A92
+#define C_CONFLICT      0xF2A23A
 #define C_SW_ON         0xD4AF37
 #define C_SW_OFF        0x2A2A2E
 #define C_SW_LOCK       0x6B5418
 #define C_KNOB_OFF      0x9C9CA3
 
-/* the profile's record: the Vault's and Incognito's state (Tor's is the
- * device's), the order on the Apps page */
-typedef struct {
-    uint8_t version;
-    uint8_t installed;          /* bit per App (Tor's bit unused) */
-    uint8_t active;
-    uint8_t required;
-    uint8_t order[UI_APP_COUNT];
-    uint8_t pad[1];
-} apps_t;
+/* ======================================================================
+ * what each App is (its look is the host's: the descriptors carry no
+ * pictures)
+ * ====================================================================*/
 
-#define APPS_DEFAULT { APPS_VERSION, 0x07, 0x07, 0x00, { UI_APP_VAULT, UI_APP_TOR, UI_APP_INCOGNITO }, { 0 } }
+static const struct {
+    const sg_app_desc_t *d;
+    const lv_image_dsc_t *icon, *icon_off;
+} APP[UI_APP_COUNT] = {
+    [UI_APP_VAULT] = { &p4_app_vault, &ui_img_c18_vault, &ui_img_c18_vault_off },
+    [UI_APP_TOR] = { &p4_app_tor, &ui_img_c18_sec_tor, &ui_img_c18_sec_tor_off },
+    [UI_APP_INCOGNITO] = { &p4_app_incognito, &ui_img_c18_calculator, &ui_img_c18_calculator_off },
+};
 
-static apps_t s_apps = APPS_DEFAULT;
-static bool s_tor_required;     /* tests: Tor marked required (a Pro device's tor_required) */
+/* the descriptors' i18n keys */
+static const struct {
+    const char *key;
+    ui_str_t s;
+} KEYS[] = {
+    { "S_SEC_VAULT", S_SEC_VAULT },
+    { "S_APP_TOR", S_APP_TOR },
+    { "S_APP_INCOGNITO", S_APP_INCOGNITO },
+    { "S_APP_LOST_VAULT", S_APP_LOST_VAULT },
+    { "S_APP_LOST_TOR", S_APP_LOST_TOR },
+    { "S_APP_LOST_INCOGNITO", S_APP_LOST_INCOGNITO },
+    { "S_HEAD_TOR", S_HEAD_TOR },
+    { "S_HEAD_TOR_WAIT", S_HEAD_TOR_WAIT },
+    { "S_DK_STANDBY", S_DK_STANDBY },
+    { "S_DK_DEACT", S_DK_DEACT },
+    { "S_DK_MEMORY", S_DK_MEMORY },
+    { "S_DK_COUNT", S_DK_COUNT },
+    { "S_DK_MUTE", S_DK_MUTE },
+    { "S_APP_LAB_CONFLICT", S_APP_LAB_CONFLICT },
+    { "S_APP_LAB_LOST", S_APP_LAB_LOST },
+};
 
-static void save(void)
+const char *ui_apps_text(const char *key)
 {
-    if (smp_storage_save_blob(APPS_KEY, &s_apps, sizeof(s_apps)) != ESP_OK) ESP_LOGW(TAG, "App records not stored");
-}
-
-static bool order_valid(const uint8_t *o)
-{
-    uint8_t seen = 0;
-    for (int i = 0; i < UI_APP_COUNT; i++) {
-        if (o[i] >= UI_APP_COUNT || (seen & (1u << o[i]))) return false;
-        seen |= (uint8_t)(1u << o[i]);
+    for (size_t i = 0; key && i < sizeof(KEYS) / sizeof(KEYS[0]); i++) {
+        if (strcmp(KEYS[i].key, key) == 0) return ui_str(KEYS[i].s);
     }
-    return true;
+    return NULL;
 }
+
+static const char *app_name(const sg_app_desc_t *d)
+{
+    const char *t = ui_apps_text(d->name_key);
+    return t ? t : d->id;       /* the lab Apps: their ID */
+}
+
+static int app_index(const sg_app_desc_t *d)
+{
+    for (int i = 0; i < UI_APP_COUNT; i++) {
+        if (APP[i].d == d) return i;
+    }
+    return -1;
+}
+
+static const sg_app_desc_t *desc_of(const char *id)
+{
+    if (id && id[0] >= '0' && id[0] <= '2' && !id[1]) return APP[id[0] - '0'].d;
+    return sg_apphost_find(id);
+}
+
+/* ======================================================================
+ * records and hooks
+ * ====================================================================*/
 
 void ui_apps_load(void)
 {
-    apps_t a;
-    size_t n = 0;
-    s_apps = (apps_t)APPS_DEFAULT;
-    if (smp_storage_load_blob(APPS_KEY, &a, sizeof(a), &n) == ESP_OK && n == sizeof(a) && a.version == APPS_VERSION &&
-        order_valid(a.order)) {
-        s_apps = a;
-    }
-    ESP_LOGI(TAG, "Apps: installed 0x%02x, active 0x%02x, Tor %s%s", s_apps.installed, s_apps.active,
-             p4_tor_app_removed() ? "removed" : simplego_core_stored_tor_strict() ? "active" : "off",
-             p4_tor_linked() ? "" : " (not in this build)");  // log-ok: flags only
+    p4_apps_open();
 }
 
 bool ui_app_installed(ui_app_t a)
 {
-    if (a == UI_APP_TOR) return !p4_tor_app_removed();
-    return a < UI_APP_COUNT && (s_apps.installed & (1u << a));
+    return a < UI_APP_COUNT && sg_apphost_installed(APP[a].d->id);
 }
 
 bool ui_app_active(ui_app_t a)
 {
-    if (!ui_app_installed(a)) return false;
-    if (a == UI_APP_TOR) return simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT;
-    return (s_apps.active & (1u << a)) != 0;
+    return a < UI_APP_COUNT && sg_apphost_active(APP[a].d->id);
 }
 
 bool ui_app_required(ui_app_t a)
 {
-    if (a == UI_APP_TOR) return s_tor_required;
-    return a < UI_APP_COUNT && (s_apps.required & (1u << a));
+    return a < UI_APP_COUNT && sg_apphost_required(APP[a].d->id);
 }
 
-void ui_app_test_install(ui_app_t a)
+bool ui_apps_section(int sec)
 {
-    if (a == UI_APP_TOR) {
-        p4_tor_app_restore();
-    } else if (a < UI_APP_COUNT) {
-        s_apps.installed |= (uint8_t)(1u << a);
-        s_apps.active |= (uint8_t)(1u << a);
-        save();
+    for (int i = 0; i < sg_hooks_count(SG_HOOK_SECTION_ENTRY); i++) {
+        const sg_hook_t *h;
+        if (!sg_hooks_at(SG_HOOK_SECTION_ENTRY, i, NULL, &h)) break;
+        const sg_hook_section_ops_t *o = h->ops;
+        if (o && o->place == sec) return true;
     }
-    ui_home_apps_changed();
+    return false;
 }
 
-void ui_app_test_required(ui_app_t a, bool on)
+bool ui_apps_status_line(uint8_t *tone)
 {
-    if (a == UI_APP_TOR) s_tor_required = on;
-    else if (a < UI_APP_COUNT) s_apps.required = (uint8_t)(on ? s_apps.required | (1u << a) : s_apps.required & ~(1u << a));
-    ui_home_apps_changed();
+    for (int i = 0; i < sg_hooks_count(SG_HOOK_STATUS_LINE); i++) {
+        const sg_hook_t *h;
+        if (!sg_hooks_at(SG_HOOK_STATUS_LINE, i, NULL, &h)) break;
+        const sg_hook_status_ops_t *o = h->ops;
+        const char *key = NULL;
+        uint8_t t = 0;
+        if (o && o->line && o->line(&key, &t, h->ctx)) {
+            *tone = t;
+            return true;
+        }
+    }
+    return false;
 }
 
-/* ======================================================================
- * what each App is
- * ====================================================================*/
-
-static const struct {
-    const char *id;
-    ui_str_t name;
-    const lv_image_dsc_t *icon, *icon_off;
-    ui_str_t lost;              /* the warning's text: what Remove wipes */
-} APP[UI_APP_COUNT] = {
-    [UI_APP_VAULT] = { "simplego.vault", S_SEC_VAULT, &ui_img_c18_vault, &ui_img_c18_vault_off, S_APP_LOST_VAULT },
-    [UI_APP_TOR] = { "simplego.tor", S_APP_TOR, &ui_img_c18_sec_tor, &ui_img_c18_sec_tor_off, S_APP_LOST_TOR },
-    [UI_APP_INCOGNITO] = { "simplego.incognito", S_APP_INCOGNITO, &ui_img_c18_calculator, &ui_img_c18_calculator_off,
-                           S_APP_LOST_INCOGNITO },
-};
+/* the UI shows what the hooks changed (LVGL task) */
+static void refresh(void)
+{
+    uint32_t dirty = p4_apps_dirty_take();
+    ui_home_apps_changed();
+    if (dirty & (1u << SG_HOOK_STATUS_LINE)) ui_home_status_sync();
+    if (dirty & (1u << SG_HOOK_QUICK_FN)) ui_go_handles_sync();
+}
 
 static const char *version(void)
 {
@@ -180,195 +204,273 @@ uint64_t ui_apps_vault_bytes(void)
 }
 
 /* ======================================================================
- * activate, deactivate, remove
+ * the lifecycle on the worker
  * ====================================================================*/
 
+typedef enum { OP_ACT = 0, OP_DEACT, OP_REMOVE } op_t;
+
+typedef struct {
+    op_t op;
+    const sg_app_desc_t *d;
+    bool confirmed;
+    bool quiet;                 /* tests: no sheet, the result in the log */
+    sg_app_err_t rc;
+    int64_t us;
+} job_t;
+
+static const char *const OP_NAME[] = { "activate", "deactivate", "remove" };
+
+static bool job_start(op_t op, const sg_app_desc_t *d, bool confirmed, bool quiet);
+
+static void job_run(void *arg)
+{
+    job_t *j = arg;
+    int64_t t0 = esp_timer_get_time();
+    switch (j->op) {
+    case OP_ACT: j->rc = sg_apphost_activate(j->d->id, j->confirmed); break;
+    case OP_DEACT: j->rc = sg_apphost_deactivate(j->d->id); break;
+    default: j->rc = sg_apphost_remove(j->d->id); break;
+    }
+    j->us = esp_timer_get_time() - t0;
+}
+
+static void conflict_yes(void *user);
+
+/* a conflict, explained (section 6): the other App is switched off on yes;
+ * a required one blocks it (only the explanation) */
+static void ask_conflict(const sg_app_desc_t *d)
+{
+    ui_page_t *top = ui_nav_top();
+    if (!top) return;
+    const sg_app_desc_t *cf[4];
+    bool blocked = false;
+    int n = sg_apphost_conflicts(d->id, cf, 4, &blocked);
+    if (n <= 0) {
+        job_start(OP_ACT, d, false, false);
+        return;
+    }
+    const char *reason = ui_apps_text(sg_apphost_conflict_reason(d, cf[0]));
+    char t[96], body[320];
+    snprintf(t, sizeof(t), ui_str(S_APP_CONFLICT_T), app_name(d), app_name(cf[0]));
+    if (blocked) {
+        snprintf(body, sizeof(body), ui_str(S_APP_CONFLICT_REQ), app_name(cf[0]), app_name(d));
+        if (reason) {
+            size_t k = strlen(body);
+            snprintf(body + k, sizeof(body) - k, "\n%s", reason);
+        }
+        ui_sheet(top->root, &ui_img_lr_warning_72, t, body, NULL, false, NULL, NULL);
+    } else {
+        ui_sheet(top->root, &ui_img_lr_warning_72, t, reason ? reason : "", ui_str(S_APP_ACTIVATE), false,
+                 conflict_yes, (void *)d);
+    }
+    ESP_LOGI(TAG, "%s: conflict with %s explained%s", d->id, cf[0]->id, blocked ? " (blocked: required)" : "");  // log-ok: App IDs
+}
+
+static void retry_remove(void *user)
+{
+    job_start(OP_REMOVE, user, false, false);
+}
+
+static void job_done(void *arg)
+{
+    job_t *j = arg;
+    ESP_LOGI(TAG, "APPOP %s %s: %s in %lld ms", OP_NAME[j->op], j->d->id, sg_apphost_err_name(j->rc),
+             (long long)(j->us / 1000));  // log-ok: an App ID and a result
+    refresh();
+    ui_page_t *top = j->quiet ? NULL : ui_nav_top();
+    char t[96], body[256];
+    if (top) {
+        switch (j->rc) {
+        case SG_APP_OK:
+            if (j->op == OP_REMOVE) ui_toast(ui_str(S_APP_REMOVED));
+            break;
+        case SG_APP_E_CONFLICT:
+        case SG_APP_E_BLOCKED:
+            ask_conflict(j->d);
+            break;
+        case SG_APP_E_NO_MEMORY:
+            snprintf(body, sizeof(body), ui_str(S_APP_NO_MEM), app_name(j->d));
+            ui_sheet(top->root, &ui_img_lr_warning_72, ui_str(S_APP_NO_MEM_T), body, NULL, false, NULL, NULL);
+            break;
+        case SG_APP_E_WIPE:
+            snprintf(t, sizeof(t), "%s", ui_str(S_APP_WIPE_FAIL_T));
+            snprintf(body, sizeof(body), ui_str(S_APP_WIPE_FAIL), app_name(j->d), app_name(j->d));
+            ui_sheet(top->root, &ui_img_lr_warning_72, t, body, ui_str(S_APP_RETRY), true, retry_remove,
+                     (void *)j->d);
+            break;
+        case SG_APP_E_BUSY:
+            ui_toast(ui_str(S_APP_BUSY));
+            break;
+        default:
+            snprintf(body, sizeof(body), ui_str(S_APP_START_FAIL), app_name(j->d));
+            ui_toast(body);
+            break;
+        }
+    }
+    heap_caps_free(j);
+}
+
+static bool job_start(op_t op, const sg_app_desc_t *d, bool confirmed, bool quiet)
+{
+    job_t *j = heap_caps_calloc(1, sizeof(job_t), MALLOC_CAP_SPIRAM);
+    if (!j) return false;
+    *j = (job_t){ .op = op, .d = d, .confirmed = confirmed, .quiet = quiet };
+    if (!ui_work(job_run, job_done, j)) {
+        heap_caps_free(j);
+        if (!quiet) ui_toast(ui_str(S_APP_BUSY));
+        return false;
+    }
+    return true;
+}
+
+/* ---- Activate and Deactivate from the page ---- */
+
+static bool s_pending_confirmed;
+
 /* Tor: its switch is the transport mode (an explicit choice, asked first) */
-static void tor_mode_run(void *arg)
-{
-    bool strict = (bool)(intptr_t)arg;
-    int rc = simplego_core_set_transport_mode(strict ? SG_TRANSPORT_TOR_STRICT : SG_TRANSPORT_DIRECT, 8000);
-    ESP_LOGI(TAG, "Tor App %s: mode switch rc %d", strict ? "activated" : "deactivated", rc);  // log-ok: a code
-}
-
-static void tor_mode_done(void *arg)
-{
-    (void)arg;
-    ui_home_apps_changed();
-}
-
 static void tor_switch_yes(void *user)
 {
     bool on = (bool)(intptr_t)user;
-    if (!ui_work(tor_mode_run, tor_mode_done, (void *)(intptr_t)on)) ui_toast(ui_str(S_APP_BUSY));
+    job_start(on ? OP_ACT : OP_DEACT, &p4_app_tor, s_pending_confirmed, false);
 }
 
-static void set_active(ui_app_t a, bool on)
+static void own_confirm(const sg_app_desc_t *d, bool on, bool conflicts_confirmed)
 {
-    if (!ui_app_installed(a) || ui_app_active(a) == on) return;
-    if (!on && ui_app_required(a)) return;
-    if (a == UI_APP_TOR) {
-        if (!p4_tor_linked()) {
-            ui_toast(ui_str(S_APP_NOT_BUILT));
-            return;
-        }
+    if (d == &p4_app_tor) {
         ui_page_t *top = ui_nav_top();
         if (!top) return;
+        s_pending_confirmed = conflicts_confirmed;
         ui_sheet(top->root, &ui_img_lr_sec_tor_40, ui_str(on ? S_APP_TOR_ON_T : S_APP_TOR_OFF_T),
                  ui_str(on ? S_APP_TOR_ON : S_APP_TOR_OFF), ui_str(on ? S_APP_ACTIVATE : S_APP_DEACTIVATE), !on,
                  tor_switch_yes, (void *)(intptr_t)on);
         return;
     }
-    s_apps.active = (uint8_t)(on ? s_apps.active | (1u << a) : s_apps.active & ~(1u << a));
-    save();
-    ESP_LOGI(TAG, "App %d %s", a, on ? "activated" : "deactivated");  // log-ok: an App number
-    ui_home_apps_changed();
+    job_start(on ? OP_ACT : OP_DEACT, d, conflicts_confirmed, false);
 }
 
-/* the Vault removed: every item and folder of every area (the files go
- * with their last reference; a chat's own copy stays in the chat) */
-static void vault_wipe_run(void *arg)
+static void conflict_yes(void *user)
 {
-    (void)arg;
-    sg_files_node_t *nodes = heap_caps_malloc(sizeof(sg_files_node_t) * 256, MALLOC_CAP_SPIRAM);
-    int gone = 0;
-    if (nodes) {
-        for (int a = 0; a < SG_AREA_COUNT; a++) {
-            for (int round = 0; round < 64; round++) {
-                int n = sg_files_list((sg_area_t)a, 0, nodes, 256);
-                if (n <= 0) break;
-                for (int i = 0; i < LV_MIN(n, 256); i++) {
-                    if (sg_files_delete(nodes[i].id) == SG_FILES_OK) gone++;
-                }
-            }
-        }
-        heap_caps_free(nodes);
+    own_confirm(user, true, true);
+}
+
+static void set_active(const sg_app_desc_t *d, bool on)
+{
+    if (!sg_apphost_installed(d->id) || sg_apphost_active(d->id) == on) return;
+    if (!on && sg_apphost_required(d->id)) return;
+    if (d == &p4_app_tor && !p4_tor_linked()) {
+        ui_toast(ui_str(S_APP_NOT_BUILT));
+        return;
     }
-    ESP_LOGI(TAG, "Vault App removed: %d top item(s) and folder(s) deleted", gone);  // log-ok: a count
+    if (on) {
+        /* 1. conflicts, explained before anything else */
+        const sg_app_desc_t *cf[4];
+        bool blocked = false;
+        if (sg_apphost_conflicts(d->id, cf, 4, &blocked) > 0) {
+            ask_conflict(d);
+            return;
+        }
+    }
+    own_confirm(d, on, false);
 }
 
-static void tor_remove_run(void *arg)
-{
-    (void)arg;
-    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT)
-        simplego_core_set_transport_mode(SG_TRANSPORT_DIRECT, 8000);
-    p4_tor_app_remove();
-}
-
-static void incognito_remove_run(void *arg)
-{
-    (void)arg;
-    /* the calculator off (the emergency profile kept, as Settings does) */
-    int rc = sg_profile_calc_enabled() ? sg_profile_calc_off(false) : 0;
-    ESP_LOGI(TAG, "Incognito App removed: calculator off rc %d", rc);  // log-ok: a code
-}
-
-static void remove_done(void *arg)
-{
-    (void)arg;
-    ui_home_apps_changed();
-    ui_toast(ui_str(S_APP_REMOVED));
-}
+/* ---- Remove ---- */
 
 static void remove_yes(void *user)
 {
-    ui_app_t a = (ui_app_t)(intptr_t)user;
-    if (ui_app_required(a) || !ui_app_installed(a)) return;
-    if (a != UI_APP_TOR) {
-        s_apps.installed &= (uint8_t)~(1u << a);
-        s_apps.active &= (uint8_t)~(1u << a);
-        save();
-    }
-    if (a == UI_APP_VAULT) ui_spaces_drop_file_links();    /* the links go with the files */
-    ui_work_fn_t run = a == UI_APP_VAULT ? vault_wipe_run : a == UI_APP_TOR ? tor_remove_run : incognito_remove_run;
-    ESP_LOGI(TAG, "App %d: remove", a);  // log-ok: an App number
-    if (!ui_work(run, remove_done, NULL)) ui_toast(ui_str(S_APP_BUSY));
-    ui_home_apps_changed();
+    const sg_app_desc_t *d = user;
+    if (sg_apphost_required(d->id) || !sg_apphost_installed(d->id)) return;
+    ESP_LOGI(TAG, "%s: remove", d->id);  // log-ok: an App ID
+    job_start(OP_REMOVE, d, false, false);
 }
 
-static void ask_remove(ui_app_t a)
+static void ask_remove(const sg_app_desc_t *d)
 {
     ui_page_t *top = ui_nav_top();
-    if (!top || ui_app_required(a)) return;
+    if (!top || sg_apphost_required(d->id)) return;
     char t[64];
-    snprintf(t, sizeof(t), ui_str(S_APP_REMOVE_T), ui_str(APP[a].name));
-    ui_sheet(top->root, &ui_img_lr_warning_72, t, ui_str(APP[a].lost), ui_str(S_APP_REMOVE), true, remove_yes,
-             (void *)(intptr_t)a);
+    snprintf(t, sizeof(t), ui_str(S_APP_REMOVE_T), app_name(d));
+    const char *lost = ui_apps_text(d->remove_warning_key);
+    ui_sheet(top->root, &ui_img_lr_warning_72, t, lost ? lost : "", ui_str(S_APP_REMOVE), true, remove_yes, (void *)d);
 }
 
 /* ======================================================================
  * open, settings, info
  * ====================================================================*/
 
-static void app_open(ui_app_t a)
+static void app_open(const sg_app_desc_t *d)
 {
-    switch (a) {
-    case UI_APP_VAULT: ui_home_section(UI_SEC_VAULT); break;
-    case UI_APP_TOR: ui_nav_push(&ui_pg_security, 0, UI_TR_BOARD); break;
-    default: ui_nav_push(&ui_pg_set_lock, 0, UI_TR_PUSH); break;
+    /* its section entry, else its settings (Tor: the security centre,
+     * Incognito: Settings > Lock) */
+    const sg_hook_t *h = sg_app_hook(d, SG_HOOK_SECTION_ENTRY);
+    const sg_hook_section_ops_t *so = h ? h->ops : NULL;
+    if (so && so->open && app_index(d) >= 0) {
+        so->open(h->ctx);
+        return;
     }
+    h = sg_app_hook(d, SG_HOOK_SETTINGS_PAGE);
+    const sg_hook_settings_ops_t *o = h ? h->ops : NULL;
+    if (o && o->open) o->open(h->ctx);
 }
 
-static void app_settings(ui_app_t a)
+static void app_settings(const sg_app_desc_t *d)
 {
-    switch (a) {
-    case UI_APP_VAULT: ui_nav_push(&ui_pg_set_storage, 0, UI_TR_PUSH); break;
-    case UI_APP_TOR: ui_nav_push(&ui_pg_security, 0, UI_TR_BOARD); break;
-    default: ui_nav_push(&ui_pg_set_lock, 0, UI_TR_PUSH); break;
-    }
+    const sg_hook_t *h = sg_app_hook(d, SG_HOOK_SETTINGS_PAGE);
+    const sg_hook_settings_ops_t *o = h ? h->ops : NULL;
+    if (o && o->open) o->open(h->ctx);
 }
 
-static void app_info(ui_app_t a)
+static void app_info(const sg_app_desc_t *d)
 {
     ui_page_t *top = ui_nav_top();
     if (!top) return;
     char t[200], sz[24] = "";
-    if (a == UI_APP_VAULT) ui_size_text(ui_apps_vault_bytes(), sz, sizeof(sz));
-    snprintf(t, sizeof(t), ui_str(S_APP_INFO_TEXT), APP[a].id, version(),
-             ui_str(!ui_app_active(a) ? S_APP_ST_OFF : ui_app_required(a) ? S_APP_ST_REQUIRED : S_APP_ST_ACTIVE),
+    if (d == &p4_app_vault) ui_size_text(ui_apps_vault_bytes(), sz, sizeof(sz));
+    snprintf(t, sizeof(t), ui_str(S_APP_INFO_TEXT), d->id, version(),
+             ui_str(!sg_apphost_active(d->id) ? S_APP_ST_OFF
+                    : sg_apphost_required(d->id) ? S_APP_ST_REQUIRED : S_APP_ST_ACTIVE),
              sz[0] ? sz : "-");
-    lv_obj_t *s = ui_sheet(top->root, a == UI_APP_TOR ? &ui_img_lr_sec_tor_40 : &ui_img_lr_info_44,
-                           ui_str(APP[a].name), t, NULL, false, NULL, NULL);
-    (void)s;
+    ui_sheet(top->root, d == &p4_app_tor ? &ui_img_lr_sec_tor_40 : &ui_img_lr_info_44, app_name(d), t, NULL, false,
+             NULL, NULL);
 }
 
 /* the context functions of a long press on a cell */
-static ui_app_t s_ctx;
+static const sg_app_desc_t *s_ctx;
 
 static void ctx_open(void *u) { (void)u; app_open(s_ctx); }
 static void ctx_settings(void *u) { (void)u; app_settings(s_ctx); }
 static void ctx_info(void *u) { (void)u; app_info(s_ctx); }
-static void ctx_toggle(void *u) { (void)u; set_active(s_ctx, !ui_app_active(s_ctx)); }
+static void ctx_toggle(void *u) { (void)u; set_active(s_ctx, !sg_apphost_active(s_ctx->id)); }
 static void ctx_remove(void *u) { (void)u; ask_remove(s_ctx); }
 
 static void cell_long(lv_event_t *e)
 {
-    ui_app_t a = (ui_app_t)(intptr_t)lv_event_get_user_data(e);
+    const sg_app_desc_t *d = lv_event_get_user_data(e);
     ui_page_t *top = ui_nav_top();
     if (!top || ui_nav_busy()) return;
-    s_ctx = a;
+    s_ctx = d;
     char sub[48];
     snprintf(sub, sizeof(sub), "v%s · SimpleGo", version());
     /* Phone 24b: the menu component (screens/ui_menu.c) */
-    lv_obj_t *s = ui_menu(top->root, ui_str(APP[a].name), sub);
+    lv_obj_t *s = ui_menu(top->root, app_name(d), sub);
     ui_menu_item(s, &ui_img_lr_open_44, ui_str(S_APP_OPEN), NULL, UI_MENU_CHEVRON, ctx_open, NULL);
     ui_menu_item(s, &ui_img_lr_settings_44, ui_str(S_APP_SETTINGS), NULL, UI_MENU_CHEVRON, ctx_settings, NULL);
     ui_menu_item(s, &ui_img_lr_info_44, ui_str(S_APP_INFO), NULL, UI_MENU_CHEVRON, ctx_info, NULL);
-    if (!ui_app_required(a))
-        ui_menu_item(s, &ui_img_lr_power_44, ui_str(ui_app_active(a) ? S_APP_DEACTIVATE : S_APP_ACTIVATE), NULL, 0,
-                     ctx_toggle, NULL);
-    if (!ui_app_required(a)) {
+    bool req = sg_apphost_required(d->id);
+    if (!req)
+        ui_menu_item(s, &ui_img_lr_power_44, ui_str(sg_apphost_active(d->id) ? S_APP_DEACTIVATE : S_APP_ACTIVATE),
+                     NULL, 0, ctx_toggle, NULL);
+    if (!req) {
         ui_menu_group(s);
         ui_menu_item(s, &ui_img_lr_trash_danger_44, ui_str(S_APP_REMOVE), NULL, UI_MENU_DANGER_ROW, ctx_remove, NULL);
     }
-    ESP_LOGI(TAG, "App %d: context functions", a);  // log-ok: an App number
+    ESP_LOGI(TAG, "%s: context functions", d->id);  // log-ok: an App ID
 }
 
 static void cell_click(lv_event_t *e)
 {
-    ui_app_t a = (ui_app_t)(intptr_t)lv_event_get_user_data(e);
-    if (ui_nav_busy() || !ui_app_active(a)) return;
-    app_open(a);
+    const sg_app_desc_t *d = lv_event_get_user_data(e);
+    if (ui_nav_busy() || !sg_apphost_active(d->id)) return;
+    app_open(d);
 }
 
 /* ======================================================================
@@ -386,12 +488,12 @@ static void sw_paint(lv_obj_t *sw, bool on, bool locked)
 
 static void sw_clicked(lv_event_t *e)
 {
-    ui_app_t a = (ui_app_t)(intptr_t)lv_event_get_user_data(e);
-    if (ui_nav_busy() || ui_app_required(a)) return;
-    set_active(a, !ui_app_active(a));
+    const sg_app_desc_t *d = lv_event_get_user_data(e);
+    if (ui_nav_busy() || sg_apphost_required(d->id)) return;
+    set_active(d, !sg_apphost_active(d->id));
 }
 
-static lv_obj_t *app_switch(lv_obj_t *parent, ui_app_t a)
+static lv_obj_t *app_switch(lv_obj_t *parent, const sg_app_desc_t *d)
 {
     lv_obj_t *sw = ui_box(parent);
     lv_obj_set_size(sw, 40, 24);
@@ -399,7 +501,7 @@ static lv_obj_t *app_switch(lv_obj_t *parent, ui_app_t a)
     lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
     lv_obj_set_ext_click_area(sw, 14);
     lv_obj_set_clickable(sw, true);
-    lv_obj_add_event_cb(sw, sw_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)a);
+    lv_obj_add_event_cb(sw, sw_clicked, LV_EVENT_CLICKED, (void *)d);
     lv_obj_t *knob = ui_box(sw);
     lv_obj_set_size(knob, 20, 20);
     lv_obj_set_y(knob, 2);
@@ -408,8 +510,8 @@ static lv_obj_t *app_switch(lv_obj_t *parent, ui_app_t a)
     lv_obj_t *lock = lv_image_create(sw);
     lv_image_set_src(lock, &ui_img_lock_small);
     lv_obj_align(lock, LV_ALIGN_LEFT_MID, 5, 0);
-    sw_paint(sw, ui_app_active(a), ui_app_required(a));
-    ui_a11y_name(sw, ui_str(APP[a].name));
+    sw_paint(sw, sg_apphost_active(d->id), sg_apphost_required(d->id));
+    ui_a11y_name(sw, app_name(d));
     return sw;
 }
 
@@ -423,23 +525,32 @@ static void soon(lv_event_t *e)
     ui_toast(ui_str(S_COMING_SOON));
 }
 
+/* the Apps in the page's order (the stored order of the three, then the lab
+ * Apps of a test build when shown); n at most max */
+static int page_apps(const sg_app_desc_t **out, int max)
+{
+    int n = 0;
+    const uint8_t *order = p4_apps_order();
+    for (int i = 0; i < UI_APP_COUNT && n < max; i++) out[n++] = APP[order[i]].d;
+    if (p4_apps_test_lab_shown()) {
+        for (int i = 0; i < sg_apphost_count() && n < max; i++) {
+            const sg_app_desc_t *d = sg_apphost_at(i);
+            if (app_index(d) < 0) out[n++] = d;
+        }
+    }
+    return n;
+}
+
 /* Manage: the order (a tap moves an App to the top) and each App's settings */
 static void manage_order(void *user)
 {
-    ui_app_t a = (ui_app_t)(intptr_t)user;
-    int k = 0;
-    for (int i = 0; i < UI_APP_COUNT; i++) {
-        if (s_apps.order[i] == a) k = i;
-    }
-    for (int i = k; i > 0; i--) s_apps.order[i] = s_apps.order[i - 1];
-    s_apps.order[0] = (uint8_t)a;
-    save();
+    p4_apps_order_first((uint8_t)(intptr_t)user);
     ui_home_apps_changed();
 }
 
 static void manage_settings(void *user)
 {
-    app_settings((ui_app_t)(intptr_t)user);
+    app_settings(user);
 }
 
 static void manage_to_order(void *user)
@@ -448,10 +559,11 @@ static void manage_to_order(void *user)
     ui_page_t *top = ui_nav_top();
     if (!top) return;
     lv_obj_t *s = ui_menu(top->root, ui_str(S_APPS_ORDER_T), ui_str(S_APPS_ORDER));
+    const uint8_t *order = p4_apps_order();
     for (int i = 0; i < UI_APP_COUNT; i++) {
-        ui_app_t a = (ui_app_t)s_apps.order[i];
+        ui_app_t a = (ui_app_t)order[i];
         if (ui_app_installed(a))
-            ui_menu_item(s, &ui_img_lr_order_44, ui_str(APP[a].name), NULL, 0, manage_order, (void *)(intptr_t)a);
+            ui_menu_item(s, &ui_img_lr_order_44, app_name(APP[a].d), NULL, 0, manage_order, (void *)(intptr_t)a);
     }
 }
 
@@ -463,17 +575,21 @@ static void manage(lv_event_t *e)
     lv_obj_t *s = ui_menu(top->root, ui_str(S_APPS_MANAGE), ui_str(S_APPS_MANAGE_TEXT));
     ui_menu_item(s, &ui_img_lr_order_44, ui_str(S_APPS_ORDER_T), NULL, UI_MENU_CHEVRON, manage_to_order, NULL);
     ui_menu_group(s);
-    for (int i = 0; i < UI_APP_COUNT; i++) {
-        ui_app_t a = (ui_app_t)s_apps.order[i];
-        if (!ui_app_installed(a)) continue;
+    const sg_app_desc_t *list[SG_APPHOST_APPS_MAX];
+    int n = page_apps(list, SG_APPHOST_APPS_MAX);
+    for (int i = 0; i < n; i++) {
+        const sg_app_desc_t *d = list[i];
+        if (!sg_apphost_installed(d->id)) continue;
         char t[48];
-        snprintf(t, sizeof(t), ui_str(S_APPS_SETTINGS_OF), ui_str(APP[a].name));
-        ui_menu_item(s, &ui_img_lr_settings_44, t, NULL, UI_MENU_CHEVRON, manage_settings, (void *)(intptr_t)a);
+        snprintf(t, sizeof(t), ui_str(S_APPS_SETTINGS_OF), app_name(d));
+        ui_menu_item(s, &ui_img_lr_settings_44, t, NULL, UI_MENU_CHEVRON, manage_settings, (void *)d);
     }
 }
 
 static void apps_build(ui_l2_t *l)
 {
+    const sg_app_desc_t *list[SG_APPHOST_APPS_MAX];
+    int n_list = page_apps(list, SG_APPHOST_APPS_MAX);
     int installed = 0, active = 0;
     for (int i = 0; i < UI_APP_COUNT; i++) {
         installed += ui_app_installed((ui_app_t)i);
@@ -498,22 +614,27 @@ static void apps_build(ui_l2_t *l)
     ui_l2_summary(l, 2, num, unit, ui_str(S_APPS_STORAGE));
     char tech[48];
     snprintf(tech, sizeof(tech), "v%s · SimpleGo", version());
-    for (int i = 0; i < UI_APP_COUNT; i++) {
-        ui_app_t a = (ui_app_t)s_apps.order[i];
-        if (!ui_app_installed(a)) continue;
-        bool on = ui_app_active(a), req = ui_app_required(a);
-        bool built = a != UI_APP_TOR || p4_tor_linked();
+    for (int i = 0; i < n_list; i++) {
+        const sg_app_desc_t *d = list[i];
+        if (!sg_apphost_installed(d->id)) continue;
+        int k = app_index(d);
+        bool on = sg_apphost_active(d->id), req = sg_apphost_required(d->id);
+        bool built = d != &p4_app_tor || p4_tor_linked();
+        /* Phone 26: both Apps of a conflict are marked while it applies */
+        bool conflict = sg_apphost_conflict_applies(d->id);
         ui_l2_cell_t c = {
             .ring = on ? &ui_img_ring40_on : &ui_img_ring40_off,
-            .icon = on ? APP[a].icon : APP[a].icon_off,
-            .name = ui_str(APP[a].name),
+            .icon = k >= 0 ? (on ? APP[k].icon : APP[k].icon_off) : &ui_img_a18_settings,
+            .name = app_name(d),
             .tech = tech,
-            .status = ui_str(!built ? S_APP_NOT_BUILT : req ? S_APP_ST_REQUIRED : on ? S_APP_ST_ACTIVE : S_APP_ST_OFF),
-            .status_color = !built || !on ? C_OFF_NAME : req ? C_REQUIRED : C_ACTIVE,
+            .status = ui_str(!built ? S_APP_NOT_BUILT
+                             : conflict ? S_APP_ST_CONFLICT
+                             : req ? S_APP_ST_REQUIRED : on ? S_APP_ST_ACTIVE : S_APP_ST_OFF),
+            .status_color = !built ? C_OFF_NAME : conflict ? C_CONFLICT : !on ? C_OFF_NAME : req ? C_REQUIRED : C_ACTIVE,
             .active = on,
             .clicked = cell_click,
             .long_pressed = cell_long,
-            .user = (void *)(intptr_t)a,
+            .user = (void *)d,
         };
         lv_obj_t *cell = ui_l2_cell(l, &c);
         if (!cell) continue;
@@ -522,7 +643,7 @@ static void apps_build(ui_l2_t *l)
             lv_obj_t *col = lv_obj_get_child(cell, 1);
             if (col) lv_obj_set_style_text_color(lv_obj_get_child(col, 0), UI_COL(C_OFF_NAME), 0);
         }
-        app_switch(ui_l2_cell_right(cell), a);
+        app_switch(ui_l2_cell_right(cell), d);
     }
     ui_l2_action(l, 0, &ui_img_a18_sec_refresh, ui_str(S_APPS_UPDATES), soon, NULL);
     ui_l2_action(l, 1, &ui_img_a18_bag, ui_str(S_APPS_STORE), soon, NULL);
@@ -531,5 +652,44 @@ static void apps_build(ui_l2_t *l)
 
 void ui_apps_init(void)
 {
+    p4_apps_init();
+    p4_apps_set_refresh(refresh);
     ui_l2_register(UI_SEC_APPS, apps_build);
+}
+
+/* ======================================================================
+ * tests
+ * ====================================================================*/
+
+void ui_app_test_install(ui_app_t a)
+{
+    if (a >= UI_APP_COUNT) return;
+    sg_apphost_install(APP[a].d->id);
+    if (a != UI_APP_TOR) job_start(OP_ACT, APP[a].d, false, true);     /* Phone 22: installed and on */
+    else refresh();
+}
+
+void ui_app_test_required(ui_app_t a, bool on)
+{
+    if (a >= UI_APP_COUNT) return;
+    sg_apphost_set_required(APP[a].d->id, on);
+    refresh();
+}
+
+bool ui_apps_test_op(const char *op, const char *id, bool confirmed)
+{
+    const sg_app_desc_t *d = desc_of(id);
+    if (!d) return false;
+    op_t o = strcmp(op, "act") == 0 ? OP_ACT : strcmp(op, "deact") == 0 ? OP_DEACT : OP_REMOVE;
+    return job_start(o, d, confirmed, true);
+}
+
+bool ui_apps_test_ui(const char *what, const char *id)
+{
+    const sg_app_desc_t *d = desc_of(id);
+    if (!d) return false;
+    if (strcmp(what, "toggle") == 0) set_active(d, !sg_apphost_active(d->id));
+    else if (strcmp(what, "remove") == 0) ask_remove(d);
+    else return false;
+    return true;
 }

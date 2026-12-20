@@ -15,6 +15,7 @@
 #include "simplego_core.h"
 #include "sg_profile.h"
 #include "p4_wifi.h"
+#include "p4_apps.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -118,6 +119,10 @@ void ui_dock_lock_kind_set(ui_lock_kind_t k)
     s_dock.lock = (uint8_t)k;
     save();
     ESP_LOGI(TAG, "double tap: %u", k);  // log-ok: setting number
+    /* Phone 26: the double tap's key follows (Incognito's function while
+     * Incognito is active; else it stays host/lock, which does this lock) */
+    sg_dock_set(SG_DOCK_DOUBLE_TAP, k == UI_LOCK_DEACTIVATED ? P4_APP_INCOGNITO_ID "/deactivate"
+                                                             : P4_APP_INCOGNITO_ID "/standby");
 }
 
 bool ui_dock_status_bar(void)
@@ -188,28 +193,38 @@ void ui_dock_tap_right(void)
     else ui_lock_standby();
 }
 
-void ui_dock_tap_left(void)
+void ui_dock_quick_mute(void)
+{
+    ui_dock_mute_set(!s_muted);
+    /* Phone 19: the status bar says it; without the bar a toast */
+    if (ui_dock_status_bar()) ui_statusbar_mute(s_muted);
+    else ui_toast(ui_str(s_muted ? S_DOCK_MUTE_ON : S_DOCK_MUTE_OFF));
+}
+
+void ui_dock_quick_hint(ui_hint_t h)
 {
     char t[64];
+    ui_dock_hint_set(s_dock.hint == h ? UI_HINT_NONE : h);
+    if (s_dock.hint == UI_HINT_NONE) {
+        ui_toast(ui_str(S_DOCK_HINT_OFF));
+    } else {
+        snprintf(t, sizeof(t), ui_str(S_DOCK_HINT_ON), h == UI_HINT_MEMORY ? "M" : "( 3");
+        ui_toast(t);
+    }
+}
+
+void ui_dock_tap_left(void)
+{
     switch ((ui_dock_left_t)s_dock.left) {
     case UI_DOCK_L_MUTE:
-        ui_dock_mute_set(!s_muted);
-        /* Phone 19: the status bar says it; without the bar a toast */
-        if (ui_dock_status_bar()) ui_statusbar_mute(s_muted);
-        else ui_toast(ui_str(s_muted ? S_DOCK_MUTE_ON : S_DOCK_MUTE_OFF));
+        ui_dock_quick_mute();
         break;
     case UI_DOCK_L_MEMORY:
-    case UI_DOCK_L_COUNTHINT: {
-        ui_hint_t h = s_dock.left == UI_DOCK_L_MEMORY ? UI_HINT_MEMORY : UI_HINT_COUNT;
-        ui_dock_hint_set(s_dock.hint == h ? UI_HINT_NONE : h);
-        if (s_dock.hint == UI_HINT_NONE) {
-            ui_toast(ui_str(S_DOCK_HINT_OFF));
-        } else {
-            snprintf(t, sizeof(t), ui_str(S_DOCK_HINT_ON), h == UI_HINT_MEMORY ? "M" : "( 3");
-            ui_toast(t);
-        }
+        ui_dock_quick_hint(UI_HINT_MEMORY);
         break;
-    }
+    case UI_DOCK_L_COUNTHINT:
+        ui_dock_quick_hint(UI_HINT_COUNT);
+        break;
     default:
         break;
     }
@@ -223,4 +238,43 @@ bool ui_dock_left_on(void)
     case UI_DOCK_L_COUNTHINT: return s_dock.hint == UI_HINT_COUNT;
     default: return false;
     }
+}
+
+/* ---- Phone 26: the Dock's keys ---- */
+
+void ui_dock_keys_load(void)
+{
+    /* today's Dock (the "Security" assignment as far as its functions exist
+     * now: Profile B and Erase all come with the host's functions) */
+    static const char *defaults[SG_DOCK_KEY_COUNT] = {
+        [SG_DOCK_PACKAGE] = "security",
+        [SG_DOCK_RIGHT_1] = P4_APP_INCOGNITO_ID "/standby",
+        [SG_DOCK_RIGHT_2] = P4_APP_INCOGNITO_ID "/deactivate",
+        [SG_DOCK_RIGHT_3] = SG_DOCK_FREE,
+        [SG_DOCK_RIGHT_4] = SG_DOCK_FREE,
+        [SG_DOCK_LEFT_1] = "host/mute",
+        [SG_DOCK_LEFT_2] = P4_APP_INCOGNITO_ID "/memory_hint",
+        [SG_DOCK_LEFT_3] = P4_APP_INCOGNITO_ID "/count_hint",
+        [SG_DOCK_LEFT_4] = SG_DOCK_FREE,
+        [SG_DOCK_DOUBLE_TAP] = NULL,
+    };
+    defaults[SG_DOCK_DOUBLE_TAP] = s_dock.lock == UI_LOCK_DEACTIVATED ? P4_APP_INCOGNITO_ID "/deactivate"
+                                                                      : P4_APP_INCOGNITO_ID "/standby";
+    sg_dock_load(defaults);
+}
+
+void ui_dock_quick_lock(void)
+{
+    if (sg_profile_calc_enabled()) ui_lock_now();
+}
+
+void ui_dock_double_tap(void)
+{
+    /* the calculator lock: nothing without it (as before) */
+    if (!sg_profile_calc_enabled()) return;
+    const char *t = sg_dock_get(SG_DOCK_DOUBLE_TAP);
+    const sg_quickfn_t *q = sg_apphost_quickfn(t);
+    ESP_LOGI(TAG, "double tap: %s", t);  // log-ok: a token (an App ID and a function name)
+    if (q && q->run) q->run(q->ctx);
+    else ui_lock_now();
 }

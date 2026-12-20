@@ -1299,7 +1299,7 @@ bool p4_tor_app_removed(void)
     return e == ESP_OK && v == 1;
 }
 
-static void app_removed_set(bool on)
+void p4_tor_app_set_removed(bool on)
 {
     nvs_handle_t h;
     if (nvs_open(APP_NS, NVS_READWRITE, &h) != ESP_OK) return;
@@ -1307,13 +1307,20 @@ static void app_removed_set(bool on)
     else nvs_erase_key(h, APP_REMOVED);
     nvs_commit(h);
     nvs_close(h);
+    ESP_LOGI(TAG, "Tor App %s", on ? "noted removed" : "installed again");
 }
 
-int p4_tor_app_remove(void)
+int p4_tor_app_wipe(void)
 {
 #if P4_TOR_LINKED
-    if (s_tor_started || simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) {
-        ESP_LOGW(TAG, "Tor App: not removed, Tor still runs");
+    if (simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT) {
+        ESP_LOGW(TAG, "Tor App: not wiped, Tor is still to run (TOR_STRICT)");
+        return -1;
+    }
+    /* Phone 26: a stop still on its way is waited for */
+    if (s_tor_started) ctl_stop_wait();
+    if (s_tor_started) {
+        ESP_LOGW(TAG, "Tor App: not wiped, Tor still runs");
         return -1;
     }
     /* the Guard state: the whole partition, and the note that it exists */
@@ -1335,19 +1342,13 @@ int p4_tor_app_remove(void)
         }
         closedir(d);
     }
-    ESP_LOGI(TAG, "Tor App removed: Guard state %s, directory %d file(s) removed, %d failed",
+    ESP_LOGI(TAG, "Tor App wiped: Guard state %s, directory %d file(s) removed, %d failed",
              e == ESP_OK ? "erased" : e == ESP_ERR_NOT_FOUND ? "not on this device" : "NOT erased", n, failed);
+    return (e == ESP_OK || e == ESP_ERR_NOT_FOUND) && failed == 0 ? 0 : -1;
 #else
-    ESP_LOGI(TAG, "Tor App removed (not in this build: no data)");
-#endif
-    app_removed_set(true);
+    ESP_LOGI(TAG, "Tor App wiped (not in this build: no data)");
     return 0;
-}
-
-void p4_tor_app_restore(void)
-{
-    app_removed_set(false);
-    ESP_LOGI(TAG, "Tor App installed again");
+#endif
 }
 
 bool p4_tor_region_reserve(void)

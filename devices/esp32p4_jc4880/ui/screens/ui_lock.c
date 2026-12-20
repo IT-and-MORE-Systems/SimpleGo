@@ -46,6 +46,7 @@
 #include "p4_board.h"
 #include "ui_nav.h"
 #include "ui_dock.h"
+#include "p4_apps.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include "misc/cache/instance/lv_image_header_cache.h"
 
@@ -108,6 +109,9 @@ static lv_obj_t *s_ind, *s_mode, *s_sci;   /* Phone 19 */
 static int s_unread;                    /* messages waiting (standby) */
 static volatile lk_t s_state = LK_OFF;
 static int64_t s_t0;                    /* the unlock's or the lock's start */
+/* Phone 26: the profile closes for another one (the emergency calculation
+ * on standby), not a plain Deactivated lock */
+static volatile bool s_close_switch;
 static int64_t s_lock_tap;              /* the last Deactivated lock's start */
 
 static SemaphoreHandle_t s_unlocked, s_closed;
@@ -436,6 +440,11 @@ int64_t ui_lock_started_us(void)
     return s_lock_tap;
 }
 
+bool ui_lock_closing_is_switch(void)
+{
+    return s_close_switch;
+}
+
 void ui_lock_wait_closed(void)
 {
     sems();
@@ -478,6 +487,7 @@ static void close_now(void)
 void ui_lock_deactivate(void)
 {
     if (s_state != LK_OPEN || !sg_profile_calc_enabled()) return;
+    s_close_switch = false;
     s_t0 = esp_timer_get_time();
     ESP_LOGI(TAG, "lock now: deactivated");
     p4_board_stream_log("before the lock", s_t0);
@@ -523,6 +533,9 @@ void ui_lock_standby(void)
     ui_nav_drop_from(vault_page);
     s_unread = unread_total();
     s_state = LK_STANDBY;
+    s_close_switch = false;
+    /* Phone 26: the running services hear it (reverse order of activation) */
+    p4_apps_lock_state(SG_LOCK_STANDBY);
     paint();
     ESP_LOGI(TAG, "standby: the calculator handed to the panel %lld us after the lock",
              (long long)(esp_timer_get_time() - s_t0));
@@ -582,6 +595,7 @@ static void standby_close_async(void *arg)
     if (s_state != LK_STANDBY) return;
     s_t0 = esp_timer_get_time();
     s_state = LK_CLOSING;
+    s_close_switch = true;
     s_unread = 0;
     marks_paint();
     close_now();

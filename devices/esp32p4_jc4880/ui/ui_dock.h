@@ -79,4 +79,24 @@ void ui_dock_tap_left(void);
 /** The left handle's function is switched on (mute on, or its hint chosen) */
 bool ui_dock_left_on(void);
 
+/* ---- Phone 26: the Dock's keys (App host design 5.3) ----
+ * dock.package, dock.right.1 to 4, dock.left.1 to 4 and dock.double_tap,
+ * tokens "<appId>/<fn>", "host/<fn>" or "free", stored with the profile
+ * (sg_apphost.h). Made once from today's Dock: right Standby, Deactivated
+ * (Incognito's), left Mute (the host's), the Memory and the Count hint
+ * (Incognito's), the double tap as Settings > GO says. When an App is
+ * deactivated or removed its slots become free and the double tap falls
+ * back to host/lock. The visible Dock is today's (its settings pages come
+ * in build step 3); GO's double tap runs dock.double_tap. */
+
+/** After the Apps resumed (p4_apps_open) */
+void ui_dock_keys_load(void);
+/** GO's double tap: the function dock.double_tap names (host/lock: the lock
+ *  of Settings > GO); nothing without the calculator, as before */
+void ui_dock_double_tap(void);
+/** The quick functions behind the tokens (LVGL task) */
+void ui_dock_quick_lock(void);
+void ui_dock_quick_mute(void);
+void ui_dock_quick_hint(ui_hint_t h);
+
 #endif /* UI_DOCK_PREFS_H */

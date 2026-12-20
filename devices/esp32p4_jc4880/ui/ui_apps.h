@@ -1,20 +1,23 @@
 /**
  * SimpleGo - ui_apps.h
- * Template release 1, section 7: the App system of the Phone.
+ * Template release 1, section 7: the App system of the Phone; Phone 26:
+ * on the App host (components/sg_apphost, apps/p4_apps.h).
  *
  * Three Apps are compiled in: the Vault (simplego.vault), Tor
  * (simplego.tor) and Incognito (simplego.incognito; the calculator is one
- * of its disguise models). Each has a record: installed, active, required.
- *  - Deactivate: the App is hidden; its data and its function stay (the
- *    Vault keeps storing received files, encrypted, invisibly).
- *  - Remove: a warning that names what is lost, then everything of the App
- *    is wiped (Vault: all files and all their links in Spaces; Tor: its
- *    Guard state and directory; Incognito: the calculator and its
- *    settings). A required App cannot be removed.
- * The Vault's and Incognito's records belong to the open profile (sealed
- * with it); Tor's are the device's: it is active while the stored mode is
- * TOR_STRICT (its 7 MiB region is reserved at boot only then) and its
- * removal is noted in the plain NVS (p4_tor.h).
+ * of its disguise models). Each has a descriptor and a record: installed,
+ * active, required. The Apps page reads them from the App manager and runs
+ * Activate, Deactivate and Remove through it (on the UI worker):
+ *  - Activate: a conflict is explained first and needs the user's yes (a
+ *    required App blocks it); a start that does not fit the broker's
+ *    grants is refused with a clear sheet, nothing changes.
+ *  - Deactivate: the App's policy (the Vault and Incognito are hidden and
+ *    keep working, Tor stops).
+ *  - Remove: a warning that names what is lost, then the App's wipe; a wipe
+ *    that does not confirm is shown and can be tried again. A required App
+ *    cannot be removed.
+ * Nothing of this looks different from Phone 22 while no App conflicts and
+ * every start fits.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -23,6 +26,7 @@
 #define UI_APPS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
     UI_APP_VAULT = 0,
@@ -31,7 +35,7 @@ typedef enum {
     UI_APP_COUNT,
 } ui_app_t;
 
-/** The open profile's records (after the profile opened; defaults before) */
+/** The open profile's records, the Apps resumed (after the profile opened) */
 void ui_apps_load(void);
 
 bool ui_app_installed(ui_app_t a);
@@ -39,14 +43,28 @@ bool ui_app_active(ui_app_t a);         /* installed and switched on */
 bool ui_app_required(ui_app_t a);
 
 /** The Vault's files in bytes (its index, in RAM) */
-#include <stdint.h>
 uint64_t ui_apps_vault_bytes(void);
 
-/** The Apps page (registers its level-2 builder) */
+/** Once: the App host and the Apps page (registers its level-2 builder) */
 void ui_apps_init(void);
+
+/** Phone 26: a section_entry hook for the section sec is registered (the
+ *  Vault's cell while its App is active) */
+bool ui_apps_section(int sec);
+/** Phone 26: an App's status_line hook has a line now; *tone 2: carried
+ *  (Tor: "Connected over Tor"), 1: on its way */
+bool ui_apps_status_line(uint8_t *tone);
+/** The text of an App's i18n key (its name, its warning) */
+const char *ui_apps_text(const char *key);
 
 /** Tests: an App installed again, or marked required */
 void ui_app_test_install(ui_app_t a);
 void ui_app_test_required(ui_app_t a, bool on);
+/** Tests: a lifecycle step on the worker ("act", "deact", "remove"; ID or
+ *  0..2), without sheets; the result in the log (APPOP) */
+bool ui_apps_test_op(const char *op, const char *id, bool confirmed);
+/** Tests: the Apps page's own flow (sheets included) for an App: its switch
+ *  ("toggle") or its Remove ("remove") */
+bool ui_apps_test_ui(const char *what, const char *id);
 
 #endif /* UI_APPS_H */

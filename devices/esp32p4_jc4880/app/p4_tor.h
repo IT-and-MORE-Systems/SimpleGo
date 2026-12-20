@@ -61,11 +61,13 @@ void p4_tor_arena_log(void);
  * removal is noted in the plain NVS (the device's, not a profile's). */
 bool p4_tor_linked(void);
 bool p4_tor_app_removed(void);
-/** Wipe the Tor App's data and note it removed; Tor must be stopped
- *  (DIRECT): -1 otherwise. Not on the LVGL task (it writes the flash). */
-int p4_tor_app_remove(void);
-/** Tests: the Tor App installed again (its data stays wiped) */
-void p4_tor_app_restore(void);
+/** Phone 26, the Tor App's wipe hook: its Guard state and its stored
+ *  directory deleted (a stop still on its way is waited for); 0 when both
+ *  are gone, -1 otherwise (TOR_STRICT, Tor still running, an erase or a
+ *  file that failed). Not on the LVGL task (it writes the flash). */
+int p4_tor_app_wipe(void);
+/** The device's note that the Tor App is removed (its record) */
+void p4_tor_app_set_removed(bool on);
 
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);

@@ -101,6 +101,7 @@ const char *sg_apphost_err_name(sg_app_err_t e)
     case SG_APP_E_BUSY: return "busy";
     case SG_APP_E_WIPE: return "wipe failed";
     case SG_APP_E_ARG: return "bad argument";
+    case SG_APP_E_STOP: return "did not stop";
     default: return "?";
     }
 }
@@ -391,17 +392,26 @@ static sg_app_err_t grants_take(int a, bool resume, uint8_t *took)
     return SG_APP_OK;
 }
 
-static void services_stop(int a, uint8_t mask)
+/* every running service in mask, in reverse; a service that did not stop
+ * stays running (and keeps its grant): SG_APP_E_STOP */
+static sg_app_err_t services_stop(int a, uint8_t mask)
 {
     app_t *x = &S->app[a];
+    sg_app_err_t r = SG_APP_OK;
     for (int s = x->d->n_services - 1; s >= 0; s--) {
         uint8_t b = (uint8_t)(1u << s);
         if (!(mask & b) || !(x->running & b)) continue;
         const sg_service_desc_t *sv = &x->d->services[s];
-        if (sv->svc_stop) sv->svc_stop(sv->ctx);
+        sg_app_err_t e = sv->svc_stop ? sv->svc_stop(sv->ctx) : SG_APP_OK;
+        if (e != SG_APP_OK) {
+            logf_("app host: %s/%s did not stop", x->d->id, sv->id);
+            r = SG_APP_E_STOP;
+            continue;
+        }
         x->running &= (uint8_t)~b;
         logf_("app host: %s/%s stopped", x->d->id, sv->id);
     }
+    return r;
 }
 
 static sg_app_err_t services_start(int a, uint8_t *started)
@@ -539,12 +549,14 @@ bool sg_apphost_busy(void)
 }
 
 /* everything of the App down (services stopped, every hook removed in
- * reverse, grants released); the record is not touched */
-static void take_down(int a)
+ * reverse, the grants of the stopped services released); the record is not
+ * touched. SG_APP_E_STOP: a service still runs (and keeps its grant) */
+static sg_app_err_t take_down(int a)
 {
-    services_stop(a, 0xFF);
+    sg_app_err_t e = services_stop(a, 0xFF);
     hooks_remove(a, hooks_mask(a, false));
-    grants_release(a, 0xFF);
+    grants_release(a, (uint8_t)~S->app[a].running);
+    return e;
 }
 
 static sg_app_err_t activate_in(int a, bool confirmed, bool resume);
@@ -583,7 +595,18 @@ static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
         if (!confirmed) return SG_APP_E_CONFLICT;
         for (int i = 0; i < nc && i < SG_APPHOST_APPS_MAX; i++) {
             int j = cj[i];
-            take_down(j);
+            if (take_down(j) != SG_APP_OK) {
+                /* it is going off but did not stop: nothing of the new App
+                 * starts beside it */
+                sg_app_rec_t r = S->app[j].rec;
+                r.active = 0;
+                rec_save(j, &r);
+                sg_dock_app_gone(S->app[j].d->id);
+                changed(j);
+                conflicts_undo(stopped, ns);
+                logf_("app host: %s not activated: %s did not stop", d->id, S->app[j].d->id);
+                return SG_APP_E_STOP;
+            }
             sg_app_rec_t r = S->app[j].rec;
             r.active = 0;
             rec_save(j, &r);
@@ -662,14 +685,12 @@ sg_app_err_t sg_apphost_deactivate(const char *id)
     if (x->rec.required) return SG_APP_E_REQUIRED;
     if (!begin()) return SG_APP_E_BUSY;
     bool hide = x->d->deactivate_policy == SG_APP_HIDE_KEEP_RUNNING;
+    sg_app_err_t e = SG_APP_OK;
     if (hide) {
         hooks_remove(a, hooks_mask(a, true));
     } else {
-        services_stop(a, 0xFF);
-        hooks_remove(a, hooks_mask(a, false));
-        grants_release(a, 0xFF);
+        e = take_down(a);
     }
-    sg_app_err_t e = SG_APP_OK;
     if (x->rec.active) {
         sg_app_rec_t r = x->rec;
         r.active = 0;
@@ -677,7 +698,7 @@ sg_app_err_t sg_apphost_deactivate(const char *id)
             L();
             x->rec.active = 0;      /* down now; the stored record is behind */
             U();
-            e = SG_APP_E_FAIL;
+            if (e == SG_APP_OK) e = SG_APP_E_FAIL;
         }
     }
     sg_dock_app_gone(id);
@@ -720,7 +741,7 @@ sg_app_err_t sg_apphost_remove(const char *id)
     if (x->rec.required) return SG_APP_E_REQUIRED;
     if (!begin()) return SG_APP_E_BUSY;
     /* 2. Deactivate (whatever the policy: everything goes) */
-    take_down(a);
+    sg_app_err_t st = take_down(a);
     if (x->rec.active) {
         sg_app_rec_t r = x->rec;
         r.active = 0;
@@ -728,6 +749,11 @@ sg_app_err_t sg_apphost_remove(const char *id)
     }
     sg_dock_app_gone(id);
     changed(a);
+    if (st != SG_APP_OK) {
+        logf_("app host: %s: Remove stopped, a service did not stop (installed, off; try again)", id);
+        end();
+        return SG_APP_E_STOP;
+    }
     /* 3. the wipe, confirmed */
     if (!wipe_app(a)) {
         logf_("app host: %s: Remove stopped, a wipe did not confirm (installed, off; try again)", id);
@@ -752,7 +778,7 @@ sg_app_err_t sg_apphost_erase_all(void)
     int failed = 0;
     for (int a = S->n - 1; a >= 0; a--) {
         if (!S->app[a].rec.installed && !S->app[a].running) continue;
-        take_down(a);
+        if (take_down(a) != SG_APP_OK) failed++;
         if (!wipe_app(a)) failed++;
     }
     sg_app_err_t e = P->host_erase ? P->host_erase() : SG_APP_OK;

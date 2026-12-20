@@ -143,9 +143,10 @@ static sg_app_err_t lab_start(void *ctx)
     return SG_APP_OK;
 }
 
-static void lab_stop(void *ctx)
+static sg_app_err_t lab_stop(void *ctx)
 {
     s_lab_running[(int)(intptr_t)ctx] = 0;
+    return SG_APP_OK;
 }
 
 static void lab_on_lock(sg_lock_state_t st, void *ctx)

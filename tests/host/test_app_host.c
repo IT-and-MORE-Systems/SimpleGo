@@ -212,7 +212,7 @@ static void host_rm(const sg_app_desc_t *d, const sg_hook_t *h)
 
 typedef struct {
     int starts, stops, wipes, svc_wipes;
-    int fail_start, fail_wipe;
+    int fail_start, fail_wipe, fail_stop;
     int running;
 } counter_t;
 
@@ -228,11 +228,16 @@ static sg_app_err_t svc_start(void *ctx)
     return SG_APP_OK;
 }
 
-static void svc_stop(void *ctx)
+static sg_app_err_t svc_stop(void *ctx)
 {
     counter_t *c = ctx;
+    if (c->fail_stop) {
+        c->fail_stop--;
+        return SG_APP_E_STOP;
+    }
     if (c->running) c->stops++;
     c->running = 0;
+    return SG_APP_OK;
 }
 
 static void svc_on_lock(sg_lock_state_t st, void *ctx)
@@ -685,6 +690,31 @@ static void case_dock(void)
     printf("dock keys: %s\n", s_bad == bad0 ? "ok" : "FAILED");
 }
 
+/* a service that does not stop in its time: it keeps running with its
+ * grant, its hooks go, the record is off; Deactivate again stops it */
+static void case_stop_fail(void)
+{
+    int bad0 = s_bad;
+    ledger_mark();
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    c_tor.fail_stop = 1;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_E_STOP);
+    CHECK(!sg_apphost_active("simplego.tor") && hooks_of("simplego.tor") == 0);
+    CHECK(sg_apphost_running("simplego.tor") == 1);
+    CHECK(s_ledger_int - base_int == 48 * 1024 && s_grants_open == base_grants + 1);  /* its grant kept */
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_OK);                       /* tried again */
+    CHECK(sg_apphost_running("simplego.tor") == 0 && ledger_back());
+    /* Remove: a service that does not stop stops it before any wipe */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    int w = c_tor.wipes;
+    c_tor.fail_stop = 1;
+    CHECK(sg_apphost_remove("simplego.tor") == SG_APP_E_STOP);
+    CHECK(c_tor.wipes == w && sg_apphost_installed("simplego.tor") && !sg_apphost_active("simplego.tor"));
+    CHECK(sg_apphost_remove("simplego.tor") == SG_APP_OK && c_tor.wipes == w + 1 && ledger_back());
+    CHECK(sg_apphost_install("simplego.tor") == SG_APP_OK);
+    printf("stop that does not end: %s\n", s_bad == bad0 ? "ok" : "FAILED");
+}
+
 static void case_wipe_fail_and_erase(void)
 {
     int bad0 = s_bad;
@@ -720,6 +750,7 @@ int main(int argc, char **argv)
     case_locks();
     case_conflicts();
     case_dock();
+    case_stop_fail();
     case_wipe_fail_and_erase();
     printf("%d ok, %d failed\n%s\n", s_ok, s_bad, s_bad ? "FAIL" : "PASS");
     return s_bad ? 1 : 0;

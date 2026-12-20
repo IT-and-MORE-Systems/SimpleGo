@@ -57,6 +57,7 @@ typedef enum {
     SG_APP_E_BUSY = -7,             /* another lifecycle step runs */
     SG_APP_E_WIPE = -8,             /* a wipe did not confirm: visible, can be tried again */
     SG_APP_E_ARG = -9,              /* an unknown App or a malformed descriptor */
+    SG_APP_E_STOP = -10,            /* a service did not stop in its time: shown, can be tried again */
 } sg_app_err_t;
 
 /* ======================================================================
@@ -111,8 +112,10 @@ typedef struct sg_service_desc {
     /* bring the service up; must be idempotent ("ensure running"): the host
      * calls it again after an unlock for an App that is already active */
     sg_app_err_t (*svc_start)(void *ctx);
-    /* take it down (idempotent) */
-    void (*svc_stop)(void *ctx);
+    /* take it down (idempotent); returns when it has really stopped:
+     * SG_APP_OK, or SG_APP_E_STOP if it did not stop in its time (it keeps
+     * its grant, the host shows it and offers to try again) */
+    sg_app_err_t (*svc_stop)(void *ctx);
     /* Standby, Deactivated, profile switch (in the reverse order of
      * activation); optional */
     void (*svc_on_lock)(sg_lock_state_t state, void *ctx);

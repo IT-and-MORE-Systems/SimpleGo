@@ -16,8 +16,11 @@
  *  Deactivate  by the App's policy (STOP_KEEP_DATA: services stopped, every
  *              hook removed in reverse, grants released; HIDE_KEEP_RUNNING:
  *              only the visible hooks removed). Its Dock slots become free
- *              and the double tap falls back to host/lock.
- *  Remove      everything of Deactivate (services too), then each service's
+ *              and the double tap falls back to host/lock. A service whose
+ *              stop does not end in its time stays running with its grant:
+ *              SG_APP_E_STOP (shown, Deactivate can be tried again).
+ *  Remove      everything of Deactivate (services too; SG_APP_E_STOP stops
+ *              it before any wipe), then each service's
  *              svc_wipe and the App's wipe hooks; only when every wipe
  *              confirmed, the record becomes not installed. A failed wipe
  *              returns SG_APP_E_WIPE: shown, and Remove can be tried again.

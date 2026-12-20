@@ -113,6 +113,9 @@ static volatile bool s_start_queued;    /* a start task exists and has not run y
 static portMUX_TYPE s_stop_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int s_stops_pending;
 static volatile bool s_start_after_stop;
+/* Tor's own BLOCKED (MEMORY): the Phone stops and starts it again after 30 s, twice at most */
+static volatile uint8_t s_blocked_retries;
+#define BLOCKED_RETRY_MS 30000
 static bool region_take(void);
 static bool lab_noregion(void);
 
@@ -1119,9 +1122,25 @@ static void memwatch_task(void *arg)
 {
     uint32_t gen = (uint32_t)(uintptr_t)arg;
     uint8_t last = 0xFF;
+    int64_t blocked_t0 = 0;
     while (gen == s_start_gen && s_tor_started) {
         sg_tor_status_public_v2_t p;
         simplego_tor_status_public_v2(&p);
+        /* Phone 19z5: Tor's own BLOCKED, reason MEMORY (the Phone's own admission has its retry) */
+        if (p.phase == SG_TOR_PHASE_BLOCKED && p.blocked == SG_TOR_BLOCKED_MEMORY && !s_mem_blocked) {
+            int64_t now = esp_timer_get_time();
+            if (!blocked_t0) blocked_t0 = now;
+            if (now - blocked_t0 >= (int64_t)BLOCKED_RETRY_MS * 1000 && s_blocked_retries < 2) {
+                s_blocked_retries++;
+                ESP_LOGW(TAG, "Tor is BLOCKED (memory) for 30 s: stop and start again (retry %u of 2)",
+                         (unsigned)s_blocked_retries);
+                s_start_after_stop = true;
+                ctl(CTL_STOP);
+                break;
+            }
+        } else {
+            blocked_t0 = 0;
+        }
         if (p.phase != last) {
             bool heavy = p.phase != SG_TOR_PHASE_READY;
             p4_broker_pressure(heavy, p4_tor_phase_name(p.phase));

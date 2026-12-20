@@ -29,6 +29,7 @@
 #include "ui_preview.h"
 #include "p4_files.h"
 #include "sg_files.h"
+#include "sg_ftype.h"
 #include "sg_outfile.h"
 #include "p4_send.h"
 #include "p4_board.h"
@@ -281,7 +282,12 @@ static void vault_open(lv_event_t *e)
 static void type_size_text(const fb_t *f, char *out, size_t cap)
 {
     char ty[12], sz[16];
-    type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
+    /* a stored file's type is what its content says (as the picker names it), else the name's ending */
+    const char *label = NULL;
+    sg_files_node_t n;
+    if (f->f.item && sg_files_get(f->f.item, &n) == SG_FILES_OK && !n.folder) label = sg_ftype_label((sg_ftype_t)n.ftype);
+    if (label) snprintf(ty, sizeof(ty), "%s", label);
+    else type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
     ui_size_text(f->known ? f->f.size : f->rec_size, sz, sizeof(sz));
     snprintf(out, cap, "%s \xC2\xB7 %s", ty, sz);
 }
@@ -297,8 +303,10 @@ static void info_lines(fb_t *f, lv_obj_t *col, int32_t avail)
     f->vsig = in_vault ? vault_sig(f->f.item) : 0;
     f->vdirty = false;
     f->dl = f->vl = NULL;
-    /* 2. the metadata status: the Vault's own check (the mark it kept) */
-    if (in_vault && n.area != SG_AREA_NOTES) {
+    /* 2. the metadata status: the Vault's own check (the mark it kept). Not on a file the device
+     * sent: the mark describes the Vault's original, and the copy that went out may have been
+     * cleaned (the core keeps no record of what was sent), so the line would say what is not known. */
+    if (in_vault && !f->out && n.area != SG_AREA_NOTES) {
         const char *txt = NULL;
         uint32_t col_hex = 0;
         switch (n.mark) {

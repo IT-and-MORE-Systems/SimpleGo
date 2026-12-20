@@ -179,7 +179,8 @@ direct_dependencies:
 - espressif/esp_lcd_touch_gt911
 - espressif/esp_lvgl_port
 - espressif/libsodium
+- idf
 - lvgl/lvgl
-manifest_hash: 450aacf34d5bd657443e798a145159fe7de1e3e2698d0634eec571ceb3106437
+manifest_hash: 544cfe55444599b3317acbb6c27815b7e88ad1b7e066cdfc29bd1fe3aac15b6c
 target: esp32p4
 version: 3.0.0

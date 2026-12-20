@@ -46,7 +46,8 @@ dependencies:
     version: 9.6.0~1
 direct_dependencies:
 - espressif/libsodium
+- idf
 - lvgl/lvgl
-manifest_hash: 450aacf34d5bd657443e798a145159fe7de1e3e2698d0634eec571ceb3106437
+manifest_hash: 544cfe55444599b3317acbb6c27815b7e88ad1b7e066cdfc29bd1fe3aac15b6c
 target: esp32s3
 version: 2.0.0

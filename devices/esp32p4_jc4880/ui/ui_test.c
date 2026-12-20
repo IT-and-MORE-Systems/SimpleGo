@@ -1046,11 +1046,16 @@ static int app_hooks_of(const char *id)
     return n;
 }
 
-/* the Vault's top items and folders, every area */
+/* the Vault's top items and folders, every area (as its wipe checks) */
 static int app_vault_items(void)
 {
+    sg_files_node_t *nodes = heap_caps_malloc(sizeof(sg_files_node_t) * 8, MALLOC_CAP_SPIRAM);
     int n = 0;
-    for (int a = 0; a < SG_AREA_COUNT; a++) n += sg_files_count_area((sg_area_t)a);
+    for (int a = 0; nodes && a < SG_AREA_COUNT; a++) {
+        int k = sg_files_list((sg_area_t)a, 0, nodes, 8);
+        if (k > 0) n += k;
+    }
+    heap_caps_free(nodes);
     return n;
 }
 
@@ -1072,6 +1077,10 @@ static void app_cycle_task(void *arg)
     app_cycle_t c = s_cyc;
     const sg_app_desc_t *d = sg_apphost_find(c.id);
     int bad = 0;
+    /* the start values with the App installed and off (its own grants not
+     * in them) */
+    if (!sg_apphost_installed(c.id)) sg_apphost_install(c.id);
+    if (d->deactivate_policy == SG_APP_STOP_KEEP_DATA && sg_apphost_active(c.id)) sg_apphost_deactivate(c.id);
     size_t li0, lp0, li, lp;
     int g0, g;
     p4_broker_ledger(&li0, &lp0, &g0);
@@ -1108,8 +1117,9 @@ static void app_cycle_task(void *arg)
             char nm[16];
             snprintf(nm, sizeof(nm), "c26_%d", i);
             uint32_t fid;
-            sg_files_folder_new(SG_AREA_DOCUMENTS, 0, nm, &fid);
+            int frc = sg_files_folder_new(SG_AREA_DOCUMENTS, 0, nm, &fid);
             items0 = app_vault_items();
+            if (frc != SG_FILES_OK) ESP_LOGW(TAG, "CYCLE %d: lab folder not made (%d)", i, frc);
         }
         if (strcmp(c.id, P4_APP_TOR_ID) == 0) p4_tor_console("data");
         e = sg_apphost_remove(c.id);
@@ -1144,8 +1154,8 @@ static void app_cycle_task(void *arg)
 
 static void do_app(const char *arg)
 {
-    char a[16] = "", b[40] = "", c3[16] = "";
-    int n = sscanf(arg, "%15s %39s %15s", a, b, c3);
+    char a[16] = "", b[40] = "", c3[48] = "";
+    int n = sscanf(arg, "%15s %39s %47s", a, b, c3);
     if (n < 1 || strcmp(a, "report") == 0) {
         p4_apps_test_report();
     } else if ((strcmp(a, "act") == 0 || strcmp(a, "deact") == 0 || strcmp(a, "remove") == 0) && n >= 2) {
@@ -1180,9 +1190,23 @@ static void do_app(const char *arg)
         p4_apps_lock_state((sg_lock_state_t)atoi(b));
     } else if (strcmp(a, "ledger") == 0) {
         p4_broker_ledger_report();
+    } else if (strcmp(a, "hog") == 0 && n >= 2) {
+        /* internal RAM held (KB) so a grant does not fit; 0 frees it */
+        static void *hog;
+        heap_caps_free(hog);
+        hog = atoi(b) > 0 ? heap_caps_malloc((size_t)atoi(b) * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : NULL;
+        ESP_LOGW(TAG, "app hog: %d KB internal held (%s); free internal %u B", hog ? atoi(b) : 0, hog ? "ok" : "none",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    } else if (strcmp(a, "dockset") == 0 && n >= 3) {
+        /* a Dock key (dock.right.1 ...) set to a token */
+        bool ok = false;
+        for (int k = 0; k < SG_DOCK_KEY_COUNT; k++) {
+            if (strcmp(b, sg_dock_key_name((sg_dock_key_t)k)) == 0) ok = sg_dock_set((sg_dock_key_t)k, c3);
+        }
+        ESP_LOGI(TAG, "app dockset %s: %s", b, ok ? "stored" : "refused");  // log-ok: a Dock key
     } else {
         ESP_LOGW(TAG, "app report|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
-                 "failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger");
+                 "failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
     }
 }
 

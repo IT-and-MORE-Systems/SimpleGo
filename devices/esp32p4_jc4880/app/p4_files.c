@@ -115,6 +115,7 @@ static SemaphoreHandle_t s_dl_gone, s_img_gone;
 static int s_last_slot = -1;                /* the last file loaded (the bench) */
 static char s_last_id[SG_XFTP_MSGID_MAX + 1];
 static volatile int s_bench;                /* runs asked for */
+static volatile bool s_fail_next;           /* Phone 24c: "files fail": the next download ends as failed */
 #endif
 
 static void lock(void) { xSemaphoreTakeRecursive(s_mx, portMAX_DELAY); }
@@ -638,7 +639,14 @@ static void load_one(int slot, const char *id, p4_load_t how)
     memset(&st, 0, sizeof(st));
     unsigned iram0 = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
     int64_t t0 = esp_timer_get_time();
-    int rc = how == P4_LOAD_ONCE ? sg_xftp_rx_download_once(h, &sink, &st) : sg_xftp_rx_download(h, &sink, &st);
+    int rc;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (s_fail_next) {
+        s_fail_next = false;
+        rc = SG_XFTP_ERR_DESCR;         /* a failure that is not retried: the "Download failed" line */
+    } else
+#endif
+    rc = how == P4_LOAD_ONCE ? sg_xftp_rx_download_once(h, &sink, &st) : sg_xftp_rx_download(h, &sink, &st);
     int64_t ms = (esp_timer_get_time() - t0) / 1000;
     unsigned kbps = ms > 0 ? (unsigned)(info.size * 1000 / 1024 / (uint64_t)ms) : 0;
     ESP_LOGI(TAG, "%s of %llu bytes: %s in %lld ms (%u KB/s; connecting %lu ms), %lu chunk(s), %lu connection(s), "
@@ -1178,6 +1186,10 @@ bool p4_files_test_line(const char *line)
     else if (strcmp(line, "files untrust") == 0) ESP_LOGI(TAG, "untrust: %d", sg_xftp_trusted_remove(0));
     else if (sscanf(line, "files sendtest %d %d", &fa, &fn) == 2) test_send(fa, fn);
     else if (strncmp(line, "files strip ", 12) == 0) return test_strip(line + 12);
+    else if (strcmp(line, "files fail") == 0) {
+        s_fail_next = true;     /* Phone 24c: test builds only */
+        ESP_LOGI(TAG, "the next download will fail");
+    }
     else if (strcmp(line, "files sha") == 0) test_sha();
     else if (strcmp(line, "files keep") == 0) test_keep();
     else if (strcmp(line, "files scan") == 0) test_scan();

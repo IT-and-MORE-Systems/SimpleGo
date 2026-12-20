@@ -142,6 +142,7 @@ static const char *TAG = "UI_TEST";
 /* ---- template release 1: a level-2 page with demo cells ---- */
 #include "screens/ui_level2.h"
 #include "ui_apps.h"
+#include "p4_apps.h"
 #include "screens/ui_home.h"
 static int s_l2demo_n;
 static void l2demo_build(ui_l2_t *l)
@@ -1024,6 +1025,165 @@ static bool locked(bool (*fn)(const char *), const char *arg)
     bool ok = fn(arg);
     lvgl_port_unlock();
     return ok;
+}
+
+/* ======================================================================
+ * Phone 26: the App host ("app ...")
+ * ====================================================================*/
+
+typedef struct {
+    char id[40];
+    int n;
+} app_cycle_t;
+
+static app_cycle_t s_cyc;
+static volatile bool s_cyc_busy;
+
+static int app_hooks_of(const char *id)
+{
+    int n = 0;
+    for (int t = 0; t < SG_HOOK_TYPE_COUNT; t++) n += sg_hooks_of((sg_hook_type_t)t, id) != NULL;
+    return n;
+}
+
+/* the Vault's top items and folders, every area */
+static int app_vault_items(void)
+{
+    int n = 0;
+    for (int a = 0; a < SG_AREA_COUNT; a++) n += sg_files_count_area((sg_area_t)a);
+    return n;
+}
+
+static bool app_cyc_ok(bool cond, const char *what, int i, int *bad)
+{
+    if (!cond) {
+        (*bad)++;
+        ESP_LOGE(TAG, "CYCLE %d: FAILED %s", i, what);
+    }
+    return cond;
+}
+
+/* Activate, Deactivate, Activate, Remove (and installed again), n times,
+ * on a task of its own (the lifecycle runs off the UI task); after each
+ * Deactivate (STOP_KEEP_DATA) and each Remove: no hook of the App, no
+ * service running, the ledgers at their start values */
+static void app_cycle_task(void *arg)
+{
+    app_cycle_t c = s_cyc;
+    const sg_app_desc_t *d = sg_apphost_find(c.id);
+    int bad = 0;
+    size_t li0, lp0, li, lp;
+    int g0, g;
+    p4_broker_ledger(&li0, &lp0, &g0);
+    size_t fi0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    int64_t t0 = esp_timer_get_time();
+    bool stop = d->deactivate_policy == SG_APP_STOP_KEEP_DATA;
+    ESP_LOGI(TAG, "CYCLES %s: %d begin; ledger internal %u B, PSRAM %u B, grants %d; internal free %u B", c.id, c.n,
+             (unsigned)li0, (unsigned)lp0, g0, (unsigned)fi0);  // log-ok: an App ID and numbers
+    for (int i = 1; i <= c.n && bad == 0; i++) {
+        sg_app_err_t e;
+        if (!sg_apphost_installed(c.id)) sg_apphost_install(c.id);
+        if (!sg_apphost_active(c.id)) {
+            e = sg_apphost_activate(c.id, false);
+            app_cyc_ok(e == SG_APP_OK, "activate", i, &bad);
+        }
+        int h_on = app_hooks_of(c.id), r_on = sg_apphost_running(c.id);
+        e = sg_apphost_deactivate(c.id);
+        app_cyc_ok(e == SG_APP_OK, "deactivate", i, &bad);
+        p4_broker_ledger(&li, &lp, &g);
+        int h_off = app_hooks_of(c.id);
+        if (stop) {
+            app_cyc_ok(h_off == 0, "hooks after deactivate", i, &bad);
+            app_cyc_ok(sg_apphost_running(c.id) == 0, "services after deactivate", i, &bad);
+            app_cyc_ok(li == li0 && lp == lp0 && g == g0, "ledger after deactivate", i, &bad);
+        } else {
+            app_cyc_ok(sg_hooks_of(SG_HOOK_SECTION_ENTRY, c.id) == NULL && sg_hooks_of(SG_HOOK_QUICK_FN, c.id) == NULL,
+                       "visible hooks after deactivate", i, &bad);
+        }
+        e = sg_apphost_activate(c.id, false);
+        app_cyc_ok(e == SG_APP_OK, "activate again", i, &bad);
+        /* what Remove must delete */
+        int items0 = -1;
+        if (strcmp(c.id, P4_APP_VAULT_ID) == 0 && sg_files_ready()) {
+            char nm[16];
+            snprintf(nm, sizeof(nm), "c26_%d", i);
+            uint32_t fid;
+            sg_files_folder_new(SG_AREA_DOCUMENTS, 0, nm, &fid);
+            items0 = app_vault_items();
+        }
+        if (strcmp(c.id, P4_APP_TOR_ID) == 0) p4_tor_console("data");
+        e = sg_apphost_remove(c.id);
+        app_cyc_ok(e == SG_APP_OK, "remove", i, &bad);
+        p4_broker_ledger(&li, &lp, &g);
+        app_cyc_ok(!sg_apphost_installed(c.id), "not installed after remove", i, &bad);
+        app_cyc_ok(app_hooks_of(c.id) == 0, "hooks after remove", i, &bad);
+        app_cyc_ok(sg_apphost_running(c.id) == 0, "services after remove", i, &bad);
+        app_cyc_ok(li == li0 && lp == lp0 && g == g0, "ledger after remove", i, &bad);
+        int items1 = items0 >= 0 ? app_vault_items() : -1;
+        if (items0 >= 0) app_cyc_ok(items1 == 0, "vault empty after remove", i, &bad);
+        if (strcmp(c.id, P4_APP_TOR_ID) == 0) p4_tor_console("data");
+        ESP_LOGI(TAG, "CYCLE %d %s: on %d hook(s) %d service(s); off %d hook(s); removed: ledger internal %u B, PSRAM "
+                 "%u B, grants %d; vault items %d -> %d; internal free %u B",
+                 i, c.id, h_on, r_on, h_off, (unsigned)li, (unsigned)lp, g, items0, items1,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));  // log-ok: an App ID and numbers
+    }
+    /* back as it was: installed, and on for the Vault and Incognito */
+    sg_apphost_install(c.id);
+    if (!stop) sg_apphost_activate(c.id, false);
+    p4_broker_ledger(&li, &lp, &g);
+    ESP_LOGI(TAG, "CYCLES %s: %s, %d failed in %lld ms; ledger internal %u -> %u B, PSRAM %u -> %u B, grants %d -> %d; "
+             "internal free %u -> %u B (lowest %u B)",
+             c.id, bad ? "FAIL" : "PASS", bad, (long long)((esp_timer_get_time() - t0) / 1000), (unsigned)li0,
+             (unsigned)li, (unsigned)lp0, (unsigned)lp, g0, g, (unsigned)fi0,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));  // log-ok: an App ID and numbers
+    p4_apps_test_report();
+    s_cyc_busy = false;
+    vTaskDelete(NULL);
+}
+
+static void do_app(const char *arg)
+{
+    char a[16] = "", b[40] = "", c3[16] = "";
+    int n = sscanf(arg, "%15s %39s %15s", a, b, c3);
+    if (n < 1 || strcmp(a, "report") == 0) {
+        p4_apps_test_report();
+    } else if ((strcmp(a, "act") == 0 || strcmp(a, "deact") == 0 || strcmp(a, "remove") == 0) && n >= 2) {
+        if (!ui_apps_test_op(a, b, n >= 3 && strcmp(c3, "confirmed") == 0)) ESP_LOGW(TAG, "app %s: unknown App or busy", a);
+    } else if (strcmp(a, "ui") == 0 && n >= 3) {
+        lvgl_port_lock(0);
+        bool ok = ui_apps_test_ui(b, c3);
+        lvgl_port_unlock();
+        if (!ok) ESP_LOGW(TAG, "app ui: toggle|remove ID");
+    } else if (strcmp(a, "cycle") == 0 && n >= 2) {
+        if (s_cyc_busy || !sg_apphost_find(b)) {
+            ESP_LOGW(TAG, "app cycle: busy or unknown App");
+            return;
+        }
+        snprintf(s_cyc.id, sizeof(s_cyc.id), "%s", b);
+        s_cyc.n = n >= 3 ? atoi(c3) : 20;
+        s_cyc_busy = true;
+        if (xTaskCreatePinnedToCore(app_cycle_task, "appcyc", 8192, NULL, 4, NULL, 1) != pdPASS) s_cyc_busy = false;
+    } else if (strcmp(a, "wipefail") == 0 && n >= 2) {
+        p4_apps_test_wipe_fail(b, n >= 3 ? atoi(c3) : 1);
+    } else if (strcmp(a, "failstart") == 0 && n >= 2) {
+        p4_apps_test_fail_start(atoi(b) != 0);
+    } else if (strcmp(a, "incwipe") == 0 && n >= 2) {
+        app_incognito_test_wipe_real(strcmp(b, "real") == 0);
+    } else if (strcmp(a, "lab") == 0 && n >= 2) {
+        lvgl_port_lock(0);
+        p4_apps_test_lab_show(strcmp(b, "show") == 0);
+        ui_home_apps_changed();
+        lvgl_port_unlock();
+    } else if (strcmp(a, "lockstate") == 0 && n >= 2) {
+        /* the lock state alone (no lock): standby 0 */
+        p4_apps_lock_state((sg_lock_state_t)atoi(b));
+    } else if (strcmp(a, "ledger") == 0) {
+        p4_broker_ledger_report();
+    } else {
+        ESP_LOGW(TAG, "app report|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
+                 "failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger");
+    }
 }
 
 static bool do_type(const char *s)
@@ -2313,6 +2473,9 @@ bool ui_test_line(const char *line)
         ui_app_test_install((ui_app_t)a);
     } else if (sscanf(line, "apprequired %d %d", &a, &b) == 2) {
         ui_app_test_required((ui_app_t)a, b != 0);
+    } else if (strcmp(line, "app") == 0 || strncmp(line, "app ", 4) == 0) {
+        /* Phone 26: the App host */
+        do_app(line + 3);
     } else if (sscanf(line, "l2demo %d", &a) == 1) {
         /* template release 1: section a's level-2 page with b demo cells (tests) */
         if (sscanf(line, "l2demo %d %d", &a, &b) != 2) b = 10;

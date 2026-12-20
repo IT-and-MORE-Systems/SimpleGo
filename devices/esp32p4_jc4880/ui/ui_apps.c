@@ -220,6 +220,30 @@ typedef struct {
 
 static const char *const OP_NAME[] = { "activate", "deactivate", "remove" };
 
+/* Sascha 2026-12-20: while an App's wipe runs its cell says "Removing…"
+ * with a spinner (not "Off"); it goes when the wipe is confirmed, a failed
+ * wipe brings the switch back with the sheet's "Try again" */
+#define REMOVING_MAX 4
+static const sg_app_desc_t *volatile s_removing[REMOVING_MAX];
+
+static bool removing(const sg_app_desc_t *d)
+{
+    for (int i = 0; i < REMOVING_MAX; i++) {
+        if (s_removing[i] == d) return true;
+    }
+    return false;
+}
+
+static void removing_set(const sg_app_desc_t *d, bool on)
+{
+    for (int i = 0; i < REMOVING_MAX; i++) {
+        if (on ? s_removing[i] == NULL : s_removing[i] == d) {
+            s_removing[i] = on ? d : NULL;
+            if (on) return;
+        }
+    }
+}
+
 static bool job_start(op_t op, const sg_app_desc_t *d, bool confirmed, bool quiet);
 
 static void job_run(void *arg)
@@ -276,6 +300,7 @@ static void job_done(void *arg)
     job_t *j = arg;
     ESP_LOGI(TAG, "APPOP %s %s: %s in %lld ms", OP_NAME[j->op], j->d->id, sg_apphost_err_name(j->rc),
              (long long)(j->us / 1000));  // log-ok: an App ID and a result
+    if (j->op == OP_REMOVE) removing_set(j->d, false);
     refresh();
     ui_page_t *top = j->quiet ? NULL : ui_nav_top();
     char t[96], body[256];
@@ -315,7 +340,11 @@ static bool job_start(op_t op, const sg_app_desc_t *d, bool confirmed, bool quie
     job_t *j = heap_caps_calloc(1, sizeof(job_t), MALLOC_CAP_SPIRAM);
     if (!j) return false;
     *j = (job_t){ .op = op, .d = d, .confirmed = confirmed, .quiet = quiet };
+    /* the cell says "Removing…" from the first refresh on (the App's hooks
+     * go when Remove begins, and the page is built again then) */
+    if (op == OP_REMOVE && !removing(d)) removing_set(d, true);
     if (!ui_work(job_run, job_done, j)) {
+        if (op == OP_REMOVE) removing_set(d, false);
         heap_caps_free(j);
         if (!quiet) ui_toast(ui_str(S_APP_BUSY));
         return false;
@@ -446,7 +475,7 @@ static void cell_long(lv_event_t *e)
 {
     const sg_app_desc_t *d = lv_event_get_user_data(e);
     ui_page_t *top = ui_nav_top();
-    if (!top || ui_nav_busy()) return;
+    if (!top || ui_nav_busy() || removing(d)) return;
     s_ctx = d;
     char sub[48];
     snprintf(sub, sizeof(sub), "v%s · SimpleGo", version());
@@ -491,6 +520,23 @@ static void sw_clicked(lv_event_t *e)
     const sg_app_desc_t *d = lv_event_get_user_data(e);
     if (ui_nav_busy() || sg_apphost_required(d->id)) return;
     set_active(d, !sg_apphost_active(d->id));
+}
+
+/* in the switch's place while the App's wipe runs: a 24 u spinner, gold on
+ * the switch's off colour */
+static lv_obj_t *app_spinner(lv_obj_t *parent, const sg_app_desc_t *d)
+{
+    lv_obj_t *sp = lv_spinner_create(parent);
+    lv_obj_set_size(sp, 24, 24);
+    lv_spinner_set_anim_params(sp, 1000, 270);
+    lv_obj_set_style_arc_width(sp, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(sp, UI_COL(C_SW_OFF), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(sp, UI_COL(C_SW_ON), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(sp, true, LV_PART_INDICATOR);
+    lv_obj_set_clickable(sp, false);
+    ui_a11y_name(sp, app_name(d));
+    return sp;
 }
 
 static lv_obj_t *app_switch(lv_obj_t *parent, const sg_app_desc_t *d)
@@ -622,15 +668,17 @@ static void apps_build(ui_l2_t *l)
         bool built = d != &p4_app_tor || p4_tor_linked();
         /* Phone 26: both Apps of a conflict are marked while it applies */
         bool conflict = sg_apphost_conflict_applies(d->id);
+        bool gone = removing(d);
         ui_l2_cell_t c = {
             .ring = on ? &ui_img_ring40_on : &ui_img_ring40_off,
             .icon = k >= 0 ? (on ? APP[k].icon : APP[k].icon_off) : &ui_img_a18_settings,
             .name = app_name(d),
             .tech = tech,
-            .status = ui_str(!built ? S_APP_NOT_BUILT
+            .status = ui_str(gone ? S_APP_ST_REMOVING
+                             : !built ? S_APP_NOT_BUILT
                              : conflict ? S_APP_ST_CONFLICT
                              : req ? S_APP_ST_REQUIRED : on ? S_APP_ST_ACTIVE : S_APP_ST_OFF),
-            .status_color = !built ? C_OFF_NAME : conflict ? C_CONFLICT : !on ? C_OFF_NAME : req ? C_REQUIRED : C_ACTIVE,
+            .status_color = gone || !built ? C_OFF_NAME : conflict ? C_CONFLICT : !on ? C_OFF_NAME : req ? C_REQUIRED : C_ACTIVE,
             .active = on,
             .clicked = cell_click,
             .long_pressed = cell_long,
@@ -643,7 +691,8 @@ static void apps_build(ui_l2_t *l)
             lv_obj_t *col = lv_obj_get_child(cell, 1);
             if (col) lv_obj_set_style_text_color(lv_obj_get_child(col, 0), UI_COL(C_OFF_NAME), 0);
         }
-        app_switch(ui_l2_cell_right(cell), d);
+        if (gone) app_spinner(ui_l2_cell_right(cell), d);
+        else app_switch(ui_l2_cell_right(cell), d);
     }
     ui_l2_action(l, 0, &ui_img_a18_sec_refresh, ui_str(S_APPS_UPDATES), soon, NULL);
     ui_l2_action(l, 1, &ui_img_a18_bag, ui_str(S_APPS_STORE), soon, NULL);

@@ -1091,6 +1091,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_APP_RETRY] = { "Try again", "Noch einmal" },
     [S_APP_LAB_CONFLICT] = { "Lab test: while this App runs, Tor cannot start. Your messages then go directly, not over Tor.", "Labortest: Solange diese App läuft, kann Tor nicht starten. Deine Nachrichten gehen dann direkt, nicht über Tor." },
     [S_APP_LAB_LOST] = { "Lab test App: it stores nothing.", "Labortest-App: Sie speichert nichts." },
+    [S_APP_ST_REMOVING] = { "Removing…", "Wird entfernt…" },
     /* Template release 1: the Vault page */
     [S_VF_FILE_T] = { "File", "Datei" },
     [S_VF_COPY_FOLDERS] = { "Copy to Vault folder", "In Tresorordner kopieren" },

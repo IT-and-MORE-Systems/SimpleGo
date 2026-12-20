@@ -70,6 +70,7 @@ static void probe_end(int k, const char *what)
 #define AV_RING         3
 #define GRP_PAD_B       36
 #define BAR_H           26
+#define ST_GAP          8               /* Phone 24c: time, then the state's word */
 #define LINE_H          2
 #define QUICK_H         36              /* the menu in the bubble: its row of actions */
 #define Q_RX_H          52              /* ... its row of the eight reactions */
@@ -94,7 +95,7 @@ static void probe_end(int k, const char *what)
 
 struct ui_bub {
     bool out;
-    lv_obj_t *grp, *blk, *bar_sep, *bar, *name_l, *dot, *time_l, *tick, *rx, *reply, *av, *tail, *top, *arrow;
+    lv_obj_t *grp, *blk, *bar_sep, *bar, *name_l, *dot, *time_l, *st_l, *rx, *reply, *av, *tail, *top, *arrow;
     char name[40], initial[40];
     uint8_t rx_n[9];                    /* per reaction of the set, the 9th: one outside it */
     char qid[HISTORY_MSG_ID_MAX];
@@ -569,25 +570,43 @@ static void rx_build(ui_bub_t *g)
 
 /* ---- the bar ---- */
 
+/* Phone 24c: the word of a sent block's state and its colour (none: a received message) */
+static const char *st_word(ui_bub_st_t st)
+{
+    switch (st) {
+    case UI_BUB_ST_PENDING:   return ui_str(S_BAR_SENDING);
+    case UI_BUB_ST_SENT:      return ui_str(S_BAR_SENT);
+    case UI_BUB_ST_DELIVERED: return ui_str(S_BAR_DELIVERED);
+    case UI_BUB_ST_FAILED:    return ui_str(S_BAR_FAILED);
+    default:                  return NULL;
+    }
+}
+
+static uint32_t st_color(ui_bub_st_t st)
+{
+    switch (st) {
+    case UI_BUB_ST_PENDING:   return 0x9C9CA3;
+    case UI_BUB_ST_SENT:      return 0xB4A57A;
+    case UI_BUB_ST_DELIVERED: return 0xEACB6B;
+    default:                  return 0xE8857B;
+    }
+}
+
 static void bar_paint(ui_bub_t *g)
 {
     char tm[16] = "";
     if (g->ts > 0) ui_time_clock(g->ts, tm, sizeof(tm));
     if (g->out) {
         lv_label_set_text(g->time_l, tm);
-        bool failed = g->st == UI_BUB_ST_FAILED;
-        if (failed) {
-            char t2[48];
-            snprintf(t2, sizeof(t2), "%s · %s", tm, ui_str(S_ST_FAILED));
-            lv_label_set_text(g->time_l, t2);
-            lv_obj_set_style_text_color(g->time_l, UI_COL(C_DELETE), 0);
-        } else {
-            lv_obj_set_style_text_color(g->time_l, UI_COL(C_TIME(true)), 0);
+        lv_obj_set_style_text_color(g->time_l, UI_COL(C_TIME(true)), 0);
+        /* Phone 24c: the state in a word (what the core reports: sending, sent,
+         * delivered, failed; it has no read receipts) */
+        const char *w = st_word(g->st);
+        lv_obj_set_hidden(g->st_l, !w);
+        if (w) {
+            lv_label_set_text(g->st_l, w);
+            lv_obj_set_style_text_color(g->st_l, UI_COL(st_color(g->st)), 0);
         }
-        lv_obj_set_hidden(g->tick, failed || g->st == UI_BUB_ST_NONE);
-        bool two = g->st == UI_BUB_ST_DELIVERED;
-        lv_image_set_src(g->tick, two ? &ui_img_tick2_14 : &ui_img_tick1_14);
-        lv_obj_set_style_image_recolor(g->tick, UI_COL(g->st == UI_BUB_ST_PENDING ? tone(0x6B5418) : tone(0xEACB6B)), 0);
     } else {
         lv_label_set_text(g->time_l, tm);
     }
@@ -606,13 +625,10 @@ static void bar_build(ui_bub_t *g)
     lv_obj_set_style_pad_right(bar, g->out ? 40 : 12, 0);
     const char *nm = g->name;
     if (g->out) {
-        /* mirrored: ticks and time at the left, the name next to the avatar */
-        g->tick = lv_image_create(bar);
-        lv_image_set_src(g->tick, &ui_img_tick1_14);
-        lv_obj_set_style_image_recolor_opa(g->tick, LV_OPA_COVER, 0);
-        lv_obj_set_style_margin_all(g->tick, -6, 0);
+        /* mirrored: time and the state's word at the left, the name next to the avatar */
         g->time_l = ui_label(bar, &ui_font_sg_500_11, C_TIME(true), 0, "");
-        lv_obj_set_style_margin_left(g->time_l, 5, 0);
+        g->st_l = ui_label(bar, &ui_font_sg_500_11, C_TIME(true), 0, "");
+        lv_obj_set_style_margin_left(g->st_l, ST_GAP, 0);
         lv_obj_t *fill = ui_box(bar);
         lv_obj_set_size(fill, 1, 1);
         lv_obj_set_flex_grow(fill, 1);
@@ -639,8 +655,8 @@ static int32_t bar_min(const ui_bub_t *g)
     if (g->ts > 0) ui_time_clock(g->ts, tm, sizeof(tm));
     w += text_w(tm, &ui_font_sg_500_11);
     if (g->out) {
-        w += 14 + 5;
-        if (g->st == UI_BUB_ST_FAILED) w += text_w(ui_str(S_ST_FAILED), &ui_font_sg_500_11) + 12;
+        const char *sw = st_word(g->st);
+        if (sw) w += text_w(sw, &ui_font_sg_500_11) + ST_GAP;
     }
     return w;
 }

@@ -601,9 +601,13 @@ static void fb_held(lv_event_t *e)
     if (st.item) {
         sg_files_node_t n;
         char path[80] = "";
-        if (sg_files_get(st.item, &n) == SG_FILES_OK) sg_files_folder_path(st.item, path, sizeof(path));
-        if (path[0]) snprintf(sub, sizeof(sub), "%s / %s", ui_vault_area_name(s_fs.area), path);
-        else snprintf(sub, sizeof(sub), "%s", ui_vault_area_name(s_fs.area));
+        int where = s_fs.area;          /* Phone 24c: the area it really lies in (the type's, not the kind's) */
+        if (sg_files_get(st.item, &n) == SG_FILES_OK) {
+            sg_files_folder_path(st.item, path, sizeof(path));
+            where = n.area;
+        }
+        if (path[0]) snprintf(sub, sizeof(sub), "%s / %s", ui_vault_area_name(where), path);
+        else snprintf(sub, sizeof(sub), "%s", ui_vault_area_name(where));
         ui_menu_item(s, &ui_img_lr_vault_44, ui_str(S_FS_SHOW), sub, UI_MENU_CHEVRON, fs_show, NULL);
     }
     if (stored) {

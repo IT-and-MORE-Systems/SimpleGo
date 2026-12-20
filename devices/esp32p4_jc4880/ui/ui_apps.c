@@ -747,7 +747,9 @@ static void apps_build(ui_l2_t *l)
     int installed = 0, active = 0;
     for (int i = 0; i < UI_APP_COUNT; i++) {
         installed += ui_app_installed((ui_app_t)i);
-        active += ui_app_active((ui_app_t)i);
+        /* Sascha 2026-12-20: an App that is stopping (or removing, or did
+         * not stop) is not counted as active */
+        active += ui_app_active((ui_app_t)i) && cell_state(APP[i].d) == CS_NONE;
     }
     /* Storage: the Vault's files, in the unit they need */
     uint64_t b = ui_apps_vault_bytes();

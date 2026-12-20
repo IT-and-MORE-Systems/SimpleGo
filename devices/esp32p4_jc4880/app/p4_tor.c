@@ -536,7 +536,9 @@ bool p4_tor_start_pending(void)
  * start (it stops Tor first, in internal RAM) take TORCTL_STACK */
 #define TORCTL_START_STACK (8 * 1024)
 #define TORCTL_STOP_MS 10000
-#define TOR_THREADS_WAIT_MS 300000      /* Phone 26: after the cancel, Tor's threads' end waited for */
+#define TOR_THREADS_WAIT_MS 30000       /* Phone 26: after the cancel returned, the idle task frees the threads */
+#define TOR_CANCEL_TRIES 42             /* Phone 26: 10 s each: a stop in a save took up to 180 s; Tor's main
+                                         * thread is joined only by a cancel that returns 0 */
 
 typedef enum { CTL_START, CTL_STOP } ctl_op_t;
 static bool ctl(ctl_op_t op);
@@ -549,6 +551,15 @@ static bool ctl(ctl_op_t op);
  * -1: this build cannot see the tasks (no FreeRTOS trace facility). */
 #if P4_TOR_LINKED
 static volatile int64_t s_lock_stop_us;    /* when a lock began Tor's stop (the wipe's time is measured from it) */
+/* the last stop, for "tor stopstate" (one short line: Tor's own long lines
+ * can cut log lines on the console) */
+static struct {
+    int rc;                     /* the cancel's last result */
+    int64_t cancel_ms, gone_ms; /* after the stop began; gone -1: threads still there */
+    int64_t wipe_after_lock_ms; /* -1: not a lock's stop */
+    int8_t wiped;               /* 1 ok, 0 not wiped, -1 failed */
+    uint32_t n;
+} s_last_stop = { .gone_ms = -1, .wipe_after_lock_ms = -1 };
 
 static char s_alive_names[80];         /* the counted tasks' names, for the log (names only) */
 
@@ -930,7 +941,11 @@ static void ctl_task(void *arg)
             /* a cancel during the stored directory's load can take longer (Phone 19v:
              * rc -1 after 10 s, stopped some 20 s later): ask again until it has
              * returned 0, so the region can be zeroed */
-            for (int again = 0; rc != 0 && again < 12; again++) {   /* Phone 19z5: a stop in a refresh waits for its save, 50 to 70 s seen */
+            /* Phone 19z5: a stop in a refresh waits for its save, 50 to 70 s
+             * seen; Phone 26: up to 180 s, and a cancel that gave up never
+             * joined Tor's main thread (it stayed a task): asked again until
+             * it returns 0 */
+            for (int again = 0; rc != 0 && again < TOR_CANCEL_TRIES; again++) {
                 ESP_LOGW(TAG, "Tor is still stopping (rc %d), waiting", rc);
                 rc = sgtor_start_cancel(TORCTL_STOP_MS);
             }
@@ -952,6 +967,13 @@ static void ctl_task(void *arg)
                      ? "not visible in this build" : "STILL THERE", (long long)((esp_timer_get_time() - t0) / 1000),
                      alive > 0 ? ": " : "", alive > 0 ? s_alive_names : "");  // log-ok: task names
             if (alive > 0) stop_ok = false;
+            int64_t lk0 = s_lock_stop_us;
+            s_last_stop.rc = rc;
+            s_last_stop.cancel_ms = (tw - t0) / 1000;
+            s_last_stop.gone_ms = alive <= 0 ? (esp_timer_get_time() - t0) / 1000 : -1;
+            s_last_stop.wiped = 0;
+            s_last_stop.wipe_after_lock_ms = -1;
+            s_last_stop.n++;
             /* Phone 19z5: the region is a heap with its own records now: Tor's
              * wipe zeroes every free byte and checks itself (never memset) */
             if (alive <= 0 && s_arena_set && s_region) {
@@ -959,10 +981,12 @@ static void ctl_task(void *arg)
                 simplego_tor_region_wipe_t w;
                 memset(&w, 0, sizeof(w));
                 esp_err_t wr = simplego_tor_region_wipe(&w);
-                int64_t lk = s_lock_stop_us;
-                if (lk) ESP_LOGI(TAG, "TORWIPE the region wiped %lld ms after the lock began Tor's stop",
-                                 (long long)((esp_timer_get_time() - lk) / 1000));
-                s_lock_stop_us = 0;
+                s_last_stop.wiped = wr == ESP_OK ? 1 : -1;
+                if (lk0) {
+                    s_last_stop.wipe_after_lock_ms = (esp_timer_get_time() - lk0) / 1000;
+                    ESP_LOGI(TAG, "TORWIPE the region wiped %lld ms after the lock began Tor's stop",
+                             (long long)s_last_stop.wipe_after_lock_ms);
+                }
                 ESP_LOGI(TAG, "Tor region wipe %s in %lld ms: wiped %u, not_wiped %u, intact %u, left %u blocks / %u B, "
                          "threads_alive %u, escaped_live %u", wr == ESP_OK ? "ok" : esp_err_to_name(wr),
                          (long long)((esp_timer_get_time() - z) / 1000), (unsigned)w.wiped, (unsigned)w.not_wiped,
@@ -1030,6 +1054,7 @@ static void ctl_task(void *arg)
         }
     }
     if (op == CTL_START) s_start_queued = false;
+    if (op == CTL_STOP) s_lock_stop_us = 0;
     bool again = false;
     if (op == CTL_STOP) {
         portENTER_CRITICAL(&s_stop_mux);
@@ -1568,6 +1593,16 @@ void p4_tor_console(const char *arg)
             nvs_close(h);
         }
         ESP_LOGW(TAG, "tor: region %s from the next boot", arg + 7);
+        return;
+    }
+    if (strcmp(arg, "stopstate") == 0) {
+        int alive = tor_threads_alive();
+        ESP_LOGI(TAG, "TORSTOP last stop #%lu: cancel rc %d after %lld ms, threads gone after %lld ms, region %s, "
+                 "wipe %lld ms after the lock; now: started %d, start queued %d, stops pending %d, Tor threads %d%s%s",
+                 (unsigned long)s_last_stop.n, s_last_stop.rc, (long long)s_last_stop.cancel_ms,
+                 (long long)s_last_stop.gone_ms, s_last_stop.wiped > 0 ? "wiped" : s_last_stop.wiped < 0 ? "WIPE FAILED"
+                 : "NOT WIPED", (long long)s_last_stop.wipe_after_lock_ms, s_tor_started, s_start_queued, s_stops_pending,
+                 alive, alive > 0 ? ": " : "", alive > 0 ? s_alive_names : "");  // log-ok: numbers and task names
         return;
     }
     if (strcmp(arg, "ram") == 0) {

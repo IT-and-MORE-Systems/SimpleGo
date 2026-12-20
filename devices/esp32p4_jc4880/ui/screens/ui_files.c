@@ -73,6 +73,9 @@ struct fb {
     int pic, prev;              /* picture handles: the file, the preview */
     p4_pic_state_t pic_st, prev_st;
     lv_obj_t *img, *arc, *chip, *pct, *sub;
+    lv_obj_t *dl, *vl;          /* Phone 24c: the download state's line, the Vault path's line (a tap opens it) */
+    bool vdirty;                /* the Vault's side changed since it was drawn */
+    uint32_t vsig;              /* the Vault's side of it as drawn (mark, place), 0: not in the Vault */
     lv_obj_t *ringc, *plate;    /* a picture's own targets: cancel, Load */
     bool parked;                /* far out of view: its pictures given back */
     /* Phone 18f: a file the device sends */
@@ -175,30 +178,208 @@ static int32_t permille(const p4_file_t *f)
     return v > 1000 ? 1000 : (int32_t)v;
 }
 
-/* "In the vault: Photos / Anna" */
-static void vault_line(fb_t *f, lv_obj_t *parent)
+/* ======================================================================
+ * Phone 24c: the file's info lines (type and size, metadata, Vault path,
+ * download state), in the chip's detail style: Space Grotesk 11
+ * ====================================================================*/
+
+#define C_DETAIL        0x9C9CA3
+#define C_MK_LOC        0xF2645A
+#define C_MK_META       0xF2A23A
+#define C_DL_FAIL       0xE8857B
+
+static int32_t txt_w(const char *t, const lv_font_t *font)
 {
-    if (!f->f.item) return;
+    lv_point_t sz;
+    lv_text_get_size(&sz, t, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return sz.x;
+}
+
+static size_t u8_next(const char *s, size_t i)
+{
+    i++;
+    while (s[i] && ((unsigned char)s[i] & 0xC0) == 0x80) i++;
+    return i;
+}
+
+/* A text that fits maxw: a long one loses its middle ("Contract_fi…2024.pdf"),
+ * its end (the extension) stays. */
+static void fit_middle(const char *src, const lv_font_t *font, int32_t maxw, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s", src);
+    if (txt_w(out, font) <= maxw) return;
+    size_t n = strlen(out);
+    if (n + 4 > cap) return;
+    /* the tail: the extension and three characters before it */
+    size_t ts = n;
+    const char *dot = strrchr(out, '.');
+    size_t ext = (dot && n - (size_t)(dot - out) <= 6) ? n - (size_t)(dot - out) : 0;
+    size_t keep = ext + 3;
+    while (ts > 0 && keep > 0) {
+        do ts--; while (ts > 0 && ((unsigned char)out[ts] & 0xC0) == 0x80);
+        keep--;
+    }
+    size_t half = n / 2;
+    while (half > 0 && ((unsigned char)out[half] & 0xC0) == 0x80) half--;
+    if (ts < half) ts = half;
+    char tail[48];
+    for (;;) {
+        snprintf(tail, sizeof(tail), "%s", out + ts);
+        size_t he = 0;
+        char buf[SG_FILES_NAME_MAX + 8];
+        size_t last_ok = 0;
+        bool any = false;
+        while (he <= ts) {
+            if (he + strlen(tail) + 4 >= sizeof(buf)) break;
+            memcpy(buf, out, he);
+            memcpy(buf + he, "\xE2\x80\xA6", 3);
+            strcpy(buf + he + 3, tail);
+            if (txt_w(buf, font) > maxw) break;
+            last_ok = he;
+            any = true;
+            if (he == ts) break;
+            he = u8_next(out, he);
+        }
+        if (any || ts >= n) {
+            memcpy(buf, out, last_ok);
+            memcpy(buf + last_ok, "\xE2\x80\xA6", 3);
+            strcpy(buf + last_ok + 3, tail);
+            snprintf(out, cap, "%s", buf);
+            return;
+        }
+        ts = u8_next(out, ts);          /* not even the ellipsis and the tail: the tail shrinks */
+    }
+}
+
+static lv_obj_t *info_label(lv_obj_t *parent, const char *text, uint32_t color)
+{
+    lv_obj_t *l = ui_label(parent, &ui_font_sg_500_11, color, 0, text);
+    lv_obj_set_width(l, lv_pct(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
+    return l;
+}
+
+/* a stored file's Vault side: 0 not in the Vault, else a number that changes with its mark and place */
+static uint32_t vault_sig(uint32_t item)
+{
+    sg_files_node_t n;
+    if (!item || sg_files_get(item, &n) != SG_FILES_OK || n.folder) return 0;
+    return 1u + n.mark * 31u + n.area * 131u + n.parent * 2654435761u;
+}
+
+/* a tap on the Vault line: the folder the file lies in */
+static void vault_open(lv_event_t *e)
+{
+    fb_t *f = lv_event_get_user_data(e);
+    if (!f || !f->f.item || ui_nav_busy()) return;
     sg_files_node_t n;
     if (sg_files_get(f->f.item, &n) != SG_FILES_OK) return;
+    if (n.parent) ui_nav_push(&ui_pg_vault_folder, (intptr_t)n.parent, UI_TR_PUSH);
+    else ui_nav_push(&ui_pg_vault_area, n.area, UI_TR_PUSH);
+}
+
+static void type_size_text(const fb_t *f, char *out, size_t cap)
+{
+    char ty[12], sz[16];
+    type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
+    ui_size_text(f->known ? f->f.size : f->rec_size, sz, sizeof(sz));
+    snprintf(out, cap, "%s \xC2\xB7 %s", ty, sz);
+}
+
+/* the metadata mark, the Vault path and the download state under a file's
+ * type and size; avail: the width the lines may take */
+static void info_lines(fb_t *f, lv_obj_t *col, int32_t avail)
+{
     static const ui_str_t area[] = { S_AREA_PHOTOS, S_AREA_NOTES, S_AREA_FILES, S_AREA_VOICE, S_AREA_VIDEOS,
                                      S_AREA_DOCUMENTS, S_AREA_AUDIO };
-    char path[96], where[128], line[160];
-    sg_files_folder_path(f->f.item, path, sizeof(path));
-    if (path[0]) snprintf(where, sizeof(where), "%s / %s", ui_str(area[n.area < 7 ? n.area : 2]), path);
-    else snprintf(where, sizeof(where), "%s", ui_str(area[n.area < 7 ? n.area : 2]));
-    snprintf(line, sizeof(line), ui_str(S_FILE_IN_VAULT), where);
-    lv_obj_t *r = ui_box(parent);
-    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(r, 6, 0);
-    lv_obj_set_style_pad_top(r, 6, 0);
-    lv_obj_set_style_pad_hor(r, 4, 0);
-    lv_image_set_src(lv_image_create(r), &ui_img_vault_15);
-    lv_obj_t *l = ui_label(r, UI_F_META, 0xB8A56A, 19, line);     /* 14 px (addendum 3) */
-    lv_obj_set_flex_grow(l, 1);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    sg_files_node_t n;
+    bool in_vault = f->f.item && sg_files_get(f->f.item, &n) == SG_FILES_OK && !n.folder;
+    f->vsig = in_vault ? vault_sig(f->f.item) : 0;
+    f->vdirty = false;
+    f->dl = f->vl = NULL;
+    /* 2. the metadata status: the Vault's own check (the mark it kept) */
+    if (in_vault && n.area != SG_AREA_NOTES) {
+        const char *txt = NULL;
+        uint32_t col_hex = 0;
+        switch (n.mark) {
+        case SG_MARK_LOCATION: txt = ui_str(S_FI_M_LOC); col_hex = C_MK_LOC; break;
+        case SG_MARK_META: txt = ui_str(S_FI_M_META); col_hex = C_MK_META; break;
+        case SG_MARK_CLEAN: txt = ui_str(S_FI_M_NONE); break;
+        case SG_MARK_UNREADABLE: txt = ui_str(S_FI_M_UNK); break;
+        default: break;             /* not read yet: the line comes with its mark */
+        }
+        if (txt && col_hex) {
+            lv_obj_t *p = ui_box(col);
+            lv_obj_set_size(p, LV_SIZE_CONTENT, 18);
+            lv_obj_set_style_pad_hor(p, 8, 0);
+            lv_obj_set_style_radius(p, 9, 0);
+            lv_obj_set_style_bg_color(p, UI_COL(col_hex), 0);
+            lv_obj_set_style_bg_opa(p, 36, 0);
+            lv_obj_t *l = ui_label(p, &ui_font_sg_500_11, col_hex, 0, txt);
+            lv_obj_center(l);
+        } else if (txt) {
+            info_label(col, txt, C_DETAIL);
+        }
+    }
+    /* 3. where it lies in the Vault */
+    char line[2 * SG_FILES_NAME_MAX + 64], fit[2 * SG_FILES_NAME_MAX + 64];
+    if (in_vault) {
+        char path[96] = "";
+        sg_files_folder_path(f->f.item, path, sizeof(path));
+        snprintf(line, sizeof(line), "%s \xE2\x80\xBA %s", ui_str(S_FI_VAULT), ui_str(area[n.area < 7 ? n.area : 2]));
+        size_t l = strlen(line);
+        if (path[0]) {
+            /* "Folder / Sub" of the core, in the path's own separator */
+            snprintf(line + l, sizeof(line) - l, " \xE2\x80\xBA ");
+            l = strlen(line);
+            for (const char *q = path; *q && l + 6 < sizeof(line);) {
+                if (strncmp(q, " / ", 3) == 0) {
+                    snprintf(line + l, sizeof(line) - l, " \xE2\x80\xBA ");
+                    l = strlen(line);
+                    q += 3;
+                } else {
+                    line[l++] = *q++;
+                    line[l] = '\0';
+                }
+            }
+        }
+    } else {
+        snprintf(line, sizeof(line), "%s", ui_str(S_FI_NOT_VAULT));
+    }
+    fit_middle(line, &ui_font_sg_500_11, avail, fit, sizeof(fit));
+    f->vl = info_label(col, fit, in_vault ? 0xB4A57A : C_DETAIL);
+    if (in_vault) {
+        lv_obj_add_flag(f->vl, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_pad_ver(f->vl, 4, 0);          /* a finger's height */
+        lv_obj_add_event_cb(f->vl, vault_open, LV_EVENT_CLICKED, f);
+        lv_obj_set_event_bubble(f->vl, true);            /* held: the bubble's menu */
+    }
+    /* 4. the download, while it applies (a file that arrives) */
+    if (!f->out) {
+        char t[64];
+        t[0] = '\0';
+        uint32_t c = C_DETAIL;
+        switch (f->f.state) {
+        case P4_FILE_WAITING:
+        case P4_FILE_QUEUED:
+            snprintf(t, sizeof(t), "%s", ui_str(S_FI_DL_WAIT));
+            break;
+        case P4_FILE_LOADING:
+            snprintf(t, sizeof(t), ui_str(S_FI_DL_PCT), (int)(permille(&f->f) / 10));
+            c = 0xEACB6B;
+            break;
+        case P4_FILE_FAILED:
+            snprintf(t, sizeof(t), "%s", ui_str(S_FI_DL_FAIL));
+            c = C_DL_FAIL;
+            break;
+        default:
+            break;
+        }
+        if (t[0]) {
+            f->dl = info_label(col, t, c);
+            lv_label_set_long_mode(f->dl, LV_LABEL_LONG_MODE_WRAP);
+        }
+    }
 }
 
 static void status_line(lv_obj_t *parent, ui_str_t s)
@@ -496,6 +677,7 @@ static void fb_tapped(lv_event_t *e)
 {
     fb_t *f = lv_event_get_user_data(e);
     if (!f || ui_nav_busy()) return;
+    if (f->vl && lv_event_get_target_obj(e) == f->vl) return;      /* its own handler opens the Vault */
     if (f->out) {
         out_tapped(f, lv_event_get_target_obj(e));
         return;
@@ -570,6 +752,23 @@ static const lv_image_dsc_t *fb_image(fb_t *f)
         if (img) return img;
     }
     return NULL;
+}
+
+/* Phone 24c: a picture's info lines under it, as a file's chip has them */
+static void picture_info(fb_t *f, lv_obj_t *b)
+{
+    lv_obj_t *col = ui_box(b);
+    lv_obj_set_size(col, PIC_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 3, 0);
+    lv_obj_set_style_pad_hor(col, 6, 0);
+    lv_obj_set_style_pad_top(col, 8, 0);
+    lv_obj_set_style_pad_bottom(col, 2, 0);
+    lv_obj_set_event_bubble(col, true);
+    char ts[40];
+    type_size_text(f, ts, sizeof(ts));
+    f->sub = info_label(col, ts, C_DETAIL);
+    info_lines(f, col, PIC_W - 12);
 }
 
 static void picture_body(fb_t *f, lv_obj_t *b)
@@ -705,9 +904,14 @@ static void file_body(fb_t *f, lv_obj_t *b)
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 3, 0);
     const char *name = voice ? ui_str(S_FILE_VOICE) : (f->known ? f->f.name : f->rec_name);
-    lv_obj_t *t = ui_label(col, &ui_font_inter_600_14, UI_C_TEXT, 20, name[0] ? name : ui_str(S_FILE_FILE));
+    /* Phone 24c: the column's width: the chip less its padding, the ring or ring of light and the gap */
+    bool big_ring = (f->out && (st == P4_FILE_LOADING || st == P4_FILE_QUEUED)) || st == P4_FILE_LOADING;
+    int32_t avail = FILE_W - 20 - (big_ring ? RING_FILE : 36) - 12;
+    char nm[SG_FILES_NAME_MAX + 8];
+    fit_middle(name[0] ? name : ui_str(S_FILE_FILE), &ui_font_inter_600_14, avail, nm, sizeof(nm));
+    lv_obj_t *t = ui_label(col, &ui_font_inter_600_14, UI_C_TEXT, 20, nm);
     lv_obj_set_width(t, lv_pct(100));
-    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_CLIP);
     char sub[96], sz[16];
     uint64_t size = f->known ? f->f.size : f->rec_size;
     ui_size_text(size, sz, sizeof(sz));
@@ -715,22 +919,16 @@ static void file_body(fb_t *f, lv_obj_t *b)
         char a[16];
         ui_size_text(f->f.done, a, sizeof(a));
         snprintf(sub, sizeof(sub), ui_str(S_OUT_SENDING), a, sz);
-    } else if (st == P4_FILE_LOADING) {
-        char a[16];
-        ui_size_text(f->f.done, a, sizeof(a));
-        snprintf(sub, sizeof(sub), ui_str(S_FILE_LOADING), a, sz);
     } else if (voice && f->f.duration >= 0) {
         char d[12];
         duration_text(f->f.duration, d, sizeof(d));
-        snprintf(sub, sizeof(sub), "%s", d);
+        snprintf(sub, sizeof(sub), "%s \xC2\xB7 %s", d, sz);
     } else {
-        char ty[12];
-        type_of(f->known ? f->f.name : f->rec_name, ty, sizeof(ty));
-        snprintf(sub, sizeof(sub), "%s · %s", ty, sz);
+        /* Phone 24c: type and size; a download's state is its own line below */
+        type_size_text(f, sub, sizeof(sub));
     }
-    f->sub = ui_label(col, &ui_font_sg_500_11, 0x9C9CA3, 0, sub);
-    lv_obj_set_width(f->sub, lv_pct(100));
-    lv_label_set_long_mode(f->sub, LV_LABEL_LONG_MODE_DOTS);
+    f->sub = info_label(col, sub, C_DETAIL);
+    info_lines(f, col, avail);
     if (!f->out && (st == P4_FILE_ASK || st == P4_FILE_DECLINED || st == P4_FILE_TAP || st == P4_FILE_FAILED)) {
         lv_obj_t *p = load_plate(row, ui_str(S_FILE_LOAD));
         lv_obj_set_height(p, 36);
@@ -788,11 +986,13 @@ static void fb_draw(fb_t *f)
 {
     lv_obj_t *b = f->b;
     lv_obj_clean(b);
-    f->img = f->arc = f->chip = f->pct = f->sub = NULL;
+    f->img = f->arc = f->chip = f->pct = f->sub = f->dl = f->vl = NULL;
     f->ringc = f->plate = NULL;
     lv_obj_t *blk = ui_bub_block(b);
+    f->dl = f->vl = NULL;
     if (is_picture(f)) {
         picture_body(f, b);
+        picture_info(f, b);
     } else {
         /* Phone 24: the file as a chip in the block: rgba(0,0,0,.28), radius 10 */
         lv_obj_t *pn = ui_box(b);
@@ -812,14 +1012,10 @@ static void fb_draw(fb_t *f)
     } else switch (f->f.state) {
     case P4_FILE_NO_CARD: status_line(b, S_FILE_NO_CARD); break;
     case P4_FILE_GONE: status_line(b, S_FILE_GONE); break;
-    case P4_FILE_FAILED: status_line(b, S_FILE_FAILED); break;
     case P4_FILE_REMOVED: status_line(b, S_FILE_REMOVED); break;
-    case P4_FILE_WAITING: status_line(b, S_FILE_ARRIVING); break;
-    case P4_FILE_QUEUED: if (!is_picture(f)) status_line(b, S_FILE_QUEUED); break;
     default: break;
     }
     if (is_picture(f) && f->pic && f->pic_st == P4_PIC_TOO_LARGE) status_line(b, S_FILE_TOO_LARGE);
-    if (!f->out) vault_line(f, b);
     f->note = NULL;
     if (f->out && f->onion) {
         /* Phone 18f: only when the core knows its server is reachable over
@@ -979,6 +1175,7 @@ static int fb_changed(fb_t *f, const p4_file_t *n, bool known)
     if (known != f->known || n->state != f->f.state || n->item != f->f.item || n->has_preview != f->f.has_preview)
         return 2;
     if (f->out && n->size != f->f.size) return 2;
+    if (f->vdirty) return 2;
     if (is_picture(f)) {
         const lv_image_dsc_t *img = NULL;
         p4_pic_state_t ps = f->pic ? p4_files_pic_state(f->pic, &img) : P4_PIC_WAIT;
@@ -1003,9 +1200,13 @@ static void fb_progress(fb_t *f)
         snprintf(t, sizeof(t), "%d%%", (int)(permille(&f->f) / 10));
         lv_label_set_text(f->pct, t);
     }
-    if (f->sub && f->f.state == P4_FILE_LOADING) {
-        snprintf(t, sizeof(t), ui_str(f->out ? S_OUT_SENDING : S_FILE_LOADING), a, s);
+    if (f->sub && f->out && f->f.state == P4_FILE_LOADING) {
+        snprintf(t, sizeof(t), ui_str(S_OUT_SENDING), a, s);
         lv_label_set_text(f->sub, t);
+    }
+    if (f->dl && !f->out && f->f.state == P4_FILE_LOADING) {
+        snprintf(t, sizeof(t), ui_str(S_FI_DL_PCT), (int)(permille(&f->f) / 10));
+        lv_label_set_text(f->dl, t);
     }
 }
 
@@ -1065,7 +1266,18 @@ bool ui_files_tick(lv_obj_t *list)
             (f->prev && f->prev_st == P4_PIC_WAIT))
             busy = true;
     }
-    if (gen == s_gen && !busy && !s_deferred) return false;
+    /* Phone 24c: once a second the bubbles in view look at their file's side of the Vault (its mark
+     * comes some seconds after it is stored; the file may move or go) */
+    static uint32_t s_vt;
+    bool vchg = false;
+    if (lv_tick_elaps(s_vt) >= 1000) {
+        s_vt = lv_tick_get();
+        for (fb_t *f = s_live; f; f = f->next) {
+            if (f->list != list || f->parked || !f->f.item || f->vdirty || !fb_near(f)) continue;
+            if (vault_sig(f->f.item) != f->vsig) f->vdirty = vchg = true;
+        }
+    }
+    if (gen == s_gen && !busy && !s_deferred && !vchg) return false;
     s_gen = gen;
     s_deferred = false;
     bool grew = false;

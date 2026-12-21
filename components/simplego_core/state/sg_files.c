@@ -26,6 +26,13 @@
  * index with that name's shortened form (an older firmware may have
  * renamed or deleted it meanwhile).
  *
+ * Phone 24f: a "Recovered" folder is a system folder: found by its flag
+ * (SG_FILES_FOLDER_RECOVERED), shown with the name of the current language
+ * (sg_files_set_recovered_name) unless the user renamed it (then
+ * SG_FILES_FOLDER_NAMED, and its own name shows). The index still keeps a
+ * name for it (the language's when it was made): that is what an older
+ * firmware shows, and it reads the flag byte whole, keeping both bits.
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -152,6 +159,8 @@ typedef struct {
 } idx_t;
 
 static idx_t *s_x;
+/* Phone 24f: the shown name of "Recovered" folders ("": the stored one) */
+static char s_rec_label[SG_FILES_NAME_MAX];
 
 /* stored files received since the unlock whose mark is not read yet: the
  * automatic removal of metadata applies to them (RAM only, addendum 4) */
@@ -1221,6 +1230,14 @@ static int height_of(uint32_t id)
     return h;
 }
 
+/* the name a node shows: a system folder's from the language (Phone 24f) */
+static const char *shown_name(const node_t *n)
+{
+    if (n->folder && (n->flags & SG_FILES_FOLDER_RECOVERED) && !(n->flags & SG_FILES_FOLDER_NAMED) && s_rec_label[0])
+        return s_rec_label;
+    return n->name;
+}
+
 static void to_pub(const node_t *n, sg_files_node_t *o)
 {
     memset(o, 0, sizeof(*o));
@@ -1236,7 +1253,7 @@ static void to_pub(const node_t *n, sg_files_node_t *o)
     o->added = n->added;
     o->duration = n->duration;
     o->ttl = n->ttl;
-    memcpy(o->name, n->name, sizeof(o->name));
+    memcpy(o->name, shown_name(n), sizeof(o->name));
     const blob_t *b = !n->folder && n->blob ? blob_find(n->blob) : NULL;
     if (b) {
         o->ftype = b->ftype;
@@ -1421,7 +1438,7 @@ int sg_files_own_files(char (*out)[13], int cap)
 
 static int cmp_name(const node_t *a, const node_t *b)
 {
-    return strcasecmp(a->name, b->name);
+    return strcasecmp(shown_name(a), shown_name(b));
 }
 
 /* order: contact folders, own folders (each by name), items newest first */
@@ -1470,6 +1487,13 @@ int sg_files_get(uint32_t id, sg_files_node_t *out)
     if (n) to_pub(n, out);
     mx_give();
     return n ? SG_FILES_OK : SG_FILES_ERR_NOT_FOUND;
+}
+
+void sg_files_set_recovered_name(const char *name)
+{
+    mx_take();
+    copy_name(s_rec_label, name ? name : "");
+    mx_give();
 }
 
 int sg_files_count_area(sg_area_t area)
@@ -2176,7 +2200,7 @@ int sg_files_folder_path(uint32_t id, char *out, size_t cap)
         chain[k++] = p;
     size_t len = 0;
     for (int i = k - 1; i >= 0; i--) {
-        int w = snprintf(out + len, cap - len, "%s%s", len ? " / " : "", chain[i]->name);
+        int w = snprintf(out + len, cap - len, "%s%s", len ? " / " : "", shown_name(chain[i]));
         if (w < 0 || (size_t)w >= cap - len) break;
         len += (size_t)w;
     }
@@ -2250,10 +2274,17 @@ int sg_files_rename(uint32_t id, const char *name)
     int rc = SG_FILES_ERR_NOT_FOUND;
     if (n) {
         char old[SG_FILES_NAME_MAX];
+        uint8_t old_flags = n->flags;
         memcpy(old, n->name, sizeof(old));
         copy_name(n->name, name);
+        /* Phone 24f: a system folder renamed shows the user's name from now on
+         * (it stays the folder recovery uses) */
+        if (n->folder && (n->flags & SG_FILES_FOLDER_RECOVERED)) n->flags |= SG_FILES_FOLDER_NAMED;
         rc = idx_save();
-        if (rc != SG_FILES_OK) memcpy(n->name, old, sizeof(old));
+        if (rc != SG_FILES_OK) {
+            memcpy(n->name, old, sizeof(old));
+            n->flags = old_flags;
+        }
     }
     mx_give();
     return rc;
@@ -2309,7 +2340,10 @@ static int copy_locked(uint32_t id, uint32_t parent, uint32_t *new_id_out)
             /* a note's copy is an item for the same note */
         }
     } else {
-        c->flags &= (uint8_t)~(SG_FILES_FOLDER_CONTACT | SG_FILES_FOLDER_RECOVERED);
+        /* Phone 24f: a copy of a system folder is an own folder with the
+         * name the original shows now */
+        copy_name(c->name, shown_name(&src));
+        c->flags &= (uint8_t)~(SG_FILES_FOLDER_CONTACT | SG_FILES_FOLDER_RECOVERED | SG_FILES_FOLDER_NAMED);
         c->contact = -1;
         /* the children of the source as they are now (the new folder's id
          * is not among them) */

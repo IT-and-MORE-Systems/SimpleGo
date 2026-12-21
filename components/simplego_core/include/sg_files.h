@@ -201,6 +201,7 @@ int sg_files_set_auto_copy(bool on);
 
 #define SG_FILES_FOLDER_CONTACT  0x01   /* filed into automatically */
 #define SG_FILES_FOLDER_RECOVERED 0x02  /* Phone 24e: where recovery puts what it brings back */
+#define SG_FILES_FOLDER_NAMED    0x04   /* Phone 24f: a system folder the user renamed: its own name shows */
 
 typedef struct {
     uint32_t id;               /* never 0 */
@@ -225,6 +226,12 @@ typedef struct {
  *  are (out gets at most cap), or < 0. */
 int sg_files_list(sg_area_t area, uint32_t parent, sg_files_node_t *out, int cap);
 int sg_files_get(uint32_t id, sg_files_node_t *out);
+/** Phone 24f: the name "Recovered" folders show (the UI's language; NULL or
+ *  "": the name stored with each). Found by SG_FILES_FOLDER_RECOVERED, never
+ *  by a name; one the user renamed (SG_FILES_FOLDER_NAMED) shows its own.
+ *  sg_files_list, _get, _recent and _folder_path give the shown name; the
+ *  index keeps the stored one (what an older firmware shows). Any task. */
+void sg_files_set_recovered_name(const char *name);
 /** Items in an area (all folders), or in a folder and its subfolders. */
 int sg_files_count_area(sg_area_t area);
 int sg_files_count_in(uint32_t folder);

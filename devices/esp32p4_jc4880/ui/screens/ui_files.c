@@ -258,6 +258,11 @@ static void fit_middle(const char *src, const lv_font_t *font, int32_t maxw, cha
     }
 }
 
+void ui_file_name_fit(const char *name, const lv_font_t *font, int32_t maxw, char *out, size_t cap)
+{
+    fit_middle(name ? name : "", font, maxw, out, cap);
+}
+
 static lv_obj_t *info_label(lv_obj_t *parent, const char *text, uint32_t color)
 {
     lv_obj_t *l = ui_label(parent, &ui_font_sg_500_11, color, 0, text);

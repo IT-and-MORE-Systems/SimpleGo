@@ -150,9 +150,13 @@ static lv_obj_t *file_row(lv_obj_t *pn, const p4_prep_t *f)
     lv_obj_set_height(col, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 3, 0);
-    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, f->info.name);
+    /* Phone 24d: one line, the middle of a long name out, its extension kept
+     * (the card: 14 in, the picture 48 and a gap of 14, in the sheet's 432) */
+    char nm[SG_FILES_NAME_MAX + 8];
+    ui_file_name_fit(f->info.name, UI_F_ROW, UI_W - 48 - 28 - 48 - 14, nm, sizeof(nm));
+    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, nm);
     lv_obj_set_width(t, lv_pct(100));
-    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_CLIP);
     char sub[64];
     file_sub(f, sub, sizeof(sub));
     lv_obj_t *s = ui_label(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, sub);

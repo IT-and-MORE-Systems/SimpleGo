@@ -267,9 +267,13 @@ static void list_cell(pick_ctx_t *c, lv_obj_t *list, const sg_files_node_t *n)
     lv_obj_set_height(col, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 3, 0);
-    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, n->name);
+    /* Phone 24d: one line, the middle of a long name out, its extension kept
+     * (the row: 448 wide, 12 in, the tile 48 and the mark 26, gaps of 12) */
+    char nm[SG_FILES_NAME_MAX + 8];
+    ui_file_name_fit(n->name, UI_F_ROW, UI_W - 32 - 24 - 48 - 26 - 2 * 12, nm, sizeof(nm));
+    lv_obj_t *t = ui_label(col, UI_F_ROW, UI_C_TEXT, 22, nm);
     lv_obj_set_width(t, lv_pct(100));
-    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_CLIP);
     char sz[16], ty[16], sub[48];
     ui_size_text(n->size, sz, sizeof(sz));
     const char *l = sg_ftype_label((sg_ftype_t)n->ftype);

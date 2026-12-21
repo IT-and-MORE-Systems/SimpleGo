@@ -131,7 +131,9 @@ typedef struct {
     uint8_t sent_cats;
 } job_t;
 
-static job_t s_jobs[SG_OUTFILE_MAX];
+/* Phone 24d: in PSRAM (16 jobs with names of SG_FILES_NAME_MAX were 5 KB
+ * of internal RAM), made by the first lock() */
+static job_t *s_jobs;
 static SemaphoreHandle_t s_mx;
 static StaticSemaphore_t s_mx_buf;
 static volatile uint32_t s_gen;
@@ -149,6 +151,7 @@ static void lock(void)
         s_mx = xSemaphoreCreateMutexStatic(&s_mx_buf);
     }
     xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (!s_jobs) s_jobs = heap_caps_calloc(SG_OUTFILE_MAX, sizeof(job_t), MALLOC_CAP_SPIRAM);
 }
 static void unlock(void) { xSemaphoreGive(s_mx); }
 static void bump(void) { s_gen++; }
@@ -177,8 +180,8 @@ static void job_clear(job_t *j)
 
 static job_t *job_find(int slot, const char *msg_id)
 {
-    if (!msg_id) return NULL;
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) {
+    if (!msg_id || !s_jobs) return NULL;
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) {
         job_t *j = &s_jobs[i];
         if (j->used && j->r.slot == (uint8_t)slot && strcmp(j->r.msg_id, msg_id) == 0) return j;
     }
@@ -203,7 +206,7 @@ int sg_outfile_submit(int slot, uint32_t item, const sg_send_info_t *info, bool 
     if (!chat_rx_new_msg_id(id)) return -1;
     lock();
     job_t *j = NULL;
-    for (int i = 0; i < SG_OUTFILE_MAX && !j; i++)
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX && !j; i++)
         if (!s_jobs[i].used) j = &s_jobs[i];
     if (j) {
         memset(j, 0, sizeof(*j));
@@ -263,7 +266,7 @@ int sg_outfile_count(int slot)
     if (!s_mx) return 0;
     int n = 0;
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++)
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++)
         if (s_jobs[i].used && !s_jobs[i].gone && (slot < 0 || s_jobs[i].r.slot == (uint8_t)slot)) n++;
     unlock();
     return n;
@@ -308,7 +311,7 @@ bool sg_outfile_ready(void)
     bool any = false;
     int64_t t = now_ms();
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX && !any; i++) {
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX && !any; i++) {
         job_t *j = &s_jobs[i];
         any = j->used && !j->gone && !j->cancel && j->hist && j->r.state == SG_OUT_WAITING && t >= j->next_try_ms;
     }
@@ -409,7 +412,7 @@ static job_t *take_next(void)
     int64_t t = now_ms();
     job_t *best = NULL;
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) {
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) {
         job_t *j = &s_jobs[i];
         if (!j->used || j->gone || j->cancel || !j->hist || j->r.state != SG_OUT_WAITING || t < j->next_try_ms)
             continue;
@@ -595,7 +598,7 @@ static void store(void)
     if (!q) return;
     q->magic = OFQ_MAGIC;
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) {
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) {
         job_t *j = &s_jobs[i];
         if (!j->used || j->gone || j->done) continue;
         q->r[q->n] = j->r;
@@ -620,7 +623,7 @@ static void store(void)
 void sg_outfile_load(void)
 {
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) job_clear(&s_jobs[i]);
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) job_clear(&s_jobs[i]);
     unlock();
     ofq_t *q = calloc(1, sizeof(*q));
     size_t got = 0;
@@ -660,7 +663,7 @@ void sg_outfile_load(void)
     }
     if (ok && got == sizeof(*q) && q->magic == OFQ_MAGIC && q->n <= SG_OUTFILE_MAX) {
         lock();
-        for (int i = 0; i < q->n; i++) {
+        for (int i = 0; s_jobs && i < q->n; i++) {
             job_t *j = &s_jobs[i];
             j->used = true;
             j->r = q->r[i];
@@ -677,7 +680,7 @@ void sg_outfile_load(void)
         sodium_memzero(q, sizeof(*q));
         free(q);
     }
-    s_loaded = true;
+    s_loaded = s_jobs != NULL;          /* without its table (no PSRAM) nothing is queued */
     bump();
 }
 
@@ -824,7 +827,7 @@ void sg_outfile_app_work(bool offline)
     bool reload[MAX_CONTACTS];
     memset(reload, 0, sizeof(reload));
     int64_t t = now_ms();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) {
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) {
         job_t *j = &s_jobs[i];
         lock();
         bool used = j->used;
@@ -918,7 +921,7 @@ void sg_outfile_stop(void)
 {
     if (s_dirty && s_loaded) store();
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) job_clear(&s_jobs[i]);
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) job_clear(&s_jobs[i]);
     unlock();
     s_loaded = false;
     s_online = false;
@@ -929,7 +932,7 @@ void sg_outfile_contact_gone(int slot)
 {
     if (!s_mx) return;
     lock();
-    for (int i = 0; i < SG_OUTFILE_MAX; i++) {
+    for (int i = 0; s_jobs && i < SG_OUTFILE_MAX; i++) {
         job_t *j = &s_jobs[i];
         if (!j->used || j->r.slot != (uint8_t)slot) continue;
         if (j->r.state == SG_OUT_UPLOADING) {

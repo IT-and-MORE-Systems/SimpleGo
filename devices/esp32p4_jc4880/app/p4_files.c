@@ -32,6 +32,8 @@
 #include "sg_files.h"
 #include "sg_relays.h"
 #include "sg_send.h"
+#include "sg_outfile.h"
+#include "p4_send.h"
 #include "sg_meta.h"
 #include "sg_image.h"
 #include "sg_mem.h"
@@ -1148,6 +1150,45 @@ static void test_drop(int slot)
     ESP_LOGI(TAG, "drop: %d waiting file(s) of contact %d removed, %d kept", n, slot, busy);
 }
 
+/* Phone 24d: "files sendreal S": the vault item of the last file loaded
+ * into the store in this session (as "files sha") sent to the contact in
+ * slot S as the send sheet sends it (the rule in effect, "Send anyway" for
+ * one that cannot be cleaned), on a task of its own; the plan and the mark
+ * logged, never a name */
+static void sendreal_run(void *arg)
+{
+    int slot = (int)(intptr_t)arg;
+    lock();
+    int from = s_last_slot;
+    char mid[SG_XFTP_MSGID_MAX + 1];
+    snprintf(mid, sizeof(mid), "%s", s_last_id);
+    unlock();
+    sg_files_chat_t c;
+    uint32_t id = 0;
+    if (from >= 0 && sg_files_chat_get(from, mid, &c) == SG_FILES_OK && c.state == SG_FILES_CHAT_STORED) id = c.item;
+    if (!id) {
+        ESP_LOGW(TAG, "sendreal: no stored file loaded in this session");
+        return;
+    }
+    static p4_prep_t prep;
+    int got = 0;
+    if (!p4_send_prepare(slot, &id, 1)) {
+        ESP_LOGW(TAG, "sendreal: busy");
+        return;
+    }
+    bool done = false;
+    for (int t = 0; t < 600 && !(done = p4_send_prepared(&prep, &got)); t++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!done || got != 1 || prep.rc != SG_FILES_OK) {
+        ESP_LOGW(TAG, "sendreal: not prepared (rc %d)", done ? prep.rc : -1);
+        return;
+    }
+    char oid[SG_OUTFILE_ID_MAX];
+    int rc = sg_outfile_submit(slot, id, &prep.info, true, 0, oid);
+    p4_send_wake();
+    ESP_LOGI(TAG, "sendreal: to [%d]: plan %d, categories 0x%02x, mark %d, submit rc %d", slot, prep.info.plan,
+             prep.info.categories, prep.info.mark, rc);
+}
+
 /* Phone 18s: "files strip global on|off", "files strip S inherit|on|off",
  * "files strip show S" */
 static bool test_strip(const char *s)
@@ -1188,6 +1229,10 @@ bool p4_files_test_line(const char *line)
     /* the newest approval goes (a test starts again from an unknown server) */
     else if (strcmp(line, "files untrust") == 0) ESP_LOGI(TAG, "untrust: %d", sg_xftp_trusted_remove(0));
     else if (sscanf(line, "files sendtest %d %d", &fa, &fn) == 2) test_send(fa, fn);
+    else if (sscanf(line, "files sendreal %d", &fa) == 1 && fa >= 0 && fa < 256) {
+        bool ok = ui_work(sendreal_run, NULL, (void *)(intptr_t)fa);
+        ESP_LOGI(TAG, "sendreal%s", ok ? "" : ": busy");
+    }
     else if (strncmp(line, "files strip ", 12) == 0) return test_strip(line + 12);
     else if (strcmp(line, "files fail") == 0) {
         s_fail_next = true;     /* Phone 24c: test builds only */

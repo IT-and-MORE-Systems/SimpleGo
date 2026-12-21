@@ -1253,6 +1253,16 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
                             "%s Datei liegt auf %d Dateiservern, die du noch nie genutzt hast." },
     [S_US_LIES_VOICE_N] = { "%s voice message lies on %d file servers you have never used.",
                             "%s Sprachnachricht liegt auf %d Dateiservern, die du noch nie genutzt hast." },
+    /* Phone 29: the plural of its title and of the other sentences */
+    [S_US_TITLE_N]      = { "Unknown file servers", "Unbekannte Dateiserver" },
+    [S_US_SEES_N]       = { "Without Tor, these servers see your device's address and when you load.",
+                            "Ohne Tor sehen diese Server die Adresse deines Geräts und wann du lädst." },
+    [S_US_CANNOT_PIC_N] = { "They cannot see the picture: the file stays end-to-end encrypted.",
+                            "Das Bild selbst sehen sie nicht: Die Datei bleibt Ende-zu-Ende-verschlüsselt." },
+    [S_US_CANNOT_FILE_N] = { "They cannot see the file: it stays end-to-end encrypted.",
+                            "Die Datei selbst sehen sie nicht: Sie bleibt Ende-zu-Ende-verschlüsselt." },
+    [S_US_CANNOT_VOICE_N] = { "They cannot hear the voice message: the file stays end-to-end encrypted.",
+                            "Die Sprachnachricht selbst hören sie nicht: Die Datei bleibt Ende-zu-Ende-verschlüsselt." },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

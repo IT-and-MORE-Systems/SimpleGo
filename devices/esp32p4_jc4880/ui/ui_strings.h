@@ -642,6 +642,8 @@ typedef enum {
     S_REC_DONE_N, S_REC_STOPPED, S_REC_FAILED, S_REC_NOTE, S_REC_FOLDER, S_REC_TOAST_1, S_REC_TOAST_N,
     /* Phone 24f: the warning's first line for a file on several servers (%s: whose, %d: how many) */
     S_US_LIES_PIC_N, S_US_LIES_FILE_N, S_US_LIES_VOICE_N,
+    /* Phone 29: and the rest of that warning in the plural */
+    S_US_TITLE_N, S_US_SEES_N, S_US_CANNOT_PIC_N, S_US_CANNOT_FILE_N, S_US_CANNOT_VOICE_N,
     S_COUNT
 } ui_str_t;
 

@@ -246,6 +246,10 @@ static void warn_build(ui_page_t *p)
     lv_obj_set_style_pad_row(col, 14, 0);
     ui_overflow(col, 80);           /* the ring's glow and rings reach above it */
 
+    /* a file on several servers it does not know: how many (one "Always"
+     * trusts all of them); title and sentences then say so */
+    int nsrv = s_warn.id[0] ? p4_files_unknown_count(s_warn.slot, s_warn.id) : 0;
+
     /* the head: the ring with its glow and rings, ATTENTION, the title */
     lv_obj_t *head = ui_box(col);
     lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
@@ -274,7 +278,7 @@ static void warn_build(ui_page_t *p)
     lv_obj_t *att = ui_label(head, UI_F_CAP, AMBER, 16, ui_str(S_US_ATTENTION));
     lv_obj_set_style_text_letter_space(att, 3, 0);
     lv_obj_set_style_pad_top(att, 22, 0);
-    lv_obj_t *title = ui_label_center(head, &ui_font_sg_600_28, UI_C_TEXT, 34, COL_W, ui_str(S_US_TITLE));
+    lv_obj_t *title = ui_label_center(head, &ui_font_sg_600_28, UI_C_TEXT, 34, COL_W, ui_str(nsrv > 1 ? S_US_TITLE_N : S_US_TITLE));
     ui_label_balance(title, COL_W);
 
     /* the card: what lies where, what the server sees, what not */
@@ -291,17 +295,16 @@ static void warn_build(ui_page_t *p)
     bool pic = f.kind == SG_XFTP_KIND_IMAGE, voice = f.kind == SG_XFTP_KIND_VOICE;
     char who[56], t[200];
     possessive(s_warn.contact[0] ? s_warn.contact : "?", who, sizeof(who));
-    /* a file on several servers it does not know: how many (one "Always"
-     * trusts all of them); Phone 24f: the first line says how many too */
-    int nsrv = s_warn.id[0] ? p4_files_unknown_count(s_warn.slot, s_warn.id) : 0;
+    /* Phone 24f: the first line says how many */
     if (nsrv > 1)
         snprintf(t, sizeof(t), ui_str(pic ? S_US_LIES_PIC_N : voice ? S_US_LIES_VOICE_N : S_US_LIES_FILE_N), who, nsrv);
     else
         snprintf(t, sizeof(t), ui_str(pic ? S_US_LIES_PIC : voice ? S_US_LIES_VOICE : S_US_LIES_FILE), who);
     lv_obj_t *l1 = warn_line(card, &ui_img_server_16, t);
-    lv_obj_t *l2 = warn_line(card, &ui_img_eye_amber_16, ui_str(S_US_SEES));
+    lv_obj_t *l2 = warn_line(card, &ui_img_eye_amber_16, ui_str(nsrv > 1 ? S_US_SEES_N : S_US_SEES));
     lv_obj_t *l3 = warn_line(card, &ui_img_lock_16,
-                             ui_str(pic ? S_US_CANNOT_PIC : voice ? S_US_CANNOT_VOICE : S_US_CANNOT_FILE));
+                             ui_str(nsrv > 1 ? (pic ? S_US_CANNOT_PIC_N : voice ? S_US_CANNOT_VOICE_N : S_US_CANNOT_FILE_N)
+                                             : (pic ? S_US_CANNOT_PIC : voice ? S_US_CANNOT_VOICE : S_US_CANNOT_FILE)));
 
     /* the file: its preview (or icon), from whom, the size, the host */
     lv_obj_t *chip = ui_box(col);

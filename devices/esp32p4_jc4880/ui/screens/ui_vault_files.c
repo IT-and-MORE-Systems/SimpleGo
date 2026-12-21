@@ -1253,7 +1253,8 @@ static void folder_delete(void *user)
     if (!p || sg_files_get(id, &n) != SG_FILES_OK) return;
     int cnt = sg_files_count_in(id);
     char t[64];
-    if (cnt > 0) snprintf(t, sizeof(t), ui_str(S_DEL_FOLDER_N), cnt);
+    if (cnt == 1) snprintf(t, sizeof(t), "%s", ui_str(S_DEL_FOLDER_1));
+    else if (cnt > 0) snprintf(t, sizeof(t), ui_str(S_DEL_FOLDER_N), cnt);
     else snprintf(t, sizeof(t), "%s", ui_str(S_DEL_FOLDER));
     ui_sheet(p->root, &ui_img_lr_trash_56, t,
              (n.flags & SG_FILES_FOLDER_CONTACT) ? ui_str(S_DEL_CONTACT_FOLDER_TEXT) : NULL, ui_str(S_DELETE), true,
@@ -1453,7 +1454,7 @@ static void sel_delete(lv_event_t *e)
     ui_page_t *p = ui_nav_top();
     if (!p || !s_sel.n || ui_nav_busy()) return;
     char t[64];
-    snprintf(t, sizeof(t), ui_str(S_DEL_ITEMS), s_sel.n);
+    snprintf(t, sizeof(t), ui_str_n(S_DEL_ITEMS_1, S_DEL_ITEMS, s_sel.n), s_sel.n);
     /* template release 1: the warning names the Spaces they are linked into */
     char names[160] = "", one[96], text[220] = "";
     for (int i = 0; i < s_sel.n; i++) {

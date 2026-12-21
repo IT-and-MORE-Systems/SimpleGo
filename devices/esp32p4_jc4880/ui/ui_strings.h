@@ -635,11 +635,17 @@ typedef enum {
     S_SC_SET, S_SC_UNSET, S_SC_FAILED, S_CT_CAP_SEC,
     /* Phone 24: the new conversation bubbles */
     S_MENU_REACT, S_QUOTE_GONE, S_QUOTE_OPEN,
+    /* Phone 24d: the singular of a count (ui_str_n) */
+    S_DEL_ITEMS_1, S_DEL_FOLDER_1, S_US_HOSTS_MORE_1, S_VP_ITEMS_1, S_SP_SPACES_1, S_SP_FILES_1,
     S_COUNT
 } ui_str_t;
 
 /** The text of id in the current language */
 const char *ui_str(ui_str_t id);
+
+/** Phone 24d: one's text for a count of 1, else many's (EN and DE use the
+ *  singular for 1 only, never for 0) */
+const char *ui_str_n(ui_str_t one, ui_str_t many, long n);
 
 /** Phone 19 addendum 1: a connection step of the status bar from the core's
  *  English status line (or the device's own), in the current language;

@@ -143,7 +143,7 @@ static void vault_build(ui_l2_t *l)
     /* the storage as number and unit ("196 MB") */
     char *sp = strchr(sz, ' ');
     int32_t num = (int32_t)strtol(sz, NULL, 10);
-    ui_l2_summary(l, 0, items, NULL, ui_str(S_VP_ITEMS));
+    ui_l2_summary(l, 0, items, NULL, ui_str_n(S_VP_ITEMS_1, S_VP_ITEMS, items));
     ui_l2_summary(l, 1, num, sp ? sp + 1 : NULL, ui_str(S_APPS_STORAGE));
     ui_l2_summary(l, 2, located, NULL, ui_str(S_VP_LOCATED));
     ui_l2_summary_color(l, 2, C_LOCATION);

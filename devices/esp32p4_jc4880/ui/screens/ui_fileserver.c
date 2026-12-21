@@ -339,7 +339,8 @@ static void warn_build(ui_page_t *p)
      * "Always" trusts all of them) */
     int nsrv = s_warn.id[0] ? p4_files_unknown_count(s_warn.slot, s_warn.id) : 0;
     char hosts[SG_XFTP_HOST_MAX + 40];
-    if (nsrv > 1) snprintf(hosts, sizeof(hosts), ui_str(S_US_HOSTS_MORE), host, nsrv - 1);
+    if (nsrv == 2) snprintf(hosts, sizeof(hosts), ui_str(S_US_HOSTS_MORE_1), host);
+    else if (nsrv > 2) snprintf(hosts, sizeof(hosts), ui_str(S_US_HOSTS_MORE), host, nsrv - 1);
     else snprintf(hosts, sizeof(hosts), "%s", host);
     lv_obj_t *hl = ui_label(cc, UI_F_MONO, UI_C_TEXT_SECONDARY_STRONG, 19, hosts);
     lv_obj_set_width(hl, lv_pct(100));

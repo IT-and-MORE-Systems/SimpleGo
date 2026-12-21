@@ -1219,6 +1219,13 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_SC_UNSET]        = { "Verified mark removed", "Markierung entfernt" },
     [S_SC_FAILED]       = { "Not stored. Try again.", "Nicht gespeichert. Noch einmal versuchen." },
     [S_CT_CAP_SEC]      = { "SECURITY", "SICHERHEIT" },
+    /* Phone 24d: the singular of a count */
+    [S_DEL_ITEMS_1]     = { "Delete 1 item?", "1 Eintrag löschen?" },
+    [S_DEL_FOLDER_1]    = { "Delete folder and 1 item?", "Ordner und 1 Eintrag löschen?" },
+    [S_US_HOSTS_MORE_1] = { "%s and 1 more server", "%s und 1 weiterer Server" },
+    [S_VP_ITEMS_1]      = { "Item", "Eintrag" },
+    [S_SP_SPACES_1]     = { "Space", "Space" },
+    [S_SP_FILES_1]      = { "File", "Datei" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {
@@ -1236,6 +1243,11 @@ const char *ui_str(ui_str_t id)
     if ((unsigned)id >= S_COUNT) return "";
     const char *t = s_text[id][s_lang];
     return t ? t : (s_text[id][UI_LANG_EN] ? s_text[id][UI_LANG_EN] : "");
+}
+
+const char *ui_str_n(ui_str_t one, ui_str_t many, long n)
+{
+    return ui_str(n == 1 ? one : many);
 }
 
 /* The core's link error texts (smp_short_link.c sl_err_str, smp_invite.c,

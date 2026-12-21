@@ -692,9 +692,9 @@ static void spaces_build(ui_l2_t *l)
         nf[i] = ui_space_files(i, NULL, 0);
         files += nf[i];
     }
-    ui_l2_summary(l, 0, s_sp.n, NULL, ui_str(S_SP_SPACES));
+    ui_l2_summary(l, 0, s_sp.n, NULL, ui_str_n(S_SP_SPACES_1, S_SP_SPACES, s_sp.n));
     ui_l2_summary(l, 1, unread, NULL, ui_str(S_SP_UNREAD));
-    ui_l2_summary(l, 2, files, NULL, ui_str(S_SP_FILES));
+    ui_l2_summary(l, 2, files, NULL, ui_str_n(S_SP_FILES_1, S_SP_FILES, files));
     int cur = ui_spaces_current();
     /* Everything first: the normal state, it shows everything */
     {

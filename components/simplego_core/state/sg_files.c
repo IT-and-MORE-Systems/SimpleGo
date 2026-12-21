@@ -2151,6 +2151,8 @@ int sg_files_chat_get(int slot, const char *msg_id, sg_files_chat_t *out)
         memcpy(out->name, c->name, sizeof(out->name));
         out->has_preview = c->preview != 0 && c->state != SG_FILES_CHAT_REMOVED;
         out->item = c->item;
+        const blob_t *b = c->state == SG_FILES_CHAT_STORED && c->blob ? blob_find(c->blob) : NULL;
+        out->stored = b ? b->size : 0;
     }
     mx_give();
     return c ? SG_FILES_OK : SG_FILES_ERR_NOT_FOUND;

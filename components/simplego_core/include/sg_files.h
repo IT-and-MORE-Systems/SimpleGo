@@ -249,11 +249,13 @@ typedef enum {
 typedef struct {
     sg_files_chat_state_t state;
     sg_xftp_kind_t kind;
-    uint64_t size;
+    uint64_t size;              /* as the chat names it (a sent file: the size that went) */
     int32_t duration;
     char name[SG_FILES_NAME_MAX];
     bool has_preview;
     uint32_t item;              /* the vault item it was filed as, 0 */
+    uint64_t stored;            /* Phone 24d: STORED: the stored file's own size (a sent file's is
+                                 * the vault's original, which a cleaned copy may undercut) */
 } sg_files_chat_t;
 
 /** Keep an offered file (its description and preview) so it can be

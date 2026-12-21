@@ -98,6 +98,14 @@ void smp_relay_set_state(smp_relay_state_t st, uint32_t retry_in_ms);
 /** ESP32-P4: the last PING's round trip in ms, -1 none yet (Phone 19e). */
 int32_t smp_relay_answer_ms(void);
 
+/** Phone 27c: seconds without traffic before the PING on the home relay
+ *  connection (checked by simplego_core_set_keepalive); any task. */
+void smp_tasks_set_ping_idle(uint32_t seconds);
+uint32_t smp_tasks_ping_idle(void);
+
+/** PINGs the network task sent since start (test console). */
+uint32_t smp_tasks_pings_sent(void);
+
 /** Read from any task; *retry_in_s (may be NULL) gets the seconds left. */
 smp_relay_state_t smp_relay_get_state(uint32_t *retry_in_s);
 

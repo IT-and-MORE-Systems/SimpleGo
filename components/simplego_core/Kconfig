@@ -19,12 +19,44 @@ menu "SimpleGo core"
         default 60
         help
             Every SMP command gets an answer. When a relay connection took a
-            command (the keep-alive PING every 30 s, a SEND) and no byte at
+            command (the keep-alive PING, a SEND) and no byte at
             all came back for this long, the connection counts as lost and
             is reconnected, even while writes still succeed. Counted from
             the first unanswered command, not from the last one, so a slow
             circuit that answers within this time is never cut. Applies to
             the main, peer and rotation connections.
+
+    config SIMPLEGO_PING_IDLE_SEC
+        int "Seconds without traffic before the SMP PING on the home relay connection"
+        range 10 21600
+        default 30
+        help
+            The core sends an SMP PING (a 16 KB block each way) on its home
+            relay connection only after this long without any traffic on
+            it, never right after other traffic. An App can change it at
+            run time (simplego_core_set_keepalive). Long values save data and
+            radio time; a dead path is then found by the TCP keep-alive
+            below (direct transport), through Tor only by the PING.
+
+    config SIMPLEGO_TCP_KEEPIDLE_SEC
+        int "TCP keep-alive: seconds without a received segment before the first probe"
+        range 10 7200
+        default 30
+        help
+            Direct transport (lwIP TCP): every relay connection sends a TCP
+            keep-alive probe (about 40 bytes) after this long without a
+            received segment. 30 s, 15 s and 4 are the SimpleX apps'
+            values. Changeable at run time (simplego_core_set_keepalive).
+
+    config SIMPLEGO_TCP_KEEPINTVL_SEC
+        int "TCP keep-alive: seconds between unanswered probes"
+        range 5 600
+        default 15
+
+    config SIMPLEGO_TCP_KEEPCNT
+        int "TCP keep-alive: unanswered probes that end the connection"
+        range 1 20
+        default 4
 
     config SIMPLEGO_CORE_NET_TASK_STACK_PSRAM
         bool "Network task stack in PSRAM"

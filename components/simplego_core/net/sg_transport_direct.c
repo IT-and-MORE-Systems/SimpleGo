@@ -100,17 +100,77 @@ static void sleep_ms(uint32_t ms)
 #endif
 #endif
 
-/* TCP keep-alive as the Haskell client: keepIdle=30, keepIntvl=15, keepCnt=4 */
+/* TCP keep-alive; the defaults as the Haskell client: keepIdle=30,
+ * keepIntvl=15, keepCnt=4 (Kconfig, simplego_core_set_keepalive) */
+#ifdef CONFIG_SIMPLEGO_TCP_KEEPIDLE_SEC
+#define KEEPALIVE_IDLE_S   CONFIG_SIMPLEGO_TCP_KEEPIDLE_SEC
+#define KEEPALIVE_INTVL_S  CONFIG_SIMPLEGO_TCP_KEEPINTVL_SEC
+#define KEEPALIVE_CNT      CONFIG_SIMPLEGO_TCP_KEEPCNT
+#else
 #define KEEPALIVE_IDLE_S   30
 #define KEEPALIVE_INTVL_S  15
 #define KEEPALIVE_CNT      4
+#endif
+
+/* The three values in one word, so a stream never applies half of a
+ * change: idle 16 bits, interval 10 bits, count 6 bits. */
+#define KA_PACK(idle, intvl, cnt) \
+    (((uint32_t)(idle) & 0xffffu) | (((uint32_t)(intvl) & 0x3ffu) << 16) | (((uint32_t)(cnt) & 0x3fu) << 26))
+#define KA_IDLE(w)   ((int)((w) & 0xffffu))
+#define KA_INTVL(w)  ((int)(((w) >> 16) & 0x3ffu))
+#define KA_CNT(w)    ((int)(((w) >> 26) & 0x3fu))
+static atomic_uint s_ka = KA_PACK(KEEPALIVE_IDLE_S, KEEPALIVE_INTVL_S, KEEPALIVE_CNT);
 
 struct sg_stream {
     sock_t fd;
     atomic_bool shut;     /* shutdown() was called: every later call is CLOSED */
     int rd_end;           /* 0, or the latched end of the read side */
     int wr_end;           /* 0, or the latched end of the write side */
+    uint32_t ka;          /* the keep-alive word set on the socket */
 };
+
+/* Set the keep-alive word on a socket (SO_KEEPALIVE on, the three values) */
+static void ka_apply(sock_t fd, uint32_t w)
+{
+    int on = 1, v;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (const char *)&on, sizeof(on));
+#ifdef TCP_KEEPIDLE
+    v = KA_IDLE(w);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, (const char *)&v, sizeof(v));
+#endif
+#ifdef TCP_KEEPINTVL
+    v = KA_INTVL(w);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, (const char *)&v, sizeof(v));
+#endif
+#ifdef TCP_KEEPCNT
+    v = KA_CNT(w);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, (const char *)&v, sizeof(v));
+#endif
+    (void)v;
+}
+
+/* An open stream takes a changed keep-alive at its next read or write */
+static void ka_follow(sg_stream_t *s)
+{
+    uint32_t w = atomic_load(&s_ka);
+    if (w != s->ka) {
+        ka_apply(s->fd, w);
+        s->ka = w;
+    }
+}
+
+void sg_transport_direct_set_keepalive(uint32_t idle_s, uint32_t intvl_s, uint32_t cnt)
+{
+    atomic_store(&s_ka, KA_PACK(idle_s, intvl_s, cnt));
+}
+
+void sg_transport_direct_get_keepalive(uint32_t *idle_s, uint32_t *intvl_s, uint32_t *cnt)
+{
+    uint32_t w = atomic_load(&s_ka);
+    if (idle_s) *idle_s = (uint32_t)KA_IDLE(w);
+    if (intvl_s) *intvl_s = (uint32_t)KA_INTVL(w);
+    if (cnt) *cnt = (uint32_t)KA_CNT(w);
+}
 
 /* Bumped by cancel_opens(); an open compares it with the value it started
  * with, so only opens that started before the request are cancelled. */
@@ -358,25 +418,13 @@ static int direct_open(const char *host, uint16_t port, const sg_stream_opts_t *
         return SG_STREAM_ERR_IO;
     }
 
-    int on = 1, v;
-    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (const char *)&on, sizeof(on));
-#ifdef TCP_KEEPIDLE
-    v = KEEPALIVE_IDLE_S;
-    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, (const char *)&v, sizeof(v));
-#endif
-#ifdef TCP_KEEPINTVL
-    v = KEEPALIVE_INTVL_S;
-    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, (const char *)&v, sizeof(v));
-#endif
-#ifdef TCP_KEEPCNT
-    v = KEEPALIVE_CNT;
-    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, (const char *)&v, sizeof(v));
-#endif
+    const uint32_t ka = atomic_load(&s_ka);
+    ka_apply(fd, ka);
 
 #ifdef SG_DIRECT_HOST_SNDBUF
     /* host tests only: Windows buffers loopback sends without limit; a
      * small buffer lets a writer meet a peer that does not read */
-    v = SG_DIRECT_HOST_SNDBUF;
+    int v = SG_DIRECT_HOST_SNDBUF;
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, (const char *)&v, sizeof(v));
 #endif
 
@@ -421,11 +469,12 @@ static int direct_open(const char *host, uint16_t port, const sg_stream_opts_t *
     struct sg_stream *s = calloc(1, sizeof(*s));
     if (!s) { rc = SG_STREAM_ERR_NOMEM; goto fail; }
     s->fd = fd;
+    s->ka = ka;
     atomic_store(&s->shut, false);
     /* Phone 18: a server's address is not logged (an XFTP server can be
      * anyone's) */
     D_LOGI("TCP connected (port %u, keep-alive %d/%d/%d)", (unsigned)port,
-           KEEPALIVE_IDLE_S, KEEPALIVE_INTVL_S, KEEPALIVE_CNT);
+           KA_IDLE(ka), KA_INTVL(ka), KA_CNT(ka));
     *out = s;
     return SG_STREAM_OK;
 
@@ -441,6 +490,7 @@ static int direct_read(sg_stream_t *s, uint8_t *buf, size_t len, uint32_t timeou
     if (!buf || timeout_ms > SG_STREAM_TIMEOUT_MAX_MS) return SG_STREAM_ERR_ARG;
     if (len > 0x7fffffff) len = 0x7fffffff;
 
+    ka_follow(s);
     const int64_t deadline = now_us() + (int64_t)timeout_ms * 1000;
     for (;;) {
         if (atomic_load(&s->shut)) return SG_STREAM_CLOSED;
@@ -476,6 +526,7 @@ static int direct_write(sg_stream_t *s, const uint8_t *buf, size_t len, uint32_t
     if (!buf || timeout_ms > SG_STREAM_TIMEOUT_MAX_MS) return SG_STREAM_ERR_ARG;
     if (len > 0x7fffffff) len = 0x7fffffff;
 
+    ka_follow(s);
     const int64_t deadline = now_us() + (int64_t)timeout_ms * 1000;
     for (;;) {
         if (atomic_load(&s->shut)) return SG_STREAM_CLOSED;

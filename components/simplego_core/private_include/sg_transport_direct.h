@@ -4,8 +4,9 @@
  *
  * What smp_tcp_connect() did before API version 1, behind the
  * sg_transport_t table: the host name is resolved inside open() (lwIP DNS,
- * IPv4 as before), TCP keep-alive idle 30 s, interval 15 s, count 4 (as the
- * Haskell client), connect within opts->connect_timeout_ms. Onion names are
+ * IPv4 as before), TCP keep-alive (defaults idle 30 s, interval 15 s,
+ * count 4 as the Haskell client; Phone 27c: set at run time), connect within
+ * opts->connect_timeout_ms. Onion names are
  * refused with SG_STREAM_ERR_UNREACHABLE; isolation is ignored.
  *
  * The socket is non-blocking. read() and write() wait with select() in
@@ -33,6 +34,12 @@ extern "C" {
 
 /** The direct transport's table (static, never NULL). */
 const sg_transport_t *sg_transport_direct(void);
+
+/** The TCP keep-alive of every stream (simplego_core_set_keepalive, which
+ *  checks the values): new streams at once, open ones at their next read
+ *  or write. Any task. */
+void sg_transport_direct_set_keepalive(uint32_t idle_s, uint32_t intvl_s, uint32_t cnt);
+void sg_transport_direct_get_keepalive(uint32_t *idle_s, uint32_t *intvl_s, uint32_t *cnt);
 
 /** True if host is a v3 onion name or any name ending in ".onion"
  *  (case-insensitive). Shared with the core's onion-host policy. */

@@ -730,6 +730,64 @@ sg_probe_result_t simplego_core_probe_relay(const char *host, uint16_t port,
                                             const uint8_t key_hash[32], uint32_t timeout_ms);
 
 /*============================================================================
+ * CONNECTION HEALTH: the PING and the TCP keep-alive (Phone 27c)
+ *
+ * The core sends an SMP PING on the home relay connection only after
+ * ping_idle_s seconds in which nothing moved on it (no command written, no
+ * byte received), never right after other traffic. Every relay connection
+ * of the direct transport has the TCP keep-alive: a probe after tcp_idle_s
+ * seconds without a received segment, then every tcp_intvl_s seconds;
+ * tcp_cnt unanswered probes end the connection, and the core reconnects.
+ * A connection that answers no command for 60 s is lost as well (Kconfig
+ * SIMPLEGO_RX_DEAD_SEC). With a long PING interval the TCP keep-alive finds
+ * a dead path: tcp_idle_s + tcp_cnt * tcp_intvl_s after the last received
+ * segment. The TCP keep-alive does not apply to the Tor transport: there
+ * the PING (and the 60 s answer limit) alone finds a dead relay.
+ *
+ * Defaults (Kconfig): PING 30 s, TCP 30 s / 15 s / 4 (as the SimpleX apps).
+ * Set from any task, before or after simplego_core_run(), also while
+ * connected: the PING value from the connection's next idle period, the
+ * TCP values on an open connection at its next read (within a second on
+ * the home relay connection). RAM only: a restart or simplego_core_reset()
+ * returns to the defaults; the App sets its values again after a start.
+ *==========================================================================*/
+
+typedef struct {
+    uint32_t ping_idle_s;   /* SMP PING after this long without traffic */
+    uint32_t tcp_idle_s;    /* TCP keep-alive: first probe after this long without a received segment */
+    uint32_t tcp_intvl_s;   /* then one probe every tcp_intvl_s */
+    uint32_t tcp_cnt;       /* unanswered probes that end the connection */
+} sg_keepalive_t;
+
+#define SG_PING_IDLE_MIN_S   10u
+#define SG_PING_IDLE_MAX_S   21600u  /* 6 h: an SMP server's inactive client time */
+#define SG_TCP_IDLE_MIN_S    10u
+#define SG_TCP_IDLE_MAX_S    7200u
+#define SG_TCP_INTVL_MIN_S   5u
+#define SG_TCP_INTVL_MAX_S   600u
+#define SG_TCP_CNT_MIN       1u
+#define SG_TCP_CNT_MAX       20u
+
+typedef enum {
+    SG_KEEPALIVE_OK            =  0,
+    SG_KEEPALIVE_ERR_ARG       = -1,  /* NULL */
+    SG_KEEPALIVE_ERR_PING      = -2,  /* ping_idle_s outside SG_PING_IDLE_MIN_S..MAX_S */
+    SG_KEEPALIVE_ERR_TCP_IDLE  = -3,
+    SG_KEEPALIVE_ERR_TCP_INTVL = -4,
+    SG_KEEPALIVE_ERR_TCP_CNT   = -5,
+} sg_keepalive_result_t;
+
+/** The Kconfig defaults. */
+void simplego_core_keepalive_defaults(sg_keepalive_t *out);
+
+/** Set all four values. A value out of its range is refused with its
+ *  error and nothing changes (no value is clamped). */
+int simplego_core_set_keepalive(const sg_keepalive_t *ka);
+
+/** The values in use now. */
+void simplego_core_get_keepalive(sg_keepalive_t *out);
+
+/*============================================================================
  * SERVER SWITCH (queue rotation: contacts move to a new home relay)
  *==========================================================================*/
 

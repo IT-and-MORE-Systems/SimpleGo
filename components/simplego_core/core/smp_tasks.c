@@ -14,6 +14,7 @@
 #include "smp_network.h"   // smp_read_block()
 #include "smp_tls.h"       // smp_tls_unanswered_ms()
 #include "smp_rx_watch.h"  // SMP_RX_DEAD_MS
+#include "smp_keepalive.h" // Phone 27c: the PING only after an idle period
 #include "smp_types.h"     // SMP_BLOCK_SIZE
 #include "smp_contacts.h"  // find_contact_by_recipient_id, contacts_db
 #include "smp_storage.h"   // Session 48: smp_storage_delete for pending contact cleanup
@@ -86,6 +87,28 @@ static uint8_t s_session_id[32];  // session ID for ACK signing
 /* One wait of the network task's read: the loop also sends the app task's
  * commands and the keep-alive PING, so it must come back once a second. */
 #define NET_READ_TIMEOUT_MS  1000u
+
+/* Phone 27c: seconds without traffic before the PING on the home relay
+ * connection (simplego_core_set_keepalive), and the PINGs sent since start
+ * (the test console). Any task writes the first, the network task reads it
+ * every turn. */
+static volatile uint32_t s_ping_idle_s = SMP_KA_DEF_PING_S;
+static volatile uint32_t s_pings_sent;
+
+void smp_tasks_set_ping_idle(uint32_t seconds)
+{
+    __atomic_store_n(&s_ping_idle_s, seconds, __ATOMIC_RELAXED);
+}
+
+uint32_t smp_tasks_ping_idle(void)
+{
+    return __atomic_load_n(&s_ping_idle_s, __ATOMIC_RELAXED);
+}
+
+uint32_t smp_tasks_pings_sent(void)
+{
+    return __atomic_load_n(&s_pings_sent, __ATOMIC_RELAXED);
+}
 
 /* The network task's read result for a connection that answered nothing
  * for SMP_RX_DEAD_MS after a command (smp_rx_watch.h) */
@@ -581,9 +604,9 @@ static void network_task(void *arg)
     // PING keepalive state. A connection that answers nothing at all for
     // SMP_RX_DEAD_MS after a command (the PING on an idle one) is lost
     // (smp_rx_watch.h, Phone 18t); before, a missing PONG was only logged.
-    TickType_t last_ping_tick = 0;
+    // Phone 27c: the PING goes only after s_ping_idle_s without traffic on
+    // the connection (smp_keepalive.h), not on a fixed 30 s timer.
     bool first_pong_logged = false;
-    const TickType_t ping_interval_ticks = pdMS_TO_TICKS(30000);  // 30s
 
     while (!s_stop) {
         // Heartbeat (every ~5 min at 1s loop)
@@ -641,7 +664,6 @@ static void network_task(void *arg)
             if (!net_wait_owned()) break;
 
             /* Reset PING state for fresh connection */
-            last_ping_tick     = 0;
             first_pong_logged  = false;
 #if CONFIG_IDF_TARGET_ESP32P4
             s_ping_sent_us     = 0;
@@ -706,14 +728,16 @@ static void network_task(void *arg)
             cmd_item = xRingbufferReceive(app_to_net_buf, &cmd_size, 0);
         }
 
-        // === 3. PING KEEPALIVE ===
+        // === 3. PING KEEPALIVE (Phone 27c: only after an idle period) ===
         {
-            TickType_t now = xTaskGetTickCount();
+            // Nothing moved on the connection either way for the PING
+            // interval: every command, frame and PONG starts it again.
+            const uint32_t idle_ms = smp_tls_idle_ms(s_ssl);
 
             // The corrId is drawn first: without random bytes this round's
-            // PING is skipped (no drain, no write, the ping tick unchanged).
+            // PING is skipped (no drain, no write; tried again next turn).
             uint8_t ping_corr[24];
-            if (now - last_ping_tick >= ping_interval_ticks &&
+            if (smp_ping_due(idle_ms, smp_tasks_ping_idle()) &&
                 sg_entropy_fill(ping_corr, 24) == SG_ENTROPY_OK) {
                 // Drain pending frames before PING write
                 drain_pending_frames(s_ssl, block, 10);
@@ -733,12 +757,12 @@ static void network_task(void *arg)
                 ping_trans[pp++] = 'G';
 
                 smp_write_command_block(s_ssl, block, ping_trans, pp);
-                last_ping_tick = now;
+                __atomic_add_fetch(&s_pings_sent, 1, __ATOMIC_RELAXED);
 #if CONFIG_IDF_TARGET_ESP32P4
                 s_ping_sent_us = esp_timer_get_time();
 #endif
 
-                ESP_LOGI("PING", "PING sent (tick=%lu, unanswered %lu ms)", (unsigned long)now,
+                ESP_LOGI("PING", "PING sent (idle %lu ms, unanswered %lu ms)", (unsigned long)idle_ms,
                          (unsigned long)smp_tls_unanswered_ms(s_ssl));
             }
         }

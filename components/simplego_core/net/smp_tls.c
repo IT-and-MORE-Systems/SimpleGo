@@ -538,6 +538,13 @@ uint32_t smp_tls_unanswered_ms(const smp_tls_t *t) {
     return t ? smp_rx_watch_waiting(&t->rx_watch, now_ms()) : 0;
 }
 
+uint32_t smp_tls_idle_ms(const smp_tls_t *t) {
+    if (!t) return 0;
+    int64_t d = now_ms() - t->last_io_ms;
+    if (d <= 0) return 0;
+    return d > 0x7fffffff ? 0x7fffffffu : (uint32_t)d;
+}
+
 void smp_tls_close(smp_tls_t *t) {
     if (!t) return;
     if (t->ssl) wolfSSL_shutdown(t->ssl);

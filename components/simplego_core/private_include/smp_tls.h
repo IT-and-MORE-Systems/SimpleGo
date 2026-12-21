@@ -153,6 +153,10 @@ void smp_tls_note_command(smp_tls_t *t);
  * 0 if none is waiting. At SMP_RX_DEAD_MS the connection is lost. */
 uint32_t smp_tls_unanswered_ms(const smp_tls_t *t);
 
+/* Phone 27c: milliseconds since a byte last moved on the stream either
+ * way (TLS records included), 0 for NULL. The PING waits for this. */
+uint32_t smp_tls_idle_ms(const smp_tls_t *t);
+
 /* Send close_notify, free everything and close the stream. NULL is fine. */
 void smp_tls_close(smp_tls_t *t);
 

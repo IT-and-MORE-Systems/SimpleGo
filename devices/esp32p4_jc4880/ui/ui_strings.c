@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "esp_heap_caps.h"
 #include "simplego_core.h"
+#include "sg_files.h"
 #include "esp_log.h"
 
 static const char *TAG = "UI_STR";
@@ -1496,6 +1497,7 @@ void ui_lang_set(ui_lang_t lang)
 {
     if ((unsigned)lang >= UI_LANG_COUNT) return;
     s_lang = lang;
+    sg_files_set_recovered_name(ui_str(S_REC_FOLDER));     /* Phone 24f: a system folder's name follows */
     nvs_handle_t h;
     if (nvs_open("p4ui", NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_u8(h, "lang", (uint8_t)lang);

@@ -2258,6 +2258,9 @@ static void img_task(void *arg)
 
 void p4_files_start(void)
 {
+    /* Phone 24f: "Recovered" folders show the language's name (the lock
+     * wipes the core's statics, so again at each unlock) */
+    sg_files_set_recovered_name(ui_str(S_REC_FOLDER));
     if (!s_mx) s_mx = xSemaphoreCreateRecursiveMutex();
     if (!s_dl_gone) s_dl_gone = xSemaphoreCreateBinary();
     if (!s_img_gone) s_img_gone = xSemaphoreCreateBinary();

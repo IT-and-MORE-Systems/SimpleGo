@@ -101,10 +101,18 @@ static bool apptest(const char *a)
 {
     char id[SG_APP_ID_MAX + 2] = "";
     if (sscanf(a, "route %49s", id) == 1 && strncmp(a, "route ", 6) == 0) {
+        /* one character more than an ID may have is read, so a long ID is
+         * refused here, not cut (and GCC 14 on the ESP32-S3 sees that the
+         * copy below always fits: -Werror=format-truncation, Phone 27c) */
+        size_t n = strlen(id);
+        if (n > SG_APP_ID_MAX) {
+            ESP_LOGI(TAG, "TEST: apptest route: %s", sg_app_pay_err_name(SG_APP_PAY_E_ARG));
+            return true;
+        }
         int i = 0;
         while (i < SG_APP_ROUTES_MAX && s_ids[i][0]) i++;
         if (i == SG_APP_ROUTES_MAX) i = 0;
-        snprintf(s_ids[i], sizeof(s_ids[i]), "%s", id);
+        memcpy(s_ids[i], id, n + 1);
         sg_app_route_t r = { .on_payload = route_payload, .on_status = route_status, .ctx = s_ids[i] };
         int rc = sg_app_route_register(id, &r);
         if (rc != SG_APP_PAY_OK) s_ids[i][0] = '\0';

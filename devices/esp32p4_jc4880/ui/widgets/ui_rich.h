@@ -41,3 +41,11 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
 
 /** Phone 24d: the object shows less than its text (cut at show_max) */
 bool ui_rich_cut(lv_obj_t *o);
+
+#include "sdkconfig.h"
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/** Phone 24e, tests: "old" draws one task per fragment again, "new" the
+ *  groups; then (and for "stat") the draw calls, labels, rectangles and
+ *  the time in the draw calls since the last report are logged. */
+void ui_rich_test(const char *what);
+#endif

@@ -9,15 +9,31 @@
  * bubble gets a canvas of its own inside a sideways scroller. No label
  * objects: a formatted message costs a few objects, whatever it holds.
  *
+ * Phone 24e: drawn as fewer draw tasks. Each fragment was a draw task of
+ * its own; LVGL finds a new task's place by walking the layer's list and
+ * checks each task against every older one before it runs, so a screen of
+ * formatted text (some 100 fragments) cost more in the tasks than in the
+ * letters. Fragments of one look that start at the same x on lines a
+ * steady step apart (a paragraph's lines, a list item's) are drawn as one
+ * label of up to GROUP_LINES lines, joined by line breaks, its line space
+ * the step: LVGL places each line where the fragment was, and clips the
+ * letters to the layer only, never to a task's area, so the pixels are
+ * the same. A hidden secret is drawn on its own as before. The groups are
+ * sorted by their top, so a frame looks only at the ones in view.
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_rich.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "lvgl_private.h"
+#include "sdkconfig.h"
 
 #include "sg_markdown.h"
 #include "ui_bcache.h"
@@ -35,6 +51,13 @@
 #define CELL_MAX_W      420     /* a wider cell wraps */
 #define INDENT          16      /* per list level */
 #define BAR_H           8       /* under a scroller's content */
+#define GROUP_LINES     8       /* Phone 24e: lines in one draw task at most */
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+static int s_group_lines = GROUP_LINES;     /* tests: "rich lines N" (the next object laid out) */
+#undef GROUP_LINES
+#define GROUP_LINES s_group_lines
+#endif
+#define GROUP_OPEN      8       /* groups that can still grow while the fragments are walked */
 
 /* readable on the received bubble and on the dark chip of the accent one
  * (both #1C1C1F): 5.8:1 or more */
@@ -75,6 +98,15 @@ typedef struct {
 
 typedef struct { uint32_t off, len; } str_t;
 
+/* Phone 24e: fragments of one look drawn as one label */
+typedef struct {
+    int16_t x, y, w, h;         /* in the canvas; h: to the last line's bottom */
+    uint32_t off, len;          /* in rich_t.gtext */
+    uint32_t color;
+    int16_t space;              /* the label's line space: the step less the font's line height */
+    uint8_t font, flags, opa, canvas;
+} grp_t;
+
 typedef struct rich rich_t;
 
 typedef struct {
@@ -98,6 +130,13 @@ struct rich {
     canvas_t canvas[CANVAS_MAX];
     int n_canvas;
     bool cut;                   /* Phone 24d: less shown than the text */
+    grp_t *grp;                 /* Phone 24e: sorted by y */
+    uint32_t n_grp;
+    char *gtext;
+    size_t gtext_cap;
+    uint32_t *secret;           /* the fragments of secrets (drawn one by one) */
+    uint32_t n_secret;
+    int16_t grp_hmax;           /* the tallest group */
 };
 
 /* a piece of a span without a place to break inside */
@@ -159,6 +198,9 @@ static void rich_free(rich_t *r)
     zfree(r->frag, r->cap_frag * sizeof(frag_t));
     zfree(r->box, r->cap_box * sizeof(box_t));
     zfree(r->url, r->cap_url * sizeof(str_t));
+    zfree(r->grp, r->n_grp * sizeof(grp_t));
+    zfree(r->gtext, r->gtext_cap);
+    zfree(r->secret, r->n_secret * sizeof(uint32_t));
     zfree(r, sizeof(*r));
 }
 
@@ -733,6 +775,150 @@ static int32_t blocks(lay_t *l)
     return y;
 }
 
+/* ---- Phone 24e: the draw groups ---- */
+
+static int cmp_grp(const void *a, const void *b)
+{
+    const grp_t *x = a, *y = b;
+    if (x->canvas != y->canvas) return x->canvas - y->canvas;
+    return x->y - y->y;
+}
+
+static bool same_look(const frag_t *a, const frag_t *b)
+{
+    return a->canvas == b->canvas && a->font == b->font && a->color == b->color && a->opa == b->opa &&
+           a->flags == b->flags && a->x == b->x;
+}
+
+/* the fragments into groups (false: no memory; then each fragment is
+ * drawn on its own as before) */
+static bool groups_make(rich_t *r)
+{
+    uint32_t n = r->n_frag;
+    if (!n) return true;
+    /* per fragment: the next one of its group (or -1), the group's first */
+    int32_t *next = ps_alloc(n * sizeof(int32_t));
+    int32_t *head = ps_alloc(n * sizeof(int32_t));
+    uint8_t *lines = ps_alloc(n);
+    bool ok = next && head && lines;
+    struct { int32_t first, last; int16_t step; } open[GROUP_OPEN];
+    int n_open = 0, n_heads = 0, n_secret = 0;
+    for (uint32_t i = 0; ok && i < n; i++) {
+        const frag_t *f = &r->frag[i];
+        next[i] = -1;
+        if (f->flags & FR_SECRET) {
+            n_secret++;
+            continue;
+        }
+        int32_t lh = r->font[f->font]->line_height;
+        bool plain = memchr(r->text + f->off, '\n', f->len) == NULL;
+        int k = -1;
+        for (int j = 0; plain && j < n_open && k < 0; j++) {
+            const frag_t *g = &r->frag[open[j].last];
+            if (!same_look(g, f) || lines[open[j].first] >= GROUP_LINES) continue;
+            int32_t step = f->y - g->y;
+            if (open[j].step ? step == open[j].step : (step >= lh && step <= 2 * lh)) k = j;
+        }
+        if (k >= 0) {
+            if (!open[k].step) open[k].step = (int16_t)(f->y - r->frag[open[k].last].y);
+            next[open[k].last] = (int32_t)i;
+            open[k].last = (int32_t)i;
+            lines[open[k].first]++;
+            continue;
+        }
+        head[n_heads++] = (int32_t)i;
+        lines[i] = 1;
+        if (!plain) continue;               /* stays alone */
+        if (n_open == GROUP_OPEN) {         /* the oldest stops growing */
+            memmove(&open[0], &open[1], (GROUP_OPEN - 1) * sizeof(open[0]));
+            n_open--;
+        }
+        open[n_open].first = open[n_open].last = (int32_t)i;
+        open[n_open].step = 0;
+        n_open++;
+    }
+    if (ok) {
+        r->grp = ps_alloc((size_t)n_heads * sizeof(grp_t));
+        r->gtext_cap = r->text_len + n + 1;
+        r->gtext = ps_alloc(r->gtext_cap);
+        r->secret = ps_alloc((size_t)(n_secret ? n_secret : 1) * sizeof(uint32_t));
+        ok = r->grp && r->gtext && r->secret;
+    }
+    size_t at = 0;
+    for (int h = 0; ok && h < n_heads; h++) {
+        const frag_t *f = &r->frag[head[h]];
+        grp_t *g = &r->grp[r->n_grp++];
+        g->x = f->x;
+        g->y = f->y;
+        g->off = (uint32_t)at;
+        g->color = f->color;
+        g->font = f->font;
+        g->flags = f->flags;
+        g->opa = f->opa;
+        g->canvas = f->canvas;
+        int32_t lh = r->font[f->font]->line_height, w = 0, last_y = f->y, step = 0;
+        for (int32_t i = head[h]; i >= 0; i = next[i]) {
+            const frag_t *m = &r->frag[i];
+            if (i != head[h]) {
+                step = m->y - last_y;
+                r->gtext[at++] = '\n';
+            }
+            memcpy(r->gtext + at, r->text + m->off, m->len);
+            at += m->len;
+            w = LV_MAX(w, m->w);
+            last_y = m->y;
+        }
+        g->len = (uint32_t)at - g->off;
+        g->w = (int16_t)w;
+        g->h = (int16_t)(last_y - f->y + lh);
+        g->space = (int16_t)(step ? step - lh : 0);
+        r->grp_hmax = (int16_t)LV_MAX(r->grp_hmax, g->h);
+    }
+    if (ok) {
+        r->gtext[at] = '\0';
+        for (uint32_t i = 0; i < n; i++)
+            if (r->frag[i].flags & FR_SECRET) r->secret[r->n_secret++] = i;
+        qsort(r->grp, r->n_grp, sizeof(grp_t), cmp_grp);
+    } else {
+        zfree(r->grp, (size_t)n_heads * sizeof(grp_t));
+        zfree(r->gtext, r->gtext_cap);
+        zfree(r->secret, (size_t)(n_secret ? n_secret : 1) * sizeof(uint32_t));
+        r->grp = NULL;
+        r->gtext = NULL;
+        r->secret = NULL;
+        r->n_grp = r->n_secret = 0;
+        r->gtext_cap = 0;
+    }
+    zfree(next, n * sizeof(int32_t));
+    zfree(head, n * sizeof(int32_t));
+    zfree(lines, n);
+    return ok;
+}
+
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* tests: the draw calls and tasks of every rich object, and the switch to
+ * the old drawing (one task per fragment) for an A/B on one image */
+static bool s_old_draw;
+static uint32_t s_st_calls, s_st_labels, s_st_rects;
+static int64_t s_st_us;
+#define ST(x) (x)
+void ui_rich_test(const char *what)
+{
+    int n = 0;
+    if (strcmp(what, "old") == 0) s_old_draw = true;
+    else if (strcmp(what, "new") == 0) s_old_draw = false;
+    else if (sscanf(what, "lines %d", &n) == 1 && n >= 1 && n <= 255) s_group_lines = n;
+    ESP_LOGI("UI_RICH", "rich: %s drawing; %lu draw calls, %lu labels, %lu rects, %lld us in the calls",
+             s_old_draw ? "old" : "grouped", (unsigned long)s_st_calls, (unsigned long)s_st_labels,
+             (unsigned long)s_st_rects, (long long)s_st_us);
+    s_st_calls = s_st_labels = s_st_rects = 0;
+    s_st_us = 0;
+}
+#else
+#define ST(x) ((void)0)
+static const bool s_old_draw = false;
+#endif
+
 /* ---- drawing and tapping ---- */
 
 static bool hidden_secret(const rich_t *r, const frag_t *f)
@@ -742,6 +928,7 @@ static bool hidden_secret(const rich_t *r, const frag_t *f)
 
 static void rect(lv_layer_t *layer, const lv_area_t *a, uint32_t color, uint8_t opa, int32_t radius)
 {
+    ST(s_st_rects++);
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
     d.base.layer = layer;
@@ -751,27 +938,16 @@ static void rect(lv_layer_t *layer, const lv_area_t *a, uint32_t color, uint8_t 
     lv_draw_rect(layer, &d, a);
 }
 
-static void draw_cb(lv_event_t *e)
+/* one fragment as its own task (a secret's; all of them when there are
+ * no groups) */
+static void frag_draw(lv_layer_t *layer, const rich_t *r, const frag_t *f, const lv_area_t *co)
 {
-    const canvas_t *cv = lv_event_get_user_data(e);
-    const rich_t *r = cv->r;
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t co, hit;
-    lv_obj_get_coords(lv_event_get_current_target(e), &co);
-    if (!lv_area_intersect(&hit, &co, &layer->_clip_area)) return;
-    for (uint32_t i = 0; i < r->n_box; i++) {
-        const box_t *b = &r->box[i];
-        if (b->canvas != cv->idx) continue;
-        lv_area_t a = { co.x1 + b->x1, co.y1 + b->y1, co.x1 + b->x2, co.y1 + b->y2 };
-        if (lv_area_intersect(&hit, &a, &layer->_clip_area)) rect(layer, &a, b->color, b->opa, b->radius);
-    }
-    for (uint32_t i = 0; i < r->n_frag; i++) {
-        const frag_t *f = &r->frag[i];
-        if (f->canvas != cv->idx) continue;
+    lv_area_t hit;
+    {
         const lv_font_t *font = r->font[f->font];
-        lv_area_t a = { co.x1 + f->x, co.y1 + f->y, co.x1 + f->x + f->w - 1, co.y1 + f->y + font->line_height - 1 };
+        lv_area_t a = { co->x1 + f->x, co->y1 + f->y, co->x1 + f->x + f->w - 1, co->y1 + f->y + font->line_height - 1 };
         lv_area_t wide = { a.x1 - 2, a.y1, a.x2 + 6, a.y2 };
-        if (!lv_area_intersect(&hit, &wide, &layer->_clip_area)) continue;
+        if (!lv_area_intersect(&hit, &wide, &layer->_clip_area)) return;
         if (hidden_secret(r, f)) {
             /* a dotted bar; the text is not drawn at all */
             rect(layer, &a, f->color, 46, 4);
@@ -780,7 +956,7 @@ static void draw_cb(lv_event_t *e)
                 lv_area_t dot = { x, cy - 1, x + 2, cy + 1 };
                 rect(layer, &dot, f->color, 190, 1);
             }
-            continue;
+            return;
         }
         lv_draw_label_dsc_t d;
         lv_draw_label_dsc_init(&d);
@@ -794,8 +970,80 @@ static void draw_cb(lv_event_t *e)
         d.decor = (lv_text_decor_t)(((f->flags & FR_STRIKE) ? LV_TEXT_DECOR_STRIKETHROUGH : 0) |
                                     ((f->flags & FR_UNDER) ? LV_TEXT_DECOR_UNDERLINE : 0));
         lv_area_t la = { a.x1, a.y1, a.x2 + 4, a.y2 };
+        ST(s_st_labels++);
         lv_draw_label(layer, &d, &la);
     }
+}
+
+/* Phone 24e: a group as one label, its lines where its fragments were */
+static void grp_draw(lv_layer_t *layer, const rich_t *r, const grp_t *g, const lv_area_t *co, lv_obj_t *obj)
+{
+    const lv_font_t *font = r->font[g->font];
+    lv_area_t a = { co->x1 + g->x, co->y1 + g->y, co->x1 + g->x + g->w - 1, co->y1 + g->y + g->h - 1 };
+    lv_area_t wide = { a.x1 - 2, a.y1, a.x2 + 6, a.y2 }, hit;
+    if (!lv_area_intersect(&hit, &wide, &layer->_clip_area)) return;
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.base.layer = layer;
+    d.base.obj = obj;               /* LVGL then takes text_size as the width (no measuring per draw) */
+    d.font = font;
+    d.color = UI_COL(g->color);
+    d.opa = g->opa;
+    d.text = r->gtext + g->off;
+    d.text_length = g->len;
+    d.line_space = g->space;
+    d.text_size.x = g->w + 4;
+    d.text_size.y = g->h;
+    d.flag = LV_TEXT_FLAG_EXPAND;
+    d.decor = (lv_text_decor_t)(((g->flags & FR_STRIKE) ? LV_TEXT_DECOR_STRIKETHROUGH : 0) |
+                                ((g->flags & FR_UNDER) ? LV_TEXT_DECOR_UNDERLINE : 0));
+    lv_area_t la = { a.x1, a.y1, a.x2 + 4, a.y2 };
+    ST(s_st_labels++);
+    lv_draw_label(layer, &d, &la);
+}
+
+static void draw_cb(lv_event_t *e)
+{
+    const canvas_t *cv = lv_event_get_user_data(e);
+    const rich_t *r = cv->r;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t co, hit;
+    lv_obj_t *obj = lv_event_get_current_target(e);
+    lv_obj_get_coords(obj, &co);
+    if (!lv_area_intersect(&hit, &co, &layer->_clip_area)) return;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    int64_t t0 = esp_timer_get_time();
+    s_st_calls++;
+#endif
+    for (uint32_t i = 0; i < r->n_box; i++) {
+        const box_t *b = &r->box[i];
+        if (b->canvas != cv->idx) continue;
+        lv_area_t a = { co.x1 + b->x1, co.y1 + b->y1, co.x1 + b->x2, co.y1 + b->y2 };
+        if (lv_area_intersect(&hit, &a, &layer->_clip_area)) rect(layer, &a, b->color, b->opa, b->radius);
+    }
+    if (!r->grp || s_old_draw) {
+        for (uint32_t i = 0; i < r->n_frag; i++)
+            if (r->frag[i].canvas == cv->idx) frag_draw(layer, r, &r->frag[i], &co);
+    } else {
+        /* the first group that can reach the clip's top (sorted by canvas, then y) */
+        int32_t top = layer->_clip_area.y1 - co.y1 - r->grp_hmax, bottom = layer->_clip_area.y2 - co.y1;
+        uint32_t lo = 0, hi = r->n_grp;
+        while (lo < hi) {
+            uint32_t mid = (lo + hi) / 2;
+            const grp_t *g = &r->grp[mid];
+            if (g->canvas < cv->idx || (g->canvas == cv->idx && g->y < top)) lo = mid + 1;
+            else hi = mid;
+        }
+        for (uint32_t i = lo; i < r->n_grp && r->grp[i].canvas == cv->idx && r->grp[i].y <= bottom; i++)
+            grp_draw(layer, r, &r->grp[i], &co, obj);
+        for (uint32_t i = 0; i < r->n_secret; i++) {
+            const frag_t *f = &r->frag[r->secret[i]];
+            if (f->canvas == cv->idx) frag_draw(layer, r, f, &co);
+        }
+    }
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    s_st_us += esp_timer_get_time() - t0;
+#endif
 }
 
 /* the link or hidden secret of canvas cv at point p (a finger's slack) */
@@ -975,6 +1223,7 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
             for (uint32_t i = 0; i < r->n_box; i++)
                 if (r->box[i].full) r->box[i].x2 = (int16_t)LV_MAX(r->box[i].x2, w - 1);
             r->cut = l.full;
+            groups_make(r);             /* Phone 24e: without memory each fragment is drawn on its own */
             o = build(parent, r, w, LV_MAX(h, 1));
         }
     }

@@ -14,13 +14,13 @@
  * is one draw task), these labels at 56 to 61 fps (LVGL's two software
  * units draw them side by side and skip the ones out of view).
  *
- * Formatted text draws each of its pieces as a draw task of its own (a
- * bubble keeps it as a picture): here 21 to 39 fps drawn by LVGL. So it
- * stands on the page's own ground in a box the picture cache keeps as
- * finished pictures while the page scrolls, as the conversation's bubbles
- * (the box: rounded 2 px as the cache needs, the text 8 px in at the sides,
- * the column's margin that much smaller, and 6 px at the top and bottom, a
- * label's quarter line of overhang).
+ * Formatted text: Phone 24d drew each of its pieces as a draw task of its
+ * own (21 to 39 fps) and kept it in a box of the picture cache (47 to 58
+ * fps: tiles made while the page moves). Phone 24e: ui_rich draws a
+ * paragraph's lines as one task (ui_rich.c), and the text stands straight
+ * in the column without the box (its ground cost 8 ms a frame): 56 to 61
+ * fps, as plain text, the same pixels (the box's 6 px at the bottom are the
+ * text's margin now).
  *
  * The text is a copy in PSRAM, zeroed when the next one opens and at the
  * lock (ui_reader_wipe). Nothing of it is logged.
@@ -30,7 +30,6 @@
  */
 #include "ui_screens.h"
 #include "ui_main.h"
-#include "widgets/ui_bcache.h"
 #include "widgets/ui_clip.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_rich.h"
@@ -48,9 +47,7 @@ static const char *TAG = "UI_READ";
 #define TEXT_W      (UI_W - 2 * 24)
 #define LINE_H      22
 #define PIECE_LINES 8               /* lines per label */
-#define BOX_R       2
-#define BOX_PAD     8
-#define BOX_PAD_V   6
+#define BOX_PAD_V   6               /* below the formatted text: as the picture cache's box of Phone 24d had */
 
 static struct {
     char *text;                 /* PSRAM, zeroed on free */
@@ -178,27 +175,15 @@ static void rd_build(ui_page_t *p)
     c->col = col;
     if (!s_rd.text) return;
 
-    /* SimpleX's formatting as the bubble draws it, all of it, kept as
-     * pictures */
-    lv_obj_t *box = ui_box(col);
-    lv_obj_set_size(box, TEXT_W + 2 * BOX_PAD, LV_SIZE_CONTENT);
-    lv_obj_set_style_margin_hor(box, -BOX_PAD, 0);
-    lv_obj_set_style_margin_top(box, -BOX_PAD_V, 0);
-    lv_obj_set_style_bg_color(box, UI_COL(UI_C_BACKGROUND), 0);
-    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(box, BOX_R, 0);
-    lv_obj_set_style_pad_hor(box, BOX_PAD, 0);
-    lv_obj_set_style_pad_ver(box, BOX_PAD_V, 0);
-    ui_rich_cfg_t rc = {
-        .max_w = TEXT_W, .own = false, .fg = 0xF2F2F2, .cached = box, .show_max = HISTORY_MAX_TEXT,
-    };
+    /* SimpleX's formatting as the bubble draws it, all of it (Phone 24e:
+     * drawn by LVGL, no picture cache) */
+    ui_rich_cfg_t rc = { .max_w = TEXT_W, .own = false, .fg = 0xF2F2F2, .show_max = HISTORY_MAX_TEXT };
     bool failed = false;
-    if (ui_rich_create(box, s_rd.text, &rc, &failed)) {
-        ui_bcache_view(col);
-        ui_bcache_attach(box, NULL);
+    lv_obj_t *rich = ui_rich_create(col, s_rd.text, &rc, &failed);
+    if (rich) {
+        lv_obj_set_style_margin_bottom(rich, BOX_PAD_V, 0);
         return;
     }
-    lv_obj_delete(box);
     const char *body = s_rd.text;
     /* never a secret as it was written (a text the parser could not take) */
     if (failed && strchr(body, '#')) body = "\xE2\x80\xA6";
@@ -213,16 +198,23 @@ static void rd_build(ui_page_t *p)
     }
 }
 
-static void rd_destroy(ui_page_t *p)
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 24e, tests: the text scrolled to y at once (a shot at the same
+ * place on two images); false when no reader shows */
+bool ui_reader_test_scroll(int y)
 {
-    (void)p;
-    ui_conv_bcache_view();          /* the conversation's bubbles in the picture cache again */
+    ui_page_t *p = ui_nav_find(&ui_pg_reader);
+    rd_ctx_t *c = p ? p->ctx : NULL;
+    if (!c || !c->col) return false;
+    lv_obj_scroll_to_y(c->col, y, LV_ANIM_OFF);
+    lv_obj_update_layout(c->col);
+    return true;
 }
+#endif
 
 const ui_page_def_t ui_pg_reader = {
     .name = "reader",
     .build = rd_build,
-    .destroy = rd_destroy,
     .ctx_size = sizeof(rd_ctx_t),
 };
 

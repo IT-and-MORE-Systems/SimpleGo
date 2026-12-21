@@ -88,6 +88,9 @@ extern const ui_page_def_t ui_pg_viewer;
 extern const ui_page_def_t ui_pg_reader;
 void ui_reader_open(int slot, bool out, int64_t ts, const char *text, size_t len, bool copy);
 void ui_reader_wipe(void);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+bool ui_reader_test_scroll(int y);       /* Phone 24e */
+#endif
 
 /* Phone 18 addendum (ui_fileserver.c): the warning for a file on a server
  * the profile does not know (it comes up over the conversation), its info

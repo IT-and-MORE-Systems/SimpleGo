@@ -118,7 +118,24 @@ static int s_last_slot = -1;                /* the last file loaded (the bench) 
 static char s_last_id[SG_XFTP_MSGID_MAX + 1];
 static volatile int s_bench;                /* runs asked for */
 static volatile bool s_fail_next;           /* Phone 24c: "files fail": the next download ends as failed */
+/* Phone 24f: "files servers N" (0 to 3): every file not loaded yet looks as
+ * if it lay on N + 1 servers this profile does not know (its warning shows
+ * "%s and N more servers"; the first host a lab name). RAM only: no
+ * approval, no file, no index entry changes; 0 turns it off. */
+static volatile int s_srv_extra;
+#define SRV_LAB_HOST "xftp.lab.test"
 #endif
+
+/* how many of a file's servers need the user's approval (the test switch
+ * above adds its own) */
+static int unapproved(int h, bool tor)
+{
+    int n = sg_xftp_rx_unapproved(h, tor);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (s_srv_extra > 0 && n >= 0) n = (n > 0 ? n : 1) + s_srv_extra;
+#endif
+    return n;
+}
 
 /* Phone 24e: recovery of lost files (the download task runs it) */
 static volatile bool s_rec_req, s_rec_stop;
@@ -248,7 +265,7 @@ static void decide(int slot, const char *id, bool arrived)
     }
     bool automatic = picture || info.kind == SG_XFTP_KIND_VOICE || info.size <= P4_FILES_AUTO_MAX;
     if (!automatic) ent_set(e, P4_FILE_TAP);
-    else if (sg_xftp_rx_unapproved(h, tor_mode()) > 0) ent_set(e, arrived ? P4_FILE_ASK : P4_FILE_DECLINED);
+    else if (unapproved(h, tor_mode()) > 0) ent_set(e, arrived ? P4_FILE_ASK : P4_FILE_DECLINED);
     else queue(e, P4_LOAD_TAP);
 }
 
@@ -263,7 +280,7 @@ static void release_asks(void)
         ent_t *e = &s_ent[i];
         if (!e->used || e->state != P4_FILE_ASK || ent_busy(e)) continue;
         int h = sg_xftp_rx_find(e->slot, e->id);
-        if (h >= 0 && sg_xftp_rx_unapproved(h, tor) == 0) queue(e, P4_LOAD_TAP);
+        if (h >= 0 && unapproved(h, tor) == 0) queue(e, P4_LOAD_TAP);
     }
 }
 
@@ -365,7 +382,7 @@ int p4_files_load(int slot, const char *msg_id, p4_load_t how)
          * flash: addendum 3, the device restarted) */
         if (h < 0 && how == P4_LOAD_ALWAYS) h = restore(slot, msg_id);
         rc = 0;
-        if (h >= 0 && how == P4_LOAD_TAP && sg_xftp_rx_unapproved(h, tor_mode()) > 0) {
+        if (h >= 0 && how == P4_LOAD_TAP && unapproved(h, tor_mode()) > 0) {
             e->asked = true;
             ent_set(e, P4_FILE_ASK);
             rc = 1;
@@ -418,6 +435,9 @@ bool p4_files_unknown_host(int slot, const char *msg_id, char *out, size_t cap)
     lock();
     int h = sg_xftp_rx_find(slot, msg_id);
     bool ok = h >= 0 && sg_xftp_rx_unknown_host(h, tor_mode(), out, cap);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (h >= 0 && !ok && s_srv_extra > 0) ok = snprintf(out, cap, "%s", SRV_LAB_HOST) > 0;
+#endif
     unlock();
     return ok;
 }
@@ -427,7 +447,7 @@ int p4_files_unknown_count(int slot, const char *msg_id)
     if (!s_mx || !id_ok(slot, msg_id)) return 0;
     lock();
     int h = sg_xftp_rx_find(slot, msg_id);
-    int n = h >= 0 ? sg_xftp_rx_unapproved(h, tor_mode()) : 0;
+    int n = h >= 0 ? unapproved(h, tor_mode()) : 0;
     unlock();
     return n < 0 ? 0 : n;
 }
@@ -587,7 +607,7 @@ static void load_one(int slot, const char *id, p4_load_t how)
         return;
     }
     bool tor = tor_mode();
-    if (how != P4_LOAD_ONCE && sg_xftp_rx_unapproved(h, tor) > 0) {
+    if (how != P4_LOAD_ONCE && unapproved(h, tor) > 0) {
         if (how == P4_LOAD_ALWAYS) {
             /* the approval is stored where "Always" was chosen (never on
              * this task: its stack is in PSRAM, and the flash may not be
@@ -1230,6 +1250,13 @@ bool p4_files_test_line(const char *line)
     if (sscanf(line, "files lose %d", &fn) == 1 && fn > 0 && fn <= 64) {
         ESP_LOGI(TAG, "lose: %d stored file(s) left the index", sg_files_test_lose(fn));
         changed();
+        return true;
+    }
+    /* Phone 24f: "files servers N": see s_srv_extra */
+    if (sscanf(line, "files servers %d", &fn) == 1 && fn >= 0 && fn <= 3) {
+        s_srv_extra = fn;
+        ESP_LOGI(TAG, "servers: files not loaded yet look as on %d unknown server(s)%s", fn ? fn + 1 : 0,
+                 fn ? "" : " (off)");
         return true;
     }
     if (strcmp(line, "files damage") == 0) {

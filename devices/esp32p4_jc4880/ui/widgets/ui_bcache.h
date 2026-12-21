@@ -56,4 +56,8 @@ void ui_bcache_pause(bool paused);
 /* tests: pictures used or not (A/B frame checks), and what is held */
 void ui_bcache_enable(bool on);
 void ui_bcache_report(void);
+#include "sdkconfig.h"
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+void ui_bcache_test(const char *s);     /* Phone 24e: "cap KB KEEPKB", "tall PX" */
+#endif
 size_t ui_bcache_bytes(void);

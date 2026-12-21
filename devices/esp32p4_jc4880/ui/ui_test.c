@@ -90,6 +90,7 @@
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
 #include "widgets/ui_bcache.h"
+#include "widgets/ui_rich.h"
 #include "widgets/ui_clip.h"
 #include "p4_display.h"
 #include <dirent.h>
@@ -1693,6 +1694,7 @@ static bool do_calm(const char *s)
     else if (strcmp(s, "bcache on") == 0) ui_bcache_enable(true);     /* Phone 19i */
     else if (strcmp(s, "bcache off") == 0) ui_bcache_enable(false);
     else if (strcmp(s, "bcache report") == 0) ui_bcache_report();
+    else if (strncmp(s, "bcache cap ", 11) == 0 || strncmp(s, "bcache tall ", 12) == 0) ui_bcache_test(s + 7);
     else if (strcmp(s, "bgahead on") == 0) ui_bg_ahead_fix(true);
     else if (strcmp(s, "bgahead off") == 0) ui_bg_ahead_fix(false);
     else if (strcmp(s, "bgahead report") == 0) ui_bg_ahead_report(true);
@@ -1856,6 +1858,20 @@ static bool do_deactivate(const char *s)
     (void)s;
     ui_lock_deactivate();
     return true;
+}
+
+/* Phone 24e: the formatted text drawn per fragment ("old") or in groups
+ * ("new"); everything drawn again */
+static bool do_rich(const char *s)
+{
+    ui_rich_test(s);
+    lv_obj_invalidate(lv_screen_active());
+    return true;
+}
+
+static bool do_rdscroll(int y)
+{
+    return ui_reader_test_scroll(y);
 }
 
 static bool do_lang(const char *s)
@@ -2749,6 +2765,12 @@ bool ui_test_line(const char *line)
         lvgl_port_lock(0);
         ui_emoji_report();
         lvgl_port_unlock();
+    } else if (strncmp(line, "rich ", 5) == 0) {
+        /* Phone 24e: "rich old|new|stat": the formatted text's drawing */
+        locked(do_rich, line + 5);
+    } else if (sscanf(line, "rdscroll %d", &a) == 1) {
+        ok = locked_int(do_rdscroll, a);
+        ESP_LOGI(TAG, "rdscroll %d%s", a, ok ? "" : ": no reader");
     } else if (p4_scrub_test_line(line)) {
         /* Phone 19h: wipe plant, wipe scan */
     } else if (p4_files_test_line(line)) {

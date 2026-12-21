@@ -30,6 +30,7 @@
 #include "ui_nav.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -56,6 +57,29 @@ static const char *TAG = "UI_BCACHE";
 #define TILE_ROWS       96              /* rows per picture tile */
 #define CAP_BYTES       (1536u * 1024u) /* all tiles together, never more */
 #define KEEP_BYTES      (1024u * 1024u) /* tiles out of the near range stay up to this */
+#include "sdkconfig.h"
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 24e, tests: "bcache cap KB KEEPKB", "bcache tall PX" (bubbles taller left to LVGL; 0: none) */
+static uint32_t s_t_cap = CAP_BYTES, s_t_keep = KEEP_BYTES;
+static int32_t s_t_tall;
+#undef CAP_BYTES
+#undef KEEP_BYTES
+#define CAP_BYTES s_t_cap
+#define KEEP_BYTES s_t_keep
+void ui_bcache_test(const char *s)
+{
+    unsigned a = 0, b = 0;
+    int t = 0;
+    if (sscanf(s, "cap %u %u", &a, &b) == 2 && a >= 256 && b <= a) {
+        s_t_cap = a * 1024u;
+        s_t_keep = b * 1024u;
+    } else if (sscanf(s, "tall %d", &t) == 1 && t >= 0) {
+        s_t_tall = t;
+    }
+    ESP_LOGI(TAG, "bcache test: cap %u KB, keep %u KB, taller than %ld px left to LVGL", (unsigned)(s_t_cap / 1024),
+             (unsigned)(s_t_keep / 1024), (long)s_t_tall);
+}
+#endif
 #define TICK_MS         16
 #define BUILD_US_IDLE   10000           /* tile making per tick, list at rest */
 #define BUILD_US_MOVING 3000            /* while it scrolls: only what is about to show */
@@ -150,6 +174,9 @@ static bool inside(lv_obj_t *o, const lv_area_t *co)
 
 static bool shape(bc_t *c)
 {
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+    if (s_t_tall > 0 && lv_area_get_height(&c->obj->coords) > s_t_tall) return false;
+#endif
     lv_obj_t *b = c->obj;
     int32_t w = lv_obj_get_width(b), h = lv_obj_get_height(b);
     int32_t r = lv_obj_get_style_radius(b, LV_PART_MAIN);

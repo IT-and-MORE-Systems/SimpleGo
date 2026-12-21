@@ -1524,6 +1524,38 @@ static void test_names(void)
                 strcmp(ci.name, want) == 0;
     }
     CHECK(same == 3, "names: all three back after a reopen, the same in the vault and the chat");
+    /* the index itself holds at most 63 bytes of a name (an older firmware
+     * reads it); the long ones are in files.nam */
+    char nam[13], np[300], bin[13], bp[300], keep[300];
+    sg_profile_file_name("files.nam", nam);
+    sg_profile_file_name("files.bin", bin);
+    snprintf(np, sizeof(np), "%s/%s", SG_STORE_DIR, nam);
+    snprintf(bp, sizeof(bp), "%s/%s", SG_STORE_DIR, bin);
+    snprintf(keep, sizeof(keep), "%s/keep.nam", SG_STORE_DIR);
+    struct stat nst;
+    CHECK(stat(np, &nst) == 0, "names: the long names have their own file");
+    {
+        /* the index as an older firmware sees it: no files.nam */
+        sg_files_close();
+        rename(np, keep);
+        int good = sg_files_open() == SG_FILES_OK;
+        for (int i = 0; i < 3 && good; i++) {
+            char mid[16], s64[64];
+            snprintf(mid, sizeof(mid), "name%d", i);
+            char want[SG_FILES_NAME_MAX];
+            sg_name_fit(want, sizeof(want), names[i], true);
+            sg_name_fit(s64, sizeof(s64), want, false);
+            sg_files_chat_t c;
+            sg_files_node_t nd;
+            good = sg_files_chat_get(3, mid, &c) == 0 && sg_files_get(c.item, &nd) == 0 && strlen(nd.name) <= 63 &&
+                   strcmp(nd.name, s64) == 0 && strcmp(c.name, s64) == 0 &&
+                   strcmp(nd.name + strlen(nd.name) - 4, names[i] + strlen(names[i]) - 4) == 0;
+        }
+        CHECK(good, "names: without files.nam the index opens, 63 bytes of each name, extension kept");
+        sg_files_close();
+        rename(keep, np);
+        CHECK(sg_files_open() == SG_FILES_OK, "names: reopened with files.nam");
+    }
     /* a name the user gives: the same rule (a long one keeps its extension) */
     sg_files_chat_t ci;
     sg_files_chat_get(3, "name0", &ci);
@@ -1534,6 +1566,26 @@ static void test_names(void)
     CHECK(sg_files_rename(ci.item, re) == 0 && sg_files_get(ci.item, &nd) == 0 && strlen(nd.name) < SG_FILES_NAME_MAX &&
               strstr(nd.name, "rrr.pdf") && strstr(nd.name, "\xE2\x80\xA6"),
           "names: a rename longer than the limit keeps the extension");
+    /* a long name an older firmware does not know of: renamed there (its
+     * index saved without files.nam), the old long name is not taken */
+    {
+        sg_files_chat_t c1;
+        sg_files_chat_get(3, "name1", &c1);
+        sg_files_close();
+        rename(np, keep);                       /* files.nam as it was */
+        sg_files_open();
+        CHECK(sg_files_rename(c1.item, "Kurz.pdf") == 0, "names: renamed while files.nam is away");
+        sg_files_close();
+        remove(np);                             /* what this save wrote */
+        rename(keep, np);                       /* the stale files.nam back */
+        sg_files_node_t n1;
+        CHECK(sg_files_open() == SG_FILES_OK && sg_files_get(c1.item, &n1) == 0 && strcmp(n1.name, "Kurz.pdf") == 0,
+              "names: a stale long name is not taken");
+    }
+    char ownf[64][13];
+    int no = sg_files_own_files(ownf, 64), has = 0;
+    for (int i = 0; i < no; i++) has += strcmp(ownf[i], nam) == 0;
+    CHECK(has == 1, "names: files.nam is one of the profile's own files");
     sg_files_close();
 }
 

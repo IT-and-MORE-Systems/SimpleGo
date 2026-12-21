@@ -3130,6 +3130,9 @@ static void conv_tick(ui_page_t *p)
 static void conv_shown(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;
+    /* Phone 24f: a conversation shown again after another one over it went
+     * (whose end freed the bubble pictures): its bubbles back in the cache */
+    if (c->list) ui_bcache_view(c->list);
     if (!c->stale) return;
     c->stale = false;
     reload_soon(c);

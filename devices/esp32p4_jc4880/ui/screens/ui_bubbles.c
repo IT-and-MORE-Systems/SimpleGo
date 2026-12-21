@@ -222,29 +222,49 @@ void ui_bub_cell_area(lv_obj_t *cell, lv_area_t *a)
     lv_obj_get_coords(cell, a);
 }
 
-/* ---- the avatars: drawn once, kept as small pictures ---- */
+/* ---- the avatars: drawn once, kept as small pictures ----
+ * Phone 24f: a picture lives as long as an avatar shows it (a count of its
+ * images). Before, one picture per side was kept for the whole module and
+ * freed when a conversation went: a conversation under the one that went
+ * (another chat opened over it) kept images of freed pictures, and its
+ * avatars were gone until it was opened again. Another initial or accent
+ * now makes a picture of its own beside the old one. */
 
-static lv_draw_buf_t *s_av[2];          /* contact, own */
-static char s_av_ini[2][8];
-static int s_av_acc[2] = { -1, -1 };
+#define AV_MAX          8
 
-static void av_free(void)
+static struct {
+    lv_draw_buf_t *buf;
+    char ini[8];
+    int acc;
+    bool own;
+    uint32_t refs;
+} s_av[AV_MAX];
+
+/* a picture no avatar shows any more goes (a new one takes its place) */
+static void av_unref(lv_event_t *e)
 {
-    for (int i = 0; i < 2; i++) {
-        if (s_av[i]) lv_draw_buf_destroy(s_av[i]);
-        s_av[i] = NULL;
-        s_av_acc[i] = -1;
+    lv_draw_buf_t *b = lv_event_get_user_data(e);
+    for (int i = 0; i < AV_MAX; i++) {
+        if (s_av[i].buf != b) continue;
+        if (s_av[i].refs && --s_av[i].refs == 0) {
+            lv_draw_buf_destroy(s_av[i].buf);
+            memset(&s_av[i], 0, sizeof(s_av[i]));
+        }
+        return;
     }
 }
 
-static const lv_draw_buf_t *av_get(bool own, const char *name)
+static int av_get(bool own, const char *name)
 {
     char ini[8];
     ui_initial_of(name, ini, sizeof(ini));
-    int k = own ? 1 : 0;
-    if (s_av[k] && s_av_acc[k] == ui_accent() && !strcmp(s_av_ini[k], ini)) return s_av[k];
-    if (s_av[k]) lv_draw_buf_destroy(s_av[k]);
-    s_av[k] = NULL;
+    int acc = ui_accent(), free_k = -1;
+    for (int i = 0; i < AV_MAX; i++) {
+        if (s_av[i].buf && s_av[i].own == own && s_av[i].acc == acc && !strcmp(s_av[i].ini, ini)) return i;
+        if (!s_av[i].buf && free_k < 0) free_k = i;
+    }
+    if (free_k < 0) return -1;          /* more than AV_MAX kinds on the pages: no avatar */
+    int k = free_k;
     /* the picture is made from a few objects that are gone again at once */
     lv_obj_t *t = ui_box(lv_layer_top());
     lv_obj_set_size(t, AV_D, AV_D);
@@ -273,13 +293,15 @@ static const lv_draw_buf_t *av_get(bool own, const char *name)
     lv_obj_t *l = ui_label(d, &ui_font_sg_600_22, own ? tone(0xFFF3C4) : UI_C_ACC, 0, ini);
     lv_obj_center(l);
     lv_obj_update_layout(t);
-    s_av[k] = lv_snapshot_take(t, LV_COLOR_FORMAT_ARGB8888);
+    lv_draw_buf_t *b = lv_snapshot_take(t, LV_COLOR_FORMAT_ARGB8888);
     lv_obj_delete(t);
-    if (s_av[k]) {
-        s_av_acc[k] = ui_accent();
-        snprintf(s_av_ini[k], sizeof(s_av_ini[k]), "%s", ini);
-    }
-    return s_av[k];
+    if (!b) return -1;
+    s_av[k].buf = b;
+    s_av[k].acc = acc;
+    s_av[k].own = own;
+    s_av[k].refs = 0;
+    snprintf(s_av[k].ini, sizeof(s_av[k].ini), "%s", ini);
+    return k;
 }
 
 /* ---- the group ---- */
@@ -706,11 +728,13 @@ static void corners_build(ui_bub_t *g)
 static void av_build(ui_bub_t *g)
 {
     if (g->av) return;
-    const lv_draw_buf_t *b = av_get(g->out, g->initial);
-    if (!b) return;
+    int k = av_get(g->out, g->initial);
+    if (k < 0) return;
     lv_obj_t *im = lv_image_create(g->grp);
     g->av = im;
-    lv_image_set_src(im, b);
+    lv_image_set_src(im, s_av[k].buf);
+    s_av[k].refs++;
+    lv_obj_add_event_cb(im, av_unref, LV_EVENT_DELETE, s_av[k].buf);
     lv_obj_set_ignore_layout(im, true);
     /* 22 u outside the block, 18 u above the group's bottom edge */
     lv_obj_align(im, g->out ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT, g->out ? AV_SPACE : -AV_SPACE,
@@ -1380,7 +1404,8 @@ void ui_bub_drop(void)
     q_prep_drop();
     if (s_q.qr) lv_anim_delete(s_q.qr, NULL);
     s_q.qr = s_q.cell = NULL;
-    av_free();
+    /* Phone 24f: the avatars' pictures go with their last image (av_unref),
+     * not here: another conversation may still show them */
 }
 
 /* ======================================================================

@@ -341,7 +341,7 @@ static void info_lines(fb_t *f, lv_obj_t *col, int32_t avail)
         }
     }
     /* 3. where it lies in the Vault */
-    char line[2 * SG_FILES_NAME_MAX + 64], fit[2 * SG_FILES_NAME_MAX + 64];
+    char line[256], fit[256];       /* "Vault › Area › " and a path of 96 bytes */
     if (in_vault) {
         char path[96] = "";
         sg_files_folder_path(f->f.item, path, sizeof(path));

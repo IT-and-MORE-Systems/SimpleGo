@@ -2001,7 +2001,7 @@ static void fd_build(ui_page_t *p)
     lv_obj_t *card = ui_card(col);
     lv_obj_set_style_margin_top(card, 22, 0);
     lv_obj_set_width(card, lv_pct(100));
-    char v[96];
+    char v[SG_FILES_NAME_MAX];      /* Phone 24d: a folder's name, as long as the Vault keeps it */
     /* from: the contact folder it lies in, else the chat's contact */
     v[0] = '\0';
     if (item) {

@@ -1049,9 +1049,12 @@ static int st_write(void *ctx, const uint8_t *d, size_t n)
 
 static void test_send(int k, int slot)
 {
-    sg_files_node_t v[16];
-    int n = sg_files_recent(v, 16);
-    if (k < 0 || k >= n || k >= 16) {
+    /* Phone 24d: the list on the heap (16 nodes with names of SG_FILES_NAME_MAX) */
+    sg_files_node_t *v = heap_caps_malloc(16 * sizeof(*v), MALLOC_CAP_SPIRAM);
+    int n = v ? sg_files_recent(v, 16) : 0;
+    uint32_t id = k >= 0 && k < n && k < 16 ? v[k].id : 0;
+    free(v);
+    if (!id) {
         ESP_LOGW(TAG, "sendtest: no item %d (%d recent)", k, n);
         return;
     }
@@ -1059,7 +1062,7 @@ static void test_send(int k, int slot)
     int64_t t0 = esp_timer_get_time();
     size_t p0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     sg_send_info_t si;
-    int rc = sg_files_send_prepare(v[k].id, strip, (int64_t)time(NULL), &si);
+    int rc = sg_files_send_prepare(id, strip, (int64_t)time(NULL), &si);
     int64_t t1 = esp_timer_get_time();
     if (rc != SG_FILES_OK) {
         ESP_LOGW(TAG, "sendtest: prepare %d", rc);

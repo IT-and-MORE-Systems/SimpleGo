@@ -90,6 +90,7 @@ void ui_reader_open(int slot, bool out, int64_t ts, const char *text, size_t len
 void ui_reader_wipe(void);
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 bool ui_reader_test_scroll(int y);       /* Phone 24e */
+bool ui_conv_test_scroll(int from_end);  /* Phone 24f: the open chat's list from_end px above its end */
 #endif
 
 /* Phone 18 addendum (ui_fileserver.c): the warning for a file on a server

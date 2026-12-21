@@ -3127,6 +3127,28 @@ static void conv_tick(ui_page_t *p)
 }
 
 /* Phone 19: back from standby, what arrived meanwhile loads (and is read) */
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 24f, tests "convscroll N": the open conversation's list N px above
+ * its end (the same place for screenshots before and after a change) */
+bool ui_conv_test_scroll(int from_end)
+{
+    ui_page_t *p = ui_nav_top();
+    if (!p || p->def != &ui_pg_conv || !p->ctx) return false;
+    conv_ctx_t *c = p->ctx;
+    if (!c->list) return false;
+    lv_obj_update_layout(c->list);
+    if (from_end < 0) {                 /* "convscroll -1": where it is */
+        ESP_LOGI(TAG, "convscroll: %ld px above the end", (long)lv_obj_get_scroll_bottom(c->list));
+        return true;
+    }
+    int32_t y = lv_obj_get_scroll_y(c->list) + lv_obj_get_scroll_bottom(c->list) - from_end;
+    lv_obj_scroll_to_y(c->list, LV_MAX(0, y), LV_ANIM_OFF);
+    lv_obj_update_layout(c->list);
+    lv_obj_invalidate(p->root);         /* drawn again even where it was (a frame to take) */
+    return true;
+}
+#endif
+
 static void conv_shown(ui_page_t *p)
 {
     conv_ctx_t *c = p->ctx;

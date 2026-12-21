@@ -1694,7 +1694,9 @@ static bool do_calm(const char *s)
     else if (strcmp(s, "bcache on") == 0) ui_bcache_enable(true);     /* Phone 19i */
     else if (strcmp(s, "bcache off") == 0) ui_bcache_enable(false);
     else if (strcmp(s, "bcache report") == 0) ui_bcache_report();
-    else if (strncmp(s, "bcache cap ", 11) == 0 || strncmp(s, "bcache tall ", 12) == 0) ui_bcache_test(s + 7);
+    else if (strncmp(s, "bcache cap ", 11) == 0 || strncmp(s, "bcache tall ", 12) == 0 ||
+             strncmp(s, "bcache cover ", 13) == 0 || strncmp(s, "bcache ppa ", 11) == 0)
+        ui_bcache_test(s + 7);
     else if (strcmp(s, "bgahead on") == 0) ui_bg_ahead_fix(true);
     else if (strcmp(s, "bgahead off") == 0) ui_bg_ahead_fix(false);
     else if (strcmp(s, "bgahead report") == 0) ui_bg_ahead_report(true);
@@ -2658,6 +2660,8 @@ bool ui_test_line(const char *line)
         /* Phone 19h: the same with the finger moving every 4 ms; the frame
          * times and the refreshes without a new frame from ui_fps */
         ui_fps_start();
+        ui_bcache_timing(true);         /* Phone 24f: the copy units' and the strips' work */
+        ui_bg_timing(true);
         uint32_t f0 = ui_fps_frames();
         int64_t t0 = esp_timer_get_time();
         swipe_fine(a, b, c, d, e);
@@ -2665,6 +2669,8 @@ bool ui_test_line(const char *line)
         int64_t ms = (esp_timer_get_time() - t0) / 1000;
         int64_t mv = ms - 140;          /* the press, the hold and the lift draw nothing */
         ui_fps_stop();
+        ui_bcache_timing(false);
+        ui_bg_timing(false);
         ESP_LOGI(TAG, "scrollfps: %lu frames in %lld ms of motion (%lld fps)", (unsigned long)f, (long long)mv,
                  mv > 0 ? (long long)f * 1000 / mv : 0);
     } else if (sscanf(line, "convparts %d", &a) == 1) {
@@ -2768,6 +2774,9 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "rich ", 5) == 0) {
         /* Phone 24e: "rich old|new|stat": the formatted text's drawing */
         locked(do_rich, line + 5);
+    } else if (sscanf(line, "convscroll %d", &a) == 1) {
+        ok = locked_int(ui_conv_test_scroll, a);
+        ESP_LOGI(TAG, "convscroll %d%s", a, ok ? "" : ": no conversation on top");
     } else if (sscanf(line, "rdscroll %d", &a) == 1) {
         ok = locked_int(do_rdscroll, a);
         ESP_LOGI(TAG, "rdscroll %d%s", a, ok ? "" : ": no reader");

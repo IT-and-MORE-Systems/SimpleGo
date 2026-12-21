@@ -291,7 +291,13 @@ static void warn_build(ui_page_t *p)
     bool pic = f.kind == SG_XFTP_KIND_IMAGE, voice = f.kind == SG_XFTP_KIND_VOICE;
     char who[56], t[200];
     possessive(s_warn.contact[0] ? s_warn.contact : "?", who, sizeof(who));
-    snprintf(t, sizeof(t), ui_str(pic ? S_US_LIES_PIC : voice ? S_US_LIES_VOICE : S_US_LIES_FILE), who);
+    /* a file on several servers it does not know: how many (one "Always"
+     * trusts all of them); Phone 24f: the first line says how many too */
+    int nsrv = s_warn.id[0] ? p4_files_unknown_count(s_warn.slot, s_warn.id) : 0;
+    if (nsrv > 1)
+        snprintf(t, sizeof(t), ui_str(pic ? S_US_LIES_PIC_N : voice ? S_US_LIES_VOICE_N : S_US_LIES_FILE_N), who, nsrv);
+    else
+        snprintf(t, sizeof(t), ui_str(pic ? S_US_LIES_PIC : voice ? S_US_LIES_VOICE : S_US_LIES_FILE), who);
     lv_obj_t *l1 = warn_line(card, &ui_img_server_16, t);
     lv_obj_t *l2 = warn_line(card, &ui_img_eye_amber_16, ui_str(S_US_SEES));
     lv_obj_t *l3 = warn_line(card, &ui_img_lock_16,
@@ -335,9 +341,6 @@ static void warn_build(ui_page_t *p)
     lv_obj_t *ct = ui_label(cc, UI_F_LABEL, UI_C_TEXT, 21, t);
     lv_obj_set_width(ct, lv_pct(100));
     lv_label_set_long_mode(ct, LV_LABEL_LONG_MODE_DOTS);
-    /* a file on several servers it does not know: how many (one
-     * "Always" trusts all of them) */
-    int nsrv = s_warn.id[0] ? p4_files_unknown_count(s_warn.slot, s_warn.id) : 0;
     char hosts[SG_XFTP_HOST_MAX + 40];
     if (nsrv == 2) snprintf(hosts, sizeof(hosts), ui_str(S_US_HOSTS_MORE_1), host);
     else if (nsrv > 2) snprintf(hosts, sizeof(hosts), ui_str(S_US_HOSTS_MORE), host, nsrv - 1);

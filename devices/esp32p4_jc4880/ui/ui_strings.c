@@ -1246,6 +1246,13 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_REC_FOLDER]      = { "Recovered", "Wiederhergestellt" },
     [S_REC_TOAST_1]     = { "1 lost file is back in the Vault", "1 verlorene Datei ist wieder im Tresor" },
     [S_REC_TOAST_N]     = { "%d lost files are back in the Vault", "%d verlorene Dateien sind wieder im Tresor" },
+    /* Phone 24f: a file on several servers the profile does not know */
+    [S_US_LIES_PIC_N]   = { "%s picture lies on %d file servers you have never used.",
+                            "%s Bild liegt auf %d Dateiservern, die du noch nie genutzt hast." },
+    [S_US_LIES_FILE_N]  = { "%s file lies on %d file servers you have never used.",
+                            "%s Datei liegt auf %d Dateiservern, die du noch nie genutzt hast." },
+    [S_US_LIES_VOICE_N] = { "%s voice message lies on %d file servers you have never used.",
+                            "%s Sprachnachricht liegt auf %d Dateiservern, die du noch nie genutzt hast." },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

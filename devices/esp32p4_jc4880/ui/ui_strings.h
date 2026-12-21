@@ -640,6 +640,8 @@ typedef enum {
     /* Phone 24e: recovery of lost files (Settings > Files) */
     S_FILES_CAP_VAULT, S_REC_TITLE, S_REC_LINE, S_REC_LOOKING, S_REC_CHECKING, S_REC_NONE, S_REC_DONE_1,
     S_REC_DONE_N, S_REC_STOPPED, S_REC_FAILED, S_REC_NOTE, S_REC_FOLDER, S_REC_TOAST_1, S_REC_TOAST_N,
+    /* Phone 24f: the warning's first line for a file on several servers (%s: whose, %d: how many) */
+    S_US_LIES_PIC_N, S_US_LIES_FILE_N, S_US_LIES_VOICE_N,
     S_COUNT
 } ui_str_t;
 

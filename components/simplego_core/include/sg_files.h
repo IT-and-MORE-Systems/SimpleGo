@@ -44,7 +44,11 @@
 extern "C" {
 #endif
 
-#define SG_FILES_NAME_MAX     64      /* bytes with the NUL, UTF-8 */
+/* bytes with the NUL, UTF-8. Phone 24d: 64 -> 192: the index carries 255
+ * bytes (a length byte), the queue of files to send 16 names of 191 in one
+ * sealed record; a longer name loses its middle, never its extension
+ * (sg_name.h, the same in the chat's record and the vault) */
+#define SG_FILES_NAME_MAX     192
 #define SG_FILES_DEPTH_MAX    8       /* folder levels in an area */
 #define SG_FILES_NODES_MAX    4096    /* folders and items */
 #define SG_FILES_BLOBS_MAX    4096    /* stored files (with descriptions, previews) */

@@ -539,7 +539,14 @@ bool smp_request_security_verified(int slot, bool on);
  * Record text: one type letter, then each parameter after a 0x1F byte.
  *   'F' file:  name, size in bytes (decimal), caption ("" if none), kind
  *              ("image", "voice", "video", "file"; missing in older
- *              records: a file), duration in seconds ("" if none)
+ *              records: a file), duration in seconds ("" if none);
+ *              Phone 24d, a file the device sent, once it went: the send
+ *              record, what was applied to the copy that went out: plan
+ *              (one letter, SG_INFO_SENT_*), the mark of that copy (one
+ *              digit, sg_files_mark_t), the details it lost (CLEANED) or
+ *              kept (the others) as SG_SEND_CAT_* bits (decimal). Missing
+ *              in a file's record from before (or not sent yet): "not
+ *              recorded"
  *   'C' call declined (no parameters)
  *   'G' group invitation: the inviting contact's name
  *   'R' encryption renegotiated
@@ -555,8 +562,19 @@ typedef enum {
     SG_INFO_RENEG_FAILED,
 } sg_info_type_t;
 
-#define SG_INFO_NAME_MAX    64
+/* Phone 24d: a file's name up to 191 bytes (the queue of files to send
+ * holds 16 of them in one sealed record); longer ones lose their middle,
+ * never the extension (as SG_FILES_NAME_MAX) */
+#define SG_INFO_NAME_MAX    192
 #define SG_INFO_CAPTION_MAX 256
+
+/* Phone 24d: a sent file's plan as applied (sg_info_t.sent_plan) */
+#define SG_INFO_SENT_NONE     0     /* no send record: a received file, one not sent yet, or
+                                     * a record from before Phone 24d */
+#define SG_INFO_SENT_ORIGINAL 'o'   /* "Remove metadata" off: the original as it is */
+#define SG_INFO_SENT_CLEANED  'c'   /* its details removed */
+#define SG_INFO_SENT_RENAMED  'r'   /* a type that carries no details: a neutral name only */
+#define SG_INFO_SENT_AS_IS    'w'   /* could not be cleaned: sent as it is, the user agreed */
 
 typedef enum {
     SG_INFO_KIND_FILE = 0,
@@ -572,6 +590,10 @@ typedef struct {
     uint64_t size;                      /* SG_INFO_FILE: bytes */
     char name[SG_INFO_NAME_MAX];        /* SG_INFO_FILE: file name; SG_INFO_GROUP_INV: who */
     char caption[SG_INFO_CAPTION_MAX];  /* SG_INFO_FILE: the caption, "" if none */
+    /* Phone 24d, SG_INFO_FILE of a sent file: its send record */
+    char sent_plan;                     /* SG_INFO_SENT_*; NONE: not recorded */
+    uint8_t sent_mark;                  /* sg_files_mark_t of the copy that went */
+    uint8_t sent_categories;            /* SG_SEND_CAT_*: removed (CLEANED) or kept */
 } sg_info_t;
 
 /** Read an info record (the text of a message with HISTORY_FLAG_INFO_REC,

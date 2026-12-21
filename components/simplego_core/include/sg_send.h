@@ -111,6 +111,8 @@ typedef struct {
     uint8_t ftype;              /* sg_ftype_t */
     uint8_t categories;         /* SG_SEND_CAT_*: what goes (SG_SEND_CLEAN) or stays (SG_SEND_WARN) */
     bool readable;              /* sg_meta could read the type */
+    uint8_t mark;               /* Phone 24d: the stored original's mark (sg_files_mark_t), read
+                                 * whether strip is in effect or not */
     uint64_t size;              /* of the stored original */
     char name[SG_FILES_NAME_MAX];   /* the name it is sent under */
     uint64_t blob;              /* internal: the stored file */

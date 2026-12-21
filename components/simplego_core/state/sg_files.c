@@ -26,6 +26,7 @@
 #include "sg_vault.h"
 #include "sg_profile.h"
 #include "sg_profile_keys.h"
+#include "sg_name.h"
 #include "smp_storage.h"
 #include "core_platform.h"
 
@@ -170,18 +171,12 @@ sg_area_t sg_files_area_of(sg_xftp_kind_t kind)
     }
 }
 
+/* a name into a node or a chat's reference: control characters as spaces;
+ * Phone 24d: a long one loses its middle, never its extension (sg_name.h,
+ * as the chat's record keeps a file's name) */
 static void copy_name(char *out, const char *s)
 {
-    size_t n = s ? strlen(s) : 0;
-    if (n > SG_FILES_NAME_MAX - 1) {
-        n = SG_FILES_NAME_MAX - 1;
-        while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
-    }
-    for (size_t i = 0; i < n; i++) {
-        uint8_t c = (uint8_t)s[i];
-        out[i] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
-    }
-    out[n] = '\0';
+    sg_name_fit(out, SG_FILES_NAME_MAX, s, false);
 }
 
 static bool name_ok(const char *s)
@@ -1010,12 +1005,17 @@ static void move_area(uint32_t id, sg_area_t to)
 
 int sg_files_classify(int max, int *moved)
 {
-    if (!enter()) return 0;
+    /* Phone 24d: the names on the heap (16 of SG_FILES_NAME_MAX) */
+    char (*names)[SG_FILES_NAME_MAX] = calloc(16, SG_FILES_NAME_MAX);
+    if (!names) return 0;
+    if (!enter()) {
+        free(names);
+        return 0;
+    }
     /* the stored files not typed yet, and a name for each (the extension
      * when the bytes say nothing) */
     int pending = 0, n = 0;
     uint64_t ids[16];
-    char names[16][SG_FILES_NAME_MAX];
     if (max > 16) max = 16;
     for (uint32_t i = 0; i < s_x->nblobs; i++) {
         const blob_t *b = &s_x->blobs[i];
@@ -1073,7 +1073,8 @@ int sg_files_classify(int max, int *moved)
         sodium_memzero(head, SG_FTYPE_HEAD);
         free(head);
     }
-    sodium_memzero(names, sizeof(names));
+    sodium_memzero(names, 16 * SG_FILES_NAME_MAX);
+    free(names);
     return pending;
 }
 
@@ -1460,18 +1461,21 @@ static int send_prepare_blob(uint64_t blob, uint8_t kind, const char *orig, bool
     }
     sg_meta_t *m = calloc(1, sizeof(*m));
     if (!m) return SG_FILES_ERR_NOMEM;
-    if (strip && t != SG_FT_TEXT) blob_meta(blob, t, size, m);
+    /* Phone 24d: the details are read with strip off too: the chat keeps
+     * what the copy that goes holds (sg_outfile.c) */
+    if (t != SG_FT_TEXT) blob_meta(blob, t, size, m);
     memset(out, 0, sizeof(*out));
     out->blob = blob;
     out->ftype = t;
     out->size = size;
-    out->readable = m->readable;
+    out->readable = strip && m->readable;
+    out->mark = t == SG_FT_TEXT ? SG_MARK_CLEAN : m->mark;
     out->plan = sg_send_plan_of(strip, (sg_ftype_t)t, m);
-    out->categories = sg_send_categories(m);
+    out->categories = strip ? sg_send_categories(m) : 0;
     sodium_memzero(m, sizeof(*m));
     free(m);
     if (out->plan == SG_SEND_ORIGINAL) {
-        snprintf(out->name, sizeof(out->name), "%s", orig ? orig : "");
+        sg_name_fit(out->name, sizeof(out->name), orig ? orig : "", false);
     } else if (sg_send_name(out->name, sizeof(out->name), (sg_ftype_t)t, (sg_xftp_kind_t)kind, orig, utc,
                             sg_send_clash(utc)) < 0) {
         return SG_FILES_ERR_ARG;

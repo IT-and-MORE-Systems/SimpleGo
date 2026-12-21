@@ -42,11 +42,15 @@
 #include "smp_types.h"
 #include "xftp_client.h"
 #include "xftp_policy.h"
+#include "sg_info_int.h"
+#include "sg_name.h"
 
 static const char *TAG = "SG_OUT";
 
 #define OFQ_KEY        "ofq"
-#define OFQ_MAGIC      0x3151464Fu          /* "OFQ1" */
+#define OFQ_MAGIC      0x3251464Fu          /* "OFQ2": Phone 24d, names of SG_FILES_NAME_MAX */
+#define OFQ_MAGIC_V1   0x3151464Fu          /* "OFQ1": names of 64 bytes (read, then stored as OFQ2) */
+#define OFQ_NAME_V1    64
 #define PART_CHARS     9000u                /* description characters per x.msg.file.descr */
 #define PREVIEW_MAX    9000u                /* data URI characters (the message must fit under PQ) */
 #define BODY_CAP       14000u
@@ -79,6 +83,24 @@ typedef struct {
 
 _Static_assert(sizeof(ofq_t) <= 4096, "the queue record fits one sealed record");
 
+/* the queue as firmware before Phone 24d stored it */
+typedef struct {
+    uint8_t slot, state, plan, ftype, categories, kind, flags, parts_sent;
+    uint32_t item;
+    int32_t duration;
+    uint64_t size;
+    int64_t ts;
+    char msg_id[SG_OUTFILE_ID_MAX];
+    char name[OFQ_NAME_V1];
+} ofq_rec_v1_t;
+
+typedef struct {
+    uint32_t magic;
+    uint8_t n;
+    uint8_t pad[3];
+    ofq_rec_v1_t r[SG_OUTFILE_MAX];
+} ofq_v1_t;
+
 /* ---- the table ---- */
 
 typedef struct {
@@ -102,6 +124,11 @@ typedef struct {
     size_t preview_len;
     int64_t next_try_ms;
     uint32_t pause_ms;
+    /* Phone 24d: what the upload applied (RAM: a restart uploads again):
+     * SG_INFO_SENT_*, the mark of the copy that went, SG_SEND_CAT_* */
+    char sent_plan;
+    uint8_t sent_mark;
+    uint8_t sent_cats;
 } job_t;
 
 static job_t s_jobs[SG_OUTFILE_MAX];
@@ -194,7 +221,7 @@ int sg_outfile_submit(int slot, uint32_t item, const sg_send_info_t *info, bool 
         j->r.size = info->size;
         j->r.ts = (int64_t)time(NULL);
         memcpy(j->r.msg_id, id, sizeof(j->r.msg_id));
-        snprintf(j->r.name, sizeof(j->r.name), "%s", info->name);
+        sg_name_fit(j->r.name, sizeof(j->r.name), info->name, false);
         j->ui_seq = ui_seq;
         j->pause_ms = RETRY_FIRST_MS;
         memcpy(msg_id_out, id, SG_OUTFILE_ID_MAX);
@@ -460,6 +487,31 @@ bool sg_outfile_work(void)
             rc = fr == SG_FILES_ERR_NOT_FOUND ? SG_XFTP_ERR_SINK : SG_XFTP_ERR_IO;
             ESP_LOGW(TAG, "the vault's file is not there (%d)", fr);
         } else {
+            /* Phone 24d: what goes, for the chat's record (rule 8: only what
+             * is applied to the bytes below). A cleaned copy holds nothing
+             * the reader finds (test_sg_meta: read, cleaned, read again) */
+            char plan;
+            uint8_t mark, cats = 0;
+            if (j->r.plan == SG_SEND_ORIGINAL) {
+                plan = SG_INFO_SENT_ORIGINAL;
+                mark = src->info.mark;
+            } else if (j->r.plan == SG_SEND_RENAME || src->info.plan == SG_SEND_RENAME) {
+                plan = SG_INFO_SENT_RENAMED;
+                mark = SG_MARK_CLEAN;
+            } else if (j->r.plan == SG_SEND_CLEAN && src->info.plan == SG_SEND_CLEAN) {
+                plan = SG_INFO_SENT_CLEANED;
+                mark = SG_MARK_CLEAN;
+                cats = src->info.categories;
+            } else {
+                plan = SG_INFO_SENT_AS_IS;
+                mark = src->info.mark;
+                cats = src->info.categories;
+            }
+            lock();
+            j->sent_plan = plan;
+            j->sent_mark = mark;
+            j->sent_cats = cats;
+            unlock();
             /* the plan and the name as the user saw them */
             if (src->info.plan == SG_SEND_WARN) src->info.plan = SG_SEND_ORIGINAL;
             if (j->r.plan == SG_SEND_ORIGINAL || j->r.plan == SG_SEND_RENAME || j->r.plan == SG_SEND_WARN)
@@ -572,8 +624,41 @@ void sg_outfile_load(void)
     unlock();
     ofq_t *q = calloc(1, sizeof(*q));
     size_t got = 0;
-    if (q && smp_storage_load_blob(OFQ_KEY, q, sizeof(*q), &got) == ESP_OK && got == sizeof(*q) &&
-        q->magic == OFQ_MAGIC && q->n <= SG_OUTFILE_MAX) {
+    bool ok = q && smp_storage_load_blob(OFQ_KEY, q, sizeof(*q), &got) == ESP_OK;
+    if (ok && got == sizeof(ofq_v1_t) && q->magic == OFQ_MAGIC_V1) {
+        /* Phone 24d: the queue of an older firmware: its names (64 bytes) into
+         * the new records; stored as OFQ2 with the next change */
+        ofq_v1_t *o = malloc(sizeof(*o));
+        if (o) {
+            memcpy(o, q, sizeof(*o));
+            memset(q, 0, sizeof(*q));
+            q->magic = OFQ_MAGIC;
+            q->n = o->n <= SG_OUTFILE_MAX ? o->n : 0;
+            for (int i = 0; i < q->n; i++) {
+                const ofq_rec_v1_t *a = &o->r[i];
+                ofq_rec_t *b = &q->r[i];
+                b->slot = a->slot;
+                b->state = a->state;
+                b->plan = a->plan;
+                b->ftype = a->ftype;
+                b->categories = a->categories;
+                b->kind = a->kind;
+                b->flags = a->flags;
+                b->parts_sent = a->parts_sent;
+                b->item = a->item;
+                b->duration = a->duration;
+                b->size = a->size;
+                b->ts = a->ts;
+                memcpy(b->msg_id, a->msg_id, sizeof(b->msg_id));
+                memcpy(b->name, a->name, OFQ_NAME_V1);
+                b->name[OFQ_NAME_V1 - 1] = '\0';
+            }
+            got = sizeof(*q);
+            sodium_memzero(o, sizeof(*o));
+            free(o);
+        }
+    }
+    if (ok && got == sizeof(*q) && q->magic == OFQ_MAGIC && q->n <= SG_OUTFILE_MAX) {
         lock();
         for (int i = 0; i < q->n; i++) {
             job_t *j = &s_jobs[i];
@@ -596,7 +681,25 @@ void sg_outfile_load(void)
     bump();
 }
 
-/* the chat line of a queued file: an outgoing file record, pending */
+/* the record of a file (sg_info_int.h); with its send record once it went */
+static void file_record(history_message_t *m, const char *name, uint64_t size, uint8_t kind, int32_t duration,
+                        char plan, uint8_t mark, uint8_t cats)
+{
+    sg_info_file_t rec = {
+        .name = name,
+        .size = size,
+        .caption = "",
+        .kind = kind_type((sg_xftp_kind_t)kind),
+        .duration = duration,
+        .sent_plan = plan,
+        .sent_mark = mark,
+        .sent_categories = cats,
+    };
+    m->text_len = (uint16_t)sg_info_file_record(m->text, sizeof(m->text), &rec);
+}
+
+/* the chat line of a queued file: an outgoing file record, pending (no
+ * send record yet: nothing went) */
 static void hist_write(const job_t *j)
 {
     history_message_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
@@ -606,13 +709,7 @@ static void hist_write(const job_t *j)
     m->timestamp = j->r.ts;
     m->flags = HISTORY_FLAG_INFO | HISTORY_FLAG_INFO_REC;
     snprintf(m->msg_id, sizeof(m->msg_id), "%s", j->r.msg_id);
-    char size[24], dur[12] = "";
-    snprintf(size, sizeof(size), "%llu", (unsigned long long)j->r.size);
-    sg_xftp_kind_t k = (sg_xftp_kind_t)j->r.kind;
-    if (j->r.duration >= 0 && (k == SG_XFTP_KIND_VOICE || k == SG_XFTP_KIND_VIDEO))
-        snprintf(dur, sizeof(dur), "%ld", (long)j->r.duration);
-    int n = snprintf(m->text, sizeof(m->text), "F\x1f%s\x1f%s\x1f\x1f%s\x1f%s", j->r.name, size, kind_type(k), dur);
-    m->text_len = (uint16_t)(n > 0 && n < (int)sizeof(m->text) ? n : 0);
+    file_record(m, j->r.name, j->r.size, j->r.kind, j->r.duration, SG_INFO_SENT_NONE, 0, 0);
     smp_history_append(j->r.slot, m);
     sodium_memzero(m, sizeof(*m));
     heap_caps_free(m);
@@ -620,10 +717,13 @@ static void hist_write(const job_t *j)
 
 typedef struct {
     uint8_t status;
-    uint64_t size;          /* 0: unchanged */
+    bool rewrite;           /* the record again: the size sent and the send record */
+    uint64_t size;
     const char *name;
     uint8_t kind;
     int32_t duration;
+    char plan;              /* the send record (SG_INFO_SENT_*) */
+    uint8_t mark, cats;
 } hupd_t;
 
 static bool hist_upd(history_message_t *m, void *ctx)
@@ -631,14 +731,8 @@ static bool hist_upd(history_message_t *m, void *ctx)
     const hupd_t *u = ctx;
     bool ch = m->delivery_status != u->status;
     m->delivery_status = u->status;
-    if (u->size) {
-        char size[24], dur[12] = "";
-        snprintf(size, sizeof(size), "%llu", (unsigned long long)u->size);
-        sg_xftp_kind_t k = (sg_xftp_kind_t)u->kind;
-        if (u->duration >= 0 && (k == SG_XFTP_KIND_VOICE || k == SG_XFTP_KIND_VIDEO))
-            snprintf(dur, sizeof(dur), "%ld", (long)u->duration);
-        int n = snprintf(m->text, sizeof(m->text), "F\x1f%s\x1f%s\x1f\x1f%s\x1f%s", u->name, size, kind_type(k), dur);
-        m->text_len = (uint16_t)(n > 0 && n < (int)sizeof(m->text) ? n : 0);
+    if (u->rewrite) {
+        file_record(m, u->name, u->size, u->kind, u->duration, u->plan, u->mark, u->cats);
         ch = true;
     }
     return ch;
@@ -655,9 +749,12 @@ static bool hist_remove(history_message_t *m, void *ctx)
     return true;
 }
 
-static void hist_set(const job_t *j, uint8_t status, uint64_t size)
+/* status; sent: the record again with the size that went and the send
+ * record */
+static void hist_set(const job_t *j, uint8_t status, bool sent)
 {
-    hupd_t u = { status, size, j->r.name, j->r.kind, j->r.duration };
+    hupd_t u = { status, sent, j->sent_size, j->r.name, j->r.kind, j->r.duration,
+                 j->sent_plan, j->sent_mark, j->sent_cats };
     smp_history_update_by_id(j->r.slot, j->r.msg_id, hist_upd, &u);
 }
 
@@ -774,19 +871,19 @@ void sg_outfile_app_work(bool offline)
             unlock();
         }
         if (j->r.state == SG_OUT_FAILED && !j->hist_failed) {
-            hist_set(j, HISTORY_STATUS_FAILED, 0);
+            hist_set(j, HISTORY_STATUS_FAILED, false);
             j->hist_failed = true;
             reload[slot] = true;
             smp_notify_file_out(slot, j->r.msg_id);
             ESP_LOGW(TAG, "a file for contact [%d] failed: %s", slot, sg_xftp_strerror(j->error));
         } else if (j->r.state != SG_OUT_FAILED && j->hist_failed) {
-            hist_set(j, HISTORY_STATUS_PENDING, 0);
+            hist_set(j, HISTORY_STATUS_PENDING, false);
             j->hist_failed = false;
             reload[slot] = true;
         }
         if (j->r.state == SG_OUT_SENDING && !offline && t >= j->next_try_ms) {
             if (send_messages(j)) {
-                hist_set(j, HISTORY_STATUS_SENT, j->sent_size);
+                hist_set(j, HISTORY_STATUS_SENT, true);
                 if (sg_files_chat_link_sent(slot, j->r.msg_id, j->r.item, j->r.name, j->sent_size) != SG_FILES_OK)
                     ESP_LOGW(TAG, "the sent file's chat reference was not stored");
                 ESP_LOGI(TAG, "a file sent to contact [%d]", slot);

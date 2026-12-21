@@ -122,7 +122,7 @@ void sg_xftp_ram_free(sg_xftp_ram_t *r);
  *--------------------------------------------------------------------------*/
 
 #define SG_XFTP_RX_MAX       16      /* files kept in RAM; the oldest goes */
-#define SG_XFTP_NAME_MAX     64
+#define SG_XFTP_NAME_MAX     192     /* Phone 24d: as SG_FILES_NAME_MAX */
 #define SG_XFTP_MSGID_MAX    32
 
 typedef enum {

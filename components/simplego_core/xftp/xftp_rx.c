@@ -10,6 +10,7 @@
 #include "xftp_rx.h"
 #include "xftp_mem.h"
 #include "xftp_policy.h"
+#include "sg_name.h"
 
 #include <string.h>
 #include "sodium.h"
@@ -125,18 +126,11 @@ static bool msg_id_ok(const char *id)
     return true;
 }
 
+/* Phone 24d: kept as every file name of the core (sg_name.h): a long one
+ * loses its middle, not its extension */
 static void copy_name(char *out, size_t cap, const char *s)
 {
-    size_t n = strlen(s);
-    if (n > cap - 1) {
-        n = cap - 1;
-        while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
-    }
-    for (size_t i = 0; i < n; i++) {
-        uint8_t c = (uint8_t)s[i];
-        out[i] = (c < 0x20 || c == 0x7f || c == '/' || c == '\\') ? '_' : (char)c;
-    }
-    out[n] = '\0';
+    sg_name_fit(out, cap, s, true);
 }
 
 /* the data URI of a preview: "data:image/jpg;base64," or ".../png;..."

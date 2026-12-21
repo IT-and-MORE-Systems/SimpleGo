@@ -616,6 +616,7 @@ static void wipe_async(void *arg)
     ui_settings_wipe();
     ui_security_wipe();             /* Phone 19e: a new identity's watcher */
     ui_files_wipe();                /* Phone 18: the picture the viewer showed */
+    ui_reader_wipe();               /* Phone 24d: the long message read in full */
     ui_fileserver_wipe();           /* the file the warning was about */
     ui_vault_files_wipe();          /* the vault pages' selection and names */
     ui_dock_mute_forget();          /* Phone 19: the phone connects again after the unlock */

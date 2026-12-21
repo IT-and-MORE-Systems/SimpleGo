@@ -97,6 +97,7 @@ struct rich {
     const lv_font_t *font[F_N];
     canvas_t canvas[CANVAS_MAX];
     int n_canvas;
+    bool cut;                   /* Phone 24d: less shown than the text */
 };
 
 /* a piece of a span without a place to break inside */
@@ -119,6 +120,7 @@ typedef struct {
     char *tmp;
     size_t tmp_cap;
     size_t shown;               /* bytes of the message's text taken */
+    size_t show_max;            /* Phone 24d: the most shown (cfg.show_max, else SHOW_MAX) */
     int32_t used;               /* the widest right edge on canvas 0 */
     uint8_t canvas, opa;
     bool full, oom;
@@ -182,8 +184,8 @@ static str_t span_text(lay_t *l, int i)
     if (!l->full) {
         size_t n = s->len;
         bool cut = false;
-        if (l->shown + n > SHOW_MAX) {
-            n = SHOW_MAX - l->shown;
+        if (l->shown + n > l->show_max) {
+            n = l->show_max - l->shown;
             while (n && ((uint8_t)l->d->text[s->off + n] & 0xC0) == 0x80) n--;
             cut = true;
         }
@@ -940,8 +942,12 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
     size_t n_span = (size_t)doc.n_span + 1;
     int max_spans = 1;                  /* of one block */
     for (int i = 0; i < doc.n_block; i++) max_spans = LV_MAX(max_spans, doc.block[i].n);
-    l.cap_atom = 2 * SHOW_MAX + 2 * (uint32_t)max_spans + 16;    /* a break: two */
-    l.tmp_cap = 4 * SHOW_MAX + 8;
+    /* Phone 24d: a reader shows more than a bubble; its buffers follow
+     * what it can show (never more than the text) */
+    l.show_max = cfg->show_max ? cfg->show_max : SHOW_MAX;
+    size_t sm = cfg->show_max ? LV_MIN(l.show_max, len) : SHOW_MAX;
+    l.cap_atom = 2 * (uint32_t)sm + 2 * (uint32_t)max_spans + 16;    /* a break: two */
+    l.tmp_cap = 4 * sm + 8;
     l.span = ps_alloc(n_span * sizeof(str_t));
     l.done = ps_alloc(n_span);
     l.secret = ps_alloc(n_span);
@@ -951,7 +957,7 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
     l.tmp = ps_alloc(l.tmp_cap);
     if (r) {
         r->cfg = *cfg;
-        r->text_cap = 4 * len + 8 * SHOW_MAX + 64;
+        r->text_cap = 4 * len + 8 * sm + 64;
         r->text = ps_alloc(r->text_cap);
     }
     if (r && r->text && l.span && l.done && l.secret && l.look && l.atom && l.line && l.tmp) {
@@ -968,6 +974,7 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
             int32_t w = r->n_canvas > 1 ? cfg->max_w : LV_CLAMP(1, l.used, cfg->max_w);
             for (uint32_t i = 0; i < r->n_box; i++)
                 if (r->box[i].full) r->box[i].x2 = (int16_t)LV_MAX(r->box[i].x2, w - 1);
+            r->cut = l.full;
             o = build(parent, r, w, LV_MAX(h, 1));
         }
     }
@@ -984,4 +991,15 @@ lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t
         if (failed) *failed = true;
     }
     return o;
+}
+
+bool ui_rich_cut(lv_obj_t *o)
+{
+    if (!o) return false;
+    uint32_t n = lv_obj_get_event_count(o);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_event_dsc_t *d = lv_obj_get_event_dsc(o, i);
+        if (lv_event_dsc_get_cb(d) == gone_cb) return ((const rich_t *)lv_event_dsc_get_user_data(d))->cut;
+    }
+    return false;
 }

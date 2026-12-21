@@ -1012,6 +1012,9 @@ static int32_t label_w(const char *t, const lv_font_t *f, int32_t max_w)
     return sz.x;
 }
 
+/* Phone 24d: the last cell_fill showed only the start of its text */
+static bool s_cell_cut;
+
 /* One message's words, forwarded mark, "Tap to join" and edited tag into its
  * cell; the width its content needs (without the cell's padding). */
 static int32_t cell_fill(conv_ctx_t *c, lv_obj_t *cell, const char *text, bool out, int64_t ts, uint8_t flags)
@@ -1019,6 +1022,7 @@ static int32_t cell_fill(conv_ctx_t *c, lv_obj_t *cell, const char *text, bool o
     int32_t w = 0;
     bool deleted = flags & HISTORY_FLAG_DELETED;
     lv_obj_t *blk = ui_bub_block(cell);
+    s_cell_cut = false;
     /* Phone 23b: "Forwarded" over the text */
     if ((flags & HISTORY_FLAG_FORWARDED) && !deleted) {
         lv_obj_t *f = ui_label(cell, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, ui_str(S_FORWARDED));
@@ -1068,6 +1072,7 @@ static int32_t cell_fill(conv_ctx_t *c, lv_obj_t *cell, const char *text, bool o
         /* never a secret as it was written */
         if (!rich && failed && strchr(body_txt, '#')) body_txt = "\xE2\x80\xA6";
         if (rich) {
+            s_cell_cut = ui_rich_cut(rich);
             if (card) lv_obj_set_style_margin_hor(rich, 9, 0);
             /* a press on a link or a secret still swipes and holds */
             lv_obj_add_flag(rich, LV_OBJ_FLAG_EVENT_BUBBLE);
@@ -1080,6 +1085,7 @@ static int32_t cell_fill(conv_ctx_t *c, lv_obj_t *cell, const char *text, bool o
             while (n && ((uint8_t)body_txt[n] & 0xC0) == 0x80) n--;
             snprintf(shown, sizeof(shown), "%.*s\xE2\x80\xA6", (int)n, body_txt);
             body_txt = shown;
+            s_cell_cut = !deleted;
         }
         /* emoji as Fluent images (their text images made now, before
          * the bubble moves in) */
@@ -1641,7 +1647,9 @@ static void render_rows(ui_page_t *p)
                 row = message(c, h->text, out, h->timestamp, out ? st_hist(h->delivery_status) : UI_BUB_ST_NONE,
                               h->flags, h->reactions, &x, &cell);
                 if (cell) {
+                    bool cut = s_cell_cut;
                     ui_msg_menu_attach(cell, c->idx, h);
+                    if (cut) ui_msg_menu_set_cut(cell);
                     rid_note(c, cell, h->msg_id);
                 }
                 if (!cell) continue;
@@ -2060,7 +2068,11 @@ static void send_build(ui_page_t *p)
     lv_obj_t *cell = NULL;
     lv_obj_t *row = message(c, c->send_text, true, now, UI_BUB_ST_PENDING, 0, NULL, c->send_x, &cell);
     group_close(c);
-    if (cell) ui_msg_menu_attach_new(cell, c->idx, c->send_text, now);
+    if (cell) {
+        bool cut = s_cell_cut;
+        ui_msg_menu_attach_new(cell, c->idx, c->send_text, now);
+        if (cut) ui_msg_menu_set_cut(cell);
+    }
     for (int i = 0; i < TRACK_MAX; i++) {
         if (!c->track[i].seq) {
             c->track[i].seq = c->send_seq;
@@ -2123,7 +2135,11 @@ static void test_build(ui_page_t *p)
     lv_obj_t *row = message(c, s_test_text, s_test_out, now, s_test_out ? UI_BUB_ST_PENDING : UI_BUB_ST_NONE, 0, NULL,
                             NULL, &cell);
     group_close(c);
-    if (cell) ui_msg_menu_attach_new(cell, c->idx, s_test_text, now);
+    if (cell) {
+        bool cut = s_cell_cut;
+        ui_msg_menu_attach_new(cell, c->idx, s_test_text, now);
+        if (cut) ui_msg_menu_set_cut(cell);
+    }
     scroll_bottom(c);
     in_add(c, row, s_test_out);
     s_test_row = row;

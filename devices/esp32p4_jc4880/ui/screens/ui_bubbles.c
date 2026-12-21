@@ -1361,6 +1361,11 @@ static void cell_clicked(lv_event_t *e)
     if (!p || p->def != &ui_pg_conv || ui_nav_busy()) return;
     ui_conv_rest(p);                    /* as a tap beside the bubbles: the keyboard goes */
     if (ui_msg_menu_shows()) return;
+    /* Phone 24d: a message that shows only its start opens in full */
+    if (ui_msg_menu_read(cell)) {
+        if (s_q.qr) ui_bub_quick_close_now();
+        return;
+    }
     if (s_q.qr && s_q.cell == cell) {
         if (!lv_obj_get_user_data(s_q.qr)) ui_bub_quick_close();
         else q_open(cell);              /* it was closing: it opens again */

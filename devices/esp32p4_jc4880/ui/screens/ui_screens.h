@@ -83,6 +83,11 @@ lv_obj_t *ui_file_bubble_out(lv_obj_t *list, int slot, const char *contact, cons
 bool ui_files_removed(int slot, const char *msg_id);
 void ui_files_wipe(void);
 extern const ui_page_def_t ui_pg_viewer;
+/* Phone 24d: a long message read in full (a tap on a bubble that shows
+ * only its start); the copy of its text is wiped at the lock */
+extern const ui_page_def_t ui_pg_reader;
+void ui_reader_open(int slot, bool out, int64_t ts, const char *text, size_t len, bool copy);
+void ui_reader_wipe(void);
 
 /* Phone 18 addendum (ui_fileserver.c): the warning for a file on a server
  * the profile does not know (it comes up over the conversation), its info

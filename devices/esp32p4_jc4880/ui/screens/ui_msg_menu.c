@@ -74,6 +74,7 @@ typedef struct {
     bool quotable, can_edit, can_del_all;
     char own[HISTORY_REACT_MAX];        /* the device's reactions (emoji) */
     bool file;                  /* Phone 24b: a file's message (reactions only; the file menu has the rest) */
+    bool cut;                   /* Phone 24d: the bubble shows only the start of the text */
 } msg_t;
 
 /* in the order of the menu (the Phone 23 briefing); A_REACT + i: the
@@ -978,6 +979,21 @@ void ui_msg_menu_attach(lv_obj_t *b, int slot, const history_message_t *h)
     m->can_del_all = sg_msg_can_delete_for_all(h, h->timestamp);
     memcpy(m->own, h->own_reactions, sizeof(m->own));
     m->own[sizeof(m->own) - 1] = '\0';
+}
+
+void ui_msg_menu_set_cut(lv_obj_t *b)
+{
+    msg_t *m = b ? msg_of(b) : NULL;
+    if (m) m->cut = true;
+}
+
+bool ui_msg_menu_read(lv_obj_t *b)
+{
+    msg_t *m = b ? msg_of(b) : NULL;
+    if (!m || !m->cut || !m->text || !m->len || s.menu || s.ov || s.after || s_sel.page) return false;
+    bool words = !(m->flags & HISTORY_FLAG_DELETED);
+    ui_reader_open(m->slot, m->out, m->ts, m->text, m->len, words);
+    return true;
 }
 
 void ui_msg_menu_attach_file(lv_obj_t *b, int slot, const history_message_t *h)

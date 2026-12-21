@@ -31,6 +31,15 @@ void ui_msg_menu_attach_new(lv_obj_t *b, int slot, const char *text, int64_t ts)
  *  only (the cell keeps the file's own tap and long press) */
 void ui_msg_menu_attach_file(lv_obj_t *b, int slot, const history_message_t *h);
 
+/** Phone 24d: the bubble b (attached) shows only the start of its text: a
+ *  tap opens the whole of it (ui_msg_menu_read) */
+void ui_msg_menu_set_cut(lv_obj_t *b);
+
+/** Phone 24d: a tap on bubble b: when it shows only the start of its text,
+ *  the whole text opens (ui_reader_open) and true; false otherwise (no menu
+ *  or selection may be up) */
+bool ui_msg_menu_read(lv_obj_t *b);
+
 /** Phone 24b: the eight reactions as the top card of menu (a ui_menu), for
  *  the message of cell; a tap closes the menu, then puts or takes back the
  *  reaction. Nothing when the message takes none. */

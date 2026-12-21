@@ -29,6 +29,7 @@ typedef struct {
     void (*on_reveal)(uint32_t key, uint32_t revealed, void *user);
     void (*on_link)(const char *url, void *user);
     void *user;
+    uint32_t show_max;          /* Phone 24d: bytes of the text shown; 0: a bubble's 512 */
 } ui_rich_cfg_t;
 
 /**
@@ -37,3 +38,6 @@ typedef struct {
  * memory; failed then says which.
  */
 lv_obj_t *ui_rich_create(lv_obj_t *parent, const char *text, const ui_rich_cfg_t *cfg, bool *failed);
+
+/** Phone 24d: the object shows less than its text (cut at show_max) */
+bool ui_rich_cut(lv_obj_t *o);

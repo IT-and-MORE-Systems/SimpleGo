@@ -53,11 +53,24 @@ void ui_bcache_free_all(void);
  *  them (the conversation stays as it is). */
 void ui_bcache_pause(bool paused);
 
+/* Phone 24f: the conversation's sky, as it is drawn on layer, asks which
+ * inner rows of bubbles will be copied from their pictures in this pass
+ * (the same layer, at full opacity, every tile there): up to max areas
+ * into out, each overwritten whole by its bubble's copy, so the sky leaves
+ * them out. sky: the sky's object (a sibling of the list). */
+int ui_bcache_cover(lv_layer_t *layer, lv_obj_t *sky, lv_area_t *out, int max);
+/* Phone 24f: plain: whether an image source is a narrow part of the sky
+ * (an opaque RGB888 picture the copy units copy as it is); under: the sky
+ * drawn on layer in area (a bubble foretold but not drawn from its
+ * pictures) */
+void ui_bcache_sky(bool (*plain)(const void *src), void (*under)(lv_layer_t *layer, const lv_area_t *area));
+
 /* tests: pictures used or not (A/B frame checks), and what is held */
 void ui_bcache_enable(bool on);
 void ui_bcache_report(void);
 #include "sdkconfig.h"
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 void ui_bcache_test(const char *s);     /* Phone 24e: "cap KB KEEPKB", "tall PX" */
+void ui_bcache_timing(bool reset);      /* Phone 24f: the copy units' work since the reset (logged) */
 #endif
 size_t ui_bcache_bytes(void);

@@ -92,6 +92,11 @@ void ui_bg_check(int mode);
 void ui_bg_time(uint32_t ms);
 /** Phone 19w, tests: the time a whole chat layer takes to make (logged) */
 void ui_bg_cost(void);
+#include "sdkconfig.h"
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/** Phone 24f, tests: the strips' unit's work since the reset (logged) */
+void ui_bg_timing(bool reset);
+#endif
 
 /** Test builds: the measurement over ms milliseconds (frame and layer
  *  times, the CPU share), logged */

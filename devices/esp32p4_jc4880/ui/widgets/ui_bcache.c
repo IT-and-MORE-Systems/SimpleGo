@@ -22,6 +22,24 @@
  *   to LVGL.
  * - A bubble is drawn from its pictures only on an RGB888 layer at full
  *   opacity without recolour (not while it fades or scales in).
+ * - Phone 24f: the sky under a bubble's inner rows (all but the corner
+ *   squares' rows: one run of the whole width each) is overwritten by the
+ *   copy anyway. ui_bcache_cover tells the sky, as it is drawn, which inner
+ *   rows will be copied in this pass (the same checks bc_draw makes, along
+ *   the bubble's parents); the sky leaves them out and draws the rest of
+ *   those rows as narrow parts, which the copy units copy too. Such a part
+ *   and a bubble's inner band do not overlap, so neither waits for the
+ *   other (before, each band waited for the sky's strip under it, and the
+ *   sky is one PPA copy after the other). A bubble foretold but not drawn
+ *   from its pictures has the sky drawn under it first (ui_bcache_under).
+ * - Phone 24f: the CPU copies in PSRAM at about 40 MB/s per unit (a write
+ *   first reads its cache line), the PPA about four times that. An inner
+ *   band (all its rows one run of the whole width) is marked to wait for
+ *   everything before it in its rows (its task's area: the whole rows);
+ *   its rows from a multiple of 4 to before the next (whole 128 byte cache
+ *   lines, no line shared with another row) are written back, copied by
+ *   the PPA and dropped from the cache; the rows at its ends by the CPU.
+ *   Nothing else writes those rows meanwhile (they wait for it).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -47,6 +65,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "p4_broker.h"
+#include "esp_cache.h"
+#include "driver/ppa.h"
 
 /* LVGL's own (lv_draw.c), used by its snapshot the same way */
 void lv_draw_dispatch_wait_for_request(void);
@@ -58,6 +78,10 @@ static const char *TAG = "UI_BCACHE";
 #define CAP_BYTES       (1536u * 1024u) /* all tiles together, never more */
 #define KEEP_BYTES      (1024u * 1024u) /* tiles out of the near range stay up to this */
 #include "sdkconfig.h"
+/* Phone 24f, tests: "bcache ppa 0": inner bands by the CPU; "bcache cover 0":
+ * the sky drawn whole (both 0: the drawing as before this branch) */
+static bool s_t_noppa, s_t_nocover;
+static volatile uint32_t s_tm_ppa_rows; /* Phone 24f, tests: rows the PPA copied */
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
 /* Phone 24e, tests: "bcache cap KB KEEPKB", "bcache tall PX" (bubbles taller left to LVGL; 0: none) */
 static uint32_t s_t_cap = CAP_BYTES, s_t_keep = KEEP_BYTES;
@@ -75,9 +99,14 @@ void ui_bcache_test(const char *s)
         s_t_keep = b * 1024u;
     } else if (sscanf(s, "tall %d", &t) == 1 && t >= 0) {
         s_t_tall = t;
+    } else if (sscanf(s, "cover %d", &t) == 1) {
+        s_t_nocover = t == 0;
+    } else if (sscanf(s, "ppa %d", &t) == 1) {
+        s_t_noppa = t == 0;
     }
-    ESP_LOGI(TAG, "bcache test: cap %u KB, keep %u KB, taller than %ld px left to LVGL", (unsigned)(s_t_cap / 1024),
-             (unsigned)(s_t_keep / 1024), (long)s_t_tall);
+    ESP_LOGI(TAG, "bcache test: cap %u KB, keep %u KB, taller than %ld px left to LVGL, sky beside the bubbles %s, "
+             "inner bands by the PPA %s", (unsigned)(s_t_cap / 1024), (unsigned)(s_t_keep / 1024), (long)s_t_tall,
+             s_t_nocover ? "off" : "on", s_t_noppa ? "off" : "on");
 }
 #endif
 #define TICK_MS         16
@@ -100,6 +129,10 @@ typedef struct bc_s {
     size_t bytes;
     bool bad;                           /* left to LVGL until it changes */
     bool held;                          /* ui_bcache_hold */
+    /* Phone 24f: the inner rows the sky left out in this pass (cv_layer) */
+    lv_layer_t *cv_layer;
+    lv_area_t cv_rect;
+    bool cv_hit;                        /* drawn from its pictures there */
 } bc_t;
 
 static bc_t *s_all;
@@ -112,6 +145,11 @@ static size_t s_bytes;
 static int32_t s_last_scroll;
 static uint32_t s_hits, s_miss, s_made, s_failed, s_freed;
 static int64_t s_make_us, s_make_max_us;
+/* Phone 24f: the sky's narrow parts (plain RGB888 pictures copied by the
+ * copy units) and how the sky is drawn under a bubble that was foretold */
+static bool (*s_plain)(const void *src);
+static void (*s_under)(lv_layer_t *layer, const lv_area_t *area);
+static uint32_t s_cv_marked, s_cv_lost, s_cv_under;
 
 /* ---- memory ---- */
 
@@ -248,6 +286,17 @@ static void shape_draw(bc_t *c, lv_layer_t *layer, bool squares)
         lv_draw_rect(layer, &d, &co);
         for (int j = 0; j < 2; j++)
             if (kk[j] && lv_area_is_on(&kk[j]->coords, &in)) lv_draw_rect(layer, &dk[j], &kk[j]->coords);
+        /* Phone 24f: a corner's tasks draw only in its square: what waits for
+         * them is what overlaps the square, not the whole bubble (its inner
+         * bands would wait for the sky under its last corner). The tasks
+         * with this square as their clip (finished ones may already be
+         * gone from the list: it is walked from its head, on LVGL's task) */
+        for (lv_draw_task_t *t = s_t_nocover ? NULL : layer->draw_task_head; t; t = t->next) {
+            lv_area_t ra;
+            if (t->state != LV_DRAW_TASK_STATE_FINISHED && lv_area_is_equal(&t->clip_area, &in) &&
+                lv_area_intersect(&ra, &t->_real_area, &t->clip_area))
+                t->_real_area = ra;
+        }
     }
     layer->_clip_area = clip0;
 }
@@ -367,7 +416,10 @@ typedef struct {
     lv_draw_unit_t base;
     lv_draw_task_t *volatile task_act;
     SemaphoreHandle_t go, done;
+    ppa_client_handle_t ppa;            /* Phone 24f: inner bands */
 } bc_unit_t;
+
+#define CACHE_LINE      128             /* the PSRAM cache line */
 
 static int s_units;
 
@@ -376,6 +428,22 @@ static bc_t *bc_of_src(const void *src)
     for (bc_t *c = s_all; c; c = c->next)
         if (src == &c->img) return c;
     return NULL;
+}
+
+/* Phone 24f: a narrow part of the sky: an opaque RGB888 picture with its
+ * own stride, drawn 1:1 at full opacity onto an RGB888 layer (a plain copy) */
+static bool plain_ok(const lv_draw_task_t *t)
+{
+    const lv_draw_image_dsc_t *d = t->draw_dsc;
+    if (!s_plain || !s_plain(d->src)) return false;
+    const lv_image_dsc_t *s = d->src;
+    lv_layer_t *layer = t->target_layer;
+    return s->header.cf == LV_COLOR_FORMAT_RGB888 && layer && layer->color_format == LV_COLOR_FORMAT_RGB888 &&
+           d->opa >= LV_OPA_MAX && t->opa >= LV_OPA_MAX && d->rotation == 0 && d->scale_x == LV_SCALE_NONE &&
+           d->scale_y == LV_SCALE_NONE && d->skew_x == 0 && d->skew_y == 0 && d->recolor_opa <= LV_OPA_MIN &&
+           d->blend_mode == LV_BLEND_MODE_NORMAL && !d->bitmap_mask_src && !d->tile && !d->colorkey &&
+           d->clip_radius == 0 &&
+           lv_area_get_width(&t->area) == (int32_t)s->header.w && lv_area_get_height(&t->area) == (int32_t)s->header.h;
 }
 
 static int32_t bc_evaluate(lv_draw_unit_t *u, lv_draw_task_t *t)
@@ -392,7 +460,7 @@ static int32_t bc_evaluate(lv_draw_unit_t *u, lv_draw_task_t *t)
     }
     if (t->type != LV_DRAW_TASK_TYPE_IMAGE) return 0;
     const lv_draw_image_dsc_t *d = t->draw_dsc;
-    if (!bc_of_src(d->src)) return 0;
+    if (!bc_of_src(d->src) && !plain_ok(t)) return 0;
     if (t->preference_score > BC_SCORE) {
         t->preference_score = BC_SCORE;
         t->preferred_draw_unit_id = BC_UNIT_ID;
@@ -430,15 +498,70 @@ static int32_t bc_wait(lv_draw_unit_t *du)
 static void bc_copy(lv_draw_task_t *t)
 {
     const lv_draw_image_dsc_t *d = t->draw_dsc;
-    const bc_t *c = (const bc_t *)((const uint8_t *)d->src - offsetof(bc_t, img));
     lv_layer_t *layer = t->target_layer;
     lv_draw_buf_t *buf = layer->draw_buf;
     lv_area_t a;
     if (!lv_area_intersect(&a, &t->area, &t->clip_area) || !lv_area_intersect(&a, &a, &layer->buf_area)) return;
     uint32_t stride = buf->header.stride;
+    if (!bc_of_src(d->src)) {
+        /* Phone 24f: a narrow part of the sky, row by row */
+        const lv_image_dsc_t *s = d->src;
+        size_t n = (size_t)lv_area_get_width(&a) * 3;
+        for (int32_t y = a.y1; y <= a.y2; y++)
+            memcpy(buf->data + (size_t)(y - layer->buf_area.y1) * stride + (size_t)(a.x1 - layer->buf_area.x1) * 3,
+                   s->data + (size_t)(y - t->area.y1) * s->header.stride + (size_t)(a.x1 - t->area.x1) * 3, n);
+        return;
+    }
+    const bc_t *c = (const bc_t *)((const uint8_t *)d->src - offsetof(bc_t, img));
     /* the bubble's place: its band is t->area */
     int32_t bx = d->image_area.x1, by = d->image_area.y1, tstride = c->w * 3;
+    /* Phone 24f: an inner band (its task waits for the whole rows): the rows
+     * of whole cache lines by the PPA, within one tile */
+    int32_t m1 = a.y2 + 1, m2 = a.y2;
+    bc_unit_t *u = (bc_unit_t *)t->draw_unit;
+    if (u && u->ppa && !s_t_noppa && t->_real_area.x1 <= layer->buf_area.x1 && t->_real_area.x2 >= layer->buf_area.x2 &&
+        stride == (uint32_t)lv_area_get_width(&layer->buf_area) * 3 && !((uintptr_t)buf->data & (CACHE_LINE - 1)) &&
+        (stride * 4) % CACHE_LINE == 0) {
+        int32_t b1 = a.y1 - layer->buf_area.y1, b2 = a.y2 - layer->buf_area.y1;   /* buffer rows */
+        int32_t q1 = (b1 + 3) & ~3, q2 = ((b2 + 1) & ~3) - 1;
+        int32_t ry1 = q1 + layer->buf_area.y1 - by, ry2 = q2 + layer->buf_area.y1 - by;   /* bubble rows */
+        if (q2 >= q1 && ry1 / TILE_ROWS == ry2 / TILE_ROWS && c->tile[ry1 / TILE_ROWS]) {
+            int32_t l = LV_MAX(0, a.x1 - bx), e = LV_MIN(c->w, a.x2 - bx + 1);
+            bool full = e > l;
+            for (int32_t ry = ry1; full && ry <= ry2; ry++) full = c->run[2 * ry] == 0 && c->run[2 * ry + 1] == c->w;
+            if (full) {
+                uint8_t *dst = buf->data + (size_t)q1 * stride;
+                size_t n = (size_t)(q2 - q1 + 1) * stride;
+                esp_cache_msync(dst, n, ESP_CACHE_MSYNC_FLAG_DIR_C2M);      /* what the sky's parts wrote */
+                const uint8_t *px = c->tile[ry1 / TILE_ROWS];
+                int32_t th = LV_MIN(TILE_ROWS, c->h - (ry1 / TILE_ROWS) * TILE_ROWS);
+                ppa_blend_oper_config_t pc = {
+                    .in_bg = { .buffer = px, .pic_w = (uint32_t)c->w, .pic_h = (uint32_t)th,
+                               .block_w = (uint32_t)(e - l), .block_h = (uint32_t)(q2 - q1 + 1),
+                               .block_offset_x = (uint32_t)l, .block_offset_y = (uint32_t)(ry1 % TILE_ROWS),
+                               .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+                    .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .bg_alpha_fix_val = 0xFF,
+                    .in_fg = { .buffer = buf->data, .pic_w = buf->header.w, .pic_h = buf->header.h,
+                               .block_w = (uint32_t)(e - l), .block_h = (uint32_t)(q2 - q1 + 1),
+                               .block_offset_x = (uint32_t)(bx + l - layer->buf_area.x1), .block_offset_y = (uint32_t)q1,
+                               .blend_cm = PPA_BLEND_COLOR_MODE_A8 },
+                    .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .fg_alpha_fix_val = 0,
+                    .out = { .buffer = buf->data, .buffer_size = buf->data_size, .pic_w = buf->header.w,
+                             .pic_h = buf->header.h, .block_offset_x = (uint32_t)(bx + l - layer->buf_area.x1),
+                             .block_offset_y = (uint32_t)q1, .blend_cm = PPA_BLEND_COLOR_MODE_RGB888 },
+                    .mode = PPA_TRANS_MODE_BLOCKING,
+                };
+                if (ppa_do_blend(u->ppa, &pc) == ESP_OK) {
+                    esp_cache_msync(dst, n, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+                    s_tm_ppa_rows += (uint32_t)(q2 - q1 + 1);
+                    m1 = q1 + layer->buf_area.y1;
+                    m2 = q2 + layer->buf_area.y1;
+                }
+            }
+        }
+    }
     for (int32_t y = a.y1; y <= a.y2; y++) {
+        if (y >= m1 && y <= m2) continue;       /* by the PPA */
         int32_t ry = y - by;
         const uint8_t *px = c->tile[ry / TILE_ROWS];
         if (!px) continue;              /* checked when the task was made */
@@ -449,6 +572,36 @@ static void bc_copy(lv_draw_task_t *t)
     }
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 24f, tests: what the copy units did since ui_bcache_timing(true) */
+static volatile uint32_t s_tm_n, s_tm_us[BC_UNITS];
+static volatile uint64_t s_tm_bytes;
+static bc_unit_t *s_tm_unit[BC_UNITS];
+
+void ui_bcache_timing(bool reset)
+{
+    if (!reset) {
+        ESP_LOGI(TAG, "copy units: %lu tasks, busy %lu + %lu us, %llu KB copied (%lu rows by the PPA); inner rows "
+                 "left out by the sky: %lu, not drawn from pictures %lu, sky drawn under them %lu", (unsigned long)s_tm_n,
+                 (unsigned long)s_tm_us[0], (unsigned long)s_tm_us[1], (unsigned long long)(s_tm_bytes / 1024),
+                 (unsigned long)s_tm_ppa_rows, (unsigned long)s_cv_marked, (unsigned long)s_cv_lost,
+                 (unsigned long)s_cv_under);
+    }
+    s_tm_ppa_rows = 0;
+    s_cv_marked = s_cv_lost = s_cv_under = 0;
+    s_tm_n = 0;
+    s_tm_bytes = 0;
+    for (int i = 0; i < BC_UNITS; i++) s_tm_us[i] = 0;
+}
+
+static size_t copy_bytes(lv_draw_task_t *t)
+{
+    lv_area_t a;
+    if (!lv_area_intersect(&a, &t->area, &t->clip_area)) return 0;
+    return (size_t)lv_area_get_size(&a) * 3;
+}
+#endif
+
 static void bc_task(void *arg)
 {
     bc_unit_t *u = arg;
@@ -456,7 +609,16 @@ static void bc_task(void *arg)
         xSemaphoreTake(u->go, portMAX_DELAY);
         lv_draw_task_t *t = u->task_act;
         if (!t) continue;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        int64_t tm0 = esp_timer_get_time();
+#endif
         bc_copy(t);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        int ui = u == s_tm_unit[1] ? 1 : 0;
+        s_tm_us[ui] += (uint32_t)(esp_timer_get_time() - tm0);
+        s_tm_bytes += copy_bytes(t);
+        s_tm_n++;
+#endif
         t->state = LV_DRAW_TASK_STATE_FINISHED;
         u->task_act = NULL;
         xSemaphoreGive(u->done);
@@ -475,6 +637,15 @@ static void units_init(void)
     for (int i = 0; i < BC_UNITS; i++) {
         bc_unit_t *u = lv_draw_create_unit(sizeof(bc_unit_t));
         u->base.name = "SG_BUBBLES";
+        ppa_client_config_t pcfg = { .oper_type = PPA_OPERATION_BLEND, .max_pending_trans_num = 1,
+                                     .data_burst_length = PPA_DATA_BURST_LENGTH_128 };
+        size_t f0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        if (ppa_register_client(&pcfg, &u->ppa) != ESP_OK) u->ppa = NULL;     /* Phone 24f: inner bands */
+        ESP_LOGI(TAG, "copy unit %d: PPA client %s (internal RAM %d bytes)", i, u->ppa ? "registered" : "missing",
+                 (int)(f0 - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        s_tm_unit[i] = u;
+#endif
         u->go = xSemaphoreCreateBinary();
         u->done = xSemaphoreCreateBinary();
         if (!u->go || !u->done ||
@@ -491,25 +662,44 @@ static void units_init(void)
 
 /* ---- the bubble's events ---- */
 
+/* Phone 24f: a bubble the sky left its inner rows to is not drawn from its
+ * pictures after all: the sky under them first (the same pixels as before) */
+static void not_drawn(bc_t *c, lv_layer_t *layer)
+{
+    if (c->cv_layer != layer) return;
+    lv_area_t a;
+    if (s_under && lv_area_intersect(&a, &c->cv_rect, &layer->_clip_area)) {
+        s_under(layer, &a);
+        s_cv_under++;
+    }
+    c->cv_layer = NULL;
+}
+
 static void bc_draw(lv_event_t *e)
 {
     bc_t *c = lv_event_get_user_data(e);
-    if (s_snap || s_off || !s_units || !s_list || c->bad || c->held || !c->tile) return;
     lv_layer_t *layer = lv_event_get_layer(e);
+    if (s_snap || s_off || !s_units || !s_list || c->bad || c->held || !c->tile) {
+        not_drawn(c, layer);
+        return;
+    }
     lv_obj_t *b = c->obj;
     lv_area_t co = b->coords, in;
     if (!lv_area_intersect(&in, &co, &layer->_clip_area)) return;
     if (layer->color_format != LV_COLOR_FORMAT_RGB888 || layer->opa != LV_OPA_COVER || layer->recolor.alpha ||
         lv_area_get_width(&co) != c->w || lv_area_get_height(&co) != c->h) {
         s_miss++;
+        not_drawn(c, layer);
         return;
     }
     for (int32_t i = (in.y1 - co.y1) / TILE_ROWS; i <= (in.y2 - co.y1) / TILE_ROWS; i++)
         if (!c->tile[i]) {
             s_miss++;
+            not_drawn(c, layer);
             return;
         }
     s_hits++;
+    if (c->cv_layer == layer) c->cv_hit = true;
     shape_draw(c, layer, true);
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
@@ -521,7 +711,19 @@ static void bc_draw(lv_event_t *e)
     for (int32_t y = in.y1 - LV_ABS(in.y1) % BAND_ROWS; y <= in.y2; y += BAND_ROWS) {
         lv_area_t band = { co.x1, LV_MAX(y, co.y1), co.x2, LV_MIN(y + BAND_ROWS - 1, co.y2) };
         lv_area_t part;
-        if (lv_area_intersect(&part, &band, &in)) lv_draw_image(layer, &d, &band);
+        if (!lv_area_intersect(&part, &band, &in)) continue;
+        lv_draw_image(layer, &d, &band);
+        /* Phone 24f: an inner band waits for everything before it in its rows
+         * and everything after it there waits for it: the PPA copies its rows
+         * of whole cache lines (bc_copy) */
+        if (!s_t_noppa && part.y1 >= co.y1 + c->r && part.y2 <= co.y2 - c->r && lv_area_get_height(&part) >= 4) {
+            lv_draw_task_t *tl = layer->draw_task_head;
+            while (tl && tl->next) tl = tl->next;
+            if (tl && tl->type == LV_DRAW_TASK_TYPE_IMAGE && ((lv_draw_image_dsc_t *)tl->draw_dsc)->src == &c->img) {
+                tl->_real_area.x1 = layer->buf_area.x1;
+                tl->_real_area.x2 = layer->buf_area.x2;
+            }
+        }
     }
     /* no class drawing, and no children: lv_obj_redraw skips them at a
      * layer opacity of 0, lv_obj_refr puts the opacity back after it */
@@ -666,6 +868,71 @@ static void tick(lv_timer_t *t)
         if (moving || esp_timer_get_time() >= until) break;
         if (!ok && !best->bad) break;   /* out of memory */
     }
+}
+
+/* ---- Phone 24f: the inner rows the sky may leave out ---- */
+
+/* b and its parents up to (not with) stop: drawn on the same layer at full
+ * opacity without recolour, visible; *a narrowed by the parents' clipping */
+static bool chain_ok(lv_obj_t *b, lv_obj_t *stop, lv_area_t *a)
+{
+    for (lv_obj_t *o = b; o && o != stop; o = lv_obj_get_parent(o)) {
+        if (lv_obj_is_hidden(o) || lv_obj_get_layer_type(o) != LV_LAYER_TYPE_NONE ||
+            lv_obj_get_style_opa(o, LV_PART_MAIN) < LV_OPA_MAX ||
+            lv_obj_get_style_recolor_opa(o, LV_PART_MAIN) > LV_OPA_TRANSP)
+            return false;
+        if (o == b) continue;
+        /* a parent that clips its children to round corners draws them on a
+         * layer of their own */
+        if (lv_obj_get_style_clip_corner(o, LV_PART_MAIN) && lv_obj_get_style_radius(o, LV_PART_MAIN)) return false;
+        if (!lv_obj_is_overflow_visible(o) && !lv_area_intersect(a, a, &o->coords)) return false;
+    }
+    return true;
+}
+
+int ui_bcache_cover(lv_layer_t *layer, lv_obj_t *sky, lv_area_t *out, int max)
+{
+    /* the pass before: a bubble foretold and not drawn from its pictures
+     * (counted; tests) */
+    for (bc_t *c = s_all; c; c = c->next) {
+        if (c->cv_layer && !c->cv_hit) s_cv_lost++;
+        c->cv_layer = NULL;
+        c->cv_hit = false;
+    }
+    if (s_snap || s_off || !s_units || !s_list || !layer || !sky || max <= 0) return 0;
+    if (s_t_nocover) return 0;
+    if (layer->color_format != LV_COLOR_FORMAT_RGB888 || layer->opa != LV_OPA_COVER || layer->recolor.alpha) return 0;
+    /* the bubbles' and the sky's parents above this one are the same */
+    lv_obj_t *stop = lv_obj_get_parent(sky);
+    if (!stop || lv_obj_get_parent(s_list) != stop) return 0;
+    int n = 0;
+    for (bc_t *c = s_all; c && n < max; c = c->next) {
+        if (c->bad || c->held || !c->tile) continue;
+        lv_obj_t *b = c->obj;
+        lv_area_t co = b->coords;
+        if (lv_area_get_width(&co) != c->w || lv_area_get_height(&co) != c->h) continue;
+        lv_area_t inner = { co.x1, co.y1 + c->r, co.x2, co.y2 - c->r }, a;
+        if (inner.y1 > inner.y2 || !lv_area_intersect(&a, &inner, &layer->_clip_area)) continue;
+        /* every tile bc_draw may ask for in this layer: those of the rows
+         * of the bubble in the layer's buffer (more than its clip) */
+        lv_area_t rows;
+        if (!lv_area_intersect(&rows, &co, &layer->buf_area)) continue;
+        bool tiles = true;
+        for (int32_t i = (rows.y1 - co.y1) / TILE_ROWS; tiles && i <= (rows.y2 - co.y1) / TILE_ROWS; i++)
+            tiles = c->tile[i] != NULL;
+        if (!tiles || !chain_ok(b, stop, &a)) continue;
+        c->cv_layer = layer;
+        c->cv_rect = a;
+        out[n++] = a;
+        s_cv_marked++;
+    }
+    return n;
+}
+
+void ui_bcache_sky(bool (*plain)(const void *src), void (*under)(lv_layer_t *layer, const lv_area_t *area))
+{
+    s_plain = plain;
+    s_under = under;
 }
 
 /* ---- API ---- */

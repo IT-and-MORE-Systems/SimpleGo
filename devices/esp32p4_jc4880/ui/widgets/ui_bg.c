@@ -37,6 +37,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_bg.h"
+#include "ui_bcache.h"
 #include "ui_go.h"
 #include "ui_nav.h"
 #include "ui_main.h"
@@ -71,6 +72,8 @@ static const char *TAG = "UI_BG";
 #define CHAT_QUIET_MS   400             /* a chat's light holds still so long after a touch */
 #define STRIP_ROWS      40              /* view_draw: rows per strip */
 #define STRIP_MAX       24
+#define PART_MAX        128             /* Phone 24f: a chat's strips in parts beside the bubbles */
+#define COVER_MAX       16              /* ... the bubbles' inner rows left out in one pass */
 
 #define GROUND_SKY      0x06070A        /* MainSky's dock */
 #define GROUND_AURORA   0x0A0E1C        /* the aurora: a night blue, never black */
@@ -226,6 +229,8 @@ typedef struct bg_view {
     bool dirty;                 /* a chat: changed since it was last shown */
     uint32_t seed;
     lv_image_dsc_t strips[STRIP_MAX];   /* the picture in strips (view_draw) */
+    lv_image_dsc_t *parts;              /* Phone 24f: a chat's strips around the bubbles (PART_MAX, PSRAM) */
+    int nparts;
     bool released;              /* Phone 19w: its pictures given to the broker (hidden until made again) */
     /* Phone 19w: a layer drawn in strips (the dock, a chat) keeps its picture
      * in blocks of STRIP_ROWS rows, one per strip: made again after a need,
@@ -1572,6 +1577,133 @@ void ui_bg_kick(void)
     if (s_timer && s_views) lv_timer_resume(s_timer);
 }
 
+/* ---- Phone 24f: a chat's sky beside the bubbles ----
+ * The rows of a strip are cut where a bubble's inner rows (cov) begin or
+ * end; each piece of rows is drawn where no bubble covers it: the whole
+ * width (the strips' unit, as before) or the parts beside the bubbles (the
+ * bubbles' copy units, ui_bcache_sky). Each part is a picture of its own
+ * place (its own stride), so a task's area is only that part: a bubble's
+ * inner band never waits for the sky beside it. */
+static bg_view_t *s_cover_v;            /* the chat whose sky left rows out (ui_bcache's under) */
+
+static bool part_draw(bg_view_t *v, lv_layer_t *layer, lv_obj_t *o, const lv_area_t *co, int32_t x1, int32_t y1,
+                      int32_t x2, int32_t y2, lv_opa_t opa)
+{
+    if (v->nparts >= PART_MAX) return false;
+    lv_image_dsc_t *st = &v->parts[v->nparts++];
+    int32_t w = x2 - x1 + 1, h = y2 - y1 + 1;
+    *st = v->dsc;
+    st->header.w = (uint32_t)w;
+    st->header.h = (uint32_t)h;
+    st->header.stride = (uint32_t)v->stride;
+    st->data = ROW(v, y1 - co->y1) + (size_t)(x1 - co->x1) * 3;
+    st->data_size = (uint32_t)(v->stride * (size_t)(h - 1) + (size_t)w * 3);
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = st;
+    d.base.obj = o;
+    d.opa = opa;
+    lv_area_t a = { x1, y1, x2, y2 };
+    lv_draw_image(layer, &d, &a);
+    return true;
+}
+
+/* the strip's part in (redrawn) without the inner rows in cov; false: too
+ * many parts, the caller draws the strip whole (the same pixels) */
+static bool strip_parts(bg_view_t *v, lv_layer_t *layer, lv_obj_t *o, const lv_area_t *co, const lv_area_t *in,
+                        lv_opa_t opa, const lv_area_t *cov, int ncov)
+{
+    /* the rows where what covers the strip changes */
+    int32_t cut[2 * COVER_MAX + 2];
+    int nc = 0;
+    cut[nc++] = in->y1;
+    cut[nc++] = in->y2 + 1;
+    for (int i = 0; i < ncov; i++) {
+        if (cov[i].y1 > in->y1 && cov[i].y1 <= in->y2) cut[nc++] = cov[i].y1;
+        if (cov[i].y2 + 1 > in->y1 && cov[i].y2 + 1 <= in->y2) cut[nc++] = cov[i].y2 + 1;
+    }
+    for (int i = 1; i < nc; i++)
+        for (int j = i; j > 0 && cut[j - 1] > cut[j]; j--) {
+            int32_t t = cut[j];
+            cut[j] = cut[j - 1];
+            cut[j - 1] = t;
+        }
+    for (int k = 0; k + 1 < nc; k++) {
+        int32_t y1 = cut[k], y2 = cut[k + 1] - 1;
+        if (y2 < y1) continue;
+        /* the inner rows over all of these rows, left to right */
+        lv_area_t xs[COVER_MAX];
+        int nx = 0;
+        for (int i = 0; i < ncov; i++) {
+            if (cov[i].y1 > y1 || cov[i].y2 < y2) continue;
+            int j = nx++;
+            while (j > 0 && xs[j - 1].x1 > cov[i].x1) {
+                xs[j] = xs[j - 1];
+                j--;
+            }
+            xs[j] = cov[i];
+        }
+        int32_t x = in->x1;
+        for (int i = 0; i <= nx; i++) {
+            int32_t e = i < nx ? LV_MIN(xs[i].x1 - 1, in->x2) : in->x2;
+            /* out of parts: the parts drawn so far stay (their tasks hold
+             * them), the whole strip goes over them, the same pixels */
+            if (e >= x && !part_draw(v, layer, o, co, x, y1, e, y2, opa)) return false;
+            if (i < nx) x = LV_MAX(x, xs[i].x2 + 1);
+        }
+    }
+    return true;
+}
+
+/* a new frame: the parts' places are free again (LVGL adds the tasks of all
+ * the tiles of an area before it waits for them: a part's place is not
+ * taken again within a frame) */
+static void parts_reset(lv_event_t *e)
+{
+    (void)e;
+    for (bg_view_t *v = s_views; v; v = v->next) v->nparts = 0;
+}
+
+/* a narrow part: the copy units take it (a whole-width one stays with the
+ * strips' unit) */
+static bool sky_plain(const void *src)
+{
+    for (bg_view_t *v = s_views; v; v = v->next) {
+        if (!v->parts) continue;
+        const lv_image_dsc_t *p = src;
+        if (p >= v->parts && p < v->parts + PART_MAX) return (int32_t)p->header.w != v->w;
+    }
+    return false;
+}
+
+/* a bubble foretold but not drawn from its pictures: the sky under its
+ * inner rows first (its strips, clipped to them) */
+static void sky_under(lv_layer_t *layer, const lv_area_t *area)
+{
+    bg_view_t *v = s_cover_v;
+    if (!v || !v->px) return;
+    lv_obj_t *o = v->obj;
+    lv_area_t co, clip0 = layer->_clip_area;
+    lv_obj_get_coords(o, &co);
+    lv_opa_t opa = lv_obj_get_style_image_opa(o, LV_PART_MAIN);
+    for (int n = 0, y = 0; y < v->h && n < STRIP_MAX; n++) {
+        int32_t rows = n == STRIP_MAX - 1 ? v->h - y : LV_MIN(STRIP_ROWS, v->h - y);
+        lv_area_t a = { co.x1, co.y1 + y, co.x1 + v->w - 1, co.y1 + y + rows - 1 }, in;
+        y += rows;
+        if (!lv_area_intersect(&in, &a, area) || !lv_area_intersect(&in, &in, &clip0)) continue;
+        /* a part of its own (the copy units), else the strip clipped to it */
+        if (v->parts && part_draw(v, layer, o, &co, in.x1, in.y1, in.x2, in.y2, opa)) continue;
+        layer->_clip_area = in;
+        lv_draw_image_dsc_t d;
+        lv_draw_image_dsc_init(&d);
+        d.src = &v->strips[n];
+        d.base.obj = o;
+        d.opa = lv_obj_get_style_image_opa(o, LV_PART_MAIN);
+        lv_draw_image(layer, &d, &a);
+    }
+    layer->_clip_area = clip0;
+}
+
 /* Phone 19h: a layer without corners is drawn as strips of STRIP_ROWS rows,
  * each its own draw task, instead of one picture. The PPA copies one task
  * at a time and holds LVGL's dispatch while it does; with the whole layer
@@ -1593,6 +1725,16 @@ static void view_draw(lv_event_t *e)
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t co;
     lv_obj_get_coords(o, &co);
+    lv_opa_t opa = v->nchunk ? lv_obj_get_style_image_opa(o, LV_PART_MAIN) : LV_OPA_COVER;
+    /* Phone 24f: a chat's sky leaves out the bubbles' inner rows that their
+     * copies will overwrite in this pass */
+    lv_area_t cov[COVER_MAX];
+    int ncov = 0;
+    if (v->role == ROLE_CHAT && v->nchunk && opa >= LV_OPA_MAX) {
+        if (!v->parts) v->parts = heap_caps_calloc(PART_MAX, sizeof(lv_image_dsc_t), MALLOC_CAP_SPIRAM);
+        if (v->parts) ncov = ui_bcache_cover(layer, o, cov, COVER_MAX);
+        if (ncov) s_cover_v = v;
+    }
     int n = 0;
     for (int32_t y = 0; y < v->h && n < STRIP_MAX; n++) {
         int32_t rows = n == STRIP_MAX - 1 ? v->h - y : LV_MIN(STRIP_ROWS, v->h - y);
@@ -1608,11 +1750,12 @@ static void view_draw(lv_event_t *e)
          * before it finds there is nothing to copy */
         lv_area_t in;
         if (!lv_area_intersect(&in, &a, &layer->_clip_area)) continue;
+        if (ncov && strip_parts(v, layer, o, &co, &in, opa, cov, ncov)) continue;
         lv_draw_image_dsc_t d;
         lv_draw_image_dsc_init(&d);
         d.src = st;
         d.base.obj = o;
-        if (v->nchunk) d.opa = lv_obj_get_style_image_opa(o, LV_PART_MAIN);
+        if (v->nchunk) d.opa = opa;
         lv_draw_image(layer, &d, &a);
     }
     lv_event_stop_processing(e);
@@ -1648,6 +1791,7 @@ static bool strip_src(const void *src)
     for (bg_view_t *v = s_views; v; v = v->next) {
         const lv_image_dsc_t *a = &v->strips[0];
         if (src >= (const void *)a && src < (const void *)(a + STRIP_MAX)) return true;
+        if (v->parts && src >= (const void *)v->parts && src < (const void *)(v->parts + PART_MAX)) return true;
     }
     return false;
 }
@@ -1761,6 +1905,19 @@ static void strip_copy(strip_unit_t *u, lv_draw_task_t *t)
     esp_cache_msync(dst, n, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
 }
 
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+/* Phone 24f, tests: what the strips' unit did since ui_bg_timing(true) */
+static volatile uint32_t s_tm_n, s_tm_us, s_tm_rows;
+
+void ui_bg_timing(bool reset)
+{
+    if (!reset)
+        ESP_LOGI(TAG, "strips' unit: %lu tasks, busy %lu us, %lu rows", (unsigned long)s_tm_n, (unsigned long)s_tm_us,
+                 (unsigned long)s_tm_rows);
+    s_tm_n = s_tm_us = s_tm_rows = 0;
+}
+#endif
+
 static void strip_task(void *arg)
 {
     strip_unit_t *u = arg;
@@ -1768,7 +1925,16 @@ static void strip_task(void *arg)
         xSemaphoreTake(u->go, portMAX_DELAY);
         lv_draw_task_t *t = u->task_act;
         if (!t) continue;
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        int64_t tm0 = esp_timer_get_time();
+        lv_area_t tma;
+        if (strip_lines(t, &tma)) s_tm_rows += (uint32_t)lv_area_get_height(&tma);
+#endif
         strip_copy(u, t);
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+        s_tm_us += (uint32_t)(esp_timer_get_time() - tm0);
+        s_tm_n++;
+#endif
         t->state = LV_DRAW_TASK_STATE_FINISHED;
         u->task_act = NULL;
         xSemaphoreGive(u->done);
@@ -1829,6 +1995,8 @@ static void view_deleted(lv_event_t *e)
         }
     }
     free_parts(v);
+    if (v == s_cover_v) s_cover_v = NULL;
+    if (v->parts) heap_caps_free(v->parts);
     heap_caps_free(v);
 }
 
@@ -1838,6 +2006,7 @@ static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int
     static bool hooked;
     if (!hooked) {
         lv_display_add_event_cb(lv_display_get_default(), ahead_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+        lv_display_add_event_cb(lv_display_get_default(), parts_reset, LV_EVENT_RENDER_START, NULL);  /* Phone 24f */
         p4_broker_add(&s_holder);       /* Phone 19w */
         hooked = true;
     }
@@ -1857,6 +2026,7 @@ static lv_obj_t *view_new(lv_obj_t *parent, role_t role, ui_bg_kind_t fixed, int
     lv_obj_set_hidden(v->obj, true);
     lv_obj_add_event_cb(v->obj, view_deleted, LV_EVENT_DELETE, v);
     strip_unit_init();
+    ui_bcache_sky(sky_plain, sky_under);        /* Phone 24f */
     lv_obj_add_event_cb(v->obj, view_draw, LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS, v);
     lv_obj_add_event_cb(v->obj, view_cover, LV_EVENT_COVER_CHECK, v);
     v->next = s_views;

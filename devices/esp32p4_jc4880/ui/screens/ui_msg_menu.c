@@ -888,8 +888,10 @@ static void open_menu(lv_obj_t *b)
     if (words) entry_add(menu, A_COPY, &ui_img_lr_copy_44, S_COPY, 0);
     if (words && m->out && m->can_edit && in_window(m) && ready)
         entry_add(menu, A_EDIT, &ui_img_lr_pencil_44, S_MENU_EDIT, 0);
-    /* a forward goes as a typed text does: up to the core's 255 bytes */
-    if (words && m->len < 256) entry_add(menu, A_FORWARD, &ui_img_lr_forward_44, S_MENU_FORWARD, 0);
+    /* a forward goes as a typed text does. Phone 24e: up to the core's limit as sent (SG_TEXT_MAX; the
+     * forward mark is in the message's envelope); a text over it keeps the entry and is refused, whole,
+     * with the known hint once Forward is tapped (ui_forward_open) */
+    if (words) entry_add(menu, A_FORWARD, &ui_img_lr_forward_44, S_MENU_FORWARD, 0);
     entry_add(menu, A_INFO, &ui_img_lr_info_44, S_MENU_INFO, 0);
     if (m->id[0]) {
         entry_add(menu, A_SELECT, &ui_img_lr_select_44, S_SELECT, 0);

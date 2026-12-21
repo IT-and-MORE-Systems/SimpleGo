@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/assets/simplego_hardware_banner.png" alt="SimpleGo Hardware" width="100%"></p>
+<p align="center"><img src=".github/assets/simplego_hardware_banner_devices.png" alt="SimpleGo Hardware: the SimpleGo Phone and the T-Deck Plus" width="100%"></p>
 
 <h1 align="center">SimpleGo</h1>
 
@@ -10,22 +10,72 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License"></a>
   <a href="#license"><img src="https://img.shields.io/badge/Hardware-CERN--OHL--W--2.0-green.svg" alt="Hardware License"></a>
-  <a href="docs/release-info/v0.4.0-beta.md"><img src="https://img.shields.io/badge/version-0.4.0--beta-orange.svg" alt="Version"></a>
-  <a href="#getting-started"><img src="https://img.shields.io/badge/platform-ESP32--S3-lightgrey.svg" alt="Platform"></a>
-  <a href="https://wiki.simplego.dev"><img src="https://img.shields.io/badge/docs-wiki.simplego.dev-blue.svg" alt="Documentation"></a>
+  <a href="docs/core-component.md"><img src="https://img.shields.io/badge/core-0.6.0--beta-orange.svg" alt="Core version"></a>
+  <a href="https://github.com/IT-and-MORE-Systems/SimpleGo/releases"><img src="https://img.shields.io/badge/release_files-0.4.0--beta-lightgrey.svg" alt="Latest release files"></a>
+  <a href="#hardware"><img src="https://img.shields.io/badge/platform-ESP32--S3_%7C_ESP32--P4-lightgrey.svg" alt="Platform"></a>
+  <a href="#documentation"><img src="https://img.shields.io/badge/docs-in_this_repository-blue.svg" alt="Documentation"></a>
 </p>
 
 ---
 
-## What SimpleGo Hardware is and can do now
+## What SimpleGo is now
 
-SimpleGo Hardware is a native C client for the SimpleX Messaging Protocol. It is beta software.
+SimpleGo is a native C client for the SimpleX Messaging Protocol on microcontrollers. It is beta software. One protocol core serves two devices:
 
-This firmware runs on the LilyGo T-Deck Plus, which is its development and reference device, not a supported product. The coming main device is SimpleGo Phone (ESP32-P4, repository [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone)), with its own user interface based on the SimpleGo design system.
+| Device | Chip | Role |
+|:-------|:-----|:-----|
+| **SimpleGo Phone** (board Guition JC4880P443C_I_W, 480x800 touch screen) | ESP32-P4, Wi-Fi through an ESP32-C6 | The main device in development. Firmware in [`devices/esp32p4_jc4880`](devices/esp32p4_jc4880). |
+| **LilyGo T-Deck Plus** | ESP32-S3 | Development and reference device, not a supported product. |
 
-Messages are encrypted end to end with the same protocol including the post-quantum key exchange; no Tor yet, the relay sees the device's IP address; secure boot, flash encryption and signed updates are designed but not active yet.
+Messages are encrypted end to end, including the post-quantum key exchange. The normal builds have **no Tor**: the relay sees the device's IP address. Secure boot, flash encryption and signed updates are designed but **not active**.
 
-**Today it does:**
+The release files (v0.4.0-beta) are for the T-Deck Plus only and are older than this README. The Phone and the newer core functions are built from source.
+
+---
+
+## SimpleGo Phone: what it does
+
+The Phone has its own touch interface in English and German, with an on-screen keyboard. The features below were tried on the device during development with test builds, mostly over a direct connection and against the SimpleX command line client.
+
+**Chats**
+- One-to-one chats with SimpleX, up to 128 contacts, post-quantum end-to-end encryption
+- Invite with a one-time link and QR code; join through a link that a contact sends in a message (there is no camera)
+- Delivery status (sending, sent, delivered, not sent), reactions, replies, edit and delete for everyone (own messages, within 24 hours)
+- Forward, copy, select several messages, message info, clear history
+- Contact security code with QR code and a "Verified" mark
+- SimpleX text formatting is shown; a contact's disappearing messages are removed on time (the Phone cannot set a timer itself)
+- One text message holds up to **12,000 bytes as sent** (quotes and line breaks count double). Longer text is refused, never cut. Long messages show their start, and a tap opens a full-screen reading view.
+- A chat currently shows its **last 20 messages**; there is no scrolling further back
+
+**Files and the Vault**
+- The Vault holds received files and notes, encrypted, in areas and folders (needs a microSD card)
+- Sending works from the Vault, up to 10 files at once. The largest send tried on the device was about 20 MB. There is no camera, voice recording or computer import.
+- **Metadata removal when sending is on by default** (switchable for all chats and per contact). Photos, video, MP3 and DOCX files are cleaned. PDF, HEIC and unknown types cannot be cleaned; the Phone asks before it sends them as they are.
+- Cleaning of received files is **off by default**; the Vault marks them either way
+- Every sent file keeps a send record: cleaned or not, and what the sent copy contained
+- Long file names are kept (up to 191 bytes, longer ones are shortened and keep the extension)
+- **Recovery of lost files:** after a damaged file index, and on request in Settings, the Phone brings files back into a folder "Recovered". It cannot recover files whose ledger entry is missing or unreadable, damaged file contents, or deleted messages.
+- Pictures can be viewed. Voice, audio and video playback and opening documents are not built yet.
+
+**Spaces, Dock and Apps**
+- Spaces group chats and files (up to 12, each with a name, colour and icon)
+- A Dock with a central GO button; accent colours and backgrounds
+- An **App host**: optional parts of the firmware are Apps that can be activated, deactivated and removed. Apps are compiled into the firmware; nothing is downloaded at run time. Built in: Vault and the calculator lock (active), Tor (off; see below). A store and updates are not built. A removed App cannot be reinstalled from the screen.
+- Apps can exchange their own data with a contact through App payloads (no built-in App uses this yet)
+
+**Lock and profiles**
+- The lock screen can be a working calculator: your own calculation opens the messenger, any other one just shows its result
+- Separate profiles, each opened by its own calculation
+- Automatic lock, standby and a deactivated state that stops Wi-Fi and wipes keys; the clipboard is wiped on lock
+- Limits: the Phone build does not encrypt NVS (Vault Mode is not set up for it) and has no secure boot or flash encryption. Someone who takes the device and reads its flash can try calculations offline. Read [profiles and keys](docs/security/profiles-and-keys.md) before you rely on the lock.
+
+**Not on the Phone:** groups, calls, notifications and sounds, camera or QR scanning.
+
+**Tor:** the Phone's release-style build has no Tor. A development overlay adds a Tor transport from a prebuilt archive that is **not part of this repository**, so it cannot be built from a clone.
+
+---
+
+## T-Deck Plus: what it does
 
 - One-to-one chats with current SimpleX apps, with delivery receipts
 - SMP versions 15 to 23 and SimpleX agent version 8 (6 to 8 accepted)
@@ -35,13 +85,25 @@ Messages are encrypted end to end with the same protocol including the post-quan
 - Short links: join one-time links and contact addresses, show its own invitations as short links, and join a link that a contact sends in a message
 - Shows the contact's name, edits, deletions and reactions
 
-**It does not do yet:**
+It does not receive or send files, pictures or voice messages (a line says that one arrived), and it has no groups, calls or Tor. Recent changes of the core are tried mainly on the Phone; for the T-Deck they are checked by building.
 
-- Files, pictures and voice messages (a line says that one arrived)
-- Groups and calls (calls are declined)
-- Tor
-- Disappearing messages (the timer is ignored)
-- Secure boot, flash encryption and signed updates: designed but not active. Someone who holds the device can read or change its software.
+---
+
+## Apps in their own repositories
+
+These Apps are public and built. They are standalone projects and do **not** run on a SimpleGo device yet.
+
+| App | What it does | Runs today |
+|:----|:-------------|:-----------|
+| [SimpleGo SOS Light](https://github.com/IT-and-MORE-Systems/simplego-app-sos-light) | Flashes SOS or your own Morse text on the whole screen. Light only, not an emergency call. | On a PC; ESP32-P4 planned |
+| [SimpleGo Tradecraft](https://github.com/IT-and-MORE-Systems/simplego-app-tradecraft) | An offline signal book: tap code, ground-to-air signals, Morse and more | On a PC; ESP32-P4 planned |
+| [SimpleGo Pegasus Check](https://github.com/IT-and-MORE-Systems/simplego-app-pegasus-check) | Checks iPhones and Android phones for known traces of mercenary spyware, from a laptop. Not affiliated with Amnesty International. | PC tests only, not tried on a real phone |
+
+---
+
+## The protocol core as a component
+
+The protocol core (`components/simplego_core`, version **0.6.0-beta**) is an ESP-IDF component that other repositories can pull from git, pinned to a commit or tag, for ESP32-S3 and ESP32-P4. It offers App payloads, a call to use your own relay, and settings for the connection checks (SMP PING interval and TCP keep-alive). See [docs/core-component.md](docs/core-component.md).
 
 ---
 
@@ -54,7 +116,7 @@ SimpleGo is one suite of parts that work together. Every part is open source.
 | SimpleGo Messenger | [simplego-messenger](https://github.com/IT-and-MORE-Systems/simplego-messenger) | The messenger on the phone, today on a Pixel with GrapheneOS; the iPhone app is in preparation |
 | SimpleGo Desktop | [simplego-messenger/desktop](https://github.com/IT-and-MORE-Systems/simplego-messenger/tree/main/apps/multiplatform/desktop) | The same messenger on the laptop; runs inside SimpleGo OS |
 | SimpleGo OS | [simplego-os](https://github.com/IT-and-MORE-Systems/simplego-os) | The hardened laptop system; off means encrypted |
-| SimpleGo Phone | [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone) | Our own phone with an ESP32-P4 and a touchscreen |
+| SimpleGo Phone | [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone) | Our own phone with an ESP32-P4 and a touchscreen; its firmware is in the SimpleGo repository |
 | SimpleGo Hardware | [SimpleGo](https://github.com/IT-and-MORE-Systems/SimpleGo) | The ESP32 messenger: dedicated secure communication devices |
 | SimpleGo MCU | [simplego-mcu](https://github.com/IT-and-MORE-Systems/simplego-mcu) | Control and automation on ESP32 microcontrollers |
 | SimpleGo Provisioning | [simplego-provisioning](https://github.com/IT-and-MORE-Systems/simplego-provisioning) | The admin tool: checks, prepares, activates and delivers every device of a customer, sets its options, prepares its groups and directory |
@@ -87,7 +149,7 @@ Versions up to v0.2.1-beta compared the key hash with the certificate the server
 
 ### Option 1: Release files
 
-Download from the [releases page](https://github.com/IT-and-MORE-Systems/SimpleGo/releases). Choose **Open** or **Vault** (see [Security Modes](#security-modes); read the warning before you choose Vault).
+For the T-Deck Plus only. Download from the [releases page](https://github.com/IT-and-MORE-Systems/SimpleGo/releases). Choose **Open** or **Vault** (see [Security Modes](#security-modes); read the warning before you choose Vault).
 
 | File | Flash at | Use |
 |:-----|:---------|:----|
@@ -109,6 +171,8 @@ Replace `COM6` with your port (Linux: for example `/dev/ttyACM0`).
 > **Web installer:** at the time of this release, [simplego.dev/installer](https://simplego.dev/installer) still installs v0.2.1-beta, which has the security problems fixed in v0.4.0-beta. Use the release files until the installer offers v0.4.0-beta or later.
 
 ### Option 2: Build from Source
+
+The steps below build for the T-Deck Plus. For the SimpleGo Phone see [Building for the SimpleGo Phone](#building-for-the-simplego-phone-esp32-p4).
 
 #### What you need
 
@@ -242,6 +306,24 @@ The device shows a WiFi setup screen. Select your network and enter the password
 
 ---
 
+#### Building for the SimpleGo Phone (ESP32-P4)
+
+You need the Guition JC4880P443C_I_W board (chip revision 3.01 or newer, 16 MB flash), a microSD card and **ESP-IDF 6.1.1** (not 5.5; keep the two installations apart) with the `esp32p4` target. Clone as above, then, with ESP-IDF 6.1.1 exported:
+
+```bash
+idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
+idf.py -B build-p4 -p <port> flash monitor
+```
+
+Two things are not part of this flash step:
+
+- **Wi-Fi chip firmware.** The ESP32-C6 must run esp_hosted 3.1 to match the P4. Build it once and write it as described in [`devices/esp32p4_jc4880/c6/README.md`](devices/esp32p4_jc4880/c6/README.md). The board ships with an older version.
+- **Emoji images.** They are built with `tools/gen_emoji_partition.py` and written into the `emoji` partition.
+
+This is an **Open** build: NVS is not encrypted and no eFuse is written. **Vault Mode has not been set up or tested on the Phone**; do not add the Vault overlay to a Phone build. Overlays and the Tor development build: [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md#esp32-p4-and-esp-idf-6). After the first start, join your Wi-Fi on the screen.
+
+---
+
 #### Creating Release Images
 
 To create merged binary images for distribution:
@@ -262,7 +344,7 @@ The app offset is `0x110000` (not `0x10000`). This is determined by the custom p
 
 ## Security Modes
 
-SimpleGo supports two configurations. The device's base configuration (`devices/t_deck_plus/sdkconfig.defaults`) is Open; `sdkconfig.defaults.vault` is the overlay for Vault.
+These are the two configurations of the T-Deck Plus (for the Phone see above). The device's base configuration (`devices/t_deck_plus/sdkconfig.defaults`) is Open; `sdkconfig.defaults.vault` is the overlay for Vault.
 
 | Mode | What it does |
 |:-----|:-------------|
@@ -289,26 +371,25 @@ SimpleGo ships with 21 preset SMP relay servers from three operators:
 |:---------|:-------:|:--------|
 | SimpleX Chat | 14 | Global relay network |
 | Flux | 6 | Decentralized hosting |
-| SimpleGo | 1 | Project relay at smp.simplego.dev |
+| SimpleGo | 1 | Project relay |
 
-Single active server model with radio-button selection. Switching the server starts a queue rotation that moves contacts to the new server. This path has not been tested since the move to agent version 8.
+The T-Deck chooses one active server in its settings. Switching the server starts a queue rotation that moves contacts to the new server. This path has not been tested since the move to agent version 8.
+
+The device does not use SimpleX private routing itself: it connects straight to a contact's relay. A contact who uses private routing needs their forwarding server to be able to reach your relay.
 
 ---
 
 ## Hardware
 
-**Development and reference device:** the LilyGo T-Deck Plus, not a supported product. The coming main device is SimpleGo Phone (ESP32-P4, [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone)). The SimpleX protocol is a component of its own (`components/simplego_core`) that a device uses through one header; see [docs/ADDING_NEW_DEVICE.md](docs/ADDING_NEW_DEVICE.md).
+| | SimpleGo Phone | T-Deck Plus |
+|:--|:--|:--|
+| MCU | ESP32-P4, RISC-V dual-core 400 MHz, 32 MB PSRAM | ESP32-S3, dual-core 240 MHz, 8 MB PSRAM |
+| Display | 480x800 touch | 320x240 with touch |
+| Input | Touch, on-screen keyboard | Physical QWERTY keyboard, trackball |
+| Connectivity | Wi-Fi through an ESP32-C6 | Wi-Fi 802.11 b/g/n, WPA3 |
+| Storage | MicroSD | MicroSD (AES-256-GCM encrypted) |
 
-| | |
-|:--|:--|
-| Device | LilyGo T-Deck Plus |
-| MCU | ESP32-S3, dual-core 240 MHz, 8 MB PSRAM |
-| Display | 320x240 LCD with touch |
-| Input | Physical QWERTY keyboard, trackball |
-| Connectivity | WiFi 802.11 b/g/n, WPA3 |
-| Storage | MicroSD (AES-256-GCM encrypted) |
-
-Custom PCB designs with secure elements, LoRa connectivity, physical kill switches and optional LTE are planned. They are not part of the current firmware.
+The protocol core is a component of its own that a device uses through one header; see [docs/ADDING_NEW_DEVICE.md](docs/ADDING_NEW_DEVICE.md). Custom PCB designs with secure elements, LoRa, physical kill switches and optional LTE are planned. They are not part of the current firmware.
 
 ---
 
@@ -316,13 +397,13 @@ Custom PCB designs with secure elements, LoRa connectivity, physical kill switch
 
 ```
 +---------------------------------------------------------------+
-|                     UI (LVGL, 320x240, keyboard)              |
+|  Device UI (LVGL): Phone 480x800 touch, T-Deck 320x240        |
 +---------------------------------------------------------------+
-|        Chat, contacts, history, server management             |
+|  Phone: App host, Vault files, profiles | T-Deck: app logic   |
 +---------------------------------------------------------------+
-|   SMP and agent protocol, double ratchet, TLS 1.3, crypto     |
+|  Protocol core: SMP, agent protocol, double ratchet, TLS 1.3  |
 +---------------------------------------------------------------+
-|   T-Deck Plus drivers (devices/t_deck_plus), ESP-IDF, FreeRTOS|
+|  Board drivers (devices/<board>), ESP-IDF, FreeRTOS           |
 +---------------------------------------------------------------+
 ```
 
@@ -330,24 +411,22 @@ Custom PCB designs with secure elements, LoRa connectivity, physical kill switch
 
 ```
 SimpleGo/
-+-- main/
-|   +-- core/           # FreeRTOS task architecture, frame pool
-|   +-- crypto/         # X448, AES-256-GCM, NaCl, entropy
-|   +-- hal/            # Interface headers (design, not used)
-|   +-- include/        # Shared header files
-|   +-- net/            # TLS 1.3 transport, WiFi manager
-|   +-- protocol/       # SMP protocol, Double Ratchet, handshake
-|   +-- state/          # Contact management, history, peer connections,
-|   |                   # queue rotation, server management
-|   +-- ui/             # LVGL screens, themes, custom fonts
-|   +-- util/           # Shared utilities
++-- main/               # device app component; the T-Deck's app and UI
 +-- devices/
+|   +-- esp32p4_jc4880/ # SimpleGo Phone: app, apps, board, platform, UI
 |   +-- t_deck_plus/    # LilyGo T-Deck Plus drivers
-+-- components/         # sntrup761, zstd, wolfssl (submodule, pinned 5.9.4),
-|                       # sg_mem, sg_image (libjpeg-turbo, LodePNG)
-+-- docs/               # Protocol analysis, architecture documentation
-+-- tests/              # Host tests
-+-- tools/              # Source checks
+|   +-- template/       # starting point for a new device
++-- components/
+|   +-- simplego_core/  # protocol core (own component, pinnable)
+|   +-- sg_apphost/     # the Phone's App host
+|   +-- sg_app_sdk/     # headers an App builds against
+|   +-- sg_markdown/    # message formatting
+|   +-- sg_mem/         # tracked memory
+|   +-- sg_image/       # picture decoding (libjpeg-turbo, LodePNG)
+|   +-- sntrup761/, zstd/, wolfssl/ (submodule, pinned 5.9.4)
++-- docs/               # protocol analysis, architecture documentation
++-- tests/              # host tests
++-- tools/              # generators and source checks
 +-- ost/                # SimpleGo Original Soundtrack
 ```
 
@@ -360,24 +439,21 @@ Beta software under active development.
 | Component | Status |
 |:----------|:-------|
 | Encrypted one-to-one messaging | Working |
-| Post-quantum key exchange (sntrup761) | Working |
-| Double Ratchet with X448 | Working |
+| Post-quantum key exchange (sntrup761), double ratchet with X448 | Working |
 | Multi-contact management (128 slots) | Working |
-| Delivery receipts (two checkmarks) | Working |
-| Short links and fast handshake | Working |
-| Multi-server infrastructure (21 presets) | Working |
-| Queue Rotation started by a contact | Working |
-| Queue Rotation by switching the own server | Not tested since agent version 8 |
-| WiFi manager (multi-network, WPA3) | Working |
-| Encrypted SD card storage (AES-256-GCM) | Working |
-| Screen lock (configurable timeout) | Working |
-| NVS encryption (eFuse HMAC, Vault mode) | Working |
+| Delivery receipts, short links and fast handshake | Working |
 | Relay authentication (TLS 1.3, pinned CA, session binding) | Working |
+| Multi-server infrastructure (21 presets) | Working |
+| Queue rotation started by a contact | Working |
+| Queue rotation by switching the own server | Not tested since agent version 8 |
+| Phone: Vault, sending and receiving files, metadata removal, App host, profiles and lock | Working in test builds |
+| T-Deck: encrypted SD card history, screen lock, WPA3 | Working |
+| T-Deck: NVS encryption (eFuse HMAC, Vault mode) | Working |
+| Tor | Phone development build only, not reproducible from this repository |
 | Secure boot, flash encryption, signed updates | Designed, not active |
-| Files, pictures, voice, groups, Tor | Not available |
+| Groups, calls, voice playback | Not available |
 | IoT sensor channels, remote device control | Design phase |
 | LoRa connectivity | Planned |
-| Desktop terminal (10" touchscreen) | Planned |
 
 ---
 
@@ -389,6 +465,9 @@ Beta software under active development.
 | Architecture and security model | [wiki.simplego.dev: architecture and security](https://wiki.simplego.dev/phone/firmware/architecture-and-security/) |
 | Hardware specifications | [wiki.simplego.dev/hardware](https://wiki.simplego.dev/hardware/) |
 | Release notes | [docs/release-info/](docs/release-info/) |
+| Core component | [docs/core-component.md](docs/core-component.md) |
+| Build system | [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md) |
+| Profiles and keys (Phone) | [docs/security/profiles-and-keys.md](docs/security/profiles-and-keys.md) |
 | Third-party components and licences | [docs/LEGAL.md](docs/LEGAL.md) |
 | Trademarks | [docs/TRADEMARK.md](docs/TRADEMARK.md) |
 | Contributing guidelines | [CONTRIBUTING.md](CONTRIBUTING.md) |

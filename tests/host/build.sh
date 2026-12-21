@@ -22,6 +22,9 @@
 #                 lock order, conflicts, the Dock's keys, Erase all
 # test_rx_watch   a connection that answers nothing for 60 s after a command
 #                 is lost; a slow one that answers within the limit is not
+# test_keepalive  Phone 27c: the PING only after an idle period, its bounds,
+#                 a new value while connected, a cut path found by the TCP
+#                 keep-alive (direct) or the PING (Tor)
 # test_sub_batch  SUBs of 1 to 256 queues batched into blocks, answers in any
 #                 order, ERR and MSG answers, a missing answer and its retry
 # test_timed      disappearing messages: timers start when read, only what
@@ -125,6 +128,9 @@ gcc -O1 -Wall -Wextra -I "$R/components/sg_app_sdk/include" -I "$R/components/sg
 
 # a connection whose receive direction died (smp_rx_watch.h), on a virtual clock
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/private_include" "$HERE/test_rx_watch.c" -o "$OUT/test_rx_watch"
+# Phone 27c: the PING after an idle period and the TCP keep-alive, on a virtual clock
+gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
+    -I "$HERE/stub" "$HERE/test_keepalive.c" -o "$OUT/test_keepalive"
 # Phone 19b: batched SUB (protocol/smp_sub_batch.c) against a stand-in relay
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" \
     "$R/components/simplego_core/protocol/smp_cmd.c" "$R/components/simplego_core/protocol/smp_sub_batch.c" \
@@ -348,4 +354,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info"
+echo "built: $OUT/test_keepalive $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info"

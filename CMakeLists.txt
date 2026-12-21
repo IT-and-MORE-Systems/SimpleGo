@@ -34,6 +34,19 @@ endif()
 # Project name
 project(simplex_client)
 
+# Phone 29: a warning after each build when the app fills more than 85 % of
+# its partition (both devices). The IDF's own size check only stops a build
+# that no longer fits.
+idf_build_get_property(sg_python PYTHON)
+idf_build_get_property(sg_table_bin PARTITION_TABLE_BIN_PATH)
+add_custom_target(sg_app_fill ALL
+    COMMAND ${sg_python} "${CMAKE_CURRENT_LIST_DIR}/tools/check_app_fill.py"
+            --table "${sg_table_bin}"
+            --app "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin"
+            --limit 85
+    DEPENDS gen_project_binary partition_table_bin
+    VERBATIM)
+
 # The P4 (Phone 17b): libsodium's Argon2id takes its 9 MB from the shared
 # block of sg_mem (components/sg_mem/argon2/sg_argon2_mman.h) through its
 # mmap path, built for argon2-core.c alone. The T-Deck keeps malloc.

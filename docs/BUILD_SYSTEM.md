@@ -60,6 +60,10 @@ There is one application slot and no update over the air. Until core 0.6.0-beta 
 > **Flashing only the application** (`write_flash 0x110000 ...`) leaves the old partition table on the device. An application larger than `0x1D0000` does not start with it. Write the table in the same command; it lies below `nvs` and leaves it untouched:
 > `esptool --chip esp32s3 -p <port> write_flash 0x8000 build/partition_table/partition-table.bin 0x110000 build/simplex_client.bin`
 
+## Application Size Warning
+
+After each build, `tools/check_app_fill.py` prints a warning when the application fills more than 85 % of its partition (both devices). It does not stop the build; the ESP-IDF size check does that once the image no longer fits.
+
 ## ESP32-P4 and ESP-IDF 6
 
 `devices/esp32p4_jc4880` is the firmware of the SimpleGo Phone on the Guition JC4880P443C_I_W board (ESP32-P4, chip revision 3.01 or newer, 16 MB flash, ESP32-C6 for Wi-Fi), built with ESP-IDF 6.1.1: the protocol core, the screen and touch interface, the App host, Vault files and profiles. Flash and console settings started from those tested in Phone 09.

@@ -8,9 +8,23 @@ title: Hardware
 
 SimpleGo targets three hardware tiers, each addressing a different threat model. The firmware is designed for portability -- one codebase across all tiers.
 
-## Current Platform: LilyGo T-Deck Plus
+## SimpleGo Phone (ESP32-P4)
 
-The development and alpha platform. Off-the-shelf, available for approximately EUR 50-70.
+The main device in development, beta.
+
+| Property | Value |
+|----------|-------|
+| Board | Guition JC4880P443C_I_W |
+| MCU | ESP32-P4, RISC-V dual-core 400 MHz, 16 MB flash |
+| RAM | 32 MB PSRAM |
+| Display | 480x800 touch screen |
+| Input | Touch screen with on-screen keyboard |
+| Connectivity | WiFi through an ESP32-C6 (esp_hosted) |
+| Storage | MicroSD card |
+
+## Development and Reference Device: LilyGo T-Deck Plus
+
+The development and reference platform. Off-the-shelf, available for approximately EUR 50-70.
 
 | Property | Value |
 |----------|-------|
@@ -23,6 +37,8 @@ The development and alpha platform. Off-the-shelf, available for approximately E
 | Backlight | GPIO 42, pulse-counting protocol, 16 levels |
 
 ## Three Security Tiers
+
+The tiers below are plans, not built.
 
 **Tier 1 -- DIY (EUR 100-500):** ESP32-S3 with single secure element (ATECC608B). Secure Boot v2, Flash Encryption. For developers, makers, and privacy enthusiasts.
 

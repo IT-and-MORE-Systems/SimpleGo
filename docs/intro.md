@@ -10,11 +10,11 @@ Welcome to the SimpleGo technical documentation. SimpleGo is a native C implemen
 
 ## What is SimpleGo?
 
-SimpleGo is a dedicated encrypted messaging device. No smartphone, no Android, no Linux, no baseband processor. Just an ESP32-S3 microcontroller running FreeRTOS with four independent encryption layers per message.
+SimpleGo is a dedicated encrypted messaging device. No smartphone, no Android, no Linux, no baseband processor. Just an ESP32-S3 or ESP32-P4 microcontroller running FreeRTOS with four independent encryption layers per message.
 
-**Current hardware:** LilyGo T-Deck Plus (ESP32-S3, 320x240 display, QWERTY keyboard)
+**Current hardware:** SimpleGo Phone (ESP32-P4, 480x800 touch screen) and, as development and reference device, the LilyGo T-Deck Plus (ESP32-S3, 320x240 display, QWERTY keyboard)
 
-**Current status:** Beta v0.4.0 -- encrypted one-to-one messaging tested with the current SimpleX app and command line client.
+**Current status:** beta. The latest release files are v0.4.0-beta (T-Deck Plus); the protocol core is 0.6.0-beta -- encrypted one-to-one messaging tested with the current SimpleX app and command line client.
 
 ## Documentation Sections
 

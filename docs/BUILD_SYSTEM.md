@@ -1,6 +1,6 @@
 # SimpleGo Build System
 
-SimpleGo builds with an unchanged ESP-IDF 5.5.x (tested with 5.5.6) for the T-Deck Plus. The protocol core also builds with ESP-IDF 6.1 (tested with 6.1.1) for the ESP32-P4; see [ESP32-P4 and ESP-IDF 6](#esp32-p4-and-esp-idf-6).
+SimpleGo builds with an unchanged ESP-IDF 5.5.x (tested with 5.5.6) for the T-Deck Plus. The SimpleGo Phone firmware for the ESP32-P4 builds with ESP-IDF 6.1.1; see [ESP32-P4 and ESP-IDF 6](#esp32-p4-and-esp-idf-6).
 
 ## Project Layout
 
@@ -21,9 +21,12 @@ components/
     zstd/
     sg_mem/                     # the tracked allocator (the P4 locks a profile without a restart)
     sg_image/                   # received pictures: libjpeg-turbo 3.2.1 and LodePNG (submodules), decoders only
+    sg_markdown/                # message formatting (Phone)
+    sg_apphost/                 # the Phone's App host
+    sg_app_sdk/                 # the headers an App builds against
 devices/
     t_deck_plus/                # sdkconfig.defaults, partitions.csv, device.cmake, drivers, platform
-    esp32p4_jc4880/             # ESP32-P4 bring-up: core self-test, own dependencies.lock
+    esp32p4_jc4880/             # SimpleGo Phone: app, apps, board, platform, UI, own dependencies.lock
     template/                   # starting point for a new device
 ```
 
@@ -41,13 +44,28 @@ How to add a device: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
 
 ## ESP32-P4 and ESP-IDF 6
 
-`devices/esp32p4_jc4880` builds the protocol core for the ESP32-P4 (SimpleGo Phone board, chip revision 3.x) with ESP-IDF 6.1.1 and runs `simplego_core_selftest()` at boot: version, crypto known answers, X448, Ed25519, sntrup761, link detection. It has no UI, no network and no storage yet; chip, flash, PSRAM, cache and console settings are those tested in Phone 09.
+`devices/esp32p4_jc4880` is the firmware of the SimpleGo Phone on the Guition JC4880P443C_I_W board (ESP32-P4, chip revision 3.01 or newer, 16 MB flash, ESP32-C6 for Wi-Fi), built with ESP-IDF 6.1.1: the protocol core, the screen and touch interface, the App host, Vault files and profiles. Flash and console settings started from those tested in Phone 09.
 
 ```bash
 # with ESP-IDF 6.1.1 exported
 idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
 idf.py -B build-p4 -p <port> flash monitor
 ```
+
+Optional overlays, appended with `;` after the board's defaults:
+
+| Overlay | What it does |
+|---|---|
+| `sdkconfig.defaults.vault` | encrypted NVS; burns an eFuse key, see [Editions](#editions-open-default-and-vault) |
+| `devices/esp32p4_jc4880/sdkconfig.defaults.xip` | code and constants in PSRAM; costs about 4.3 MB of PSRAM, gains a few frames per second |
+| `devices/esp32p4_jc4880/sdkconfig.defaults.devtor` | development only: the Tor transport, see below |
+
+Two steps are not part of `idf.py flash`:
+
+- **ESP32-C6 firmware.** The P4 talks to the C6 through esp_hosted 3.1; the C6 has to run the matching co-processor firmware. Build it once and write it into the `c6_fw` partition; the P4 then updates the C6 at its next start. Steps: [`devices/esp32p4_jc4880/c6/README.md`](../devices/esp32p4_jc4880/c6/README.md).
+- **Emoji images.** The `emoji` partition (offset `0xd22000`) is built from Fluent Emoji and flag-icons with `tools/gen_emoji_partition.py` (the commands are in its header) and written with `esptool`; the images are not in the repository.
+
+**Tor overlay.** It links a prebuilt archive of the Tor transport (`devices/esp32p4_jc4880/components/simplego_tor/SOURCE.md`) that is **not in this repository**, so a clean clone cannot build it. It uses its own partition table with one large application slot (`partitions_dev_tor.csv`). Take a full flash backup before flashing it, and use it on the 16 MB development board only. The other builds contain no Tor code.
 
 The partition table sits at 0x10000 (`CONFIG_PARTITION_TABLE_OFFSET`): the 6.1.1 bootloader leaves only 2 % free below the default 0x8000, and the table cannot move later by OTA. Component versions are locked in `devices/esp32p4_jc4880/dependencies.lock` (the root `CMakeLists.txt` selects it for the ESP32-P4), so a P4 build does not rewrite the T-Deck's `dependencies.lock`.
 

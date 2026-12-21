@@ -2,7 +2,7 @@
 
 This document describes the software architecture of SimpleGo, an implementation of the SimpleX Messaging Protocol for dedicated secure communication devices.
 
-> **Status (Phone 10):** the protocol core is its own ESP-IDF component, `components/simplego_core`, with no screen or device code. A device uses it through one public header (`simplego_core.h`) and provides a small platform interface (`sg_platform.h`). The LilyGo T-Deck Plus is the supported device; `devices/template` is the starting point for a new one. The earlier HAL design (`main/hal/*.h`, never implemented) was removed. The devices, tiers and hardware further down in this document are plans unless marked otherwise.
+> **Status:** the protocol core is its own ESP-IDF component, `components/simplego_core`, with no screen or device code. A device uses it through one public header (`simplego_core.h`) and provides a small platform interface (`sg_platform.h`). Two devices are built on it: the SimpleGo Phone (ESP32-P4, `devices/esp32p4_jc4880`) and the LilyGo T-Deck Plus, the development and reference device; `devices/template` is the starting point for a new one. Other repositories can build against the core as a pinned component ([core-component.md](core-component.md)). The earlier HAL design (`main/hal/*.h`, never implemented) was removed. The devices, tiers and hardware further down in this document are plans unless marked otherwise.
 
 ---
 
@@ -109,7 +109,7 @@ components/simplego_core/
 +-- core/                   # start, tasks, events, accessors, platform calls
 +-- protocol/  state/  net/  crypto/  util/
 +-- Kconfig                 # task placement, test build switches
-+-- idf_component.yml       # libsodium
++-- idf_component.yml       # libsodium, cJSON on ESP-IDF 6, core version
 ```
 
 ### The API (`simplego_core.h`)
@@ -273,9 +273,9 @@ Receiving a message:
 | Ratchet Key Agreement | X448 | 448 bits | wolfSSL |
 | Initial Key Agreement | X25519 | 256 bits | libsodium |
 | Signing | Ed25519 | 256 bits | libsodium |
-| Symmetric Encryption | AES-256-GCM | 256 bits | mbedTLS |
-| Key Derivation | HKDF-SHA512 | 512 bits | mbedTLS |
-| Hashing | SHA-512 | 512 bits | mbedTLS |
+| Symmetric Encryption | AES-256-GCM | 256 bits | wolfCrypt |
+| Key Derivation | HKDF-SHA512 | 512 bits | libsodium |
+| Hashing | SHA-512 | 512 bits | libsodium |
 
 ### Key Hierarchy
 
@@ -399,15 +399,25 @@ devices/
 |   +-- config/device_config.h  # hardware constants and pins
 |   +-- hal_impl/               # display, LVGL port, touch, keyboard, backlight
 |   +-- platform/               # sg_platform_t (SD, bus lock, network), wifi_manager
-+-- esp32p4_jc4880/             # ESP32-P4 (SimpleGo Phone board), ESP-IDF 6.1: core self-test
++-- esp32p4_jc4880/             # SimpleGo Phone (ESP32-P4), ESP-IDF 6.1.1
 |   +-- sdkconfig.defaults, partitions.csv, device.cmake, dependencies.lock
-|   +-- app/                    # app_main: L1 cache setting, simplego_core_init, self-test
+|   +-- app/                    # app_main, events, files and sending, memory broker
+|   +-- apps/                   # the built-in Apps of the App host
+|   +-- board/, platform/       # drivers, sg_platform_t, Wi-Fi through the C6
+|   +-- ui/                     # LVGL screens, theme, fonts, strings
+|   +-- c6/                     # notes on the C6 co-processor firmware
 +-- template/                   # starting point for a new device
 ```
 
 The T-Deck's app (`main/main.c`) and UI (`main/ui/`) live in `main/`; `device.cmake` of the T-Deck adds them. A new device keeps its app in its own folder (see `devices/template/app/`). How to add one: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
 
+### SimpleGo Phone: App host and App payloads
+
+On the Phone, chats, lock, profiles, Settings and Dock belong to the host firmware. Optional parts are **Apps**, registered with the App host (`components/sg_apphost`, portable C) and written against `components/sg_app_sdk/include/sg_app.h`. Apps are compiled into the firmware; nothing is downloaded or loaded at run time. The host installs, activates, deactivates and removes them, checks conflicts and memory, and undoes a failed activation. An App can register a route for App payloads (`sg_app_payload.h`); limits are in [core-component.md](core-component.md).
+
 ### Device Comparison
+
+The table compares the T-Deck Plus with devices that are planned, not built. The built devices are the T-Deck Plus and the SimpleGo Phone (ESP32-P4, 480x800 touch screen, Wi-Fi through an ESP32-C6).
 
 | Feature | T-Deck Plus | T-Deck Pro | T-Lora Pager | SimpleGo Secure |
 |---------|-------------|------------|--------------|-----------------|
@@ -509,6 +519,8 @@ sdkconfig.defaults.vault|.test|.open   # edition overlays
 main/                           # the device app component (sources from device.cmake)
 components/simplego_core/       # the protocol core
 components/wolfssl, sntrup761, zstd
+components/sg_apphost, sg_app_sdk # the Phone's App host and App headers
+components/sg_markdown           # message formatting (Phone)
 components/sg_mem                # the tracked allocator (the P4's profile lock)
 components/sg_image              # received pictures: libjpeg-turbo, LodePNG
 devices/<board>/                # per device: defaults, partitions, device.cmake, code
@@ -523,7 +535,7 @@ The device is the Kconfig choice `SIMPLEGO_DEVICE` (`main/Kconfig.projbuild`). T
 idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults" build
 # T-Deck Plus, Vault edition
 idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
-# ESP32-P4 core self-test (ESP-IDF 6.1)
+# SimpleGo Phone, ESP32-P4 (ESP-IDF 6.1.1)
 idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
 ```
 
@@ -627,6 +639,7 @@ Tamper Event Detected
 
 | Version | Date | Changes |
 |---------|------|---------|
+| core 0.6.0-beta | December 2026 | SimpleGo Phone, App host, core as a pinned component, crypto libraries corrected |
 | 0.4.x | December 2026 | Phone 10: protocol core as a component, public API, platform interface, device selection |
 | 0.1.16 | January 2026 | Complete rewrite for HAL architecture |
 | 0.1.0 | December 2025 | Initial protocol-focused documentation |

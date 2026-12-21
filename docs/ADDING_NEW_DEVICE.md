@@ -2,7 +2,7 @@
 
 SimpleGo is one firmware repository for several devices. The SimpleX protocol (relays, agent protocol, double ratchet, contacts, history) is the protocol core, `components/simplego_core`, and is the same on every device. A device adds its start-up code, its UI and a few platform functions. This guide shows how, using `devices/template` as the starting point.
 
-> **Status:** the LilyGo T-Deck Plus (`devices/t_deck_plus`) is the supported device. `devices/esp32p4_jc4880` is the second folder: the core built for the ESP32-P4 with ESP-IDF 6.1, running its self-tests (no UI or network yet); it shows a device on another target and IDF. See [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
+> **Status:** two devices are in the repository. `devices/t_deck_plus` (LilyGo T-Deck Plus, ESP32-S3) is the development and reference device. `devices/esp32p4_jc4880` is the SimpleGo Phone (ESP32-P4, ESP-IDF 6.1.1) with its own interface and network through a C6; it shows a device on another target and IDF. See [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
 
 ---
 

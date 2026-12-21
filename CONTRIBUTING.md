@@ -38,11 +38,17 @@ This project is governed by our Code of Conduct (CODE_OF_CONDUCT.md). By partici
 |-----------|---------|
 | ESP-IDF | 5.5.x (tested with 5.5.6), unmodified |
 | Python | 3.8+ |
-| Hardware | ESP32-S3 (T-Deck recommended) |
+| Hardware | ESP32-S3 (T-Deck Plus) or ESP32-P4 (SimpleGo Phone board, ESP-IDF 6.1.1) |
 
 ### Build and Flash
 
 Run: idf.py build flash monitor -p COM5
+
+---
+
+## Keep the Documentation Current
+
+Every change that a user or a developer can see updates the README and the matching documents in the same branch.
 
 ---
 

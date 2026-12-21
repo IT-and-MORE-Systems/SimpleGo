@@ -338,7 +338,15 @@ python -m esptool --chip esp32s3 merge_bin \
   0x110000 build/simplex_client.bin
 ```
 
-The app offset is `0x110000` (not `0x10000`). This is determined by the custom partition table. Verify with `cat build/flash_args`. The update image is `build/simplex_client.bin` alone. A merged image also covers the settings partition between `0x9000` and `0x109000` and therefore erases it.
+The app offset is `0x110000` (not `0x10000`). This is determined by the custom partition table. Verify with `cat build/flash_args`. A merged image also covers the settings partition between `0x9000` and `0x109000` and therefore erases it.
+
+An update that keeps the settings writes **two** files: the partition table at `0x8000` and the application at `0x110000`. Up to v0.4.0-beta the application partition was 1.81 MB and the application alone was enough; it is 6 MB now, and a device that keeps the old table does not start a larger application. Publish both files with a release and flash them together:
+
+```bash
+python -m esptool --chip esp32s3 -p COM6 write_flash \
+  0x8000 build/partition_table/partition-table.bin \
+  0x110000 build/simplex_client.bin
+```
 
 ---
 

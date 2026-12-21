@@ -123,6 +123,34 @@ bool p4_files_take_ask(int slot, char *msg_id);
 /* "Delete from this chat" (the vault copy stays). */
 int p4_files_remove(int slot, const char *msg_id);
 
+/* ---- Phone 24e: recovery of lost files (sg_files_recover) ----
+ * Runs on the download task at a low pace: by itself after an unlock when
+ * the core says it is due (the index was started anew), or when asked in
+ * Settings > Files. A stop or the lock ends it; what came back stays, a
+ * later run goes on. Counts only, never a name. */
+
+typedef enum {
+    P4_REC_IDLE = 0,
+    P4_REC_RUNNING,
+    P4_REC_DONE,            /* ran to its end */
+    P4_REC_STOPPED,         /* "Tap to stop" */
+    P4_REC_FAILED,          /* the card, no room: a later run goes on */
+} p4_rec_state_t;
+
+typedef struct {
+    p4_rec_state_t state;
+    int total;              /* lost files of this profile to check (-1: not known yet) */
+    int checked;
+    int recovered;
+    bool automatic;         /* started by itself after the unlock */
+    uint32_t seq;           /* one more with each run that ended */
+} p4_recover_t;
+
+/* "Look for lost files" (the LVGL task): false while a run is going */
+bool p4_files_recover_start(void);
+void p4_files_recover_stop(void);
+void p4_files_recover_get(p4_recover_t *out);
+
 /* ---- pictures for the screen ---- */
 
 typedef enum {

@@ -1226,6 +1226,25 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_VP_ITEMS_1]      = { "Item", "Eintrag" },
     [S_SP_SPACES_1]     = { "Space", "Space" },
     [S_SP_FILES_1]      = { "File", "Datei" },
+    /* Phone 24e: recovery of lost files */
+    [S_FILES_CAP_VAULT] = { "IN THE VAULT", "IM TRESOR" },
+    [S_REC_TITLE]       = { "Look for lost files", "Nach verlorenen Dateien suchen" },
+    [S_REC_LINE]        = { "Brings back files of this profile that the Vault lost.",
+                            "Holt Dateien dieses Profils zurück, die der Tresor verloren hat." },
+    [S_REC_LOOKING]     = { "Looking…", "Suche läuft…" },
+    [S_REC_CHECKING]    = { "Checking %d of %d. Tap to stop.", "Prüfe %d von %d. Tippen hält an." },
+    [S_REC_NONE]        = { "No lost files found.", "Keine verlorenen Dateien gefunden." },
+    [S_REC_DONE_1]      = { "1 file recovered.", "1 Datei wiederhergestellt." },
+    [S_REC_DONE_N]      = { "%d files recovered.", "%d Dateien wiederhergestellt." },
+    [S_REC_STOPPED]     = { "Stopped. %d recovered so far.", "Angehalten. Bisher %d wiederhergestellt." },
+    [S_REC_FAILED]      = { "Not finished. Try again later.", "Nicht fertig. Versuche es später noch einmal." },
+    [S_REC_NOTE]        = { "Only files that open with this profile's key come back, into a folder “Recovered”. "
+                            "Nothing is deleted.",
+                            "Nur Dateien, die sich mit dem Schlüssel dieses Profils öffnen, kommen zurück, "
+                            "in einen Ordner „Wiederhergestellt“. Nichts wird gelöscht." },
+    [S_REC_FOLDER]      = { "Recovered", "Wiederhergestellt" },
+    [S_REC_TOAST_1]     = { "1 lost file is back in the Vault", "1 verlorene Datei ist wieder im Tresor" },
+    [S_REC_TOAST_N]     = { "%d lost files are back in the Vault", "%d verlorene Dateien sind wieder im Tresor" },
 };
 
 static const char *const s_wday[UI_LANG_COUNT][7] = {

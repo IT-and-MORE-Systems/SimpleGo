@@ -120,6 +120,10 @@ static volatile int s_bench;                /* runs asked for */
 static volatile bool s_fail_next;           /* Phone 24c: "files fail": the next download ends as failed */
 #endif
 
+/* Phone 24e: recovery of lost files (the download task runs it) */
+static volatile bool s_rec_req, s_rec_stop;
+static p4_recover_t s_rec;              /* under s_mx; seq goes on across locks */
+
 static void lock(void) { xSemaphoreTakeRecursive(s_mx, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGiveRecursive(s_mx); }
 static void changed(void) { __atomic_add_fetch(&s_gen, 1, __ATOMIC_SEQ_CST); }
@@ -1213,9 +1217,42 @@ static bool test_strip(const char *s)
     return true;
 }
 
+/* Phone 24e: the core's test hooks (test builds) */
+int sg_files_test_lose(int n);
+int sg_files_test_damage(void);
+
 bool p4_files_test_line(const char *line)
 {
     int fa = 0, fn = 0;
+    /* Phone 24e: "files lose N" (N stored files leave the index, stay on the card and in the ledger),
+     * "files damage" (the index damaged and opened again: a new one, recovery due), "files recover",
+     * "files recstop", "files recstate" */
+    if (sscanf(line, "files lose %d", &fn) == 1 && fn > 0 && fn <= 64) {
+        ESP_LOGI(TAG, "lose: %d stored file(s) left the index", sg_files_test_lose(fn));
+        changed();
+        return true;
+    }
+    if (strcmp(line, "files damage") == 0) {
+        int rc = sg_files_test_damage();
+        ESP_LOGI(TAG, "damage: index opened again (rc %d), recovery %s", rc, sg_files_recover_due() ? "due" : "not due");
+        changed();
+        return true;
+    }
+    if (strcmp(line, "files recover") == 0) {
+        ESP_LOGI(TAG, "recover: %s", p4_files_recover_start() ? "started" : "busy");
+        return true;
+    }
+    if (strcmp(line, "files recstop") == 0) {
+        p4_files_recover_stop();
+        return true;
+    }
+    if (strcmp(line, "files recstate") == 0) {
+        p4_recover_t r;
+        p4_files_recover_get(&r);
+        ESP_LOGI(TAG, "recstate: state %d, %d of %d checked, %d back, automatic %d, seq %u, due %d", r.state, r.checked,
+                 r.total, r.recovered, r.automatic, (unsigned)r.seq, sg_files_recover_due());
+        return true;
+    }
     if (sscanf(line, "files fill %d %d", &fa, &fn) == 2 && fa >= 0 && fa < SG_AREA_COUNT && fn > 0 && fn <= 200) {
         test_fill(fa, fn);
     } else if (sscanf(line, "files unfill %d", &fa) == 1 && fa >= 0 && fa < SG_AREA_COUNT) {
@@ -1291,6 +1328,82 @@ static void marks(void)
                  (long long)((esp_timer_get_time() - t0) / 1000));
 }
 
+/* ---- Phone 24e: recovery of lost files ---- */
+
+static bool rec_stop(void *ctx)
+{
+    (void)ctx;
+    vTaskDelay(1);                      /* a low pace: the card and the UI come first */
+    return !s_run || s_rec_stop;
+}
+
+static void rec_progress(const sg_files_recover_t *p, void *ctx)
+{
+    (void)ctx;
+    lock();
+    s_rec.total = p->total;
+    s_rec.checked = p->checked;
+    s_rec.recovered = p->recovered;
+    unlock();
+    changed();
+}
+
+static void recover_run(bool automatic)
+{
+    s_rec_stop = false;
+    lock();
+    s_rec.state = P4_REC_RUNNING;
+    s_rec.automatic = automatic;
+    s_rec.total = -1;
+    s_rec.checked = s_rec.recovered = 0;
+    unlock();
+    int64_t t0 = esp_timer_get_time();
+    sg_files_recover_t st;
+    int rc = sg_files_recover(ui_str(S_REC_FOLDER), rec_stop, rec_progress, NULL, &st);
+    lock();
+    s_rec.state = rc == SG_FILES_OK ? P4_REC_DONE : rc == SG_FILES_ERR_CANCELLED ? P4_REC_STOPPED : P4_REC_FAILED;
+    s_rec.total = st.total;
+    s_rec.checked = st.checked;
+    s_rec.recovered = st.recovered;
+    s_rec.seq++;
+    unlock();
+    ESP_LOGI(TAG, "recover%s: %d of %d back in %lld ms (rc %d)", automatic ? " (after the unlock)" : "", st.recovered,
+             st.total, (long long)((esp_timer_get_time() - t0) / 1000), rc);
+    changed();
+    if (st.recovered > 0) marks();      /* their marks, as for a received file */
+}
+
+bool p4_files_recover_start(void)
+{
+    if (!s_mx || !s_dl_task) return false;
+    lock();
+    bool busy = s_rec.state == P4_REC_RUNNING || s_rec_req;
+    if (!busy) {
+        s_rec_req = true;
+        s_rec.state = P4_REC_RUNNING;   /* shown at once */
+        s_rec.automatic = false;
+        s_rec.total = -1;
+        s_rec.checked = s_rec.recovered = 0;
+    }
+    unlock();
+    if (!busy) xTaskNotifyGive(s_dl_task);
+    return !busy;
+}
+
+void p4_files_recover_stop(void)
+{
+    s_rec_stop = true;
+}
+
+void p4_files_recover_get(p4_recover_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!s_mx) return;
+    lock();
+    *out = s_rec;
+    unlock();
+}
+
 static void dl_task(void *arg)
 {
     (void)arg;
@@ -1304,8 +1417,20 @@ static void dl_task(void *arg)
     }
     if (typed > 0) ESP_LOGI(TAG, "classify: %d stored file(s) typed by their bytes, %d item(s) moved", typed, moved);
     marks();
+    /* Phone 24e: the index was started anew (here or by an older firmware):
+     * what the ledger lists comes back by itself, once the unlock is done
+     * (it never takes time from the unlock itself) */
+    if (s_run && sg_files_recover_due()) {
+        for (int i = 0; i < 300 && s_run && !ui_lock_is_open(); i++) vTaskDelay(pdMS_TO_TICKS(100));
+        for (int i = 0; i < 10 && s_run; i++) vTaskDelay(pdMS_TO_TICKS(100));
+        if (s_run) recover_run(true);
+    }
     while (s_run) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+        if (s_run && s_rec_req) {
+            s_rec_req = false;
+            recover_run(false);
+        }
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
         if (s_bench > 0) {
             int n = s_bench;
@@ -2140,6 +2265,10 @@ void p4_files_start(void)
     s_ent = heap_caps_calloc(ENT_MAX, sizeof(ent_t), MALLOC_CAP_SPIRAM);
     s_pic = heap_caps_calloc(PIC_MAX, sizeof(pic_t), MALLOC_CAP_SPIRAM);
     s_slot_used = 0;
+    s_rec.state = P4_REC_IDLE;          /* Phone 24e: seq goes on (a notice is not shown twice) */
+    s_rec.total = -1;
+    s_rec.checked = s_rec.recovered = 0;
+    s_rec_req = s_rec_stop = false;
     unlock();
     sg_image_set_pause(img_pause);
     s_slot_nomem = false;               /* Phone 19u: the places come with the first bubble picture */
@@ -2216,6 +2345,11 @@ void p4_files_wipe(void)
     s_slot_used = 0;
     s_slot_open = 0;
     s_seq = 0;
+    /* Phone 24e: nothing of this profile's recovery is told to the next one */
+    s_rec.state = P4_REC_IDLE;
+    s_rec.total = -1;
+    s_rec.checked = s_rec.recovered = 0;
+    s_rec.seq++;
     unlock();
     changed();
     ESP_LOGI(TAG, "files wiped (%d picture(s) freed)", pics);

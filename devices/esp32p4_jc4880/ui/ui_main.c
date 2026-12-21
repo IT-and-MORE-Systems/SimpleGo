@@ -19,6 +19,7 @@
 #include "ui_spaces.h"
 #include "widgets/ui_statusbar.h"
 #include "p4_tor.h"
+#include "p4_files.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -485,12 +486,30 @@ static void go_show(ui_go_status_t st)
     ui_go_set_tor(ui_torstart_on() || smp_relay_transport_not_ready());
 }
 
+/* Phone 24e: a recovery that brought files back says how many, once, and
+ * only while the profile is shown */
+static void rec_notice(void)
+{
+    static uint32_t s_seen;
+    p4_recover_t r;
+    p4_files_recover_get(&r);
+    if (r.seq == s_seen || r.state == P4_REC_RUNNING) return;
+    if (!ui_lock_is_open()) return;         /* kept for when the profile shows */
+    s_seen = r.seq;
+    if (r.recovered <= 0) return;
+    char t[96];
+    snprintf(t, sizeof(t), ui_str_n(S_REC_TOAST_1, S_REC_TOAST_N, r.recovered), r.recovered);
+    ui_toast(t);
+    ESP_LOGI(TAG, "recovery notice: %d file(s)%s", r.recovered, r.automatic ? " (after the unlock)" : "");
+}
+
 static void link_tick(lv_timer_t *t)
 {
     (void)t;
     ui_go_status_t st = link_status();
     go_show(st);
     link_step(st);
+    rec_notice();
 }
 
 /* the UI starts (after the boot or an unlock): connecting until the core

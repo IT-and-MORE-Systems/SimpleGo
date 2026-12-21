@@ -110,6 +110,9 @@ void ui_lock_now(void);
 void ui_lock_deactivate(void);
 void ui_lock_standby(void);
 bool ui_lock_standby_on(void);
+/** Phone 24e: the profile is open and shown (not the calculator, not
+ *  standby): only then may a notice of the profile appear */
+bool ui_lock_is_open(void);
 /** A core event (the LVGL task): the standby hint follows the messages */
 void ui_lock_event(const sg_event_t *e);
 

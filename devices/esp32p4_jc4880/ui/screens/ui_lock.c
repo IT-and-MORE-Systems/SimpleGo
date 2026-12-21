@@ -548,6 +548,11 @@ void ui_lock_now(void)
     else ui_lock_standby();
 }
 
+bool ui_lock_is_open(void)
+{
+    return s_state == LK_OPEN;
+}
+
 bool ui_lock_standby_on(void)
 {
     return s_state == LK_STANDBY;

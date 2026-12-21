@@ -637,6 +637,9 @@ typedef enum {
     S_MENU_REACT, S_QUOTE_GONE, S_QUOTE_OPEN,
     /* Phone 24d: the singular of a count (ui_str_n) */
     S_DEL_ITEMS_1, S_DEL_FOLDER_1, S_US_HOSTS_MORE_1, S_VP_ITEMS_1, S_SP_SPACES_1, S_SP_FILES_1,
+    /* Phone 24e: recovery of lost files (Settings > Files) */
+    S_FILES_CAP_VAULT, S_REC_TITLE, S_REC_LINE, S_REC_LOOKING, S_REC_CHECKING, S_REC_NONE, S_REC_DONE_1,
+    S_REC_DONE_N, S_REC_STOPPED, S_REC_FAILED, S_REC_NOTE, S_REC_FOLDER, S_REC_TOAST_1, S_REC_TOAST_N,
     S_COUNT
 } ui_str_t;
 

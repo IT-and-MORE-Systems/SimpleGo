@@ -305,8 +305,8 @@ static bool peer_prepare_for_contact(contact_t *contact) {
     }
     peer_state.last_slot = contact_idx;
 
-    ESP_LOGI(TAG, "peer_prepare: contact [%d] -> %s:%d, queue %02x%02x%02x%02x...",
-             contact_idx, peer_state.last_host, pending_peer.port,
+    ESP_LOGI(TAG, "peer_prepare: contact [%d] -> its relay (port %d), queue %02x%02x%02x%02x...",
+             contact_idx, pending_peer.port,
              pending_peer.queue_id[0], pending_peer.queue_id[1],
              pending_peer.queue_id[2], pending_peer.queue_id[3]);
     return true;
@@ -1397,8 +1397,8 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
         return false;
     }
 
-    ESP_LOGI(TAG, "[ROT] Contact [%d] moves our send queue: %s:%d -> %s:%d",
-             idx, peer_state.last_host, pending_peer.port, host ? host : "?", port);
+    ESP_LOGI(TAG, "[ROT] Contact [%d] moves our send queue to %s relay (port %d -> %d)",
+             idx, host ? "another" : "an unknown", pending_peer.port, port);
     smp_notify_ui_status("Contact changes relay...");
 
     /* ---- Keys: reuse those of an unfinished switch to the same queue ---- */
@@ -1499,8 +1499,8 @@ bool peer_switch_send_queue(int idx, const uint8_t *payload, size_t len)
     sodium_memzero(&new_peer, sizeof(new_peer));
 
     if (saved) {
-        ESP_LOGI(TAG, "[ROT] Contact [%d] now receives our messages on %s:%d", idx,
-                 host ? host : "?", port);
+        ESP_LOGI(TAG, "[ROT] Contact [%d] now receives our messages on its new relay (port %d)", idx,
+                 port);
         smp_notify_ui_status("Contact changed relay");
     }
     return saved;

@@ -347,8 +347,8 @@ bool rotation_create_queue_for_contact(int contact_idx)
     save_contact_data(contact_idx);
 
     ESP_LOGI(TAG, "[ROT][%d] Keys generated. Queue creation requires "
-             "active TLS connection to %s:%d",
-             contact_idx, s_ctx.target_host, s_ctx.target_port);
+             "an active TLS connection to the new relay (port %d)",
+             contact_idx, s_ctx.target_port);
     ESP_LOGI(TAG, "[ROT][%d] NEW command must be sent on second TLS connection",
              contact_idx);
 
@@ -398,8 +398,8 @@ bool rotation_complete_queue_creation(int contact_idx,
     }
     save_contact_data(contact_idx);
 
-    ESP_LOGI(TAG, "[ROT][%d] Main queue created on %s. rcvId=%02x%02x... sndId=%02x%02x...",
-             contact_idx, s_ctx.target_host,
+    ESP_LOGI(TAG, "[ROT][%d] Main queue created on the new relay. rcvId=%02x%02x... sndId=%02x%02x...",
+             contact_idx,
              rd->new_rcv_id[0], rd->new_rcv_id[1],
              rd->new_snd_id[0], rd->new_snd_id[1]);
 
@@ -440,8 +440,8 @@ bool rotation_complete_rq_creation(int contact_idx,
     }
     save_contact_data(contact_idx);
 
-    ESP_LOGI(TAG, "[ROT][%d] Reply queue created on %s. rcvId=%02x%02x... sndId=%02x%02x...",
-             contact_idx, s_ctx.target_host,
+    ESP_LOGI(TAG, "[ROT][%d] Reply queue created on the new relay. rcvId=%02x%02x... sndId=%02x%02x...",
+             contact_idx,
              rd->rq_new_rcv_id[0], rd->rq_new_rcv_id[1],
              rd->rq_new_snd_id[0], rd->rq_new_snd_id[1]);
 
@@ -512,8 +512,8 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
     memcpy(&buf[p], old_rq->snd_id, old_rq->snd_id_len);
     p += old_rq->snd_id_len;
 
-    ESP_LOGI(TAG, "[ROT][%d] QADD payload: %d bytes, new reply queue on %s:%d",
-             contact_idx, p, s_ctx.target_host, s_ctx.target_port);
+    ESP_LOGI(TAG, "[ROT][%d] QADD payload: %d bytes, new reply queue on the new relay (port %d)",
+             contact_idx, p, s_ctx.target_port);
     return p;
 }
 
@@ -779,8 +779,7 @@ void rotation_mark_qtest_received(int contact_idx)
     ESP_LOGI(TAG, "+----------------------------------------+");
     ESP_LOGI(TAG, "|  [ROT][%d] ROTATION COMPLETE!           |", contact_idx);
     ESP_LOGI(TAG, "+----------------------------------------+");
-    ESP_LOGI(TAG, "  Contact migrated to %s:%d",
-             s_ctx.target_host, s_ctx.target_port);
+    ESP_LOGI(TAG, "  Contact migrated to the new relay (port %d)", s_ctx.target_port);
     ESP_LOGI(TAG, "  Progress: %d/%d contacts done",
              s_ctx.contacts_done, s_ctx.contacts_total);
 

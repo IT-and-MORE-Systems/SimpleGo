@@ -397,8 +397,9 @@ int parse_agent_message(contact_t *contact, const uint8_t *plain, int plain_len)
                                     if (smp_hosts_use(&hosts)) {
                                         peer_queue_set_hosts(&pending_peer, &hosts);
                                         ESP_LOGI(TAG, "");
-                                        ESP_LOGI(TAG, "      🖥️  Peer Server: %s:%d%s",
-                                                 smp_hosts_use(&hosts), pending_peer.port,
+                                        /* Phone 27c: the host is not logged (no relay addresses) */
+                                        ESP_LOGI(TAG, "      Peer server: a host chosen, port %d%s",
+                                                 pending_peer.port,
                                                  hosts.onion[0] ? " (also an onion host)" : "");
                                     } else {
                                         ESP_LOGW(TAG, "      Peer server: no host usable in this mode");

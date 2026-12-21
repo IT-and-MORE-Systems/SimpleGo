@@ -296,7 +296,6 @@ void print_invitation_links(const uint8_t *ca_hash, const char *host, int port) 
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "[LINK] SIMPLEX CONTACT LINKS (TEST BUILD)");
     ESP_LOGI(TAG, "------------------------------------");
-    ESP_LOGI(TAG, "Server keyHash: %s", hash_b64);
     ESP_LOGI(TAG, "");
     
     for (int i = 0; i < MAX_CONTACTS; i++) {

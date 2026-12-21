@@ -119,8 +119,8 @@ static void probe_done(void *arg)
     static const char *const txt[] = { "reachable", "not reachable", "not checked, transport not ready" };
     int r = pr->result <= SG_PROBE_NOT_READY ? (int)pr->result : (int)SG_PROBE_UNREACHABLE;
     if (pr->idx >= 0 && pr->idx < RELAY_MAX) s_relay[pr->idx] = st[r];
-    // log-ok: a relay's host is public configuration
-    ESP_LOGI(TAG, "relay %s: %s", pr->host, txt[r]);
+    /* Phone 27c: the relay's row number, not its host (no relay addresses in logs) */
+    ESP_LOGI(TAG, "relay %d: %s", pr->idx + 1, txt[r]);
     lv_free(pr);
     relays_repaint();
 }

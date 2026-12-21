@@ -107,8 +107,7 @@ static bool decode_preset(const server_preset_t *preset, smp_server_t *out) {
     int dec_len = base64url_decode(preset->fingerprint_b64,
                                    out->key_hash, sizeof(out->key_hash));
     if (dec_len != 32) {
-        ESP_LOGE(TAG, "Fingerprint decode failed for %s: got %d bytes",
-                 preset->host, dec_len);
+        ESP_LOGE(TAG, "Fingerprint decode failed for a preset server: got %d bytes", dec_len);
         return false;
     }
     return true;
@@ -272,12 +271,14 @@ void smp_servers_init(void) {
     ESP_LOGI(TAG, "=== SMP Server List (%d servers) ===", s_server_count);
     for (int i = 0; i < s_server_count; i++) {
         const char *op_name = smp_operators_get_name(s_servers[i].op);
-        // log-ok: public server host, operator name and fingerprint prefix
-        ESP_LOGI(TAG, "  [%d] %s%-24s %s  fp=%02x%02x...",
+        /* Phone 27c: no host (no relay addresses in logs); index, operator
+         * and a fingerprint prefix only */
+        // log-ok: an operator name, a port and a fingerprint prefix
+        ESP_LOGI(TAG, "  [%d] %s %-9s port %u  fp=%02x%02x...",
                  i,
                  i == s_active_index ? "*" : " ",
-                 s_servers[i].host,
                  op_name,
+                 (unsigned)s_servers[i].port,
                  s_servers[i].key_hash[0], s_servers[i].key_hash[1]);
     }
     ESP_LOGI(TAG, "  (* = active)");

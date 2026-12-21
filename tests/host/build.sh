@@ -60,7 +60,9 @@
 # test_sg_files   the encrypted file store and the vault's index: blocks,
 #                 tampering, references, folders, contacts, reopening; the
 #                 send path (Phone 18s): rule, names, cleaned stream
-#                 (content identical), nothing written to the card
+#                 (content identical), nothing written to the card; Phone
+#                 24e: the ledger and recovery (two profile keys, a damaged
+#                 index, files.nam missing, names twice, stop and lock)
 # test_entropy_sources  sntrup761, libsodium X25519 and wolfCrypt (X448,
 #                 X25519, TLS random) draw only from the installed source
 #

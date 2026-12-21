@@ -595,7 +595,8 @@ static void test_files(void)
     long bytes = 0;
     bool aligned = false;
     int nf = dir_files(&bytes, &aligned);
-    CHECK(nf == 3 && aligned, "files: one stored file for chat and vault (index, preview, picture), all 4 KB blocks");
+    CHECK(nf == 4 && aligned,
+          "files: one stored file for chat and vault (index, ledger, preview, picture), all 4 KB blocks");
 
     /* a second picture lands in the same folder, a file elsewhere */
     offer(3, "msgB", SG_XFTP_KIND_IMAGE, "IMG_2.jpg", 5000);
@@ -1589,6 +1590,352 @@ static void test_names(void)
     sg_files_close();
 }
 
+/* ---------------------------------------------------------------------
+ * Phone 24e: recovery of lost files (the ledger)
+ * ------------------------------------------------------------------- */
+
+uint64_t sg_files_test_blob(uint32_t item);
+int sg_files_test_lose(int n);
+int sg_files_test_damage(void);
+
+/* the ids the open profile's ledger lists (-1: none or not readable) */
+static int led_ids(uint64_t *ids, int cap)
+{
+    char n83[13], p[300];
+    sg_profile_file_name("files.led", n83);
+    snprintf(p, sizeof(p), "%s/%s", SG_STORE_DIR, n83);
+    long fl = fsize(p);
+    if (fl < 44) return -1;
+    uint8_t *raw = malloc((size_t)fl), *pt = malloc((size_t)fl);
+    FILE *f = fopen(p, "rb");
+    fread(raw, 1, (size_t)fl, f);
+    fclose(f);
+    size_t sl = (size_t)raw[0] | ((size_t)raw[1] << 8) | ((size_t)raw[2] << 16) | ((size_t)raw[3] << 24);
+    int n = -1;
+    if (sl >= 40 && sl <= (size_t)fl - 4 && sg_profile_file_open(n83, raw + 4, sl, pt) == 0 &&
+        memcmp(pt, "SGL1", 4) == 0) {
+        size_t pl = sl - 40, pos = 8;
+        uint32_t count = pt[4] | (pt[5] << 8) | (pt[6] << 16) | ((uint32_t)pt[7] << 24);
+        n = 0;
+        for (uint32_t i = 0; i < count && pos + 31 <= pl; i++) {
+            uint64_t id = 0;
+            for (int k = 7; k >= 0; k--) id = (id << 8) | pt[pos + (size_t)k];
+            if (n < cap) ids[n] = id;
+            n++;
+            pos += 8 + 8 + 1 + 1 + 4 + 8;
+            pos += 1 + pt[pos];
+        }
+    }
+    free(raw);
+    free(pt);
+    return n;
+}
+
+/* a ledger sealed for the open profile listing these ids (a forged one) */
+static void led_write(const uint64_t *ids, int n, const char *name)
+{
+    uint8_t pt[4096];
+    size_t pos = 0;
+    memcpy(pt, "SGL1", 4);
+    pos = 4;
+    for (int k = 0; k < 4; k++) pt[pos++] = (uint8_t)((uint32_t)n >> (8 * k));
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < 8; k++) pt[pos++] = (uint8_t)(ids[i] >> (8 * k));
+        for (int k = 0; k < 8; k++) pt[pos++] = 0;         /* size */
+        pt[pos++] = SG_XFTP_KIND_FILE;
+        pt[pos++] = 0;                                     /* type */
+        for (int k = 0; k < 4; k++) pt[pos++] = 0xff;      /* duration -1 */
+        for (int k = 0; k < 8; k++) pt[pos++] = 0;         /* added */
+        size_t nl = strlen(name);
+        pt[pos++] = (uint8_t)nl;
+        memcpy(pt + pos, name, nl);
+        pos += nl;
+    }
+    char n83[13], p[300];
+    sg_profile_file_name("files.led", n83);
+    snprintf(p, sizeof(p), "%s/%s", SG_STORE_DIR, n83);
+    static uint8_t out[8192];
+    size_t sl = pos + 40;
+    for (int k = 0; k < 4; k++) out[k] = (uint8_t)(sl >> (8 * k));
+    sg_profile_file_seal(n83, pt, pos, out + 4);
+    FILE *f = fopen(p, "wb");
+    fwrite(out, 1, 4 + sl, f);
+    fclose(f);
+}
+
+static void file_hash(uint64_t id, uint8_t h[32])
+{
+    char p[300];
+    blob_path(id, p, sizeof(p));
+    long fl = fsize(p);
+    uint8_t *b = malloc(fl > 0 ? (size_t)fl : 1);
+    FILE *f = fopen(p, "rb");
+    size_t got = f ? fread(b, 1, fl > 0 ? (size_t)fl : 0, f) : 0;
+    if (f) fclose(f);
+    crypto_hash_sha256(h, b, got);
+    free(b);
+}
+
+/* a received file of slot (auto copy on): its item; ttl > 0: a disappearing message's */
+static uint32_t rcv(int slot, const char *mid, const char *name, const uint8_t *d, size_t len, int ttl)
+{
+    sg_xftp_rx_info_t info = { 0 };
+    info.contact = slot;
+    info.kind = SG_XFTP_KIND_FILE;
+    info.size = len;
+    info.duration = -1;
+    info.ttl = ttl;
+    snprintf(info.name, sizeof(info.name), "%s", name);
+    if (sg_files_chat_offer(slot, mid, &info, DESCR, sizeof(DESCR) - 1, NULL, 0) != 0) return 0;
+    if (download(slot, mid, "Rita", d, len, false) != 0) return 0;
+    sg_files_chat_t ci;
+    return sg_files_chat_get(slot, mid, &ci) == 0 ? ci.item : 0;
+}
+
+/* the items of the area's "Recovered" folder (by flag) into v */
+static int recovered_in(sg_area_t area, sg_files_node_t *v, int cap)
+{
+    sg_files_node_t top[32];
+    int nt = sg_files_list(area, 0, top, 32);
+    for (int i = 0; i < nt && i < 32; i++) {
+        if (top[i].folder && (top[i].flags & SG_FILES_FOLDER_RECOVERED)) return sg_files_list(area, top[i].id, v, cap);
+    }
+    return 0;
+}
+
+static int all_items(void)
+{
+    int n = 0;
+    for (int a = 0; a < SG_AREA_COUNT; a++) n += a == SG_AREA_NOTES ? 0 : sg_files_count_area((sg_area_t)a);
+    return n;
+}
+
+static void prog(const sg_files_recover_t *p, void *ctx)
+{
+    int *calls = ctx;
+    (*calls)++;
+    (void)p;
+}
+
+static int s_stop_after;
+static bool stop_after(void *ctx)
+{
+    (void)ctx;
+    return s_stop_after-- <= 0;
+}
+
+static bool close_inside(void *ctx)
+{
+    int *n = ctx;
+    if (++*n == 2) sg_files_close();       /* a lock while the second file is opened */
+    return false;
+}
+
+static void test_recover(void)
+{
+    char msg[160];
+    profile(1);
+    dir_clear();
+    s_nnotes = 0;
+    CHECK(sg_files_open() == SG_FILES_OK && sg_files_recover_due(), "recover: a new index: due (no ledger yet)");
+    sg_files_recover_t st;
+    CHECK(sg_files_recover("Recovered", NULL, NULL, NULL, &st) == SG_FILES_OK && st.total == 0 &&
+              !sg_files_recover_due() && dir_files(NULL, NULL) == 0,
+          "recover: nothing to find, nothing written (an unused profile leaves nothing)");
+    /* five files: a PDF twice by name, a JPEG, a long name, a disappearing one */
+    static uint8_t pdf1[9000], pdf2[5000], jpg[30000], lng[2000], tmd[3000];
+    randombytes_buf(pdf1, sizeof(pdf1));
+    randombytes_buf(pdf2, sizeof(pdf2));
+    randombytes_buf(jpg, sizeof(jpg));
+    randombytes_buf(lng, sizeof(lng));
+    randombytes_buf(tmd, sizeof(tmd));
+    memcpy(pdf1, "%PDF-1.4\n", 9);
+    memcpy(pdf2, "%PDF-1.5\n", 9);
+    static const uint8_t jh[] = { 0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0 };
+    memcpy(jpg, jh, sizeof(jh));
+    char lname[200] = "Projektdokumentation_Gesamtfassung_mit_allen_Anh";
+    strcat(lname, "\xC3\xA4ngen_und_Tabellen_der_Abteilungen_2026.txt");      /* > 63 bytes */
+    uint32_t i1 = rcv(3, "r1", "Bericht.pdf", pdf1, sizeof(pdf1), 0);
+    uint32_t i2 = rcv(3, "r2", "Bericht.pdf", pdf2, sizeof(pdf2), 0);
+    uint32_t i3 = rcv(4, "r3", "Foto.jpg", jpg, sizeof(jpg), 0);
+    uint32_t i4 = rcv(4, "r4", lname, lng, sizeof(lng), 0);
+    uint32_t i5 = rcv(4, "r5", "Weg.txt", tmd, sizeof(tmd), 300);
+    uint32_t cp = 0;
+    CHECK(i1 && i2 && i3 && i4 && i5 && sg_files_copy(i3, 0, &cp) == 0,
+          "recover: five files received, one copied in the vault");
+    CHECK(sg_files_recover("Recovered", NULL, NULL, NULL, &st) == SG_FILES_OK && st.total == 0 && !sg_files_recover_due(),
+          "recover: a run with nothing lost ends, no longer due");
+    uint64_t lid[16];
+    int nl = led_ids(lid, 16);
+    uint64_t b1 = sg_files_test_blob(i1), b2 = sg_files_test_blob(i2), b3 = sg_files_test_blob(i3),
+             b4 = sg_files_test_blob(i4), b5 = sg_files_test_blob(i5);
+    int listed = 0, timed = 0;
+    for (int i = 0; i < nl && i < 16; i++) {
+        listed += lid[i] == b1 || lid[i] == b2 || lid[i] == b3 || lid[i] == b4;
+        timed += lid[i] == b5;
+    }
+    CHECK(nl == 4 && listed == 4 && timed == 0,
+          "recover: the ledger lists the four stored files once each (a copy shares one), not the disappearing one");
+    sg_files_close();
+    CHECK(sg_files_open() == 0 && !sg_files_recover_due(), "recover: not due after a reopen (the flag is stored)");
+
+    /* the index damaged as an older firmware finds it, and files.nam gone too */
+    int before = dir_files(NULL, NULL);
+    char nam[13], np[300];
+    sg_profile_file_name("files.nam", nam);
+    snprintf(np, sizeof(np), "%s/%s", SG_STORE_DIR, nam);
+    remove(np);
+    CHECK(sg_files_test_damage() == SG_FILES_OK && sg_files_recover_due() && all_items() == 0,
+          "recover: a damaged index is started anew: due, the vault empty");
+    uint8_t h1[32], h1b[32];
+    file_hash(b1, h1);
+    int calls = 0;
+    int rc = sg_files_recover("Recovered", NULL, prog, &calls, &st);
+    snprintf(msg, sizeof(msg), "recover: rc %d, %d of %d back, %d checked, %d progress calls", rc, st.recovered, st.total,
+             st.checked, calls);
+    CHECK(rc == SG_FILES_OK && st.total == 4 && st.recovered == 4 && st.checked == 4 && calls == 5 &&
+              !sg_files_recover_due(),
+          msg);
+    file_hash(b1, h1b);
+    CHECK(!memcmp(h1, h1b, 32), "recover: a stored file is opened, never changed");
+    sg_files_node_t v[8];
+    int nd = recovered_in(SG_AREA_DOCUMENTS, v, 8);
+    int pdfs = 0;
+    for (int i = 0; i < nd; i++) pdfs += strcmp(v[i].name, "Bericht.pdf") == 0 || strcmp(v[i].name, "Bericht (2).pdf") == 0;
+    CHECK(nd == 2 && pdfs == 2 && strcmp(v[0].name, v[1].name) != 0,
+          "recover: two of the same name in Recovered: \"Bericht.pdf\" and \"Bericht (2).pdf\"");
+    int np2 = recovered_in(SG_AREA_PHOTOS, v, 8);
+    CHECK(np2 == 1 && strcmp(v[0].name, "Foto.jpg") == 0 && v[0].ftype == SG_FT_JPEG && v[0].mark == SG_MARK_UNCHECKED,
+          "recover: the picture in Photos > Recovered, typed by its bytes, its mark read next");
+    uint8_t *b = NULL;
+    size_t bl = 0;
+    CHECK(sg_files_load(v[0].id, sizeof(jpg), &b, &bl) == 0 && bl == sizeof(jpg) && !memcmp(b, jpg, bl),
+          "recover: its content as received");
+    sg_files_free(b, bl);
+    int nf = recovered_in(SG_AREA_DOCUMENTS, v, 8) + recovered_in(SG_AREA_FILES, v, 8);
+    int whole = 0;
+    for (int a = 0; a < SG_AREA_COUNT; a++) {
+        int k = recovered_in((sg_area_t)a, v, 8);
+        for (int i = 0; i < k; i++) whole += strcmp(v[i].name, lname) == 0;
+    }
+    CHECK(whole == 1 && strlen(lname) > 63, "recover: files.nam missing: the long name back whole (from the ledger)");
+    (void)nf;
+    CHECK(sg_files_mark_pending(16) > 0 && sg_files_mark_pending(16) == 0, "recover: the usual metadata check reads them");
+    CHECK(all_items() == 4, "recover: four items back (the disappearing message's file not)");
+    CHECK(dir_files(NULL, NULL) == before, "recover: nothing deleted (the same files on the card, files.nam written again)");
+    CHECK(sg_files_recover("Recovered", NULL, NULL, NULL, &st) == SG_FILES_OK && st.total == 0 && all_items() == 4,
+          "recover: a second run finds nothing more");
+    sg_files_close();
+    CHECK(sg_files_open() == 0 && !sg_files_recover_due() && all_items() == 4, "recover: kept across a reopen");
+    {
+        char ownf[64][13], l83[13];
+        sg_profile_file_name("files.led", l83);
+        int no = sg_files_own_files(ownf, 64), has = 0;
+        for (int i = 0; i < no; i++) has += strcmp(ownf[i], l83) == 0;
+        CHECK(has == 1, "recover: the ledger is one of the profile's own files (an erase's cleanup keeps it)");
+    }
+
+    /* stopped after the first file, then a lock in the middle: what came
+     * back stays, a later run goes on, nothing twice */
+    CHECK(sg_files_test_damage() == 0 && sg_files_recover_due(), "recover: damaged again");
+    s_stop_after = 3;           /* asked before the first file and twice in it, then yes */
+    rc = sg_files_recover("Recovered", stop_after, NULL, NULL, &st);
+    CHECK(rc == SG_FILES_ERR_CANCELLED && st.recovered == 1 && sg_files_recover_due() && all_items() == 1,
+          "recover: stopped after one file: it stays, still due");
+    int n2 = 0;
+    rc = sg_files_recover("Recovered", close_inside, NULL, &n2, &st);
+    CHECK(rc == SG_FILES_ERR_CLOSED && !sg_files_ready(), "recover: a lock in the middle ends the run");
+    CHECK(sg_files_open() == 0 && sg_files_recover_due() && all_items() >= 1, "recover: due again after the unlock");
+    rc = sg_files_recover("Recovered", NULL, NULL, NULL, &st);
+    CHECK(rc == 0 && all_items() == 4 && !sg_files_recover_due(), "recover: the later run brings the rest, none twice");
+    /* the ledger gone too: nothing to find, nothing deleted */
+    char led[13], lp[300];
+    sg_profile_file_name("files.led", led);
+    snprintf(lp, sizeof(lp), "%s/%s", SG_STORE_DIR, led);
+    sg_files_close();
+    remove(lp);
+    sg_files_open();
+    before = dir_files(NULL, NULL);
+    CHECK(sg_files_test_damage() == 0 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0 && st.total == 0 &&
+              dir_files(NULL, NULL) >= before,
+          "recover: without a ledger nothing is found and nothing deleted");
+    sg_files_close();
+
+    /* two profiles: A's files are never added to B's vault and leave no trace */
+    dir_clear();
+    profile(2);                 /* "A" */
+    sg_files_open();
+    static uint8_t a1[7000], a2[4000];
+    randombytes_buf(a1, sizeof(a1));
+    randombytes_buf(a2, sizeof(a2));
+    uint32_t ai1 = rcv(1, "a1", "Geheim_A.pdf", a1, sizeof(a1), 0), ai2 = rcv(1, "a2", "Privat_A.txt", a2, sizeof(a2), 0);
+    uint64_t ab[2] = { sg_files_test_blob(ai1), sg_files_test_blob(ai2) };
+    sg_files_recover("Recovered", NULL, NULL, NULL, &st);
+    sg_files_close();
+    uint8_t ha[2][32], ha2[2][32];
+    profile(2);
+    file_hash(ab[0], ha[0]);
+    file_hash(ab[1], ha[1]);
+    profile(1);                 /* "B" */
+    sg_files_open();
+    static uint8_t bb[6000];
+    randombytes_buf(bb, sizeof(bb));
+    uint32_t bi = rcv(2, "b1", "Lab_B.txt", bb, sizeof(bb), 0);
+    uint64_t bid = sg_files_test_blob(bi);
+    sg_files_recover("Recovered", NULL, NULL, NULL, &st);
+    CHECK(sg_files_test_damage() == 0 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0 &&
+              st.total == 1 && st.recovered == 1 && all_items() == 1,
+          "two profiles: B's recovery looks at B's own lost file only");
+    /* a forged ledger in B that lists A's two files next to B's own: under
+     * B's keys their names are others (not found), and a copy of A's first
+     * file put where B would look for it does not open */
+    uint64_t forged[3] = { bid, ab[0], ab[1] };
+    sg_files_close();
+    led_write(forged, 3, "x.txt");
+    char pa[300], pb[300];
+    profile(2);
+    blob_path(ab[0], pa, sizeof(pa));
+    profile(1);
+    blob_path(ab[0], pb, sizeof(pb));
+    {
+        FILE *fi = fopen(pa, "rb"), *fo = fopen(pb, "wb");
+        int ch;
+        while (fi && fo && (ch = fgetc(fi)) != EOF) fputc(ch, fo);
+        if (fi) fclose(fi);
+        if (fo) fclose(fo);
+    }
+    uint8_t hc[32], hc2[32];
+    file_hash(ab[0], hc);
+    sg_files_open();
+    CHECK(sg_files_test_damage() == 0, "two profiles: B's index damaged");
+    rc = sg_files_recover("Recovered", NULL, NULL, NULL, &st);
+    sg_files_node_t bv[8];
+    int nb = recovered_in(SG_AREA_FILES, bv, 8) + recovered_in(SG_AREA_DOCUMENTS, bv, 8);
+    snprintf(msg, sizeof(msg), "two profiles: A's files listed in B's ledger do not open with B's keys (rc %d, %d of %d)",
+             rc, st.recovered, st.total);
+    CHECK(rc == 0 && st.total == 2 && st.recovered == 1 && all_items() == 1 && nb == 1, msg);
+    file_hash(ab[0], hc2);
+    CHECK(fsize(pb) > 0 && !memcmp(hc, hc2, 32), "two profiles: the file that did not open is left as it was");
+    uint64_t after[8];
+    int na = led_ids(after, 8), stale = 0;
+    for (int i = 0; i < na && i < 8; i++) stale += after[i] == ab[0] || after[i] == ab[1];
+    CHECK(na == 1 && after[0] == bid && stale == 0, "two profiles: B's ledger no longer lists them (no trace in B)");
+    sg_files_close();
+    profile(2);
+    file_hash(ab[0], ha2[0]);
+    file_hash(ab[1], ha2[1]);
+    CHECK(!memcmp(ha, ha2, sizeof(ha)), "two profiles: A's stored files are byte for byte as they were");
+    sg_files_open();
+    uint8_t *ab0 = NULL;
+    size_t abl = 0;
+    CHECK(!sg_files_recover_due() && all_items() == 2 && sg_files_load(ai1, sizeof(a1), &ab0, &abl) == 0 &&
+              abl == sizeof(a1) && !memcmp(ab0, a1, abl),
+          "two profiles: A's vault opens as it was");
+    sg_files_free(ab0, abl);
+    sg_files_close();
+    profile(1);
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
@@ -1598,6 +1945,7 @@ int main(void)
     test_grow();
     test_send();
     test_names();
+    test_recover();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;
 }

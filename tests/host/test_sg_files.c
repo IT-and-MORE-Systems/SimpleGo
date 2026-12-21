@@ -2058,6 +2058,39 @@ static void test_recovered_name(void)
     CHECK(sg_files_open() == 0 && sg_files_get(g.id, &raw) == 0 && strcmp(raw.name, "Gerettet") == 0 &&
               raw.flags == (SG_FILES_FOLDER_RECOVERED | SG_FILES_FOLDER_NAMED),
           "system folder: the renamed state kept across a reopen");
+    /* Phone 24f (Sascha): found by its flag, not its place: a moved folder is
+     * used where it is; a new one at the top only when there is none */
+    uint32_t shelf = 0;
+    CHECK(sg_files_folder_new(SG_AREA_DOCUMENTS, 0, "Ablage", &shelf) == 0 && sg_files_move(g.id, shelf) == 0 &&
+              sg_files_get(g.id, &raw) == 0 && raw.parent == shelf,
+          "system folder: moved into an own folder");
+    int before_in = sg_files_count_in(g.id);
+    int lost = sg_files_test_lose(8);
+    CHECK(lost >= 2 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0 && st.recovered == lost,
+          "system folder: files lost after the move and back");
+    sg_files_node_t pf_files;
+    int docs_sys = 0, top_sys = 0;
+    nt = sg_files_list(SG_AREA_DOCUMENTS, 0, top, 8);
+    for (int i = 0; i < nt; i++) top_sys += top[i].folder && (top[i].flags & SG_FILES_FOLDER_RECOVERED);
+    sg_files_node_t sub[8];
+    int ns = sg_files_list(SG_AREA_DOCUMENTS, shelf, sub, 8);
+    for (int i = 0; i < ns; i++) docs_sys += sub[i].folder && (sub[i].flags & SG_FILES_FOLDER_RECOVERED);
+    snprintf(msg, sizeof(msg), "system folder: the moved one gets the lost documents back (%d of %d), no new one at the top (%d)",
+             before_in, sg_files_count_in(g.id), top_sys);
+    CHECK(top_sys == 0 && docs_sys == 1 && before_in == 2 && sg_files_count_in(g.id) == 2 &&
+              sg_files_count_area(SG_AREA_DOCUMENTS) == 2 &&
+              recovered_folder(SG_AREA_FILES, &pf_files),
+          msg);
+    sg_files_close();
+    CHECK(sg_files_open() == 0 && sg_files_get(g.id, &raw) == 0 && raw.parent == shelf,
+          "system folder: still in the own folder after a reopen");
+    /* deleted: the next recovery makes a new one at the top */
+    CHECK(sg_files_delete(g.id) == 0 && sg_files_count_area(SG_AREA_DOCUMENTS) == 0,
+          "system folder: deleted with what was in it");
+    uint32_t i4 = rcv(3, "s4", "Neu.pdf", d1, sizeof(d1), 0);
+    CHECK(i4 && sg_files_test_lose(8) >= 1 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0 &&
+              recovered_folder(SG_AREA_DOCUMENTS, &raw) && raw.parent == 0 && raw.id != g.id,
+          "system folder: none left: a new one at the top");
     /* a copy: an own folder with the name shown now */
     sg_files_set_recovered_name("Wiederhergestellt");
     uint32_t cp = 0;

@@ -38,6 +38,8 @@
 #include "smp_handshake.h"   // handshake_load_state
 #include "smp_contact_hs.h"  // sg_contact_state
 #include "smp_servers.h"
+#include "smp_rotation.h"    // Phone 27c: the home relay call moves contacts
+#include "sg_relay_addr.h"   // Phone 27c: the home relay call
 #include "smp_entropy.h"     // libsodium RNG backend
 #include "sg_transport_core.h" // transport mode, slot generations
 #include "sg_xftp.h"
@@ -52,6 +54,11 @@ static const char *TAG = "SMP";
 
 // Auftrag 50b: Session restoration flag (set in simplego_core_run, read in smp_start_offline)
 static bool session_restored = false;
+
+/* Phone 27c: simplego_core_load() succeeded, simplego_core_run() started
+ * (both back to false on a lock: sg_mem resets the static state) */
+static bool s_core_loaded = false;
+static bool s_core_running = false;
 
 const char *simplego_core_version(void)
 {
@@ -299,6 +306,7 @@ int simplego_core_load(void)
      * opened (simplego_core_defer_chats) */
     if (!sg_core_chats_deferred() && sg_core_chats_core_load() != 0) return -1;
 
+    s_core_loaded = true;
     return 0;
 }
 
@@ -313,6 +321,7 @@ void simplego_core_mount_storage(void)
 
 void simplego_core_run(void)
 {
+    s_core_running = true;
     // Bug #30: sntrup761 standalone test removed (saved ~2200ms)
     // PQ KEM verified in Session 46, crypto task validates on every use.
 
@@ -425,6 +434,95 @@ static const contact_t *contact_at(int idx)
 {
     if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts) return NULL;
     return &contacts_db.contacts[idx];
+}
+
+/*============================================================================
+ * Phone 27c: the home relay an App sets (simplego_core.h)
+ *==========================================================================*/
+
+static const char *const s_home_names[] = {
+    "SET", "UNCHANGED", "NEXT_START", "ROTATING",
+};
+static const char *const s_home_err_names[] = {
+    "ERR_ARG", "ERR_SCHEME", "ERR_KEY_HASH", "ERR_HOST", "ERR_PORT", "ERR_UNSUPPORTED",
+    "ERR_CONFLICT", "ERR_FULL", "ERR_BUSY", "ERR_STATE", "ERR_TEST_RELAY", "ERR_STORAGE",
+};
+
+const char *sg_home_relay_result_name(int result)
+{
+    if (result >= 0 && result < (int)(sizeof(s_home_names) / sizeof(s_home_names[0])))
+        return s_home_names[result];
+    if (result < 0 && -result <= (int)(sizeof(s_home_err_names) / sizeof(s_home_err_names[0])))
+        return s_home_err_names[-result - 1];
+    return "?";
+}
+
+static bool build_has_test_relay(void)
+{
+#ifdef CONFIG_SIMPLEGO_TEST_RELAY
+    return CONFIG_SIMPLEGO_TEST_RELAY[0] != '\0';
+#else
+    return false;
+#endif
+}
+
+/* The index of a stored server, -1 if it is not in the list */
+static int server_index(const smp_server_t *srv)
+{
+    for (int i = 0; srv && i < smp_servers_count(); i++) {
+        if (smp_servers_get(i) == srv) return i;
+    }
+    return -1;
+}
+
+int simplego_core_set_home_relay(const char *address)
+{
+    sg_relay_addr_t a;
+    int rc = sg_relay_addr_parse(address, &a);
+    if (rc != SG_HOME_RELAY_SET) {
+        ESP_LOGW(TAG, "home relay call refused: %s", sg_home_relay_result_name(rc));
+        return rc;
+    }
+
+    sg_home_relay_state_t st = {
+        .loaded = s_core_loaded,
+        .running = s_core_running,
+        .test_relay = build_has_test_relay(),
+    };
+    smp_server_t *listed = NULL;
+    if (st.loaded && !st.test_relay) {
+        smp_servers_init();     /* once; simplego_core_run() calls it again */
+        if (!home_relay.host[0]) home_relay_load();
+        st.rotation_active = rotation_is_active();
+        st.contacts = sg_contact_count();
+        st.same_as_home = home_relay.host[0] && strcmp(home_relay.host, a.host) == 0 &&
+                          home_relay.port == a.port &&
+                          memcmp(home_relay.key_hash, a.key_hash, 32) == 0;
+        listed = smp_servers_find_by_host(a.host);
+        st.conflict = listed && (listed->port != a.port || memcmp(listed->key_hash, a.key_hash, 32) != 0);
+        st.list_full = !listed && smp_servers_count() >= MAX_SMP_SERVERS;
+    }
+    rc = sg_home_relay_plan(&st);
+
+    if (rc == SG_HOME_RELAY_SET || rc == SG_HOME_RELAY_NEXT_START || rc == SG_HOME_RELAY_ROTATING) {
+        int idx = listed ? server_index(listed) : smp_servers_add_custom(a.host, a.port, a.key_hash);
+        if (idx < 0) {
+            rc = SG_HOME_RELAY_ERR_FULL;
+        } else if (rc == SG_HOME_RELAY_ROTATING) {
+            /* as the server page: the contacts' queues move by rotation */
+            if (!rotation_start((uint8_t)idx)) rc = SG_HOME_RELAY_ERR_BUSY;
+        } else {
+            smp_servers_set_active(idx);
+            bool ok = rc == SG_HOME_RELAY_SET
+                          ? home_relay_set(a.host, a.port, a.key_hash, true)
+                          : home_relay_store_next(a.host, a.port, a.key_hash);
+            if (!ok) rc = SG_HOME_RELAY_ERR_STORAGE;
+        }
+    }
+    sodium_memzero(&a, sizeof(a));
+    ESP_LOGI(TAG, "home relay call: %s (%d contact(s), core %s)", sg_home_relay_result_name(rc),
+             st.contacts, st.running ? "running" : "not started");
+    return rc;
 }
 
 int sg_contact_count(void)

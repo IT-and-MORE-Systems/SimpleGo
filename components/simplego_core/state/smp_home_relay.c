@@ -62,6 +62,24 @@ bool home_relay_set(const char *host, uint16_t port, const uint8_t key_hash[32],
     return persist ? save() : true;
 }
 
+bool home_relay_store_next(const char *host, uint16_t port, const uint8_t key_hash[32]) {
+    if (!host || !host[0] || strlen(host) >= sizeof(home_relay.host) || port == 0 || !key_hash)
+        return false;
+    home_record_t rec = { .version = HOME_RECORD_VERSION, .r = home_relay };
+    memset(rec.r.host, 0, sizeof(rec.r.host));
+    strcpy(rec.r.host, host);
+    rec.r.port = port;
+    memcpy(rec.r.key_hash, key_hash, 32);
+    esp_err_t ret = smp_storage_save_blob_sync(HOME_KEY, &rec, sizeof(rec));
+    sodium_memzero(&rec, sizeof(rec));
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "storing the next home relay failed");
+        return false;
+    }
+    ESP_LOGI(TAG, "home relay stored for the next start");
+    return true;
+}
+
 bool home_relay_set_cq_e2e(const uint8_t pub[32], const uint8_t priv[32]) {
     if (!pub || !priv) return false;
     memcpy(home_relay.cq_e2e_public, pub, 32);

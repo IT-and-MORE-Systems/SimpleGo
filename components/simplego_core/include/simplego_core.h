@@ -730,6 +730,57 @@ sg_probe_result_t simplego_core_probe_relay(const char *host, uint16_t port,
                                             const uint8_t key_hash[32], uint32_t timeout_ms);
 
 /*============================================================================
+ * THE HOME RELAY OF A UNIT (Phone 27c)
+ *
+ * An App sets the relay its device uses (its fleet relay) with an SMP
+ * server address: "smp://KEYHASH@host[:port]". KEYHASH is the base64url
+ * SHA-256 of the relay's CA certificate (43 characters, a trailing "="
+ * allowed), host a DNS name or an IPv4 address (at most 63 characters),
+ * port 1..65535 (5223 if left out). A password ("KEYHASH:PASS@") and a
+ * second host (",onion") are refused. The relay is authenticated as every
+ * stored server is: TLS 1.3 with its CA pinned by KEYHASH.
+ *
+ * It is stored as a user-added server is (the profile's server list, the
+ * active server, the home relay record); nothing of it is logged. Call it
+ * after simplego_core_load(), from the device's task (not from an event
+ * handler). The result says when it takes effect:
+ *   - before simplego_core_run(), no contacts yet: this start creates the
+ *     queues there (SG_HOME_RELAY_SET);
+ *   - the core runs, no contacts: from its next start (the open connection
+ *     stays where it is; SG_HOME_RELAY_NEXT_START);
+ *   - contacts exist and the core runs: their queues move there by queue
+ *     rotation, as the server page does (SG_HOME_RELAY_ROTATING); before
+ *     simplego_core_run() this is refused (SG_HOME_RELAY_ERR_STATE).
+ * A build with the test relay (CONFIG_SIMPLEGO_TEST_RELAY) refuses it.
+ *==========================================================================*/
+
+typedef enum {
+    SG_HOME_RELAY_SET            =   0,  /* stored; used from this start */
+    SG_HOME_RELAY_UNCHANGED      =   1,  /* it is the home relay already */
+    SG_HOME_RELAY_NEXT_START     =   2,  /* stored; used from the core's next start */
+    SG_HOME_RELAY_ROTATING       =   3,  /* the contacts' queues move there */
+    SG_HOME_RELAY_ERR_ARG        =  -1,  /* NULL, empty or over 255 characters */
+    SG_HOME_RELAY_ERR_SCHEME     =  -2,  /* not "smp://" */
+    SG_HOME_RELAY_ERR_KEY_HASH   =  -3,  /* missing, or not 32 bytes of base64url */
+    SG_HOME_RELAY_ERR_HOST       =  -4,  /* missing, too long or bad characters */
+    SG_HOME_RELAY_ERR_PORT       =  -5,  /* not 1..65535 */
+    SG_HOME_RELAY_ERR_UNSUPPORTED = -6,  /* a password or a second host */
+    SG_HOME_RELAY_ERR_CONFLICT   =  -7,  /* the host is stored with another key hash or port */
+    SG_HOME_RELAY_ERR_FULL       =  -8,  /* the server list is full */
+    SG_HOME_RELAY_ERR_BUSY       =  -9,  /* a queue rotation runs */
+    SG_HOME_RELAY_ERR_STATE      = -10,  /* before simplego_core_load(), or contacts
+                                          * exist and the core does not run yet */
+    SG_HOME_RELAY_ERR_TEST_RELAY = -11,  /* a build with CONFIG_SIMPLEGO_TEST_RELAY */
+    SG_HOME_RELAY_ERR_STORAGE    = -12,  /* the record could not be stored */
+} sg_home_relay_result_t;
+
+/** Set the home relay (see above). Returns a sg_home_relay_result_t. */
+int simplego_core_set_home_relay(const char *address);
+
+/** Short English name of a result, for logs ("SET", "ERR_HOST", ...). */
+const char *sg_home_relay_result_name(int result);
+
+/*============================================================================
  * CONNECTION HEALTH: the PING and the TCP keep-alive (Phone 27c)
  *
  * The core sends an SMP PING on the home relay connection only after

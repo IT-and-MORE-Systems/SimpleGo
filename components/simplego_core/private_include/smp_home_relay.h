@@ -34,6 +34,11 @@ bool home_relay_load(void);
 bool home_relay_set(const char *host, uint16_t port, const uint8_t key_hash[32],
                     bool persist);
 
+/** Phone 27c: store host, port and keyHash for the next start only (the
+ *  record in NVS; the record in RAM, which the running core uses, stays).
+ *  The E2E keypair is kept. */
+bool home_relay_store_next(const char *host, uint16_t port, const uint8_t key_hash[32]);
+
 /** Set the contact-queue E2E keypair (queue rotation) and save. */
 bool home_relay_set_cq_e2e(const uint8_t pub[32], const uint8_t priv[32]);
 

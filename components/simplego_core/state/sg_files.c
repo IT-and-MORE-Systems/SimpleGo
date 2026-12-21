@@ -15,6 +15,17 @@
  * all little-endian. Sealed with the profile's file key under the name of
  * the .bin file (so .old opens the same way).
  *
+ * Phone 24d: names are kept up to SG_FILES_NAME_MAX - 1 bytes, but the
+ * index holds at most 63 of each (shortened in the middle, as sg_name.h),
+ * which is what every older firmware reads: one that finds a longer name
+ * takes the whole index as damaged and starts a new one. The longer names
+ * are in a file of their own ("files.nam", sealed under its own name):
+ *   "SGN1" | count (u32) | entries: kind (1: an item, 2: a chat's file) |
+ *           item id (u32) or slot (1) and msg id (u8 + bytes) | name (u8 + bytes)
+ * A name there is taken only for an item or chat file that is still in the
+ * index with that name's shortened form (an older firmware may have
+ * renamed or deleted it meanwhile).
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -85,6 +96,8 @@ static void mx_give(void) {}
 #define IDX_CLEAN     0x02          /* flags: remove metadata from received files (addendum 4) */
 #define IDX_SEND_KEEP 0x04          /* flags: metadata kept when sending (Phone 18s; default: removed) */
 #define IDX_MAX_BYTES (4u * 1024u * 1024u)
+#define IDX_NAME_OLD  64            /* Phone 24d: a name in the index, with the NUL (older firmware's limit) */
+#define NAM_MAGIC     "SGN1"
 
 enum { BLOB_WRITING = 0, BLOB_OK = 1 };
 
@@ -347,6 +360,19 @@ static idx_t *idx_new(void)
     return x;
 }
 
+/* Phone 24d: a name as the index holds it (what an older firmware reads) */
+static void short_name(char out[IDX_NAME_OLD], const char *name)
+{
+    sg_name_fit(out, IDX_NAME_OLD, name, false);
+}
+
+static void put_name(wbuf_t *w, const char *name)
+{
+    char s[IDX_NAME_OLD];
+    short_name(s, name);
+    put_str(w, s, sizeof(s));
+}
+
 static void serialise(const idx_t *x, wbuf_t *w)
 {
     put(w, IDX_MAGIC, 4);
@@ -381,7 +407,7 @@ static void serialise(const idx_t *x, wbuf_t *w)
         put_le(w, (uint32_t)n->duration, 4);
         put_le(w, n->blob, 8);
         put_le(w, (uint32_t)n->ttl, 4);
-        put_str(w, n->name, sizeof(n->name));
+        put_name(w, n->name);
     }
     for (uint32_t i = 0; i < x->nrefs; i++) {
         const cref_t *c = &x->refs[i];
@@ -396,7 +422,7 @@ static void serialise(const idx_t *x, wbuf_t *w)
         put_le(w, c->size, 8);
         put_le(w, (uint32_t)c->duration, 4);
         put_le(w, (uint32_t)c->ttl, 4);
-        put_str(w, c->name, sizeof(c->name));
+        put_name(w, c->name);
     }
 }
 
@@ -549,6 +575,8 @@ static int idx_load_one(const char *ext, const char *bin83, idx_t *x)
     return rc;
 }
 
+static int names_save(const idx_t *x);
+
 static int idx_save(void)
 {
     idx_t *x = s_x;
@@ -608,7 +636,156 @@ static int idx_save(void)
     sodium_memzero(w.b, w.cap);
     free(w.b);
     if (rc != SG_FILES_OK) FLOGW("index not saved (%d)", rc);
+    else names_save(x);         /* Phone 24d: after the index (an older one keeps working without) */
     return rc;
+}
+
+/* ---------------------------------------------------------------------
+ * Phone 24d: the names longer than the index holds ("files.nam")
+ * ------------------------------------------------------------------- */
+
+static int names_save(const idx_t *x)
+{
+    char nam83[13], nmt83[13];
+    if (!idx_name("nam", nam83) || !idx_name("nmt", nmt83)) return SG_FILES_ERR_CLOSED;
+    char np[64], tp[64];
+    snprintf(np, sizeof(np), "%s/%s", SG_STORE_DIR, nam83);
+    snprintf(tp, sizeof(tp), "%s/%s", SG_STORE_DIR, nmt83);
+    wbuf_t w = { 0 };
+    put(&w, NAM_MAGIC, 4);
+    put_le(&w, 0, 4);                   /* the count, set below */
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < x->nnodes; i++) {
+        const node_t *n = &x->nodes[i];
+        if (strlen(n->name) < IDX_NAME_OLD) continue;
+        put_le(&w, 1, 1);
+        put_le(&w, n->id, 4);
+        put_str(&w, n->name, sizeof(n->name));
+        count++;
+    }
+    for (uint32_t i = 0; i < x->nrefs; i++) {
+        const cref_t *c = &x->refs[i];
+        if (strlen(c->name) < IDX_NAME_OLD) continue;
+        put_le(&w, 2, 1);
+        put_le(&w, c->slot, 1);
+        put_str(&w, c->msg_id, sizeof(c->msg_id));
+        put_str(&w, c->name, sizeof(c->name));
+        count++;
+    }
+    int rc = SG_FILES_OK;
+    if (w.bad) {
+        rc = SG_FILES_ERR_NOMEM;
+    } else if (!count) {
+        if (sg_platform_storage_lock(5000)) {
+            remove(np);
+            sg_platform_storage_unlock();
+        }
+    } else {
+        for (int k = 0; k < 4; k++) w.b[4 + k] = (uint8_t)(count >> (8 * k));
+        size_t sl = w.len + SG_SEAL_OVERHEAD, total = 4 + sl;
+        uint8_t *out = calloc(1, total);
+        rc = SG_FILES_ERR_NOMEM;
+        if (out) {
+            for (int k = 0; k < 4; k++) out[k] = (uint8_t)(sl >> (8 * k));
+            rc = SG_FILES_ERR_CLOSED;
+            if (sg_profile_file_seal(nam83, w.b, w.len, out + 4) == 0) {
+                rc = SG_FILES_ERR_IO;
+                if (sg_platform_storage_lock(5000)) {
+                    FILE *fp = fopen(tp, "wb");
+                    bool ok = fp && fwrite(out, 1, total, fp) == total;
+                    if (fp && fclose(fp) != 0) ok = false;
+                    if (ok) {
+                        remove(np);
+                        if (rename(tp, np) == 0) rc = SG_FILES_OK;
+                    }
+                    if (rc != SG_FILES_OK) remove(tp);
+                    sg_platform_storage_unlock();
+                }
+            }
+            sodium_memzero(out, total);
+            free(out);
+        }
+    }
+    if (w.b) {
+        sodium_memzero(w.b, w.cap);
+        free(w.b);
+    }
+    if (rc != SG_FILES_OK) FLOGW("long names not saved (%d)", rc);
+    return rc;
+}
+
+static node_t *node_find(uint32_t id);
+static cref_t *cref_find(int slot, const char *msg_id);
+
+/* the long names back into the index just loaded, each where the index
+ * still has its shortened form */
+static void names_load(void)
+{
+    char nam83[13], path[64];
+    if (!idx_name("nam", nam83)) return;
+    snprintf(path, sizeof(path), "%s/%s", SG_STORE_DIR, nam83);
+    struct stat st;
+    if (!sg_platform_storage_lock(5000)) return;
+    bool there = stat(path, &st) == 0;
+    sg_platform_storage_unlock();
+    if (!there) return;
+    uint8_t *raw = NULL;
+    size_t rl = 0;
+    if (read_whole(path, &raw, &rl) != 0) return;
+    size_t sl = rl >= 4 ? ((size_t)raw[0] | ((size_t)raw[1] << 8) | ((size_t)raw[2] << 16) | ((size_t)raw[3] << 24)) : 0;
+    uint8_t *pt = NULL;
+    size_t pl = 0;
+    if (sl >= SG_SEAL_OVERHEAD && sl <= rl - 4) {
+        pl = sl - SG_SEAL_OVERHEAD;
+        pt = malloc(pl ? pl : 1);
+        if (pt && sg_profile_file_open(nam83, raw + 4, sl, pt) != 0) {
+            sodium_memzero(pt, pl);
+            free(pt);
+            pt = NULL;
+        }
+    }
+    free(raw);
+    if (!pt) {
+        FLOGW("long names not read");
+        return;
+    }
+    rbuf_t r = { .b = pt, .len = pl };
+    int taken = 0;
+    if (pl >= 8 && memcmp(pt, NAM_MAGIC, 4) == 0) {
+        r.pos = 4;
+        uint32_t count = (uint32_t)get_le(&r, 4);
+        char *name = malloc(SG_FILES_NAME_MAX);
+        char mid[SG_XFTP_MSGID_MAX + 1], s[IDX_NAME_OLD];
+        for (uint32_t i = 0; name && i < count && !r.bad; i++) {
+            uint8_t kind = (uint8_t)get_le(&r, 1);
+            char *have = NULL;
+            if (kind == 1) {
+                node_t *n = node_find((uint32_t)get_le(&r, 4));
+                have = n ? n->name : NULL;
+            } else if (kind == 2) {
+                int slot = (int)get_le(&r, 1);
+                get_str(&r, mid, sizeof(mid));
+                cref_t *c = r.bad ? NULL : cref_find(slot, mid);
+                have = c ? c->name : NULL;
+            } else {
+                r.bad = true;
+            }
+            get_str(&r, name, SG_FILES_NAME_MAX);
+            if (r.bad || !have) continue;
+            short_name(s, name);
+            if (strcmp(have, s) != 0) continue;     /* renamed meanwhile */
+            memcpy(have, name, SG_FILES_NAME_MAX);
+            taken++;
+        }
+        if (name) {
+            sodium_memzero(name, SG_FILES_NAME_MAX);
+            free(name);
+        }
+        sodium_memzero(mid, sizeof(mid));
+    }
+    sodium_memzero(pt, pl);
+    free(pt);
+    (void)taken;
 }
 
 /* ---------------------------------------------------------------------
@@ -812,6 +989,7 @@ int sg_files_open(void)
         }
     }
     s_x = x;
+    if (rc == 1) names_load();          /* Phone 24d: the names longer than the index holds */
     bool dirty = false;
     if (rc == 0) {
         migrate_notes();
@@ -881,8 +1059,8 @@ int sg_files_set_auto_copy(bool on)
 int sg_files_own_files(char (*out)[13], int cap)
 {
     int n = 0;
-    static const char *const ext[] = { "bin", "old", "tmp" };
-    for (int k = 0; k < 3 && n < cap; k++) {
+    static const char *const ext[] = { "bin", "old", "tmp", "nam", "nmt" };     /* Phone 24d: the long names */
+    for (int k = 0; k < 5 && n < cap; k++) {
         if (idx_name(ext[k], out[n])) n++;
     }
     mx_take();

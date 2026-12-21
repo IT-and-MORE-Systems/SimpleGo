@@ -108,6 +108,7 @@ typedef enum {
     S_BAR_SENDING, S_BAR_SENT, S_BAR_DELIVERED, S_BAR_FAILED,   /* Phone 24c: the info bar's words */
     S_FI_VAULT, S_FI_NOT_VAULT,                 /* Phone 24c: a file bubble's info lines */
     S_FI_M_LOC, S_FI_M_META, S_FI_M_NONE, S_FI_M_UNK,
+    S_FI_M_NOREC,                               /* Phone 24d: a sent file from before the send record */
     S_FI_DL_WAIT, S_FI_DL_PCT, S_FI_DL_FAIL,    /* %d: percent */
     S_TAP_TO_JOIN,
     S_DELETE_CONTACT,

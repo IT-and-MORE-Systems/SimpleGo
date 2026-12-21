@@ -68,6 +68,8 @@ struct fb {
     sg_info_kind_t rec_kind;    /* from the record (before the core knows it) */
     uint64_t rec_size;
     char rec_name[SG_INFO_NAME_MAX];
+    char rec_sent;              /* Phone 24d: a sent file's send record (SG_INFO_SENT_*), NONE: not recorded */
+    uint8_t rec_sent_mark;      /* the mark of the copy that went */
     /* what is drawn */
     p4_file_t f;
     bool known;
@@ -83,6 +85,8 @@ struct fb {
     bool parked;                /* far out of view: its pictures given back */
     /* Phone 18f: a file the device sends */
     bool out;
+    bool outjob;                /* Phone 24d: still being sent (the outgoing queue has it) */
+    bool wasjob;                /* it was, in this bubble's life: its record comes with the next batch */
     bool onion;                 /* its file server only over Tor: the amber note */
     lv_obj_t *note;             /* that note, under the bubble */
     char status[24];            /* "sent", "delivered" (the chat line's) */
@@ -314,18 +318,29 @@ static void info_lines(fb_t *f, lv_obj_t *col, int32_t avail)
     const sg_files_node_t n = f->vn;
     bool in_vault = f->vok;
     f->dl = f->vl = NULL;
-    /* 2. the metadata status: the Vault's own check (the mark it kept). Not on a file the device
-     * sent: the mark describes the Vault's original, and the copy that went out may have been
-     * cleaned (the core keeps no record of what was sent), so the line would say what is not known. */
-    if (in_vault && !f->out && n.area != SG_AREA_NOTES) {
+    /* 2. the metadata status. Received: the Vault's own check (the mark it kept). Phone 24d, sent:
+     * what the copy that went out holds, as the core recorded it when it went (its send record);
+     * nothing while it is being sent, "Not recorded" for a file sent before the core kept it (rule 8:
+     * never the Vault original's mark, the copy may have been cleaned) */
+    int mark = -1;
+    bool norec = false;
+    if (f->out) {
+        if (!f->outjob && f->rec_sent != SG_INFO_SENT_NONE) mark = f->rec_sent_mark;
+        else if (!f->outjob && !f->wasjob) norec = true;
+    } else if (in_vault && n.area != SG_AREA_NOTES) {
+        mark = n.mark;
+    }
+    if (mark >= 0 || norec) {
         const char *txt = NULL;
         uint32_t col_hex = 0;
-        switch (n.mark) {
+        switch (norec ? -2 : mark) {
+        case -2: txt = ui_str(S_FI_M_NOREC); break;
         case SG_MARK_LOCATION: txt = ui_str(S_FI_M_LOC); col_hex = C_MK_LOC; break;
         case SG_MARK_META: txt = ui_str(S_FI_M_META); col_hex = C_MK_META; break;
         case SG_MARK_CLEAN: txt = ui_str(S_FI_M_NONE); break;
         case SG_MARK_UNREADABLE: txt = ui_str(S_FI_M_UNK); break;
-        default: break;             /* not read yet: the line comes with its mark */
+        case SG_MARK_UNCHECKED: if (f->out) txt = ui_str(S_FI_M_UNK); break;   /* sent: its details could not be read */
+        default: break;             /* received, not read yet: the line comes with its mark */
         }
         if (txt && col_hex) {
             lv_obj_t *p = ui_box(col);
@@ -1098,7 +1113,9 @@ static bool fb_read_out(fb_t *f, p4_file_t *out)
 
 static bool fb_read(fb_t *f, p4_file_t *out)
 {
-    if (f->out && fb_read_out(f, out)) return true;
+    f->outjob = f->out && fb_read_out(f, out);
+    f->wasjob |= f->outjob;
+    if (f->outjob) return true;
     bool known = p4_files_get(f->slot, f->id, out);
     if (!known) {
         memset(out, 0, sizeof(*out));
@@ -1142,6 +1159,8 @@ static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const
         f->rec_kind = info->kind;
         f->rec_size = info->size;
         snprintf(f->rec_name, sizeof(f->rec_name), "%s", info->name);
+        f->rec_sent = info->sent_plan;
+        f->rec_sent_mark = info->sent_mark;
         snprintf(f->caption, sizeof(f->caption), "%s", info->caption);
         ui_md_caption_cut(f->caption, sizeof(f->caption));
     }

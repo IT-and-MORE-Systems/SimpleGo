@@ -127,6 +127,7 @@ static const char *const s_text[S_COUNT][UI_LANG_COUNT] = {
     [S_FI_M_META]       = { "Contains metadata", "Enthält Metadaten" },
     [S_FI_M_NONE]       = { "No metadata", "Keine Metadaten" },
     [S_FI_M_UNK]        = { "Not checked", "Nicht geprüft" },
+    [S_FI_M_NOREC]      = { "Not recorded", "Nicht erfasst" },
     [S_FI_DL_WAIT]      = { "Waiting to download", "Wartet auf den Download" },
     [S_FI_DL_PCT]       = { "Downloading %d %%", "Lädt herunter %d %%" },
     [S_FI_DL_FAIL]      = { "Download failed. Tap to try again.", "Download fehlgeschlagen. Tippen für einen neuen Versuch." },

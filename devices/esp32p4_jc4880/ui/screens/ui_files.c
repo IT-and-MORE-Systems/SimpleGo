@@ -1020,6 +1020,15 @@ static void caption_body(fb_t *f, lv_obj_t *b)
 }
 
 /* the bubble's content, as the file is now */
+/* Phone 19i: a finished picture or file is drawn from its finished
+ * pictures (the cached snapshot); one still loading or decoding moves on its
+ * own */
+static bool fb_moving(const fb_t *f)
+{
+    return f->f.state == P4_FILE_LOADING || f->f.state == P4_FILE_QUEUED || f->f.state == P4_FILE_WAITING ||
+           f->parked || (is_picture(f) && (f->pic_st == P4_PIC_WAIT || (f->prev && f->prev_st == P4_PIC_WAIT)));
+}
+
 static void fb_draw(fb_t *f)
 {
     lv_obj_t *b = f->b;
@@ -1066,12 +1075,13 @@ static void fb_draw(fb_t *f)
         lv_label_set_long_mode(f->note, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_pad_top(f->note, 6, 0);
     }
-    /* Phone 19i: a finished picture or file is drawn from its finished
-     * pictures; one still loading or decoding moves on its own */
-    bool moving = f->f.state == P4_FILE_LOADING || f->f.state == P4_FILE_QUEUED ||
-                  f->f.state == P4_FILE_WAITING || f->parked ||
-                  (is_picture(f) && (f->pic_st == P4_PIC_WAIT || (f->prev && f->prev_st == P4_PIC_WAIT)));
-    ui_bcache_hold(blk, moving);
+    /* Phone 24d: the content was built anew: a snapshot of the old one is
+     * stale. Before, a picture the device sent (no preview: one step from
+     * decoding to decoded, never held) kept the snapshot of its empty ring
+     * after the delivery, since hold(false) on a block not held drops
+     * nothing */
+    ui_bcache_dirty(blk);
+    ui_bcache_hold(blk, fb_moving(f));
 }
 
 /* Phone 18f: a file being sent, as the bubble draws it: waiting and the
@@ -1209,6 +1219,9 @@ static lv_obj_t *bubble_new(lv_obj_t *list, int slot, const char *contact, const
         ui_msg_menu_attach_file(b, slot, h);
     }
     ui_bub_end(g, ts, st);
+    /* Phone 24d: the block's snapshot exists only now (fb_draw ran before
+     * it): a bubble that still moves is held from the start */
+    ui_bcache_hold(ui_bub_block(b), fb_moving(f));
     return row;
 }
 

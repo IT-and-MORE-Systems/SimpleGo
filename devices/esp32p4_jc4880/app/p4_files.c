@@ -1827,7 +1827,9 @@ static uint64_t pic_file_size(int slot, const char *id, uint32_t item, p4_pic_t 
     unlock();
     sg_files_chat_t c;
     if (ram || sg_files_chat_get(slot, id, &c) != SG_FILES_OK || c.state != SG_FILES_CHAT_STORED) return 0;
-    return c.size;
+    /* Phone 24d: the stored file's own size: a picture the device sent is the
+     * vault's original, its chat size the (cleaned, smaller) copy that went */
+    return c.stored ? c.stored : c.size;
 }
 
 static void decode_one(pic_t *p)

@@ -302,16 +302,22 @@ static void pick_tick(lv_timer_t *t)
     ui_page_t *p = lv_timer_get_user_data(t);
     pick_ctx_t *c = p->ctx;
     if (c->preparing) {
-        static p4_prep_t out[P4_SEND_PICK_MAX];
+        /* Phone 24d: on the heap (PSRAM), only while it is handed on */
+        p4_prep_t *out = heap_caps_calloc(P4_SEND_PICK_MAX, sizeof(*out), MALLOC_CAP_SPIRAM);
         int n = 0;
-        if (!p4_send_prepared(out, &n)) return;
+        if (!out) return;
+        if (!p4_send_prepared(out, &n)) {
+            heap_caps_free(out);
+            return;
+        }
         c->preparing = false;
         char name[40];
         snprintf(name, sizeof(name), "%s", c->name);
         int slot = c->slot;
         ui_nav_pop();                       /* back into the chat */
         ui_send_flow(slot, name, out, n);
-        sodium_memzero(out, sizeof(out));
+        sodium_memzero(out, P4_SEND_PICK_MAX * sizeof(*out));
+        heap_caps_free(out);
         return;
     }
     if (!c->body || ui_nav_busy()) return;

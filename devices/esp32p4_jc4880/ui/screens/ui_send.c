@@ -24,6 +24,7 @@
 #include <string.h>
 #include "esp_log.h"
 #include "sodium.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "UI_SEND";
 
@@ -31,7 +32,7 @@ static struct {
     bool on;
     int slot;
     char name[40];
-    p4_prep_t f[P4_SEND_PICK_MAX];
+    p4_prep_t *f;                       /* Phone 24d: s_files (PSRAM), not 2 KB of internal RAM */
     bool ok[P4_SEND_PICK_MAX];          /* goes (the user agreed to a warning) */
     int n, at;                          /* at: the file shown now */
     lv_obj_t *sheet;
@@ -42,6 +43,10 @@ static struct {
 } s_f;
 
 static void flow_next(void);
+
+/* the files of the flow: made once, zeroed when it ends */
+static p4_prep_t *s_files;
+#define FILES_BYTES (sizeof(p4_prep_t) * P4_SEND_PICK_MAX)
 
 /* ---- what goes ---- */
 
@@ -212,7 +217,7 @@ static void flow_end(void)
     s_f.timer = NULL;
     s_f.sheet = NULL;
     s_f.on = false;
-    sodium_memzero(&s_f.f, sizeof(s_f.f));
+    if (s_files) sodium_memzero(s_files, FILES_BYTES);
 }
 
 static void sheet_gone(lv_event_t *e)
@@ -340,7 +345,10 @@ static void flow_tick(lv_timer_t *t)
 void ui_send_flow(int slot, const char *name, const void *preps, int n)
 {
     if (s_f.on || !preps || n <= 0 || n > P4_SEND_PICK_MAX) return;
+    if (!s_files) s_files = heap_caps_calloc(1, FILES_BYTES, MALLOC_CAP_SPIRAM);
+    if (!s_files) return;
     memset(&s_f, 0, sizeof(s_f));
+    s_f.f = s_files;
     s_f.on = true;
     s_f.slot = slot;
     snprintf(s_f.name, sizeof(s_f.name), "%s", name ? name : "");
@@ -357,4 +365,5 @@ void ui_send_wipe(void)
     s_f.thumb = 0;
     s_f.thumb_img = NULL;
     sodium_memzero(&s_f, sizeof(s_f));
+    if (s_files) sodium_memzero(s_files, FILES_BYTES);
 }

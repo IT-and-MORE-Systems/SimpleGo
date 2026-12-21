@@ -46,8 +46,13 @@ static struct {
     int slot;
     int n;
     uint32_t items[P4_SEND_PICK_MAX];
-    p4_prep_t out[P4_SEND_PICK_MAX];
 } s_prep;
+
+/* Phone 24d: the request's results in PSRAM (10 with names of
+ * SG_FILES_NAME_MAX were 2 KB of internal RAM); made once, zeroed when the
+ * task stops */
+static p4_prep_t *s_out;
+#define OUT_BYTES (sizeof(p4_prep_t) * P4_SEND_PICK_MAX)
 
 /* ---------------------------------------------------------------------
  * The PNG of a preview (stored deflate blocks: nothing but the pixels)
@@ -217,8 +222,8 @@ static void prepare_run(void)
     bool strip = sg_send_strip_for(slot);
     int64_t utc = (int64_t)time(NULL);
     int64_t t0 = esp_timer_get_time();
-    for (int i = 0; i < n && s_run; i++) {
-        p4_prep_t *r = &s_prep.out[i];
+    for (int i = 0; i < n && s_run && s_out; i++) {
+        p4_prep_t *r = &s_out[i];
         memset(r, 0, sizeof(*r));
         r->item = s_prep.items[i];
         r->rc = sg_files_send_prepare(r->item, strip, utc, &r->info);
@@ -254,6 +259,7 @@ void p4_send_start(void)
     if (s_task) return;
     if (!s_gone) s_gone = xSemaphoreCreateBinaryStatic(&s_gone_buf);
     memset(&s_prep, 0, sizeof(s_prep));
+    if (!s_out) s_out = heap_caps_calloc(1, OUT_BYTES, MALLOC_CAP_SPIRAM);
     s_run = true;
     sg_outfile_set_preview(preview);
     if (xTaskCreatePinnedToCoreWithCaps(up_task, "p4_up", UP_STACK, NULL, 4, &s_task, 0, MALLOC_CAP_SPIRAM) !=
@@ -278,6 +284,7 @@ bool p4_send_stop(void)
     }
     s_task = NULL;
     sodium_memzero(&s_prep, sizeof(s_prep));
+    if (s_out) sodium_memzero(s_out, OUT_BYTES);
     return true;
 }
 
@@ -288,7 +295,7 @@ void p4_send_wake(void)
 
 bool p4_send_prepare(int slot, const uint32_t *items, int n)
 {
-    if (!s_task || !items || n <= 0 || n > P4_SEND_PICK_MAX) return false;
+    if (!s_task || !s_out || !items || n <= 0 || n > P4_SEND_PICK_MAX) return false;
     portENTER_CRITICAL(&s_mux);
     bool busy = s_prep.asked;
     if (!busy) {
@@ -311,6 +318,6 @@ bool p4_send_prepared(p4_prep_t *out, int *n)
     portEXIT_CRITICAL(&s_mux);
     if (!done) return false;
     if (n) *n = s_prep.n;
-    if (out) memcpy(out, s_prep.out, sizeof(p4_prep_t) * (size_t)s_prep.n);
+    if (out && s_out) memcpy(out, s_out, sizeof(p4_prep_t) * (size_t)s_prep.n);
     return true;
 }

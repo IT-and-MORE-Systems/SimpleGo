@@ -98,6 +98,7 @@ static void mx_give(void) {}
 #define IDX_MAX_BYTES (4u * 1024u * 1024u)
 #define IDX_NAME_OLD  64            /* Phone 24d: a name in the index, with the NUL (older firmware's limit) */
 #define NAM_MAGIC     "SGN1"
+#define IDX_LEDGER    0x08          /* flags: Phone 24e: the ledger was written from this index's line */
 
 enum { BLOB_WRITING = 0, BLOB_OK = 1 };
 
@@ -576,6 +577,7 @@ static int idx_load_one(const char *ext, const char *bin83, idx_t *x)
 }
 
 static int names_save(const idx_t *x);
+static int led_save(void);
 
 static int idx_save(void)
 {
@@ -636,7 +638,10 @@ static int idx_save(void)
     sodium_memzero(w.b, w.cap);
     free(w.b);
     if (rc != SG_FILES_OK) FLOGW("index not saved (%d)", rc);
-    else names_save(x);         /* Phone 24d: after the index (an older one keeps working without) */
+    else {
+        names_save(x);          /* Phone 24d: after the index (an older one keeps working without) */
+        led_save();             /* Phone 24e: what recovery would bring back */
+    }
     return rc;
 }
 
@@ -786,6 +791,331 @@ static void names_load(void)
     sodium_memzero(pt, pl);
     free(pt);
     (void)taken;
+}
+
+/* ---------------------------------------------------------------------
+ * Phone 24e: the ledger of the profile's stored files ("files.led")
+ *
+ * Every stored file of the vault (an item's or a chat's; not a
+ * description, a preview or a disappearing message's file) is listed in
+ * a file of its own, sealed with the profile's file key under its own
+ * name and padded to 4 KB like the index:
+ *   "SGL1" | count (u32) | entries: blob id (u64) | size (u64) | kind (1) |
+ *           ftype (1) | duration (i32) | added (i64) | name (u8 + bytes)
+ * An older firmware does not know the file and leaves it alone. When the
+ * index loses files, the ledger still names them; recovery opens each one
+ * listed and missing from the index with its own key and adds it back.
+ * The card's directory is never read for it, so the other profile's files
+ * are never opened, counted or timed.
+ *
+ * The ledger is written after the index whenever what it lists changed,
+ * as the index's files and the lost ones it listed before (those whose
+ * stored file is gone are dropped). The index's flag IDX_LEDGER says the
+ * ledger was written from this index's line: an index without it (a new
+ * one after damage, here or by an older firmware) makes recovery due; the
+ * flag is set when a recovery ran to its end.
+ * ------------------------------------------------------------------- */
+
+#define LED_MAGIC "SGL1"
+
+typedef struct {
+    uint64_t id;
+    uint64_t size;
+    uint8_t kind;
+    uint8_t ftype;
+    int32_t duration;
+    int64_t added;
+    char name[SG_FILES_NAME_MAX];
+} led_t;
+
+/* the lost files the ledger listed (in none of the index's), loaded with
+ * the first write of the ledger or by recovery; RAM only */
+static led_t *s_lost;
+static uint32_t s_nlost, s_cap_lost;
+static bool s_lost_loaded;
+static uint8_t s_led_hash[32];          /* of the ledger last written or read (0: none) */
+static bool s_rec_due;                  /* the index came without IDX_LEDGER */
+
+static void lost_free(void)
+{
+    if (s_lost) {
+        sodium_memzero(s_lost, (size_t)s_cap_lost * sizeof(led_t));
+        free(s_lost);
+    }
+    s_lost = NULL;
+    s_nlost = s_cap_lost = 0;
+    s_lost_loaded = false;
+    sodium_memzero(s_led_hash, sizeof(s_led_hash));
+}
+
+static bool lost_add(const led_t *e)
+{
+    if (!grow((void **)&s_lost, &s_cap_lost, s_nlost + 1, SG_FILES_BLOBS_MAX, sizeof(led_t))) return false;
+    s_lost[s_nlost++] = *e;
+    return true;
+}
+
+static void lost_remove_at(uint32_t i)
+{
+    s_lost[i] = s_lost[s_nlost - 1];
+    sodium_memzero(&s_lost[--s_nlost], sizeof(led_t));
+}
+
+static bool blob_exists(uint64_t id)
+{
+    char n83[13], path[64];
+    if (!sg_store_name(id, n83)) return false;
+    snprintf(path, sizeof(path), "%s/%s", SG_STORE_DIR, n83);
+    struct stat st;
+    if (!sg_platform_storage_lock(5000)) return true;       /* not known: kept */
+    bool there = stat(path, &st) == 0;
+    sg_platform_storage_unlock();
+    return there;
+}
+
+/* a sealed side file into a new buffer (*pt, *pl: wipe and free): 1 ok,
+ * 0 not there, -1 damaged or not this profile's */
+static int side_load(const char *ext, uint8_t **pt, size_t *pl)
+{
+    *pt = NULL;
+    *pl = 0;
+    char n83[13], path[64];
+    if (!idx_name(ext, n83)) return -1;
+    snprintf(path, sizeof(path), "%s/%s", SG_STORE_DIR, n83);
+    struct stat st;
+    if (!sg_platform_storage_lock(5000)) return -1;
+    bool there = stat(path, &st) == 0;
+    sg_platform_storage_unlock();
+    if (!there) return 0;
+    uint8_t *raw = NULL;
+    size_t rl = 0;
+    if (read_whole(path, &raw, &rl) != 0) return -1;
+    int rc = -1;
+    size_t sl = rl >= 4 ? ((size_t)raw[0] | ((size_t)raw[1] << 8) | ((size_t)raw[2] << 16) | ((size_t)raw[3] << 24)) : 0;
+    if (sl >= SG_SEAL_OVERHEAD && sl <= rl - 4) {
+        size_t n = sl - SG_SEAL_OVERHEAD;
+        uint8_t *b = malloc(n ? n : 1);
+        if (b && sg_profile_file_open(n83, raw + 4, sl, b) == 0) {
+            *pt = b;
+            *pl = n;
+            rc = 1;
+        } else if (b) {
+            sodium_memzero(b, n);
+            free(b);
+        }
+    }
+    free(raw);
+    return rc;
+}
+
+/* a side file sealed and written in place of the old one (through tmp),
+ * padded to 4 KB when pad */
+static int side_save(const char *ext, const char *tmp_ext, const uint8_t *pt, size_t pl, bool pad)
+{
+    char n83[13], t83[13];
+    if (!idx_name(ext, n83) || !idx_name(tmp_ext, t83)) return SG_FILES_ERR_CLOSED;
+    char np[64], tp[64];
+    snprintf(np, sizeof(np), "%s/%s", SG_STORE_DIR, n83);
+    snprintf(tp, sizeof(tp), "%s/%s", SG_STORE_DIR, t83);
+    size_t sl = pl + SG_SEAL_OVERHEAD;
+    size_t total = pad ? ((4 + sl + 4095) / 4096) * 4096 : 4 + sl;
+    uint8_t *out = calloc(1, total);
+    if (!out) return SG_FILES_ERR_NOMEM;
+    int rc = SG_FILES_ERR_CLOSED;
+    for (int k = 0; k < 4; k++) out[k] = (uint8_t)(sl >> (8 * k));
+    if (sg_profile_file_seal(n83, pt, pl, out + 4) == 0) {
+        if (total > 4 + sl) randombytes_buf(out + 4 + sl, total - 4 - sl);
+        rc = SG_FILES_ERR_IO;
+        if (sg_platform_storage_lock(5000)) {
+            FILE *fp = fopen(tp, "wb");
+            bool ok = fp && fwrite(out, 1, total, fp) == total;
+            if (fp && fclose(fp) != 0) ok = false;
+            if (ok) {
+                remove(np);
+                if (rename(tp, np) == 0) rc = SG_FILES_OK;
+            }
+            if (rc != SG_FILES_OK) remove(tp);
+            sg_platform_storage_unlock();
+        }
+    }
+    sodium_memzero(out, total);
+    free(out);
+    return rc;
+}
+
+static int cmp_u64(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* the index's stored file ids, sorted (for "is it in the index") */
+static uint64_t *index_ids(uint32_t *n)
+{
+    *n = s_x->nblobs;
+    uint64_t *ids = IDX_CALLOC(*n ? *n : 1, sizeof(uint64_t));
+    if (!ids) return NULL;
+    for (uint32_t i = 0; i < *n; i++) ids[i] = s_x->blobs[i].id;
+    qsort(ids, *n, sizeof(uint64_t), cmp_u64);
+    return ids;
+}
+
+static bool in_ids(const uint64_t *ids, uint32_t n, uint64_t id)
+{
+    return n && bsearch(&id, ids, n, sizeof(uint64_t), cmp_u64) != NULL;
+}
+
+static bool led_entry(rbuf_t *r, led_t *e)
+{
+    memset(e, 0, sizeof(*e));
+    e->id = get_le(r, 8);
+    e->size = get_le(r, 8);
+    e->kind = (uint8_t)get_le(r, 1);
+    e->ftype = (uint8_t)get_le(r, 1);
+    e->duration = (int32_t)(uint32_t)get_le(r, 4);
+    e->added = (int64_t)get_le(r, 8);
+    get_str(r, e->name, sizeof(e->name));
+    if (e->ftype >= SG_FT_COUNT) e->ftype = SG_FT_UNCHECKED;
+    return !r->bad && e->id != 0;
+}
+
+/* the ledger's lost files into s_lost (once per opening): those it lists
+ * that the index does not hold and whose stored file is still there */
+static void lost_load(void)
+{
+    if (s_lost_loaded) return;
+    s_lost_loaded = true;
+    uint8_t *pt = NULL;
+    size_t pl = 0;
+    int rc = side_load("led", &pt, &pl);
+    if (rc != 1) {
+        if (rc < 0) FLOGW("ledger not read");
+        return;
+    }
+    rbuf_t r = { .b = pt, .len = pl };
+    if (pl >= 8 && memcmp(pt, LED_MAGIC, 4) == 0) {
+        r.pos = 4;
+        uint32_t count = (uint32_t)get_le(&r, 4), nids = 0;
+        uint64_t *ids = index_ids(&nids);
+        led_t *e = malloc(sizeof(*e));
+        for (uint32_t i = 0; ids && e && i < count && i < SG_FILES_BLOBS_MAX; i++) {
+            if (!led_entry(&r, e)) break;
+            /* in the index, or its stored file gone (deleted by an older firmware) */
+            if (in_ids(ids, nids, e->id) || !blob_exists(e->id)) continue;
+            if (!lost_add(e)) break;
+        }
+        if (e) {
+            sodium_memzero(e, sizeof(*e));
+            free(e);
+        }
+        if (ids) free(ids);
+    }
+    /* as written: a ledger that lists the same is not written again */
+    crypto_hash_sha256(s_led_hash, pt, pl);
+    sodium_memzero(pt, pl);
+    free(pt);
+}
+
+/* what an index entry's file is known as: from its first item, else its
+ * chat; a disappearing message's file is not listed */
+typedef struct {
+    uint64_t blob;
+    const char *name;
+    int64_t added;
+    int32_t duration;
+    bool timed;
+    bool item;
+} use_t;
+
+static int cmp_use(const void *a, const void *b)
+{
+    const use_t *x = a, *y = b;
+    if (x->blob != y->blob) return x->blob < y->blob ? -1 : 1;
+    return (int)y->item - (int)x->item;     /* items first */
+}
+
+static void put_led(wbuf_t *w, uint64_t id, uint64_t size, uint8_t kind, uint8_t ftype, int32_t dur, int64_t added,
+                    const char *name)
+{
+    put_le(w, id, 8);
+    put_le(w, size, 8);
+    put_le(w, kind, 1);
+    put_le(w, ftype, 1);
+    put_le(w, (uint32_t)dur, 4);
+    put_le(w, (uint64_t)added, 8);
+    put_str(w, name, SG_FILES_NAME_MAX);
+}
+
+/* the ledger after the index (the mutex is held); nothing is written when
+ * it lists the same as before */
+static int led_save(void)
+{
+    lost_load();
+    uint32_t nu = 0;
+    use_t *u = IDX_CALLOC(s_x->nnodes + s_x->nrefs + 1, sizeof(use_t));
+    if (!u) return SG_FILES_ERR_NOMEM;
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        const node_t *n = &s_x->nodes[i];
+        if (n->folder || !n->blob || n->note) continue;
+        u[nu++] = (use_t){ n->blob, n->name, n->added, n->duration, n->ttl > 0, true };
+    }
+    for (uint32_t i = 0; i < s_x->nrefs; i++) {
+        const cref_t *c = &s_x->refs[i];
+        if (!c->blob || c->state != SG_FILES_CHAT_STORED) continue;
+        u[nu++] = (use_t){ c->blob, c->name, 0, c->duration, c->ttl > 0, false };
+    }
+    qsort(u, nu, sizeof(use_t), cmp_use);
+    wbuf_t w = { 0 };
+    put(&w, LED_MAGIC, 4);
+    put_le(&w, 0, 4);
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        const blob_t *b = &s_x->blobs[i];
+        if (b->state != BLOB_OK) continue;
+        use_t key = { .blob = b->id };
+        /* the first use of it (items sort first) */
+        uint32_t lo = 0, hi = nu;
+        while (lo < hi) {
+            uint32_t mid = (lo + hi) / 2;
+            if (u[mid].blob < key.blob) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo >= nu || u[lo].blob != b->id) continue;      /* a description or a preview */
+        bool timed = false;
+        for (uint32_t k = lo; k < nu && u[k].blob == b->id; k++) timed |= u[k].timed;
+        if (timed) continue;
+        put_led(&w, b->id, b->size, b->kind, b->ftype, u[lo].duration, u[lo].added, u[lo].name);
+        count++;
+    }
+    for (uint32_t i = 0; i < s_nlost; i++) {
+        const led_t *e = &s_lost[i];
+        put_led(&w, e->id, e->size, e->kind, e->ftype, e->duration, e->added, e->name);
+        count++;
+    }
+    sodium_memzero(u, (size_t)(s_x->nnodes + s_x->nrefs + 1) * sizeof(use_t));
+    free(u);
+    int rc = SG_FILES_OK;
+    if (w.bad) {
+        rc = SG_FILES_ERR_NOMEM;
+    } else {
+        for (int k = 0; k < 4; k++) w.b[4 + k] = (uint8_t)(count >> (8 * k));
+        uint8_t h[32];
+        crypto_hash_sha256(h, w.b, w.len);
+        static const uint8_t none[32];
+        /* a profile that never had a ledger and lists nothing writes none
+         * (an emergency profile not used leaves nothing on the card) */
+        bool first_empty = count == 0 && sodium_memcmp(s_led_hash, none, sizeof(none)) == 0;
+        if (!first_empty && sodium_memcmp(h, s_led_hash, sizeof(h)) != 0) {
+            rc = side_save("led", "ldt", w.b, w.len, true);
+            if (rc == SG_FILES_OK) memcpy(s_led_hash, h, sizeof(h));
+            else FLOGW("ledger not saved (%d)", rc);
+        }
+    }
+    if (w.b) {
+        sodium_memzero(w.b, w.cap);
+        free(w.b);
+    }
+    return rc;
 }
 
 /* ---------------------------------------------------------------------
@@ -974,9 +1304,10 @@ int sg_files_open(void)
         } else {
             idx_free(y);
             if (rc == -1 || r2 == -1) {
-                /* damaged: start again rather than lose the device's use
-                 * (the stored files of the old index stay unreachable and
-                 * are removed by the next cleanup) */
+                /* damaged: start again rather than lose the device's use.
+                 * Phone 24e: the stored files stay on the card; the new
+                 * index has no IDX_LEDGER, so recovery brings back what the
+                 * ledger lists (sg_files_recover) */
                 FLOGW("file index damaged, a new one is started");
             }
             idx_free(x);
@@ -990,6 +1321,9 @@ int sg_files_open(void)
     }
     s_x = x;
     if (rc == 1) names_load();          /* Phone 24d: the names longer than the index holds */
+    /* Phone 24e: an index without the flag (a new one, or one an older
+     * firmware started) may have lost files the ledger lists */
+    s_rec_due = !(s_x->flags & IDX_LEDGER);
     bool dirty = false;
     if (rc == 0) {
         migrate_notes();
@@ -1019,6 +1353,8 @@ void sg_files_close(void)
     idx_free(s_x);
     s_x = NULL;
     memset(s_fresh, 0, sizeof(s_fresh));
+    lost_free();                        /* Phone 24e */
+    s_rec_due = false;
     mx_give();
 }
 
@@ -1059,8 +1395,9 @@ int sg_files_set_auto_copy(bool on)
 int sg_files_own_files(char (*out)[13], int cap)
 {
     int n = 0;
-    static const char *const ext[] = { "bin", "old", "tmp", "nam", "nmt" };     /* Phone 24d: the long names */
-    for (int k = 0; k < 5 && n < cap; k++) {
+    /* Phone 24d: the long names; Phone 24e: the ledger */
+    static const char *const ext[] = { "bin", "old", "tmp", "nam", "nmt", "led", "ldt" };
+    for (int k = 0; k < 7 && n < cap; k++) {
         if (idx_name(ext[k], out[n])) n++;
     }
     mx_take();
@@ -1972,7 +2309,7 @@ static int copy_locked(uint32_t id, uint32_t parent, uint32_t *new_id_out)
             /* a note's copy is an item for the same note */
         }
     } else {
-        c->flags &= (uint8_t)~SG_FILES_FOLDER_CONTACT;
+        c->flags &= (uint8_t)~(SG_FILES_FOLDER_CONTACT | SG_FILES_FOLDER_RECOVERED);
         c->contact = -1;
         /* the children of the source as they are now (the new folder's id
          * is not among them) */
@@ -2801,3 +3138,354 @@ void sg_files_download_end(sg_files_dl_t *dl)
     sodium_memzero(dl, sizeof(*dl));
     free(dl);
 }
+
+/* ---------------------------------------------------------------------
+ * Phone 24e: recovery (sg_files.h)
+ * ------------------------------------------------------------------- */
+
+bool sg_files_recover_due(void)
+{
+    if (!enter()) return false;
+    bool due = s_rec_due;
+    mx_give();
+    return due;
+}
+
+static void lost_drop(uint64_t id)
+{
+    for (uint32_t i = 0; i < s_nlost; i++) {
+        if (s_lost[i].id == id) {
+            lost_remove_at(i);
+            return;
+        }
+    }
+}
+
+/* a lost file opened with its own key and read to its verified end: its
+ * length and its first bytes (for its type); SG_STORE_* */
+static int rec_open(uint64_t id, uint8_t *head, size_t *head_n, uint64_t *len, bool (*stop)(void *), void *ctx)
+{
+    *head_n = 0;
+    *len = 0;
+    sg_store_r_t *r = NULL;
+    int rc = sg_store_open(id, &r);
+    if (rc != SG_STORE_OK) return rc;
+    uint8_t *buf = malloc(SG_STORE_STEP);
+    rc = buf ? SG_STORE_OK : SG_STORE_ERR_NOMEM;
+    uint64_t total = 0;
+    while (rc == SG_STORE_OK) {
+        if (stop && stop(ctx)) {
+            rc = SG_STORE_ERR_CANCELLED;
+            break;
+        }
+        size_t got = 0;
+        rc = sg_store_read(r, buf, SG_STORE_STEP, &got);
+        if (rc != SG_STORE_OK || got == 0) break;       /* 0: the end, after the last block verified */
+        if (*head_n < SG_FTYPE_HEAD) {
+            size_t k = SG_FTYPE_HEAD - *head_n < got ? SG_FTYPE_HEAD - *head_n : got;
+            memcpy(head + *head_n, buf, k);
+            *head_n += k;
+        }
+        total += got;
+    }
+    sg_store_close(r);
+    if (buf) {
+        sodium_memzero(buf, SG_STORE_STEP);
+        free(buf);
+    }
+    if (rc != SG_STORE_OK) {
+        sodium_memzero(head, *head_n);
+        *head_n = 0;
+        return rc;
+    }
+    *len = total;
+    return SG_STORE_OK;
+}
+
+/* the area's "Recovered" folder, made when there is none (0: no room) */
+static uint32_t rec_folder(uint8_t area, const char *name)
+{
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        const node_t *n = &s_x->nodes[i];
+        if (n->folder && n->area == area && !n->parent && (n->flags & SG_FILES_FOLDER_RECOVERED)) return n->id;
+    }
+    uint32_t id = 0;
+    if (folder_new_locked(area, 0, name, SG_FILES_FOLDER_RECOVERED, -1, &id) != SG_FILES_OK) return 0;
+    return id;
+}
+
+static bool name_in(uint32_t folder, const char *name)
+{
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        const node_t *n = &s_x->nodes[i];
+        if (n->parent == folder && strcmp(n->name, name) == 0) return true;
+    }
+    return false;
+}
+
+/* the name it comes back with: the ledger's, else one from its date and
+ * type; " (2)" and on before the extension when the folder has it */
+static void rec_name(char out[SG_FILES_NAME_MAX], const led_t *e, sg_ftype_t t, int64_t added, uint32_t folder)
+{
+    char base[SG_FILES_NAME_MAX];
+    if (name_ok(e->name)) {
+        copy_name(base, e->name);
+    } else {
+        /* the date in UTC (days to the civil date, H. Hinnant's method) */
+        int64_t days = (added > 0 ? added : 0) / 86400, secs = (added > 0 ? added : 0) % 86400;
+        int64_t z = days + 719468, era = z / 146097, doe = z - era * 146097;
+        int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+        int d = (int)(doy - (153 * mp + 2) / 5 + 1), m = (int)(mp < 10 ? mp + 3 : mp - 9);
+        int y = (int)(yoe + era * 400 + (m <= 2));
+        const char *lb = sg_ftype_label(t);
+        char ext[12] = "";
+        if (lb) {
+            ext[0] = '.';
+            for (size_t i = 0; lb[i] && i + 2 < sizeof(ext); i++) {
+                char c = lb[i];
+                ext[i + 1] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                ext[i + 2] = '\0';
+            }
+        }
+        snprintf(base, sizeof(base), "%04d-%02d-%02d %02d.%02d%s", y, m, d, (int)(secs / 3600), (int)(secs / 60 % 60),
+                 ext);
+    }
+    copy_name(out, base);
+    if (!name_in(folder, out)) return;
+    /* the extension: a '.' with 1 to 10 bytes after it, not at the start */
+    const char *dot = strrchr(base, '.');
+    size_t bl = strlen(base);
+    if (!dot || dot == base || bl - (size_t)(dot - base) > 11) dot = base + bl;
+    char *cand = malloc(SG_FILES_NAME_MAX + 16);
+    for (int k = 2; cand && k < 1000; k++) {
+        snprintf(cand, SG_FILES_NAME_MAX + 16, "%.*s (%d)%s", (int)(dot - base), base, k, dot);
+        copy_name(out, cand);
+        if (!name_in(folder, out)) break;
+    }
+    if (cand) {
+        sodium_memzero(cand, SG_FILES_NAME_MAX + 16);
+        free(cand);
+    }
+}
+
+/* a lost file that opened: back as an item in its area's "Recovered"
+ * folder (the mutex is held); SG_FILES_* */
+static int rec_add(const led_t *e, uint64_t len, const uint8_t *head, size_t head_n, const char *folder)
+{
+    if (blob_find(e->id)) {         /* back already (another way) */
+        lost_drop(e->id);
+        return SG_FILES_OK;
+    }
+    if (s_x->nblobs + 1 > SG_FILES_BLOBS_MAX || s_x->nnodes + 2 > SG_FILES_NODES_MAX || !idx_room(s_x, 1, 2, 0))
+        return SG_FILES_ERR_FULL;
+    sg_ftype_t t = sg_ftype_sniff(head, head_n, e->name);
+    if (t == SG_FT_UNCHECKED) t = SG_FT_OTHER;
+    uint8_t area = (uint8_t)sg_ftype_area(t, (sg_xftp_kind_t)e->kind);
+    if (area >= SG_AREA_COUNT || area == SG_AREA_NOTES) area = SG_AREA_FILES;
+    uint32_t nodes0 = s_x->nnodes;
+    uint32_t fid = rec_folder(area, folder);
+    if (!fid) return SG_FILES_ERR_FULL;
+    int64_t added = e->added > 0 ? e->added : now_s();
+    char *name = malloc(SG_FILES_NAME_MAX);
+    if (!name) return SG_FILES_ERR_NOMEM;
+    rec_name(name, e, t, added, fid);           /* before the item is there */
+    blob_t *b = blob_add(e->id, len, e->kind, BLOB_OK);
+    node_t *n = b ? node_add() : NULL;
+    if (!n) {
+        if (b) s_x->nblobs--;
+        free(name);
+        return SG_FILES_ERR_FULL;
+    }
+    b->refs = 1;
+    b->ftype = (uint8_t)t;
+    b->mark = SG_MARK_UNCHECKED;        /* read next, as a received file's (sg_files_mark_pending) */
+    n->area = area;
+    n->parent = fid;
+    n->kind = e->kind;
+    n->size = len;
+    n->duration = e->duration;
+    n->added = added;
+    n->blob = e->id;
+    memcpy(n->name, name, SG_FILES_NAME_MAX);
+    sodium_memzero(name, SG_FILES_NAME_MAX);
+    free(name);
+    int rc = idx_save();
+    if (rc != SG_FILES_OK) {
+        /* undone without touching the stored file (it stays lost, listed) */
+        s_x->nnodes--;
+        memset(&s_x->nodes[s_x->nnodes], 0, sizeof(node_t));
+        if (s_x->nnodes > nodes0) {             /* the folder made for it */
+            s_x->nnodes--;
+            memset(&s_x->nodes[s_x->nnodes], 0, sizeof(node_t));
+        }
+        blob_t *bb = blob_find(e->id);
+        if (bb) blob_remove_at((uint32_t)(bb - s_x->blobs));
+        return rc;
+    }
+    lost_drop(e->id);
+    return SG_FILES_OK;
+}
+
+int sg_files_recover(const char *folder, bool (*stop)(void *ctx), sg_files_recover_cb_t progress, void *ctx,
+                     sg_files_recover_t *out)
+{
+    sg_files_recover_t st = { 0 };
+    if (out) *out = st;
+    if (!name_ok(folder)) return SG_FILES_ERR_ARG;
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    lost_load();
+    uint32_t n = s_nlost;
+    led_t *todo = n ? IDX_CALLOC(n, sizeof(led_t)) : NULL;
+    if (n && !todo) {
+        mx_give();
+        return SG_FILES_ERR_NOMEM;
+    }
+    if (n) memcpy(todo, s_lost, (size_t)n * sizeof(led_t));
+    mx_give();
+    st.total = (int)n;
+    if (progress) progress(&st, ctx);
+    uint8_t *head = n ? malloc(SG_FTYPE_HEAD) : NULL;
+    int rc = (!n || head) ? SG_FILES_OK : SG_FILES_ERR_NOMEM;
+    for (uint32_t i = 0; i < n && rc == SG_FILES_OK; i++) {
+        if (stop && stop(ctx)) {
+            rc = SG_FILES_ERR_CANCELLED;
+            break;
+        }
+        uint64_t len = 0;
+        size_t hn = 0;
+        int orc = rec_open(todo[i].id, head, &hn, &len, stop, ctx);
+        if (orc == SG_STORE_ERR_CANCELLED) {
+            rc = SG_FILES_ERR_CANCELLED;
+            break;
+        }
+        if (!enter()) {
+            rc = SG_FILES_ERR_CLOSED;
+            break;
+        }
+        if (orc == SG_STORE_OK) {
+            int a = rec_add(&todo[i], len, head, hn, folder);
+            if (a == SG_FILES_OK) st.recovered++;
+            else rc = a;            /* full, or the card: a later run goes on */
+        } else if (orc != SG_STORE_ERR_IO || !blob_exists(todo[i].id)) {
+            /* gone, damaged or not this profile's key: no longer listed
+             * (nothing about it is kept or told) */
+            lost_drop(todo[i].id);
+        }
+        mx_give();
+        sodium_memzero(head, hn);
+        st.checked++;
+        if (progress) progress(&st, ctx);
+    }
+    if (rc == SG_FILES_OK && enter()) {
+        s_x->flags |= IDX_LEDGER;
+        s_rec_due = false;
+        /* the flag and the ledger as they are now; an index that holds
+         * nothing stays unwritten (an unused profile leaves nothing) */
+        static const uint8_t none[32];
+        if (s_x->nnodes || s_x->nblobs) rc = idx_save();
+        else if (sodium_memcmp(s_led_hash, none, sizeof(none)) != 0) rc = led_save();     /* what was dropped */
+        mx_give();
+    }
+    if (head) free(head);
+    if (todo) {
+        sodium_memzero(todo, (size_t)n * sizeof(led_t));
+        free(todo);
+    }
+    if (out) *out = st;
+    if (n) FLOGI("recover: %d of %d lost file(s) back (rc %d)", st.recovered, st.total, rc);
+    return rc;
+}
+
+#if defined(SG_FILES_TEST_HOOKS) || CONFIG_SIMPLEGO_TEST_LINK_PASTE
+/* Test builds: an item's stored file id (host tests only need it) */
+uint64_t sg_files_test_blob(uint32_t item)
+{
+    if (!enter()) return 0;
+    node_t *n = node_find(item);
+    uint64_t id = n && !n->folder ? n->blob : 0;
+    mx_give();
+    return id;
+}
+
+/* Test builds: up to n stored files lost from the index as an older
+ * firmware's new index loses them: every item and chat of each goes from
+ * the index, the stored file stays on the card and in the ledger. Returns
+ * how many went. */
+int sg_files_test_lose(int n)
+{
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    lost_load();
+    int gone = 0;
+    for (uint32_t i = 0; i < s_x->nnodes && gone < n;) {
+        node_t *nd = &s_x->nodes[i];
+        blob_t *b = !nd->folder && nd->blob && !nd->ttl ? blob_find(nd->blob) : NULL;
+        if (!b || b->state != BLOB_OK) {
+            i++;
+            continue;
+        }
+        led_t e = { .id = b->id, .size = b->size, .kind = b->kind, .ftype = b->ftype, .duration = nd->duration,
+                    .added = nd->added };
+        memcpy(e.name, nd->name, sizeof(e.name));
+        uint64_t id = b->id;
+        blob_remove_at((uint32_t)(b - s_x->blobs));
+        for (uint32_t k = 0; k < s_x->nnodes;) {
+            if (!s_x->nodes[k].folder && s_x->nodes[k].blob == id) {
+                s_x->nodes[k] = s_x->nodes[s_x->nnodes - 1];
+                memset(&s_x->nodes[--s_x->nnodes], 0, sizeof(node_t));
+            } else {
+                k++;
+            }
+        }
+        for (uint32_t k = 0; k < s_x->nrefs;) {
+            cref_t *c = &s_x->refs[k];
+            if (c->blob == id) {
+                blob_unref(c->descr);
+                blob_unref(c->preview);
+                s_x->refs[k] = s_x->refs[s_x->nrefs - 1];
+                memset(&s_x->refs[--s_x->nrefs], 0, sizeof(cref_t));
+            } else {
+                k++;
+            }
+        }
+        lost_add(&e);
+        sodium_memzero(&e, sizeof(e));
+        gone++;
+        i = 0;
+    }
+    int rc = gone ? idx_save() : SG_FILES_OK;
+    mx_give();
+    return rc == SG_FILES_OK ? gone : rc;
+}
+
+/* Test builds: the index damaged as an older firmware's parser finds it
+ * (a byte of its sealed part changed, no .old), then opened again: a new
+ * index is started and recovery is due */
+int sg_files_test_damage(void)
+{
+    char bin83[13], old83[13];
+    if (!enter()) return SG_FILES_ERR_CLOSED;
+    bool named = idx_name("bin", bin83) && idx_name("old", old83);
+    mx_give();
+    if (!named) return SG_FILES_ERR_CLOSED;
+    sg_files_close();
+    char bp[64], op[64];
+    snprintf(bp, sizeof(bp), "%s/%s", SG_STORE_DIR, bin83);
+    snprintf(op, sizeof(op), "%s/%s", SG_STORE_DIR, old83);
+    int rc = SG_FILES_ERR_IO;
+    if (sg_platform_storage_lock(5000)) {
+        remove(op);
+        FILE *f = fopen(bp, "r+b");
+        if (f) {
+            if (fseek(f, 4 + 30, SEEK_SET) == 0) {
+                int c = fgetc(f);
+                if (c != EOF && fseek(f, 4 + 30, SEEK_SET) == 0 && fputc(c ^ 0x10, f) != EOF) rc = SG_FILES_OK;
+            }
+            fclose(f);
+        }
+        sg_platform_storage_unlock();
+    }
+    int orc = sg_files_open();
+    return rc == SG_FILES_OK ? orc : rc;
+}
+#endif

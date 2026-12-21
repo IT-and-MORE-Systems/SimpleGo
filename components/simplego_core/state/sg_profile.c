@@ -1041,7 +1041,7 @@ static void cleanup_files(void)
     }
     /* ours: the history files of every contact slot, the vault's notes,
      * the file index and every stored file */
-    enum { MAX_OWN = 128 * 3 + 256 + 5 + SG_FILES_BLOBS_MAX };     /* Phone 24d: + the long names' two */
+    enum { MAX_OWN = 128 * 3 + 256 + 7 + SG_FILES_BLOBS_MAX };     /* Phone 24d: + the long names' two; 24e: + the ledger's two */
     char (*own)[13] = heap_caps_calloc(MAX_OWN, 13, MALLOC_CAP_SPIRAM);
     int n_own = 0;
     static const char *const ext[] = { "bin", "old", "tmp" };

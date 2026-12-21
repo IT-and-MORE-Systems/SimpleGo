@@ -149,6 +149,44 @@ int sg_files_set_auto_clean(bool on);
  *  their ids; returns how many there are */
 int sg_files_marked(int mark, uint32_t *ids, int cap);
 
+/*----------------------------------------------------------------------------
+ * Phone 24e: recovery of lost files
+ *
+ * Every stored file of the vault is also listed in the profile's ledger
+ * (a sealed file of its own, which older firmware leaves alone). When the
+ * index loses files (an index found damaged and started anew, here or by
+ * an older firmware), the ledger still names them. Recovery takes each
+ * file the ledger lists and the index lacks, opens it with its own key
+ * (derived from the open profile's keys: a file that does not open is not
+ * this profile's or is damaged) and, if it opens to its end, adds it back
+ * as an item in a folder "Recovered" of its area. Nothing is deleted. The
+ * card's directory is never read: no other file is opened, counted, named
+ * or timed. These read the card: not on the UI's task.
+ *--------------------------------------------------------------------------*/
+
+typedef struct {
+    int total;                  /* files the ledger lists and the index lacks */
+    int checked;                /* of them, opened (or found gone) so far */
+    int recovered;              /* of them, back in the vault */
+} sg_files_recover_t;
+
+/** True when recovery should run by itself: the index was started anew
+ *  (here or by an older firmware) since the ledger was last written from
+ *  it, or the ledger is not written yet. Reads nothing. */
+bool sg_files_recover_due(void);
+
+/** Look for lost files and bring them back. folder: the name of a new
+ *  "Recovered" folder (an area's folder with SG_FILES_FOLDER_RECOVERED is
+ *  used again whatever its name). stop (NULL: none) is asked between files
+ *  and every 32 KB of a file being opened; true ends the run with
+ *  SG_FILES_ERR_CANCELLED (what came back stays; a later run goes on).
+ *  progress (NULL: none) after each file. Every file that came back is in
+ *  the index at once, so a lock in the middle loses nothing. SG_FILES_OK
+ *  when it ran to its end (then sg_files_recover_due() is false). */
+typedef void (*sg_files_recover_cb_t)(const sg_files_recover_t *p, void *ctx);
+int sg_files_recover(const char *folder, bool (*stop)(void *ctx), sg_files_recover_cb_t progress, void *ctx,
+                     sg_files_recover_t *out);
+
 /** Drop the index from RAM (wiped). The lock calls it. */
 void sg_files_close(void);
 bool sg_files_ready(void);
@@ -162,6 +200,7 @@ int sg_files_set_auto_copy(bool on);
  *--------------------------------------------------------------------------*/
 
 #define SG_FILES_FOLDER_CONTACT  0x01   /* filed into automatically */
+#define SG_FILES_FOLDER_RECOVERED 0x02  /* Phone 24e: where recovery puts what it brings back */
 
 typedef struct {
     uint32_t id;               /* never 0 */

@@ -15,6 +15,17 @@
  *   apptest unroute ID
  *   apptest send SLOT ID LEN [SEED] LEN payload bytes to SLOT as ID's
  *
+ * Phone 27c:
+ *   keepalive                       the PING and TCP keep-alive values in use
+ *   keepalive PING IDLE INTVL CNT   set them (simplego_core_set_keepalive),
+ *   keepalive default               logs the result
+ *   homerelay home                  the home relay record's own address
+ *                                   through simplego_core_set_home_relay
+ *                                   (UNCHANGED expected)
+ *   homerelay bad                   malformed and conflicting addresses
+ *                                   made from it: each must be refused
+ *   Only result names are logged, never an address.
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -24,6 +35,10 @@
 #include "sg_test_payload.h"
 #include "sg_app_payload.h"
 #include "simplego_core.h"
+#include "sg_relays.h"          /* sg_server_address */
+#include "smp_home_relay.h"     /* the home relay record */
+#include "smp_servers.h"        /* smp_servers_find_by_host */
+#include "sg_relay_addr.h"      /* sg_relay_addr_parse */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,9 +184,137 @@ static bool msgtest(const char *a)
     return true;
 }
 
+static void keepalive_log(const char *what, int rc)
+{
+    sg_keepalive_t k;
+    simplego_core_get_keepalive(&k);
+    ESP_LOGI(TAG, "TEST: keepalive %s: rc %d, now PING %lu s, TCP %lu/%lu/%lu", what, rc,
+             (unsigned long)k.ping_idle_s, (unsigned long)k.tcp_idle_s, (unsigned long)k.tcp_intvl_s,
+             (unsigned long)k.tcp_cnt);
+}
+
+static bool keepalive_line(const char *a)
+{
+    if (*a == '\0') {
+        keepalive_log("show", 0);
+        return true;
+    }
+    sg_keepalive_t k;
+    if (strcmp(a, " default") == 0) {
+        simplego_core_keepalive_defaults(&k);
+        keepalive_log("default", simplego_core_set_keepalive(&k));
+        return true;
+    }
+    unsigned long p, i, v, c;
+    if (sscanf(a, " %lu %lu %lu %lu", &p, &i, &v, &c) != 4) return false;
+    k.ping_idle_s = (uint32_t)p;
+    k.tcp_idle_s = (uint32_t)i;
+    k.tcp_intvl_s = (uint32_t)v;
+    k.tcp_cnt = (uint32_t)c;
+    keepalive_log("set", simplego_core_set_keepalive(&k));
+    return true;
+}
+
+#define HR_ADDR_MAX 192
+
+/* the home relay record's address, "" if there is none */
+static void home_address(char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (home_relay.host[0])
+        sg_server_address(false, home_relay.host, NULL, home_relay.port, home_relay.key_hash, out, cap);
+}
+
+static void homerelay_try(const char *what, const char *addr, int expect, int *fails)
+{
+    /* an address the parser must refuse is never handed to the call if the
+     * parser takes it: on a profile with contacts that would start a
+     * queue rotation */
+    sg_relay_addr_t pa;
+    int prc = sg_relay_addr_parse(addr, &pa);
+    sodium_memzero(&pa, sizeof(pa));
+    bool parse_err = expect != SG_HOME_RELAY_UNCHANGED && expect != SG_HOME_RELAY_ERR_CONFLICT;
+    if (parse_err && prc == SG_HOME_RELAY_SET) {
+        (*fails)++;
+        ESP_LOGI(TAG, "TEST: homerelay %s: parsed (expected %s) FAIL, not called", what,
+                 sg_home_relay_result_name(expect));
+        return;
+    }
+    int rc = simplego_core_set_home_relay(addr);
+    if (rc != expect) (*fails)++;
+    ESP_LOGI(TAG, "TEST: homerelay %s: %s (expected %s) %s", what, sg_home_relay_result_name(rc),
+             sg_home_relay_result_name(expect), rc == expect ? "ok" : "FAIL");
+}
+
+static bool homerelay_line(const char *a)
+{
+    char *home = heap_caps_calloc(1, HR_ADDR_MAX, MALLOC_CAP_SPIRAM);
+    char *t = heap_caps_calloc(1, HR_ADDR_MAX + 16, MALLOC_CAP_SPIRAM);
+    if (!home || !t) {
+        heap_caps_free(home);
+        heap_caps_free(t);
+        return true;
+    }
+    home_address(home, HR_ADDR_MAX);
+    int fails = 0;
+    if (!home[0]) {
+        ESP_LOGI(TAG, "TEST: homerelay: no home relay record");
+    } else if (strcmp(a, "home") == 0) {
+        homerelay_try("home", home, SG_HOME_RELAY_UNCHANGED, &fails);
+    } else if (strcmp(a, "bad") == 0) {
+        const char *at = strchr(home, '@');          /* "smp://HASH@host[:port]" */
+        size_t hash_end = at ? (size_t)(at - home) : 0;
+        homerelay_try("null", NULL, SG_HOME_RELAY_ERR_ARG, &fails);
+        homerelay_try("empty", "", SG_HOME_RELAY_ERR_ARG, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "xftp%s", home + 3);
+        homerelay_try("scheme", t, SG_HOME_RELAY_ERR_SCHEME, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "smp://%s", at ? at + 1 : "");
+        homerelay_try("no key hash", t, SG_HOME_RELAY_ERR_KEY_HASH, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "%.*s%s", (int)(hash_end - 2), home, at ? at : "");
+        homerelay_try("short key hash", t, SG_HOME_RELAY_ERR_KEY_HASH, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "%.*s:pw%s", (int)hash_end, home, at ? at : "");
+        homerelay_try("password", t, SG_HOME_RELAY_ERR_UNSUPPORTED, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "%.*s@x_y.example", (int)hash_end, home);
+        homerelay_try("bad host", t, SG_HOME_RELAY_ERR_HOST, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "%.*s@%s,abc.onion", (int)hash_end, home, home_relay.host);
+        homerelay_try("second host", t, SG_HOME_RELAY_ERR_UNSUPPORTED, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "%.*s@%s:0", (int)hash_end, home, home_relay.host);
+        homerelay_try("port 0", t, SG_HOME_RELAY_ERR_PORT, &fails);
+        snprintf(t, HR_ADDR_MAX + 16, "%.*s@%s:65536", (int)hash_end, home, home_relay.host);
+        homerelay_try("port 65536", t, SG_HOME_RELAY_ERR_PORT, &fails);
+        /* the conflicts only while the home relay is a listed server: with
+         * contacts an unlisted one would start a rotation */
+        if (smp_servers_find_by_host(home_relay.host)) {
+            snprintf(t, HR_ADDR_MAX + 16, "%.*s@%s:%u", (int)hash_end, home, home_relay.host,
+                     (unsigned)(home_relay.port == 5224 ? 5225 : 5224));
+            homerelay_try("other port", t, SG_HOME_RELAY_ERR_CONFLICT, &fails);
+            snprintf(t, HR_ADDR_MAX + 16, "%s", home);
+            t[6] = t[6] == 'A' ? 'B' : 'A';            /* another key hash */
+            homerelay_try("other key hash", t, SG_HOME_RELAY_ERR_CONFLICT, &fails);
+        } else {
+            ESP_LOGI(TAG, "TEST: homerelay: home relay not listed, conflicts skipped");
+        }
+        homerelay_try("home after", home, SG_HOME_RELAY_UNCHANGED, &fails);
+    } else {
+        sodium_memzero(home, HR_ADDR_MAX);
+        heap_caps_free(home);
+        heap_caps_free(t);
+        return false;
+    }
+    if (strcmp(a, "bad") == 0) ESP_LOGI(TAG, "TEST: homerelay bad: %d failure(s)", fails);
+    sodium_memzero(home, HR_ADDR_MAX);
+    sodium_memzero(t, HR_ADDR_MAX + 16);
+    heap_caps_free(home);
+    heap_caps_free(t);
+    return true;
+}
+
 bool sg_test_payload_line(const char *line)
 {
     if (!line) return false;
+    if (strncmp(line, "keepalive", 9) == 0 && (line[9] == '\0' || line[9] == ' '))
+        return keepalive_line(line + 9);
+    if (strncmp(line, "homerelay ", 10) == 0) return homerelay_line(line + 10);
     if (strncmp(line, "msgtest ", 8) == 0) return msgtest(line + 8);
     if (strncmp(line, "apptest ", 8) == 0) return apptest(line + 8);
     return false;

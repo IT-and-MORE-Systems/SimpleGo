@@ -208,7 +208,11 @@ menu "Debug Options"
             and counts every call (DNS and SNTP send through udp_sendto).
             The serial console command "netcount" prints the counts,
             "netcount reset" clears them. Proves that TOR_STRICT without
-            Tor sends nothing outside Wi-Fi itself.
+            Tor sends nothing outside Wi-Fi itself. Also wraps ip4_input,
+            ip4_output_if and tcp_keepalive: "netbytes [reset]" prints the
+            TCP bytes both ways and the keep-alive probes, "netcut PORT"
+            drops every TCP packet to and from that remote port (a dead
+            path for the keep-alive tests), "netcut off" ends it.
 
     config SIMPLEGO_NET_LEAK_COUNT
         bool "Count what the IP stack sends outside Tor (Tor builds)"

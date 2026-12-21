@@ -55,6 +55,12 @@ if(CONFIG_SIMPLEGO_TEST_NET_COUNT OR CONFIG_SIMPLEGO_NET_LEAK_COUNT)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${fn}")
     endforeach()
 endif()
+# Phone 27c, test builds: TCP bytes both ways, keep-alive probes, a cut port
+if(CONFIG_SIMPLEGO_TEST_NET_COUNT)
+    foreach(fn ip4_input ip4_output_if tcp_keepalive)
+        target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${fn}")
+    endforeach()
+endif()
 
 # The P4 locks a profile without a restart: every heap block of this
 # component goes through the tracked allocator (components/sg_mem).

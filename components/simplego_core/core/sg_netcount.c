@@ -3,7 +3,8 @@
  * Test builds (CONFIG_SIMPLEGO_TEST_NET_COUNT): every outgoing TCP
  * connection, UDP datagram (DNS, SNTP) and name lookup counted at lwIP's
  * entry points, wrapped at link time (CMakeLists.txt). Nothing about the
- * destination is kept or logged.
+ * destination is kept or logged. Phone 27c: TCP bytes both ways, keep-alive
+ * probes, and a cut of one remote port (netbytes, netcut).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -24,6 +25,10 @@
 #include "lwip/dns.h"
 #include "lwip/netdb.h"
 #include "sg_netcount.h"
+#include "smp_tasks.h"      /* smp_tasks_pings_sent */
+#include <stdio.h>
+#include "lwip/pbuf.h"
+#include "lwip/ip4.h"
 
 static atomic_uint s_tcp, s_udp, s_gai, s_dns;
 static int64_t s_since;
@@ -86,8 +91,106 @@ err_t __wrap_dns_gethostbyname_addrtype(const char *hostname, ip_addr_t *addr,
 }
 
 #if CONFIG_SIMPLEGO_TEST_NET_COUNT
+/* Phone 27c: the device's TCP bytes as a carrier counts them (IPv4 header,
+ * TCP header and data, both ways), lwIP's keep-alive probes, and a cut of
+ * every TCP connection to one remote port (both directions dropped at the
+ * IP layer: a dead path, nothing answers, nothing is closed). Wrapped:
+ * ip4_input, ip4_output_if, tcp_keepalive. No address is kept. */
+static atomic_uint s_in_bytes, s_in_pkts, s_out_bytes, s_out_pkts, s_ka_probes;
+static atomic_uint s_cut_port, s_cut_in, s_cut_out;
+static int64_t s_bytes_since;
+
+static uint16_t be16(const uint8_t *b) { return (uint16_t)((b[0] << 8) | b[1]); }
+
+err_t __real_ip4_input(struct pbuf *p, struct netif *inp);
+err_t __wrap_ip4_input(struct pbuf *p, struct netif *inp)
+{
+    if (p && p->len >= 20) {
+        const uint8_t *ip = (const uint8_t *)p->payload;
+        unsigned ihl = (ip[0] & 0x0fu) * 4u;
+        if ((ip[0] >> 4) == 4 && ip[9] == 6 && ihl >= 20 && p->len >= ihl + 4) {
+            uint16_t src_port = be16(ip + ihl);
+            unsigned cut = atomic_load(&s_cut_port);
+            if (cut && src_port == cut) {
+                atomic_fetch_add(&s_cut_in, 1);
+                pbuf_free(p);           /* ip4_input owns p */
+                return ERR_OK;
+            }
+            atomic_fetch_add(&s_in_bytes, be16(ip + 2));
+            atomic_fetch_add(&s_in_pkts, 1);
+        }
+    }
+    return __real_ip4_input(p, inp);
+}
+
+err_t __real_ip4_output_if(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest, u8_t ttl,
+                           u8_t tos, u8_t proto, struct netif *netif);
+err_t __wrap_ip4_output_if(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest, u8_t ttl,
+                           u8_t tos, u8_t proto, struct netif *netif)
+{
+    if (p && proto == 6 && p->len >= 4) {
+        uint16_t dst_port = be16((const uint8_t *)p->payload + 2);
+        unsigned cut = atomic_load(&s_cut_port);
+        if (cut && dst_port == cut) {
+            atomic_fetch_add(&s_cut_out, 1);
+            return ERR_OK;              /* dropped; the caller still owns p */
+        }
+        atomic_fetch_add(&s_out_bytes, (unsigned)p->tot_len + 20u);
+        atomic_fetch_add(&s_out_pkts, 1);
+    }
+    return __real_ip4_output_if(p, src, dest, ttl, tos, proto, netif);
+}
+
+struct tcp_pcb;
+err_t __real_tcp_keepalive(struct tcp_pcb *pcb);
+err_t __wrap_tcp_keepalive(struct tcp_pcb *pcb)
+{
+    atomic_fetch_add(&s_ka_probes, 1);
+    return __real_tcp_keepalive(pcb);
+}
+
+static bool netbytes_line(const char *line)
+{
+    if (strcmp(line, "netbytes reset") == 0) {
+        atomic_store(&s_in_bytes, 0);
+        atomic_store(&s_in_pkts, 0);
+        atomic_store(&s_out_bytes, 0);
+        atomic_store(&s_out_pkts, 0);
+        atomic_store(&s_ka_probes, 0);
+        s_bytes_since = esp_timer_get_time();
+        ESP_LOGW("NETCOUNT", "TEST: netbytes cleared (pings sent so far %lu)",
+                 (unsigned long)smp_tasks_pings_sent());
+        return true;
+    }
+    if (strcmp(line, "netbytes") == 0) {
+        unsigned in = atomic_load(&s_in_bytes), out = atomic_load(&s_out_bytes);
+        ESP_LOGW("NETCOUNT", "TEST: netbytes in %lld s: tcp up %u B / %u pkts, down %u B / %u pkts, "
+                 "both %u B, keep-alive probes %u, pings sent total %lu",
+                 (esp_timer_get_time() - s_bytes_since) / 1000000, out, atomic_load(&s_out_pkts), in,
+                 atomic_load(&s_in_pkts), in + out, atomic_load(&s_ka_probes),
+                 (unsigned long)smp_tasks_pings_sent());
+        return true;
+    }
+    unsigned port = 0;
+    if (strcmp(line, "netcut off") == 0) {
+        atomic_store(&s_cut_port, 0);
+        ESP_LOGW("NETCOUNT", "TEST: netcut off (dropped in %u, out %u)", atomic_load(&s_cut_in),
+                 atomic_load(&s_cut_out));
+        return true;
+    }
+    if (sscanf(line, "netcut %u", &port) == 1 && port > 0 && port < 65536) {
+        atomic_store(&s_cut_in, 0);
+        atomic_store(&s_cut_out, 0);
+        atomic_store(&s_cut_port, port);
+        ESP_LOGW("NETCOUNT", "TEST: netcut on: TCP to and from remote port %u dropped", port);
+        return true;
+    }
+    return false;
+}
+
 bool sg_netcount_line(const char *line)
 {
+    if (netbytes_line(line)) return true;
     if (strcmp(line, "netcount reset") == 0) {
         atomic_store(&s_tcp, 0);
         atomic_store(&s_udp, 0);

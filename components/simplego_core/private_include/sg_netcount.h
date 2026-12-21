@@ -11,8 +11,11 @@
 
 #include <stdbool.h>
 
-/** "netcount" prints the counts, "netcount reset" clears them. True if the
- *  line was one of them. */
+/** "netcount" prints the counts, "netcount reset" clears them. Phone 27c:
+ *  "netbytes [reset]" the TCP bytes both ways (IP and TCP headers
+ *  included), lwIP's keep-alive probes and the PINGs sent; "netcut PORT"
+ *  drops every TCP packet to and from that remote port (a dead path),
+ *  "netcut off" ends it. True if the line was one of them. */
 bool sg_netcount_line(const char *line);
 
 #endif /* SG_NETCOUNT_H */

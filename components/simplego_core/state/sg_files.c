@@ -3236,13 +3236,19 @@ static int rec_open(uint64_t id, uint8_t *head, size_t *head_n, uint64_t *len, b
     return SG_STORE_OK;
 }
 
-/* the area's "Recovered" folder, made when there is none (0: no room) */
+/* the area's "Recovered" folder, made at the top when there is none (0: no
+ * room). Phone 24f: found by its flag wherever it is (Sascha: a moved one is
+ * used where it was moved to); with more than one, the one at the top first */
 static uint32_t rec_folder(uint8_t area, const char *name)
 {
+    uint32_t any = 0;
     for (uint32_t i = 0; i < s_x->nnodes; i++) {
         const node_t *n = &s_x->nodes[i];
-        if (n->folder && n->area == area && !n->parent && (n->flags & SG_FILES_FOLDER_RECOVERED)) return n->id;
+        if (!n->folder || n->area != area || !(n->flags & SG_FILES_FOLDER_RECOVERED)) continue;
+        if (!n->parent) return n->id;
+        if (!any) any = n->id;
     }
+    if (any) return any;
     uint32_t id = 0;
     if (folder_new_locked(area, 0, name, SG_FILES_FOLDER_RECOVERED, -1, &id) != SG_FILES_OK) return 0;
     return id;

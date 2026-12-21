@@ -177,7 +177,8 @@ bool sg_files_recover_due(void);
 
 /** Look for lost files and bring them back. folder: the name of a new
  *  "Recovered" folder (an area's folder with SG_FILES_FOLDER_RECOVERED is
- *  used again whatever its name). stop (NULL: none) is asked between files
+ *  used again whatever its name and wherever it was moved; a new one is
+ *  made at the area's top only when there is none). stop (NULL: none) is asked between files
  *  and every 32 KB of a file being opened; true ends the run with
  *  SG_FILES_ERR_CANCELLED (what came back stays; a later run goes on).
  *  progress (NULL: none) after each file. Every file that came back is in

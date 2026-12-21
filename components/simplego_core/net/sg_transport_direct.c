@@ -132,7 +132,8 @@ struct sg_stream {
 /* Set the keep-alive word on a socket (SO_KEEPALIVE on, the three values) */
 static void ka_apply(sock_t fd, uint32_t w)
 {
-    int on = 1, v;
+    int on = 1, v = 0;
+    (void)w;            /* a host without TCP_KEEPIDLE & co. (MinGW) sets SO_KEEPALIVE only */
     setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (const char *)&on, sizeof(on));
 #ifdef TCP_KEEPIDLE
     v = KA_IDLE(w);

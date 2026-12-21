@@ -56,6 +56,7 @@
 # test_sg_image   picture decoding (components/sg_image): JPEG and PNG
 #                 into a box, orientations, pixel formats, refusals, every
 #                 cut, damaged copies, cancel (vectors: gen_image_vectors.py)
+# test_sg_info    Phone 24d: file info records (old ones, the send record), file names
 # test_sg_files   the encrypted file store and the vault's index: blocks,
 #                 tampering, references, folders, contacts, reopening; the
 #                 send path (Phone 18s): rule, names, cleaned stream
@@ -273,7 +274,7 @@ ar rcs "$OUT/libwolf_host.a" "$OUT"/wolf/*.o
 # descriptions, received files, server policy; every heap block counted
 SC="$R/components/simplego_core"
 XFTP_SRC="$SC/xftp/xftp_hpack.c $SC/xftp/xftp_h2.c $SC/xftp/xftp_proto.c $SC/xftp/xftp_descr.c
-    $SC/xftp/xftp_policy.c $SC/xftp/xftp_rx.c $SC/xftp/xftp_client.c $SC/protocol/smp_chat.c"
+    $SC/xftp/xftp_policy.c $SC/xftp/xftp_rx.c $SC/xftp/xftp_client.c $SC/protocol/smp_chat.c $SC/util/sg_name.c"
 XFTP_INC="-DSODIUM_STATIC -DXFTP_HOST_MEM_HOOK $WF $SI -I $SC/include -I $SC/private_include -I $R/components/zstd/include -I $J"
 # the TLS layer and the direct transport below it (wolfSSL headers: -w)
 for f in net/smp_tls core/sg_time net/sg_transport_direct; do
@@ -298,11 +299,16 @@ gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_inclu
     -include "$HERE/test_mem_count.h" -DSG_STORE_DIR="\"$OUT/store\"" -DSG_SEND_VECTORS="\"$HERE/vectors/send\"" \
     -DSG_FILES_TEST_HOOKS "$SC/state/sg_store.c" "$SC/state/sg_files.c" "$SC/util/sg_ftype.c" "$SC/util/sg_meta.c" \
     "$SC/util/sg_meta_mp4.c" "$SC/util/sg_meta_zip.c" "$SC/util/sg_inflate.c" "$SC/util/sg_send.c" \
-    "$HERE/test_sg_files.c" "$HERE/sodium_host_stub.c" "$OUT/test_mem_count.o" "$OUT/libsodium_host.a" \
+    "$SC/util/sg_name.c" "$HERE/test_sg_files.c" "$HERE/sodium_host_stub.c" "$OUT/test_mem_count.o" "$OUT/libsodium_host.a" \
     -o "$OUT/test_sg_files" -ladvapi32
 # test_sg_meta    a file's details read, cleaned, read again (addendum 4)
 M="$SC/util"
 gcc -O1 -Wall -Wextra -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub" "$M/sg_meta.c" "$M/sg_meta_mp4.c" "$M/sg_meta_zip.c" "$M/sg_inflate.c" "$M/sg_ftype.c" "$HERE/test_sg_meta.c" "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" -o "$OUT/test_sg_meta" -ladvapi32
+# test_sg_info    Phone 24d: a file's info record (older records, a sent
+#                 file's send record) and its name (kept whole up to the
+#                 limit, else its middle goes, never its extension)
+gcc -O1 -Wall -Wextra -I "$SC/include" -I "$SC/private_include" -idirafter "$HERE/stub" "$SC/core/sg_info.c" \
+    "$SC/util/sg_name.c" "$HERE/test_sg_info.c" -o "$OUT/test_sg_info"
 # test_sg_ftype   a file's type and vault area from its first bytes (addendum 4)
 gcc -O1 -Wall -Wextra -I "$SC/include" -idirafter "$HERE/stub" "$SC/util/sg_ftype.c" "$HERE/test_sg_ftype.c" -o "$OUT/test_sg_ftype"
 
@@ -340,4 +346,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode"
+echo "built: $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info"

@@ -16,6 +16,7 @@
 #include "sg_send.h"
 #include "sg_entropy.h"
 #include "sg_profile_keys.h"
+#include "sg_name.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -1112,7 +1113,7 @@ static uint32_t receive(int slot, const char *file, sg_xftp_kind_t kind, uint8_t
 
 static void test_send(void)
 {
-    char msg[200];
+    char msg[320];   /* Phone 24d: names up to SG_FILES_NAME_MAX */
     profile(1);
     dir_clear();
     s_nnotes = 0;
@@ -1331,8 +1332,24 @@ static void test_send(void)
         snprintf(msg, sizeof(msg), "send %s: the vault's original unchanged", x->file);
         CHECK(sg_files_load(item, 64u << 20, &vb, &vl) == 0 && vl == olen && !memcmp(vb, orig, olen), msg);
         sg_files_free(vb, vl);
+        /* Phone 24d: the original's mark as the reader sees it, with strip
+         * on and off (the chat keeps it for what goes as it is) */
+        uint8_t want_mark;
+        {
+            sg_meta_t *m0 = calloc(1, sizeof(*m0));
+            sg_meta_src_t s0;
+            sg_meta_mem_t mm0;
+            sg_meta_src_mem(&s0, &mm0, orig, olen);
+            sg_meta_read((sg_ftype_t)si.ftype, &s0, m0);
+            want_mark = si.ftype == SG_FT_TEXT ? SG_MARK_CLEAN : m0->mark;
+            free(m0);
+        }
+        snprintf(msg, sizeof(msg), "send %s: the original's mark %d with strip on", x->file, si.mark);
+        CHECK(si.mark == want_mark && si.mark != SG_MARK_UNCHECKED, msg);
         /* strip off: the original under its own name */
         rc = sg_files_send_prepare(item, false, 1796947920, &si);
+        snprintf(msg, sizeof(msg), "send %s: off: the original's mark %d, no categories", x->file, si.mark);
+        CHECK(rc == 0 && si.mark == want_mark && si.categories == 0 && !si.readable, msg);
         out.n = 0;
         rc |= sg_files_send_stream(&si, &o, &sent);
         snprintf(msg, sizeof(msg), "send %s: off: the original under its name", x->file);
@@ -1452,6 +1469,74 @@ static void test_grow(void)
     sg_files_close();
 }
 
+/* Phone 24d: long names as the chat gives them (xftp_rx keeps them with
+ * sg_name_fit), into the vault and back after a reopen; the vault's name is
+ * the chat's */
+static void test_names(void)
+{
+    char msg[200];
+    profile(0);
+    dir_clear();
+    s_nnotes = 0;
+    CHECK(sg_files_open() == SG_FILES_OK, "names: opened");
+    char n100[128];
+    memset(n100, 'n', 96);
+    memcpy(n100 + 96, ".pdf", 5);
+    char nlong[400] = "Quartalsbericht_Gesamtorganisation_";
+    while (strlen(nlong) < 300) strcat(nlong, "Fassung_final_");
+    strcat(nlong, "2026.pdf");
+    const char *numl = "\xC3\x9C" "bersicht_Gr\xC3\xB6\xC3\x9F" "en_\xC3\xA4nderung.docx";
+    const char *names[] = { n100, nlong, numl };
+    static const uint8_t body[] = "%PDF-1.4 a small test file\n";
+    for (int i = 0; i < 3; i++) {
+        char mid[16], want[SG_FILES_NAME_MAX];
+        snprintf(mid, sizeof(mid), "name%d", i);
+        sg_name_fit(want, sizeof(want), names[i], true);
+        sg_xftp_rx_info_t info = { 0 };
+        info.contact = 3;
+        info.kind = SG_XFTP_KIND_FILE;
+        info.size = sizeof(body) - 1;
+        info.duration = -1;
+        sg_name_fit(info.name, sizeof(info.name), names[i], true);
+        int rc = sg_files_chat_offer(3, mid, &info, DESCR, sizeof(DESCR) - 1, NULL, 0);
+        rc |= download(3, mid, "Tess", body, sizeof(body) - 1, false);
+        sg_files_chat_t ci;
+        sg_files_node_t nd;
+        rc |= sg_files_chat_get(3, mid, &ci);
+        rc |= sg_files_get(ci.item, &nd);
+        snprintf(msg, sizeof(msg), "names %d: %u bytes in, %u kept, vault = chat", i, (unsigned)strlen(names[i]),
+                 (unsigned)strlen(want));
+        CHECK(rc == 0 && strcmp(ci.name, want) == 0 && strcmp(nd.name, want) == 0 &&
+                  (strlen(names[i]) < SG_FILES_NAME_MAX ? strcmp(want, names[i]) == 0
+                                                        : strstr(want, "\xE2\x80\xA6") && strstr(want, "026.pdf")),
+              msg);
+    }
+    sg_files_close();
+    CHECK(sg_files_open() == SG_FILES_OK, "names: reopened");
+    int same = 0;
+    for (int i = 0; i < 3; i++) {
+        char mid[16], want[SG_FILES_NAME_MAX];
+        snprintf(mid, sizeof(mid), "name%d", i);
+        sg_name_fit(want, sizeof(want), names[i], true);
+        sg_files_chat_t ci;
+        sg_files_node_t nd;
+        same += sg_files_chat_get(3, mid, &ci) == 0 && sg_files_get(ci.item, &nd) == 0 && strcmp(nd.name, want) == 0 &&
+                strcmp(ci.name, want) == 0;
+    }
+    CHECK(same == 3, "names: all three back after a reopen, the same in the vault and the chat");
+    /* a name the user gives: the same rule (a long one keeps its extension) */
+    sg_files_chat_t ci;
+    sg_files_chat_get(3, "name0", &ci);
+    char re[300];
+    memset(re, 'r', 260);
+    memcpy(re + 260, ".pdf", 5);
+    sg_files_node_t nd;
+    CHECK(sg_files_rename(ci.item, re) == 0 && sg_files_get(ci.item, &nd) == 0 && strlen(nd.name) < SG_FILES_NAME_MAX &&
+              strstr(nd.name, "rrr.pdf") && strstr(nd.name, "\xE2\x80\xA6"),
+          "names: a rename longer than the limit keeps the extension");
+    sg_files_close();
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
@@ -1460,6 +1545,7 @@ int main(void)
     test_files();
     test_grow();
     test_send();
+    test_names();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;
 }

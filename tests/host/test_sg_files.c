@@ -1936,6 +1936,141 @@ static void test_recover(void)
     profile(1);
 }
 
+/* the area's "Recovered" folder (by flag) itself, 0 when none */
+static int recovered_folder(sg_area_t area, sg_files_node_t *f)
+{
+    sg_files_node_t top[32];
+    int nt = sg_files_list(area, 0, top, 32);
+    for (int i = 0; i < nt && i < 32; i++) {
+        if (top[i].folder && (top[i].flags & SG_FILES_FOLDER_RECOVERED)) {
+            *f = top[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Phone 24f: "Recovered" is a system folder: found by its flag, shown in the
+ * UI's language, the stored name kept for older firmware */
+static void test_recovered_name(void)
+{
+    char msg[200];
+    profile(1);
+    dir_clear();
+    s_nnotes = 0;
+    sg_files_set_recovered_name(NULL);
+    CHECK(sg_files_open() == SG_FILES_OK, "system folder: a new index");
+    static uint8_t d1[4000], d2[3000];
+    randombytes_buf(d1, sizeof(d1));
+    randombytes_buf(d2, sizeof(d2));
+    memcpy(d1, "%PDF-1.4\n", 9);
+    memcpy(d2, "%PDF-1.4\n", 9);
+    uint32_t i1 = rcv(3, "s1", "Plan.pdf", d1, sizeof(d1), 0);
+    sg_files_recover_t st;
+    CHECK(i1 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0, "system folder: one file, the ledger written");
+    /* as Phone 24e made it: lost, recovered in English (the stored name) */
+    CHECK(sg_files_test_damage() == 0 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0 && st.recovered == 1,
+          "system folder: a damaged index, the file back in \"Recovered\" (as a 24e image made it)");
+    sg_files_node_t f, g;
+    CHECK(recovered_folder(SG_AREA_DOCUMENTS, &f) && strcmp(f.name, "Recovered") == 0 &&
+              f.flags == SG_FILES_FOLDER_RECOVERED,
+          "system folder: no language name set: the stored name shows");
+    /* the language: German, then English, then German again */
+    sg_files_set_recovered_name("Wiederhergestellt");
+    char path[128];
+    sg_files_node_t v[4];
+    int nv = sg_files_list(SG_AREA_DOCUMENTS, f.id, v, 4);
+    CHECK(recovered_folder(SG_AREA_DOCUMENTS, &g) && g.id == f.id && strcmp(g.name, "Wiederhergestellt") == 0 &&
+              sg_files_get(f.id, &g) == 0 && strcmp(g.name, "Wiederhergestellt") == 0 && nv == 1 &&
+              sg_files_folder_path(v[0].id, path, sizeof(path)) == 0 && strcmp(path, "Wiederhergestellt") == 0,
+          "system folder: DE: list, get and an item's path show \"Wiederhergestellt\"");
+    sg_files_node_t r[4];
+    int nr = sg_files_recent(r, 4);
+    CHECK(nr >= 1 && sg_files_folder_path(r[0].id, path, sizeof(path)) == 0 && strcmp(path, "Wiederhergestellt") == 0,
+          "system folder: DE: the recent list's path too");
+    sg_files_set_recovered_name("Recovered");
+    CHECK(sg_files_get(f.id, &g) == 0 && strcmp(g.name, "Recovered") == 0, "system folder: EN again: \"Recovered\"");
+    sg_files_set_recovered_name("Wiederhergestellt");
+    /* the order among own folders follows the shown name */
+    uint32_t za = 0, ab = 0;
+    CHECK(sg_files_folder_new(SG_AREA_DOCUMENTS, 0, "Zahlen", &za) == 0 &&
+              sg_files_folder_new(SG_AREA_DOCUMENTS, 0, "Archiv", &ab) == 0,
+          "system folder: two own folders beside it");
+    sg_files_node_t top[8];
+    int nt = sg_files_list(SG_AREA_DOCUMENTS, 0, top, 8);
+    snprintf(msg, sizeof(msg), "system folder: own folders by shown name: %.30s, %.30s, %.30s", nt > 0 ? top[0].name : "",
+             nt > 1 ? top[1].name : "", nt > 2 ? top[2].name : "");
+    CHECK(nt == 3 && top[0].id == ab && top[1].id == f.id && top[2].id == za, msg);
+    /* stored: the name it was made with (what an older firmware shows) */
+    sg_files_close();
+    sg_files_set_recovered_name(NULL);
+    CHECK(sg_files_open() == 0 && sg_files_get(f.id, &g) == 0 && strcmp(g.name, "Recovered") == 0 &&
+              g.flags == SG_FILES_FOLDER_RECOVERED,
+          "system folder: the index keeps the stored name and the flag (an older firmware shows \"Recovered\")");
+    sg_files_set_recovered_name("Wiederhergestellt");
+    sg_files_node_t pf, pf0;
+    /* found by its flag, never by its name: a second loss in German goes
+     * into the same folder, the name given to recover() unused */
+    uint32_t i2 = rcv(3, "s2", "Liste.pdf", d2, sizeof(d2), 0);
+    CHECK(i2 && sg_files_test_damage() == 0 &&
+              sg_files_recover("Wiederhergestellt", NULL, NULL, NULL, &st) == 0 && st.recovered == 2,
+          "system folder: a second loss, both files back");
+    int folders = 0;
+    nt = sg_files_list(SG_AREA_DOCUMENTS, 0, top, 8);
+    for (int i = 0; i < nt; i++) folders += top[i].folder && (top[i].flags & SG_FILES_FOLDER_RECOVERED);
+    nv = recovered_folder(SG_AREA_DOCUMENTS, &g) ? sg_files_list(SG_AREA_DOCUMENTS, g.id, v, 4) : -1;
+    /* the damage started a new index: the folder is new too, made with the German name */
+    sg_files_set_recovered_name(NULL);
+    sg_files_node_t raw;
+    CHECK(folders == 1 && nv == 2 && sg_files_get(g.id, &raw) == 0 && strcmp(raw.name, "Wiederhergestellt") == 0,
+          "system folder: one folder for both, stored with the language's name when it was made");
+    sg_files_set_recovered_name("Recovered");
+    CHECK(sg_files_get(g.id, &raw) == 0 && strcmp(raw.name, "Recovered") == 0,
+          "system folder: made in German, shown in English");
+    /* a folder of the user's with the same name is not the system folder */
+    uint32_t own = 0;
+    static uint8_t d3[2500];
+    randombytes_buf(d3, sizeof(d3));
+    uint32_t i3 = rcv(3, "s3", "Daten.bin", d3, sizeof(d3), 0);
+    CHECK(i3 && sg_files_folder_new(SG_AREA_FILES, 0, "Recovered", &own) == 0 && sg_files_get(own, &raw) == 0 &&
+              !(raw.flags & SG_FILES_FOLDER_RECOVERED),
+          "system folder: an own folder called \"Recovered\" in Files");
+    CHECK(sg_files_test_lose(8) == 3 && sg_files_recover("Recovered", NULL, NULL, NULL, &st) == 0 && st.recovered == 3 &&
+              sg_files_count_in(own) == 0,
+          "system folder: three files lost from the index and back, none into the own \"Recovered\"");
+    int sys = 0, owns = 0;
+    nt = sg_files_list(SG_AREA_FILES, 0, top, 8);
+    for (int i = 0; i < nt; i++) {
+        sys += top[i].folder && (top[i].flags & SG_FILES_FOLDER_RECOVERED);
+        owns += top[i].folder && !top[i].flags;
+    }
+    CHECK(sys == 1 && owns == 1 && recovered_folder(SG_AREA_FILES, &pf0) && pf0.id != own &&
+              sg_files_count_in(pf0.id) == 1,
+          "system folder: Files has its own system folder beside the user's");
+    /* rename: the user's name shows from then on, still the folder recovery uses */
+    CHECK(recovered_folder(SG_AREA_DOCUMENTS, &g) && sg_files_rename(g.id, "Gerettet") == 0 &&
+              sg_files_get(g.id, &raw) == 0 && strcmp(raw.name, "Gerettet") == 0 &&
+              raw.flags == (SG_FILES_FOLDER_RECOVERED | SG_FILES_FOLDER_NAMED),
+          "system folder: renamed: its own name shows (flag NAMED)");
+    sg_files_set_recovered_name("Wiederhergestellt");
+    CHECK(sg_files_get(g.id, &raw) == 0 && strcmp(raw.name, "Gerettet") == 0, "system folder: renamed: no language name");
+    sg_files_close();
+    CHECK(sg_files_open() == 0 && sg_files_get(g.id, &raw) == 0 && strcmp(raw.name, "Gerettet") == 0 &&
+              raw.flags == (SG_FILES_FOLDER_RECOVERED | SG_FILES_FOLDER_NAMED),
+          "system folder: the renamed state kept across a reopen");
+    /* a copy: an own folder with the name shown now */
+    sg_files_set_recovered_name("Wiederhergestellt");
+    uint32_t cp = 0;
+    CHECK(recovered_folder(SG_AREA_FILES, &pf) && strcmp(pf.name, "Wiederhergestellt") == 0 &&
+              sg_files_copy(pf.id, 0, &cp) == 0 && sg_files_get(cp, &raw) == 0 && raw.flags == 0,
+          "system folder: a copy is an own folder");
+    sg_files_set_recovered_name("Recovered");
+    CHECK(sg_files_get(cp, &raw) == 0 && strcmp(raw.name, "Wiederhergestellt") == 0,
+          "system folder: the copy keeps the name it showed when copied");
+    sg_files_set_recovered_name(NULL);
+    sg_files_close();
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
@@ -1946,6 +2081,7 @@ int main(void)
     test_send();
     test_names();
     test_recover();
+    test_recovered_name();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;
 }

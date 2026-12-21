@@ -181,6 +181,6 @@ direct_dependencies:
 - espressif/libsodium
 - idf
 - lvgl/lvgl
-manifest_hash: 544cfe55444599b3317acbb6c27815b7e88ad1b7e066cdfc29bd1fe3aac15b6c
+manifest_hash: 4b8cba9595e25418c2642b8194e2881b22b59f871772e5bd2fd9c8917c16d6d2
 target: esp32p4
 version: 3.0.0

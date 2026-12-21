@@ -117,7 +117,7 @@ void simplego_core_set_event_handler(sg_event_handler_t handler, void *ctx);
  * again from simplego_core_init().
  *==========================================================================*/
 
-#define SIMPLEGO_CORE_VERSION "0.5.0-beta"   /* = idf_component.yml (Phone 27: text limits, App payloads) */
+#define SIMPLEGO_CORE_VERSION "0.6.0-beta"   /* = idf_component.yml (Phone 27c: PING interval and keep-alive, home relay call) */
 
 /** The core's version, e.g. "0.4.0-beta". */
 const char *simplego_core_version(void);

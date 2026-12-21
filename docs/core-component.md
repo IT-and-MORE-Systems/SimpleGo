@@ -5,7 +5,7 @@ App repository can build against without copying files and without a
 checkout of this repository: the ESP-IDF component manager fetches it from
 git, pinned to a commit or a tag.
 
-Core version: **0.5.0-beta** (`SIMPLEGO_CORE_VERSION` in
+Core version: **0.6.0-beta** (`SIMPLEGO_CORE_VERSION` in
 `include/simplego_core.h`, `version` in `idf_component.yml`).
 
 ## How an App repository pulls it
@@ -96,6 +96,26 @@ dependencies:
   addresses. The core itself logs none of them.
 - Send or expect payloads larger than the limits below: they are refused,
   never cut.
+
+## The home relay and the connection checks (0.6.0-beta)
+
+A unit uses its own relay (a fleet relay) through
+`simplego_core_set_home_relay("smp://KEYHASH@host[:port]")` after
+`simplego_core_load()`: before `simplego_core_run()` on a unit without
+contacts its queues are created there; later the result says whether it
+applies from the next start or moves the contacts' queues by rotation.
+Every refusal has its own `sg_home_relay_result_t`. The core's test relay
+option (`CONFIG_SIMPLEGO_TEST_RELAY`) is not needed for it.
+
+`simplego_core_set_keepalive()` sets when the core checks an idle
+connection: the SMP PING (a 16 KB block each way) only after `ping_idle_s`
+without traffic on the home relay connection, and the TCP keep-alive of
+every direct connection (idle, interval, count; about 40 bytes a probe).
+Defaults (Kconfig): PING 30 s, TCP 30/15/4. A unit that parks sets a long
+PING (its heartbeat) and a TCP idle time just below its carrier's NAT
+timeout; a dead path is found `tcp_idle_s + tcp_cnt * tcp_intvl_s` after
+the last received segment. Values out of range are refused, never
+clamped; they live in RAM, so the App sets them after every start.
 
 ## Limits an App can rely on (0.5.0-beta)
 

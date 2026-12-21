@@ -122,7 +122,7 @@ Two non-obvious protocol details that took significant effort to discover and ar
 | 2. SMP Handshake | Server sends version range and public key. Client responds with own key and auth. Version negotiation picks the highest version both sides speak, SMP v15 to v23. |
 | 3. Subscribe | For each contact: SUB command. `NEW` already creates the queue subscribed. SUB is a noop but re-delivers the last unACKed message. `subscribe_all_contacts()` iterates all 128 slots. |
 | 4. Message Loop | Decrypt MSG frames (all 3 message layers), parse JSON, write SD history, update UI, send ACK. |
-| 5. Keep-Alive | **Missing: PING command not yet implemented.** Without keep-alive, server drops subscription after timeout. Scheduled for next session. |
+| 5. Keep-Alive | SMP PING on the home relay connection after an idle period (default 30 s, `simplego_core_set_keepalive`), TCP keep-alive 30/15/4 on every direct connection; a connection that answers no command for 60 s is reconnected. |
 
 ### Lost Response Handling
 
@@ -305,7 +305,6 @@ No finding is downplayed or marked acceptable. This is an honest inventory of wh
 |------|----------|-----------|
 | SEC-01: `sodium_memzero()` on `s_msg_cache` in `ui_chat_cleanup()`, on contact switch, and on display timeout | Critical | Physical attacker can read all messages in RAM |
 | SEC-04: Screen lock with full memory wipe (PSRAM cache + LVGL labels) | High | Depends on SEC-01 |
-| PING/PONG keep-alive on main SSL connection | High | Without it, server drops subscription after timeout |
 | 5 security log categories cleanup (Aschenputtel Findings 1-5) | High | Production-sensitive data in serial output |
 
 ### Kickstarter Phase

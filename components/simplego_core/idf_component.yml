@@ -7,7 +7,7 @@
 # sg_mem) at the same commit: see docs/core-component.md. The version here
 # is the core's API version (SIMPLEGO_CORE_VERSION in simplego_core.h);
 # for a git dependency the pinned commit decides what is built.
-version: "0.5.0-beta"
+version: "0.6.0-beta"
 description: "SimpleGo protocol core: SimpleX (SMP relays, agent protocol, double ratchet, contacts, chat history, App payloads) for ESP32-S3 and ESP32-P4"
 url: "https://github.com/IT-and-MORE-Systems/SimpleGo"
 license: "AGPL-3.0-or-later"

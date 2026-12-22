@@ -8,8 +8,8 @@
 # with SimpleX servers. DO NOT substitute with Monocypher or other
 # Ed25519 implementations - they produce incompatible signatures!
 #
-# The exact resolved versions are pinned in dependencies.lock in the
-# project root, which is committed. Update it on purpose with
+# The exact resolved versions of the Phone are pinned in
+# devices/esp32p4_jc4880/dependencies.lock, which is committed. Update it on purpose with
 # `idf.py update-dependencies` and review the diff.
 
 dependencies:
@@ -20,13 +20,11 @@ dependencies:
   # wolfSSL is not taken from the registry (5.8.2 there): it comes as the
   # git submodule components/wolfssl/wolfssl, pinned to v5.9.4-stable.
 
-  # LVGL 9 for the devices with a display: the T-Deck Plus (ESP32-S3,
-  # configured in its sdkconfig.defaults) and the ESP32-P4 JC4880 board
-  # (boot screen only so far). Each target has its own dependencies.lock.
+  # LVGL 9 for the display of the ESP32-P4 JC4880 board.
   lvgl/lvgl:
     version: ^9.2
     rules:
-      - if: "target in [esp32s3, esp32p4]"
+      - if: "target == esp32p4"
 
   # ESP32-P4 JC4880 board: MIPI DSI panel (ST7701), GT911 touch, LVGL port
   # with DSI frame buffers.

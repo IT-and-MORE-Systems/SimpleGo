@@ -7,16 +7,15 @@ cmake_minimum_required(VERSION 3.16)
 # The device is chosen by its defaults file, devices/<board>/sdkconfig.defaults:
 # it sets the Kconfig choice SIMPLEGO_DEVICE, the target (CONFIG_IDF_TARGET)
 # and the partition table. Without SDKCONFIG_DEFAULTS the build is for the
-# LilyGo T-Deck Plus. See docs/ADDING_NEW_DEVICE.md.
+# SimpleGo Phone (ESP32-P4). See docs/ADDING_NEW_DEVICE.md.
 if(NOT SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
-    set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/devices/t_deck_plus/sdkconfig.defaults")
+    set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/sdkconfig.defaults")
 endif()
 
 # Include ESP-IDF CMake functions
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# Component versions are locked per target: dependencies.lock for the
-# T-Deck Plus (ESP32-S3, ESP-IDF 5.5), the board's own lock otherwise.
+# Component versions of the Phone are locked in the board's own lock file.
 if(IDF_TARGET STREQUAL "esp32p4")
     idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/dependencies.lock")
 endif()
@@ -24,7 +23,7 @@ endif()
 # Phone 19t: the Tor transport (components/simplego_tor of the Native Tor
 # repository, pinned archive) is in the image only of a P4 build with the
 # development overlay sdkconfig.defaults.devtor (its 10.25 MB app slot holds
-# Phone plus Tor). The T-Deck never gets Tor code.
+# Phone plus Tor).
 set(_sg_defaults "${SDKCONFIG_DEFAULTS};$ENV{SDKCONFIG_DEFAULTS}")
 if(IDF_TARGET STREQUAL "esp32p4" AND _sg_defaults MATCHES "sdkconfig\\.defaults\\.devtor")
     list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/components/simplego_tor")
@@ -35,7 +34,7 @@ endif()
 project(simplex_client)
 
 # Phone 29: a warning after each build when the app fills more than 85 % of
-# its partition (both devices). The IDF's own size check only stops a build
+# its partition. The IDF's own size check only stops a build
 # that no longer fits.
 idf_build_get_property(sg_python PYTHON)
 idf_build_get_property(sg_table_bin PARTITION_TABLE_BIN_PATH)
@@ -49,7 +48,7 @@ add_custom_target(sg_app_fill ALL
 
 # The P4 (Phone 17b): libsodium's Argon2id takes its 9 MB from the shared
 # block of sg_mem (components/sg_mem/argon2/sg_argon2_mman.h) through its
-# mmap path, built for argon2-core.c alone. The T-Deck keeps malloc.
+# mmap path, built for argon2-core.c alone.
 if(IDF_TARGET STREQUAL "esp32p4")
     idf_component_get_property(sodium_lib espressif__libsodium COMPONENT_LIB)
     idf_component_get_property(sodium_dir espressif__libsodium COMPONENT_DIR)

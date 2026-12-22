@@ -9,14 +9,14 @@
 # for a git dependency the pinned commit decides what is built.
 version: "0.6.0-beta"
 description: "SimpleGo protocol core: SimpleX (SMP relays, agent protocol, double ratchet, contacts, chat history, App payloads) for ESP32-S3 and ESP32-P4"
-url: "https://github.com/IT-and-MORE-Systems/SimpleGo"
+url: "https://github.com/IT-and-MORE-Systems/simplego-phone"
 license: "AGPL-3.0-or-later"
 targets:
   - esp32s3
   - esp32p4
 
 dependencies:
-  # ESP-IDF 5.5 (the T-Deck build) to 6.x (the ESP32-P4 build)
+  # ESP-IDF 5.5 (ESP32-S3 builds) to 6.x (the ESP32-P4 build)
   idf: ">=5.5,<7.0"
 
   # libsodium is required for Ed25519 signature compatibility with SimpleX

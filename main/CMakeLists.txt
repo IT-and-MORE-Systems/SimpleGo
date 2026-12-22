@@ -13,8 +13,13 @@ if(NOT SIMPLEGO_DEVICE)
     # are not read in this pass; requirements follow the target.
     if(IDF_TARGET STREQUAL "esp32p4")
         set(SIMPLEGO_DEVICE "esp32p4_jc4880")
+    elseif(CMAKE_BUILD_EARLY_EXPANSION)
+        set(SIMPLEGO_DEVICE "template")
     else()
-        set(SIMPLEGO_DEVICE "t_deck_plus")
+        message(FATAL_ERROR
+            "SimpleGo has no device for the chip ${IDF_TARGET}. The SimpleGo "
+            "Phone is an ESP32-P4: use a fresh build directory and do not run "
+            "set-target. For another board see docs/ADDING_NEW_DEVICE.md.")
     endif()
 endif()
 set(DEVICE_DIR "${CMAKE_CURRENT_LIST_DIR}/../devices/${SIMPLEGO_DEVICE}")

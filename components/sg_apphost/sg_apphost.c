@@ -16,6 +16,7 @@ typedef struct {
     const sg_app_desc_t *d;
     sg_app_rec_t rec;
     uint8_t running;            /* bit per service: started and not stopped */
+    uint8_t stopping;           /* of those: told to stop, not stopped in its time */
     uint8_t granted;            /* bit per service: a grant held */
     int grant[SG_APPHOST_SVC_MAX];
 } app_t;
@@ -405,22 +406,27 @@ static sg_app_err_t services_stop(int a, uint8_t mask)
         sg_app_err_t e = sv->svc_stop ? sv->svc_stop(sv->ctx) : SG_APP_OK;
         if (e != SG_APP_OK) {
             logf_("app host: %s/%s did not stop", x->d->id, sv->id);
+            x->stopping |= b;
             r = SG_APP_E_STOP;
             continue;
         }
         x->running &= (uint8_t)~b;
+        x->stopping &= (uint8_t)~b;
         logf_("app host: %s/%s stopped", x->d->id, sv->id);
     }
     return r;
 }
 
+/* every service that does not run; one that was told to stop and did not in
+ * its time may have ended since: it is started again as well (svc_start only
+ * makes sure that it runs) */
 static sg_app_err_t services_start(int a, uint8_t *started)
 {
     app_t *x = &S->app[a];
     *started = 0;
     for (int s = 0; s < x->d->n_services; s++) {
         uint8_t b = (uint8_t)(1u << s);
-        if (x->running & b) continue;
+        if ((x->running & b) && !(x->stopping & b)) continue;
         const sg_service_desc_t *sv = &x->d->services[s];
         sg_app_err_t e = sv->svc_start ? sv->svc_start(sv->ctx) : SG_APP_OK;
         if (e != SG_APP_OK) {
@@ -430,6 +436,7 @@ static sg_app_err_t services_start(int a, uint8_t *started)
             return SG_APP_E_FAIL;
         }
         x->running |= b;
+        x->stopping &= (uint8_t)~b;
         *started |= b;
         logf_("app host: %s/%s running", x->d->id, sv->id);
     }
@@ -895,6 +902,7 @@ void sg_apphost_close(sg_lock_state_t why)
     for (int a = S->n - 1; a >= 0; a--) {
         grants_release(a, 0xFF);
         S->app[a].running = 0;      /* the lock takes the services down */
+        S->app[a].stopping = 0;
     }
     logf_("app host: profile closed (%s)", lock_name(why));
 }

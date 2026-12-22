@@ -704,6 +704,21 @@ static void case_stop_fail(void)
     CHECK(s_ledger_int - base_int == 48 * 1024 && s_grants_open == base_grants + 1);  /* its grant kept */
     CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_OK);                       /* tried again */
     CHECK(sg_apphost_running("simplego.tor") == 0 && ledger_back());
+    /* Phone 30: the stop ends late, after its time: Activate starts the
+     * service again instead of taking it for running */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    c_tor.fail_stop = 1;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_E_STOP);
+    c_tor.running = 0;
+    int n = c_tor.starts;
+    c_tor.fail_start = 1;       /* a start that fails: not active, still to be stopped */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_E_FAIL);
+    CHECK(!sg_apphost_active("simplego.tor") && sg_apphost_running("simplego.tor") == 1);
+    c_tor.fail_start = 0;
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    CHECK(c_tor.starts == n + 1 && c_tor.running == 1 && sg_apphost_running("simplego.tor") == 1);
+    CHECK(s_grants_open == base_grants + 1);
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_OK && c_tor.running == 0 && ledger_back());
     /* Remove: a service that does not stop stops it before any wipe */
     CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
     int w = c_tor.wipes;

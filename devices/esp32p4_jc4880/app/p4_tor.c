@@ -1596,9 +1596,70 @@ void p4_tor_ip(bool up)
 }
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE && P4_TOR_LINKED
+#define TOR_DIR         "/sdcard/tor"
+#define TOR_DIR_KEPT    "/sdcard/torkeep"
+
+/* the files of a folder removed; how many */
+static int dir_empty(const char *dir, int *failed)
+{
+    int n = 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    char path[300];
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_type == DT_DIR) continue;
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        if (unlink(path) == 0) n++;
+        else (*failed)++;
+    }
+    closedir(d);
+    return n;
+}
+
+/* the files of a folder copied into another one; how many */
+static int dir_copy(const char *from, const char *to, int *failed)
+{
+    enum { CHUNK = 32 * 1024 };
+    int n = 0;
+    uint8_t *buf = heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
+    mkdir(to, 0775);
+    DIR *d = buf ? opendir(from) : NULL;
+    if (!d) {
+        (*failed)++;
+        free(buf);
+        return 0;
+    }
+    struct dirent *e;
+    char path[300];
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_type == DT_DIR) continue;
+        snprintf(path, sizeof(path), "%s/%s", from, e->d_name);
+        FILE *in = fopen(path, "rb");
+        snprintf(path, sizeof(path), "%s/%s", to, e->d_name);
+        FILE *out = fopen(path, "wb");
+        bool ok = in && out;
+        size_t got;
+        while (ok && (got = fread(buf, 1, CHUNK, in)) > 0) ok = fwrite(buf, 1, got, out) == got;
+        if (in) {
+            ok = ok && !ferror(in);
+            fclose(in);
+        }
+        if (out && fclose(out) != 0) ok = false;
+        if (ok) n++;
+        else (*failed)++;
+    }
+    closedir(d);
+    free(buf);
+    return n;
+}
+#endif
+
 /* Test console "tor [cold|dirclear|data]": the real Tor's state (phase
  * names and numbers only); cold: the next start provisions an empty Guard
- * state; dirclear: the stored directory on the card goes (Tor stopped
+ * state; dirkeep, dirback, dirdrop: the stored directory copied aside, put
+ * back, the copy removed; dirclear: the stored directory on the card goes (Tor stopped
  * only); data: what Tor keeps on the device, counted (Phone 22a) */
 void p4_tor_console(const char *arg)
 {
@@ -1648,20 +1709,22 @@ void p4_tor_console(const char *arg)
             ESP_LOGW(TAG, "tor: Tor runs; lock first");
             return;
         }
-        DIR *d = opendir("/sdcard/tor");
-        int n = 0, failed = 0;
-        if (d) {
-            struct dirent *e;
-            char path[300];
-            while ((e = readdir(d)) != NULL) {
-                if (e->d_type == DT_DIR) continue;
-                snprintf(path, sizeof(path), "/sdcard/tor/%s", e->d_name);
-                if (unlink(path) == 0) n++;
-                else failed++;
-            }
-            closedir(d);
-        }
+        int failed = 0, n = dir_empty(TOR_DIR, &failed);
         ESP_LOGI(TAG, "tor: stored directory cleared, %d file(s) removed, %d failed", n, failed);
+        return;
+    }
+    if (strcmp(arg, "dirkeep") == 0 || strcmp(arg, "dirback") == 0 || strcmp(arg, "dirdrop") == 0) {
+        /* Phone 30: a start with a stored directory that has expired, as often
+         * as needed: kept once, put back later */
+        if (s_tor_started) {
+            ESP_LOGW(TAG, "tor: Tor runs; lock first");
+            return;
+        }
+        bool back = arg[3] == 'b';
+        int failed = 0, n = 0;
+        dir_empty(back ? TOR_DIR : TOR_DIR_KEPT, &failed);
+        if (arg[3] != 'd') n = dir_copy(back ? TOR_DIR_KEPT : TOR_DIR, back ? TOR_DIR : TOR_DIR_KEPT, &failed);
+        ESP_LOGI(TAG, "tor: %s, %d file(s), %d failed", arg, n, failed);
         return;
     }
     if (strcmp(arg, "data") == 0) {

@@ -201,6 +201,68 @@ typedef struct {
  *  writes (about 8 MB of PSRAM). Not from an ISR. */
 esp_err_t simplego_tor_region_wipe(simplego_tor_region_wipe_t *out);
 
+/* ---- #156: Tor has fully stopped ------------------------------------------ */
+
+/** What of Tor still runs (simplego_tor_stopped()). `running` bits. */
+#define SG_TOR_RUN_SESSION  0x1u   /**< the session's thread (or its handle after a stop that timed out) */
+#define SG_TOR_RUN_THREADS  0x2u   /**< threads Tor made (runtime workers and blocking threads, directory save/load threads) */
+#define SG_TOR_RUN_DIR_WORK 0x4u   /**< directory work in a long loop (a save's chunks, a parse, a diff, card files) */
+#define SG_TOR_RUN_TASKS    0x8u   /**< FreeRTOS tasks of Tor still there (named tor-*, or a stack in the region; an ended task until the idle task freed it) */
+
+typedef struct {
+    int stopped;          /**< 1: every Tor thread has ended, nothing of Tor runs, the region may be wiped */
+    uint32_t running;     /**< SG_TOR_RUN_* bits of what still runs (0 when stopped) */
+    size_t tasks;         /**< Tor's FreeRTOS tasks still there (0 if the system cannot list tasks) */
+    size_t threads;       /**< threads Tor made that still run */
+    size_t dir_work;      /**< directory loops still running */
+} simplego_tor_stopped_t;
+
+/** #156: whether Tor has fully stopped. simplego_tor_stop() returns once the
+ *  session's thread has ended; directory work on other threads (a save stops
+ *  at its next chunk, never finishes first) and the runtime's blocking threads
+ *  end shortly after. This answers when all of it has ended. Returns ESP_OK
+ *  (stopped: `stopped` 1), ESP_ERR_INVALID_STATE (something still runs: see
+ *  `running`; ask again, e.g. every 50 ms) or ESP_ERR_INVALID_ARG (null). Cheap
+ *  (lists the tasks once); any task, not from an ISR.
+ *  simplego_tor_region_wipe() refuses until this says stopped. */
+esp_err_t simplego_tor_stopped(simplego_tor_stopped_t *out);
+
+/* ---- #154: what a phase of Tor needs, judged inside the region ----------- */
+
+/** The phases a device admits before it lets Tor go on. */
+typedef enum {
+    SG_TOR_NEED_COLD = 0,      /**< a start without a stored directory, or a start's consensus download */
+    SG_TOR_NEED_WARM = 1,      /**< a start with a stored directory */
+    SG_TOR_NEED_REFRESH = 2,   /**< the directory refresh of a running Tor */
+    SG_TOR_NEED_IDENTITY = 3,  /**< a new identity of a running Tor */
+} sg_tor_need_kind_t;
+
+#define SG_TOR_NEED_VERSION 1
+/** The answer, in bytes of the region. */
+typedef struct {
+    uint16_t version;      /**< SG_TOR_NEED_VERSION */
+    uint8_t  region;       /**< 1: judged inside the region; 0: no region (the device's own rule applies) */
+    uint8_t  met;          /**< 1: the phase has what it needs */
+    uint32_t need;         /**< the phase's peak in the region (stacks, C heap, overhead included) */
+    uint32_t have;         /**< the region's free bytes, plus Tor's own bytes in it when Tor runs */
+    uint32_t short_by;     /**< need - have, or 0 */
+    uint32_t block_need;   /**< the free block a start needs (0 while Tor runs) */
+    uint32_t largest;      /**< the region's largest free block */
+    uint32_t len;          /**< the region's length */
+} simplego_tor_need_t;
+
+/** #154: does the region hold what `kind` needs? Since #130 all of Tor lives
+ *  in the region (#131: nothing else can), so a device that set a region must
+ *  admit Tor's start, its consensus download, its refresh and a new identity
+ *  by this answer alone, never by the free PSRAM outside the region (that
+ *  PSRAM is neither used by Tor nor able to help it). `tor_running`: Tor's
+ *  service runs (the bytes it holds in the region are part of the phase's
+ *  need); false: a start, where what is in use counts against it. Returns
+ *  ESP_OK with region = 1 (judged), ESP_ERR_INVALID_STATE with region = 0 and
+ *  met = 0 when no region is set (the device keeps its own rule, as before
+ *  #154), ESP_ERR_INVALID_ARG (null or unknown kind). Cheap; any task. */
+esp_err_t simplego_tor_need(sg_tor_need_kind_t kind, bool tor_running, simplego_tor_need_t *out);
+
 #ifdef __cplusplus
 }
 #endif

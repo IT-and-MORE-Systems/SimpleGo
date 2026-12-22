@@ -43,11 +43,32 @@
  *  - A consensus body after a complete one in the same phase (a refused body
  *    fetched again): the current body's rest at the phase's mean rate.
  *
+ * #153 (Phone 19z5: cold showed 343 to 346 s at the start, real 199 to 214 s;
+ * warm 26 s, real 54 to 62 s): the starting estimates come from the device.
+ *  - A Kconfig profile for the first start of a boot: the desk tables above
+ *    (SIMPLEGO_TOR_ETA_PROFILE_DESK) or the Phone's under setting (b), Tor's
+ *    threads on core 0 at priority 2 (SIMPLEGO_TOR_ETA_PROFILE_PHONE_B): cold
+ *    200 s, warm 58 s, the desk tables' shape scaled to those totals (the
+ *    Phone's per-phase split is not measured; the progress revision corrects
+ *    within a phase). The Phone profile has one cold table (the body's rate
+ *    picks nothing there: its download rate is not the desk's).
+ *  - Each start that reaches READY without a block is measured: every phase
+ *    it entered, the time from entering it to READY. The last such start of
+ *    each kind (warm, cold) gives the tables of the next starts of the boot (RAM
+ *    only). A phase that start did not enter takes the time of the next phase
+ *    it did enter (it took no time of its own then); none after it: the profile's.
+ *  - The estimate still moves with time and progress, and is marked uncertain
+ *    as before (sgtor_eta_calc is unchanged).
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include <stdint.h>
+#include <string.h>
 #include "sg_tor_eta.h"
+#ifndef CONFIG_SIMPLEGO_TOR_ETA_PROFILE_PHONE_B
+#define CONFIG_SIMPLEGO_TOR_ETA_PROFILE_PHONE_B 0
+#endif
 
 /* #105: measured time from entering a phase to READY, in 0.1 s: the medians
  * of desk board starts (ESP32-P4, Ethernet, the home relay by its onion
@@ -82,6 +103,88 @@ static const uint16_t s_cold_quiet_ds[SG_TOR_PHASE_COUNT] = {
     [SG_TOR_PHASE_FIRST_CIRCUIT] = 82, [SG_TOR_PHASE_RELAY_CONNECT] = 78, [SG_TOR_PHASE_RECONNECTING] = 78,
 };
 
+/* #153: the Phone under setting (b) (19z5, archives 0.145.0 and 0.150.0): cold
+ * 199 to 214 s, warm 54 to 62 s to READY. The desk tables' shape: cold under
+ * load scaled to 2,000 (x 2000/3465), warm to 580 (x 580/307). */
+static const uint16_t s_phone_b_cold_ds[SG_TOR_PHASE_COUNT] = {
+    [SG_TOR_PHASE_GUARDS_LOAD] = 2000, [SG_TOR_PHASE_CLOCK] = 1994, [SG_TOR_PHASE_GUARDS_CONNECT] = 1988,
+    [SG_TOR_PHASE_DIR_CONSENSUS] = 1988, [SG_TOR_PHASE_DIR_CERTS] = 1140, [SG_TOR_PHASE_DIR_MICRODESCS] = 1094,
+    [SG_TOR_PHASE_FIRST_CIRCUIT] = 263, [SG_TOR_PHASE_RELAY_CONNECT] = 245, [SG_TOR_PHASE_RECONNECTING] = 245,
+};
+static const uint16_t s_phone_b_warm_ds[SG_TOR_PHASE_COUNT] = {
+    [SG_TOR_PHASE_GUARDS_LOAD] = 580, [SG_TOR_PHASE_CLOCK] = 571, [SG_TOR_PHASE_GUARDS_CONNECT] = 544,
+    [SG_TOR_PHASE_DIR_STORED] = 544, [SG_TOR_PHASE_DIR_CERTS] = 470, [SG_TOR_PHASE_DIR_MICRODESCS] = 400,
+    [SG_TOR_PHASE_FIRST_CIRCUIT] = 378, [SG_TOR_PHASE_RELAY_CONNECT] = 348, [SG_TOR_PHASE_RECONNECTING] = 348,
+};
+
+/* #153: the profile (Kconfig; host tests: sgtor_eta_set_profile). */
+static uint8_t s_profile = CONFIG_SIMPLEGO_TOR_ETA_PROFILE_PHONE_B ? SGTOR_ETA_PROFILE_PHONE_B : SGTOR_ETA_PROFILE_DESK;
+void sgtor_eta_set_profile(uint8_t profile) { s_profile = profile; }
+uint8_t sgtor_eta_profile(void) { return s_profile; }
+
+/* #153: the device's own times, kept for the boot: [cold, warm]. */
+static uint16_t s_learned[2][SG_TOR_PHASE_COUNT];
+static uint8_t s_learned_ok[2];
+static uint32_t s_entered_ms[SG_TOR_PHASE_COUNT];
+static uint8_t s_entered[SG_TOR_PHASE_COUNT];
+static uint8_t s_start_on, s_start_tainted;
+
+static const uint16_t *profile_table(bool warm, bool quiet)
+{
+    if (s_profile == SGTOR_ETA_PROFILE_PHONE_B) return warm ? s_phone_b_warm_ds : s_phone_b_cold_ds;
+    return warm ? s_warm_ds : (quiet ? s_cold_quiet_ds : s_cold_ds);
+}
+
+void sgtor_eta_learn_begin(void)
+{
+    memset(s_entered, 0, sizeof(s_entered));
+    s_start_on = 1;
+    s_start_tainted = 0;
+}
+
+void sgtor_eta_learn_phase(uint8_t phase, uint32_t ms)
+{
+    if (!s_start_on) return;
+    if (phase == SG_TOR_PHASE_BLOCKED || phase == SG_TOR_PHASE_LINK_LOST) { s_start_tainted = 1; return; }
+    if (phase >= SG_TOR_PHASE_GUARDS_LOAD && phase <= SG_TOR_PHASE_RELAY_CONNECT && !s_entered[phase]) {
+        s_entered[phase] = 1;
+        s_entered_ms[phase] = ms;
+    }
+}
+
+int sgtor_eta_learn_ready(bool warm, uint32_t ms)
+{
+    if (!s_start_on) return 0;
+    s_start_on = 0;
+    if (s_start_tainted) return 0;
+    uint16_t t[SG_TOR_PHASE_COUNT];
+    memset(t, 0, sizeof(t));
+    const uint16_t *base = profile_table(warm, false);
+    unsigned n = 0;
+    uint16_t later = 0;   /* the next entered phase's time (boot order: the enum's) */
+    for (int p = SG_TOR_PHASE_RELAY_CONNECT; p >= SG_TOR_PHASE_GUARDS_LOAD; p--) {
+        if (s_entered[p]) {
+            uint32_t ds = (ms - s_entered_ms[p]) / 100u;
+            if (ds > 0xFFFEu) ds = 0xFFFEu;
+            if (ds < later) ds = later;   /* never below a later phase's */
+            t[p] = (uint16_t)ds;
+            later = t[p];
+            n++;
+        } else if (base[p]) {
+            /* not entered: no time of its own; the profile's when nothing later was measured */
+            t[p] = later ? later : base[p];
+        }
+    }
+    if (!n) return 0;
+    t[SG_TOR_PHASE_RECONNECTING] = t[SG_TOR_PHASE_RELAY_CONNECT];
+    memcpy(s_learned[warm ? 1 : 0], t, sizeof(t));
+    s_learned_ok[warm ? 1 : 0] = 1;
+    return (int)n;
+}
+
+void sgtor_eta_learn_forget(void) { memset(s_learned_ok, 0, sizeof(s_learned_ok)); s_start_on = 0; }
+bool sgtor_eta_learned(bool warm) { return s_learned_ok[warm ? 1 : 0] != 0; }
+
 uint8_t sgtor_eta_retry_phase(uint8_t before)
 {
     switch (before) {
@@ -96,8 +199,17 @@ uint8_t sgtor_eta_retry_phase(uint8_t before)
     }
 }
 
-const uint16_t *sgtor_eta_table(bool warm) { return warm ? s_warm_ds : s_cold_ds; }
-const uint16_t *sgtor_eta_table_cold(bool quiet) { return quiet ? s_cold_quiet_ds : s_cold_ds; }
+/* #153: the device's own times when a start of that kind was measured, else the profile's. */
+const uint16_t *sgtor_eta_table(bool warm)
+{
+    if (s_learned_ok[warm ? 1 : 0]) return s_learned[warm ? 1 : 0];
+    return profile_table(warm, false);
+}
+const uint16_t *sgtor_eta_table_cold(bool quiet)
+{
+    if (s_learned_ok[0]) return s_learned[0];
+    return profile_table(false, quiet);
+}
 
 int sgtor_eta_quiet(int32_t body_kib, uint32_t in_ms)
 {

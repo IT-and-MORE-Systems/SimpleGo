@@ -68,6 +68,7 @@
 #include "esp_timer.h"
 #include "esp_private/esp_cache_private.h"   /* esp_cache_get_alignment, as the SDMMC driver asks it */
 #include "simplego_tor_start.h"
+#include "sg_tor_need.h"
 
 /* Tor's private capability: only Tor's requests carry it. */
 #define SGTOR_CAP_OWN MALLOC_CAP_PID7
@@ -219,6 +220,7 @@ static struct {
     atomic_size_t refused, refused_size, biggest;
     atomic_size_t refused_largest, refused_fit;  /* #137: largest free block at the last refusal; refusals a free block could hold */
     atomic_size_t short_fit;   /* #137: refusals and escapes of TLSF's class miss with room: not a shortage */
+    atomic_size_t transient;   /* #153: large refusals while the region still held the bytes (the request fails and is retried) */
     atomic_size_t low;         /* times the free part fell below the reserve */
     atomic_bool below;         /* below the reserve now (re-armed above reserve + REARM) */
     atomic_size_t escaped, escaped_bytes, escaped_live, escaped_live_peak, escaped_lost;
@@ -495,6 +497,25 @@ static bool refuse(size_t bytes)
     return fit && bytes < SGTOR_ESCAPE_MAX && free_now() >= SGTOR_REGION_RESERVE;
 }
 
+/* #153: a large request (no escape) refused while the region still holds
+ * its bytes and the reserve in total: the region is fragmented now, not short.
+ * The request fails (its caller returns an error, a directory request is
+ * retried as stock Arti retries it) and the start goes on; counted apart and
+ * cancelled out of the short events (the start's watcher stops a start only
+ * after several of these, alloc.rs). */
+static void large_refused_transient(size_t bytes)
+{
+    if (free_now() >= bytes + SGTOR_REGION_RESERVE) {
+        atomic_fetch_add(&R.transient, 1);
+        atomic_fetch_add(&R.short_fit, 1);
+    }
+}
+
+/* #153: large refusals with room in the region since boot (see above). */
+size_t sgtor_region_transient(void) { return atomic_load(&R.transient); }
+/* #153: the region's free bytes in total (0 without a region). */
+size_t sgtor_region_free(void) { return atomic_load(&R.on) ? free_now() : 0; }
+
 /* #137: [last refused request, the region's largest free block at that
  * moment (its own size, not TLSF's fit size), refusals while a free block was at least as large as the request,
  * class-miss events (refusal + escape) not counted as a shortage]. */
@@ -612,7 +633,7 @@ void *sgtor_heap_alloc(size_t bytes, size_t align)
     op_end();
     bool miss = refuse(bytes);
     if (bytes >= SGTOR_LARGE_MIN) atomic_fetch_add(&R.large_refused, 1);
-    if (bytes >= SGTOR_ESCAPE_MAX) return NULL;
+    if (bytes >= SGTOR_ESCAPE_MAX) { large_refused_transient(bytes); return NULL; }
     /* The reserve is gone too: never an abort. Outside, counted; the start stops.
      * #137: a class miss with room is counted apart and does not stop it. */
     if (miss) atomic_fetch_add(&R.short_fit, 1);
@@ -716,7 +737,7 @@ void *sgtor_heap_realloc(void *p, size_t bytes)
         return q;
     }
     bool miss = refuse(bytes);
-    if (bytes >= SGTOR_ESCAPE_MAX) return NULL;
+    if (bytes >= SGTOR_ESCAPE_MAX) { large_refused_transient(bytes); return NULL; }
     if (miss) atomic_fetch_add(&R.short_fit, 1);
     else if (!atomic_exchange(&R.below, true)) atomic_fetch_add(&R.low, 1);
     q = heap_caps_aligned_alloc(4, bytes, SGTOR_CAPS_PSRAM);
@@ -938,6 +959,33 @@ static int tor_threads_alive(void)
 #endif
 }
 
+/* #156: the Rust side's view (board_smp.rs sgtor_service_stopped, set by
+ * sgtor_service_init; none in the C host tests). */
+typedef uint32_t (*sgtor_stopped_probe_t)(uint32_t *out, size_t n);
+static _Atomic(sgtor_stopped_probe_t) s_stopped_probe;
+void sgtor_set_stopped_probe(sgtor_stopped_probe_t f) { atomic_store(&s_stopped_probe, f); }
+static uint32_t rust_running(uint32_t *out, size_t n)
+{
+    sgtor_stopped_probe_t f = atomic_load(&s_stopped_probe);
+    return f ? f(out, n) : 0;
+}
+
+esp_err_t simplego_tor_stopped(simplego_tor_stopped_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof *out);
+    uint32_t v[3] = { 0, 0, 0 };
+    uint32_t bits = rust_running(v, 3);
+    out->threads = v[0];
+    out->dir_work = v[1];
+    int alive = tor_threads_alive();
+    out->tasks = alive < 0 ? 0 : (size_t)alive;
+    if (alive > 0) bits |= SG_TOR_RUN_TASKS;
+    out->running = bits;
+    out->stopped = bits == 0;
+    return bits == 0 ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
 esp_err_t simplego_tor_region_wipe(simplego_tor_region_wipe_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
@@ -946,6 +994,8 @@ esp_err_t simplego_tor_region_wipe(simplego_tor_region_wipe_t *out)
     int alive = tor_threads_alive();
     out->threads_alive = alive < 0 ? 0 : (size_t)alive;
     if (alive > 0) return ESP_ERR_INVALID_STATE;   /* Tor's stop has not returned yet: nothing wiped */
+    /* #156: and nothing of Tor runs (simplego_tor_stopped()). */
+    if (rust_running(NULL, 0) != 0) return ESP_ERR_INVALID_STATE;
     sgtor_walk_t w = { .wipe = true };
     region_walk(&w);
     sgtor_walk_t c = { .wipe = false };
@@ -1059,6 +1109,32 @@ esp_err_t simplego_tor_arena_stats(simplego_tor_arena_stats_t *out)
     out->blocks = s.blocks;
     out->refused_size = s.refused_size;
     out->biggest = s.biggest;
+    return ESP_OK;
+}
+
+/* #154: a phase's need, judged inside the region alone (sg_tor_need.c). */
+esp_err_t simplego_tor_need(sg_tor_need_kind_t kind, bool tor_running, simplego_tor_need_t *out)
+{
+    if (!out || (unsigned)kind > SG_TOR_NEED_IDENTITY) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof *out);
+    out->version = SG_TOR_NEED_VERSION;
+    if (!atomic_load(&R.on)) return ESP_ERR_INVALID_STATE;
+    multi_heap_info_t i;
+    region_info(&i);
+    sgtor_need_region_t r = {
+        .len = R.len, .free = i.total_free_bytes, .largest = i.largest_free_block,
+        .used = R.len > i.total_free_bytes ? R.len - i.total_free_bytes : 0,
+    };
+    sgtor_need_result_t v;
+    sgtor_need_judge((unsigned)kind, tor_running, &r, &v);
+    out->region = 1;
+    out->met = v.met;
+    out->need = v.need;
+    out->have = v.have;
+    out->short_by = v.short_by;
+    out->block_need = v.block_need;
+    out->largest = v.largest;
+    out->len = (uint32_t)R.len;
     return ESP_OK;
 }
 

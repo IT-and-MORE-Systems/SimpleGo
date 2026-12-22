@@ -29,3 +29,17 @@ uint16_t sgtor_eta_calc(uint16_t table_ds, uint16_t next_ds, uint32_t in_ms, int
 /* #139: the phase whose table and progress estimate a BLOCKED start that Arti retries by itself: the phase it blocked
  * in (`before`), the consensus phase for the phases before it; SG_TOR_PHASE_COUNT: none. */
 uint8_t sgtor_eta_retry_phase(uint8_t before);
+
+/* #153: the starting estimates from the device. Profiles (Kconfig SIMPLEGO_TOR_ETA_PROFILE_*) for a boot's first
+ * start; then each start that reached READY without a block gives the times of the next starts of its kind (RAM). */
+#define SGTOR_ETA_PROFILE_DESK 0u
+#define SGTOR_ETA_PROFILE_PHONE_B 1u
+void sgtor_eta_set_profile(uint8_t profile);
+uint8_t sgtor_eta_profile(void);
+/* A start begins (phase OFF left); a phase is entered at `ms` (since boot); READY at `ms`: returns the phases
+ * measured (0: not taken: blocked, link lost or nothing measured). */
+void sgtor_eta_learn_begin(void);
+void sgtor_eta_learn_phase(uint8_t phase, uint32_t ms);
+int sgtor_eta_learn_ready(bool warm, uint32_t ms);
+void sgtor_eta_learn_forget(void);
+bool sgtor_eta_learned(bool warm);

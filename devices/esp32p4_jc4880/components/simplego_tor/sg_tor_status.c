@@ -194,6 +194,13 @@ static void phase_task(void *arg)
             if (p != prev && p == SG_TOR_PHASE_BLOCKED && prev != SG_TOR_PHASE_BLOCKED) atomic_store(&s_phase_before_block, prev);
             /* #137: a new start measures its download again. */
             if (p != prev && (p == SG_TOR_PHASE_GUARDS_LOAD || p == SG_TOR_PHASE_CLOCK || p == SG_TOR_PHASE_OFF)) atomic_store(&s_cold_quiet, -1);
+            /* #153: the device's own phase times (sg_tor_eta.c): a start begins
+             * when OFF is left, each phase entered is noted, READY measures it. */
+            if (p != prev) {
+                if (prev == SG_TOR_PHASE_OFF && p != SG_TOR_PHASE_OFF) sgtor_eta_learn_begin();
+                if (p == SG_TOR_PHASE_READY) (void)sgtor_eta_learn_ready(r.dir_stored != 0, ms);
+                else sgtor_eta_learn_phase((uint8_t)p, ms);
+            }
             portENTER_CRITICAL(&s_mux);
             if (s_hist_n < HISTORY) {
                 s_hist[s_hist_n].phase = (uint8_t)p;

@@ -205,6 +205,20 @@ menu "SimpleGo Tor"
         help
             Pin Tor's threads to one core, or let FreeRTOS place them (-1).
 
+    choice SIMPLEGO_TOR_ETA_PROFILE
+        prompt "Starting estimate to READY (#153)"
+        default SIMPLEGO_TOR_ETA_PROFILE_DESK
+        help
+            The phase times the estimate starts from at a boot's first start.
+            After a start of the same kind (warm or cold) reached READY without
+            a block, the device's own times of that start are used (RAM only).
+
+        config SIMPLEGO_TOR_ETA_PROFILE_DESK
+            bool "Desk board (#105, #135, #137 tables)"
+        config SIMPLEGO_TOR_ETA_PROFILE_PHONE_B
+            bool "Phone, Tor's threads on core 0 at priority 2 (cold about 200 s, warm about 58 s)"
+    endchoice
+
     config SIMPLEGO_TOR_PHASE_ROWS
         bool "Print one line per status phase change (SG96)"
         default y

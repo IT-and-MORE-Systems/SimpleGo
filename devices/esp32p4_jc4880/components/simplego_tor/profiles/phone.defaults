@@ -47,3 +47,8 @@ CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
 
 # The directory files: FAT on the card.
 CONFIG_FATFS_LFN_HEAP=y
+
+# #153: the estimate to READY starts from the Phone's own figures under
+# setting (b) (Tor's threads on core 0 at priority 2): cold about 200 s, warm
+# about 58 s; after a start the device's own phase times (RAM, per boot).
+CONFIG_SIMPLEGO_TOR_ETA_PROFILE_PHONE_B=y

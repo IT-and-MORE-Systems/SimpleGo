@@ -1,6 +1,6 @@
-<p align="center"><img src=".github/assets/simplego_hardware_banner_devices.png" alt="SimpleGo Hardware: the SimpleGo Phone and the T-Deck Plus" width="100%"></p>
+<p align="center"><img src=".github/assets/simplego_phone_banner.png" alt="SimpleGo Phone" width="100%"></p>
 
-<h1 align="center">SimpleGo</h1>
+<h1 align="center">SimpleGo Phone</h1>
 
 <p align="center">
   <strong>A native C implementation of the SimpleX Messaging Protocol for microcontrollers.</strong><br>

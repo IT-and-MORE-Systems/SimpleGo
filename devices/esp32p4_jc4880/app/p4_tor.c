@@ -1547,9 +1547,8 @@ void p4_tor_init(void)
     }
     /* the store (/sdcard/tor) and the start ceiling come from Kconfig */
     simplego_tor_init();
-    /* Phone 19t: the leak counters from lwIP (sg_netleaks.h): a TCP connect
-     * to a target Tor did not connect to, DNS lookups, UDP other than DHCP */
-    sg_netleaks_set_classifier(sgtor_service_is_tor_target);
+    /* Phone 19t: the leak counters from lwIP (sg_netleaks.h); what tells
+     * Tor's own connects apart is set in p4_tor_register() */
     simplego_tor_status_set_net_counts(sg_netleaks_get);
     simplego_tor_status_init();
     ESP_LOGI(TAG, "Tor linked: start ceiling %d KiB", CONFIG_SIMPLEGO_TOR_START_CEILING_KB);
@@ -1562,6 +1561,11 @@ void p4_tor_register(void)
     /* after simplego_core_init(): in a test build this replaces the
      * fault-injecting test transport, so TOR_STRICT is real Tor */
     simplego_core_register_tor_transport(simplego_tor_transport());
+    /* Phone 30: a lock resets the core's static state, this pointer with it:
+     * set again with every core start, or each connect of Tor's own after an
+     * unlock counts as a leak. A connect to a target Tor did not connect to,
+     * DNS lookups and UDP other than DHCP are what counts. */
+    sg_netleaks_set_classifier(sgtor_service_is_tor_target);
 #endif
 }
 

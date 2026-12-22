@@ -18,13 +18,14 @@
  *  held for long. */
 typedef bool (*sg_netleaks_is_tor_fn)(uint32_t ip_be, uint16_t port);
 
-/** The classifier (once, before the network starts). Without one every TCP
- *  connect counts as not Tor's. */
+/** The classifier (before the network starts, and again after every
+ *  simplego_core_init(): a profile lock resets the core's static state).
+ *  Without one every TCP connect counts as not Tor's. */
 void sg_netleaks_set_classifier(sg_netleaks_is_tor_fn fn);
 
-/** Since boot: TCP connects to a target not Tor's, DNS lookups tried (name
- *  lookups through lwIP), UDP datagrams other than DHCP. All 0 in a build
- *  without the counter. */
+/** Since boot or the last profile lock: TCP connects to a target not
+ *  Tor's, DNS lookups tried (name lookups through lwIP), UDP datagrams
+ *  other than DHCP. All 0 in a build without the counter. */
 void sg_netleaks_get(uint32_t *tcp_not_tor, uint32_t *dns, uint32_t *udp_other);
 
 #endif /* SG_NETLEAKS_H */

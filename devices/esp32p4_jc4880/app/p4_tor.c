@@ -883,6 +883,18 @@ static void meas_task(void *arg)
         }
         meas_sample(&m, tick % 5 == 0);
         if (tick % 25 == 0) meas_store(&store);
+        if (tick % 25 == 24) {      /* Phone 30: the region and the estimate, every 5 s */
+            simplego_tor_region_stats_t r = {0};
+            simplego_tor_region_stats(&r);
+            sg_tor_eta_t e = {0};
+            simplego_tor_status_eta(&e);
+            ESP_LOGI(TAG, "TORM reg %s: used %u, peak %u, largest free %u, blocks %u, refused %u, escaped %u (live %u), "
+                     "at start %u; eta %u s, uncertain %u; internal free %u, min %u", p4_tor_phase_name(last),
+                     (unsigned)r.used, (unsigned)r.peak, (unsigned)r.largest_free, (unsigned)r.blocks,
+                     (unsigned)r.refused, (unsigned)r.escaped, (unsigned)r.escaped_live, (unsigned)r.used_at_start,
+                     (unsigned)e.eta_s, (unsigned)e.uncertain, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+        }
         if (++tick % 300 == 0) meas_line(&m, last, "in");     /* every minute */
         vTaskDelay(pdMS_TO_TICKS(200));
     }

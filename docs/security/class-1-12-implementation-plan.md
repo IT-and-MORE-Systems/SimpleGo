@@ -15,6 +15,8 @@ sidebar_position: 13
 
 ## Purpose
 
+> Written for the T-Deck Plus, which is no longer supported. The tasks and their order stay as the design for Vault mode on the SimpleGo Phone; file names and commands (`esp32s3`, `main.c`) need to be adapted.
+
 This document translates the Hardware Class 1 security architecture into concrete implementation tasks for Prinzessin Hasi (implementation instance). Each task specifies exactly which files to modify, what code to add, how to test, and what build command to use. Tasks are ordered by dependency - each phase must be completed and verified before the next begins.
 
 ---
@@ -150,11 +152,11 @@ snprintf(info, sizeof(info), "simplego-slot-%02d-%08x%08x",
 
 ### CRITICAL WARNING FOR PHASE 2
 
-**Test on a sacrificial T-Deck first.** The eFuse burn in Task 2B is irreversible. If the automatic provisioning has a bug (wrong key block, wrong purpose), BLOCK_KEY1 is consumed. The device is not bricked (firmware is unencrypted, reflash works), but the burned block cannot be reused. SimpleGo would need to use BLOCK_KEY0 or another block instead.
+**Test on a sacrificial test board first.** The eFuse burn in Task 2B is irreversible. If the automatic provisioning has a bug (wrong key block, wrong purpose), BLOCK_KEY1 is consumed. The device is not bricked (firmware is unencrypted, reflash works), but the burned block cannot be reused. SimpleGo would need to use BLOCK_KEY0 or another block instead.
 
 **Recommended test sequence:**
 1. Use `espefuse.py --virt` (virtual mode) to simulate the provisioning
-2. Flash firmware to a test T-Deck
+2. Flash firmware to a test board
 3. Monitor serial output for provisioning log messages
 4. Run `espefuse.py summary` to verify correct state
 5. Test `idf.py erase-flash` followed by reflash (verify vault survives)

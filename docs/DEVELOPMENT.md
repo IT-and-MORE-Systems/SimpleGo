@@ -10,14 +10,14 @@ Guide for developers who want to contribute to SimpleGo.
 
 | Requirement | Version | Notes |
 |-------------|---------|-------|
-| ESP-IDF | 5.5.x (tested with 5.5.6) | Espressif framework, unmodified |
+| ESP-IDF | 6.1.1 | Espressif framework, unmodified |
 | Python | 3.8+ | Build tools |
 | Git | 2.30+ | Version control |
-| Hardware | ESP32-S3 or ESP32-P4 | T-Deck Plus, or the SimpleGo Phone board |
+| Hardware | ESP32-P4 | The SimpleGo Phone board |
 
 ### Clone Repository
 
-Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
+Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/simplego-phone.git
 
 ---
 
@@ -26,20 +26,18 @@ Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-S
 ### Windows
 
 1. Create directory: mkdir C:\Espressif
-2. Clone: git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
-3. Install: .\install.ps1 esp32s3
+2. Clone: git clone -b v6.1.1 --recursive https://github.com/espressif/esp-idf.git
+3. Install: .\install.ps1 esp32p4
 4. Activate: C:\Espressif\esp-idf\export.ps1
 
 ### Linux / macOS
 
 1. Create directory: mkdir -p ~/esp
-2. Clone: git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
-3. Install: ./install.sh esp32s3
+2. Clone: git clone -b v6.1.1 --recursive https://github.com/espressif/esp-idf.git
+3. Install: ./install.sh esp32p4
 4. Activate: source ~/esp/esp-idf/export.sh
 
 ---
-
-The SimpleGo Phone (ESP32-P4) needs ESP-IDF 6.1.1 with the `esp32p4` target instead; see [BUILD_SYSTEM.md](BUILD_SYSTEM.md#esp32-p4-and-esp-idf-6). Keep the two installations apart and use one build directory per device.
 
 ---
 
@@ -47,14 +45,12 @@ The SimpleGo Phone (ESP32-P4) needs ESP-IDF 6.1.1 with the `esp32p4` target inst
 
 | Path | Description |
 |------|-------------|
-| main/ | The device app component and the T-Deck's app and UI |
-| main/main.c | The T-Deck's entry point |
+| main/ | The device app component (build list from devices/<board>) |
 | components/simplego_core/ | The protocol core: protocol, state, net, crypto |
 | components/sg_apphost/, sg_app_sdk/ | The Phone's App host and App headers |
 | components/wolfssl/ | TLS 1.3 and X448 |
 | components/sntrup761/ | Post-quantum key exchange |
 | devices/esp32p4_jc4880/ | SimpleGo Phone: app, board, platform, UI |
-| devices/t_deck_plus/ | T-Deck Plus drivers, defaults, partition table |
 | tests/host/ | Host tests |
 | tools/ | Generators and source checks |
 | docs/ | Documentation |
@@ -83,7 +79,7 @@ Join a network on the device's screen. For test builds of the Phone, `tools/wifi
 
 ### Relays
 
-Choose the relay in the device's settings. An App or firmware built on the core can set its own relay with `simplego_core_set_home_relay()`; see [core-component.md](core-component.md).
+The device's settings list the relays. An App or firmware built on the core can set its own relay with `simplego_core_set_home_relay()`; see [core-component.md](core-component.md).
 
 ---
 
@@ -149,7 +145,7 @@ Example: feat(crypto): add X448 key generation
 | Error | Solution |
 |-------|----------|
 | Failed to connect | Check USB cable |
-| Wrong chip | Run idf.py set-target esp32s3 |
+| Wrong chip | Do not run set-target; use a fresh build directory |
 | Timeout | Hold BOOT button |
 
 ---
@@ -164,11 +160,11 @@ Example: feat(crypto): add X448 key generation
 
 ### Community
 
-- Issues: https://github.com/IT-and-MORE-Systems/SimpleGo/issues
-- Discussions: https://github.com/IT-and-MORE-Systems/SimpleGo/discussions
+- Issues: https://github.com/IT-and-MORE-Systems/simplego-phone/issues
+- Discussions: https://github.com/IT-and-MORE-Systems/simplego-phone/discussions
 
 ---
 
 ## License
 
-AGPL-3.0 - See [LICENSE](https://github.com/IT-and-MORE-Systems/SimpleGo/blob/main/LICENSE)
+AGPL-3.0 - See [LICENSE](https://github.com/IT-and-MORE-Systems/simplego-phone/blob/main/LICENSE)

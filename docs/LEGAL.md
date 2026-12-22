@@ -38,7 +38,7 @@ SimpleGo implements the SimpleX Messaging Protocol and the SimpleX agent protoco
 | TLSF allocator (inside LVGL) | with LVGL 9.6.0 | LVGL memory pool | BSD-3-Clause | Matthew Conte | https://github.com/mattconte/tlsf |
 | printf (inside LVGL) | with LVGL 9.6.0 | Text formatting | MIT | Marco Paland | https://github.com/mpaland/printf |
 | cJSON (from ESP-IDF) | 1.7.19 | Chat message JSON | MIT | Dave Gamble and cJSON contributors | https://github.com/DaveGamble/cJSON |
-| Montserrat font (LVGL fonts and `main/ui/fonts`) | | Text on screen | SIL Open Font License 1.1 | The Montserrat Project Authors | https://github.com/JulietaUla/Montserrat |
+| Montserrat font (LVGL fonts) | | Text on screen | SIL Open Font License 1.1 | The Montserrat Project Authors | https://github.com/JulietaUla/Montserrat |
 | Font Awesome Free symbols (inside LVGL fonts) | | Icons on screen | SIL Open Font License 1.1 (font) | Fonticons, Inc. | https://fontawesome.com |
 | Fluent Emoji, 3D style (P4: the emoji partition, built by `tools/gen_emoji_partition.py`; the images are not in the repository) | commit 1ffb34c | Emoji in messages and the palette | MIT | Microsoft Corporation | https://github.com/microsoft/fluentui-emoji |
 | flag-icons (P4: the flag emoji in the emoji partition, rendered and given the Fluent 3D look by `tools/gen_emoji_partition.py`; the images are not in the repository) | 7.7.0 (commit 967f886) | Flag emoji in messages and the palette | MIT | Panayiotis Lipiridis | https://github.com/lipis/flag-icons |
@@ -125,13 +125,13 @@ Under AGPL-3.0, you have the right to:
 - Distribute the software
 - If you modify and provide network access, you must share source
 
-The source code of every release is available at https://github.com/IT-and-MORE-Systems/SimpleGo under the release tag. The wolfSSL submodule is pinned to the tag `v5.9.4-stable`, libjpeg-turbo to the tag `3.2.1`, LodePNG to the commit `1810534` (version 20261207).
+The source code of every release is available at https://github.com/IT-and-MORE-Systems/simplego-phone under the release tag. The wolfSSL submodule is pinned to the tag `v5.9.4-stable`, libjpeg-turbo to the tag `3.2.1`, LodePNG to the commit `1810534` (version 20261207).
 
 ---
 
 ## Contact
 
-Legal inquiries: https://github.com/IT-and-MORE-Systems/SimpleGo/issues
+Legal inquiries: https://github.com/IT-and-MORE-Systems/simplego-phone/issues
 
 SimpleX trademark: chat@simplex.chat
 

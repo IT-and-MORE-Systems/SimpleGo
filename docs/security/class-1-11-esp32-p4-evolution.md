@@ -112,6 +112,8 @@ The ESP32-C6 runs ESP-AT or ESP-Hosted firmware, acting as a network interface. 
 
 ## Firmware Migration Path
 
+> This section was written before the step to the ESP32-P4, when the T-Deck Plus was the only device. The SimpleGo Phone firmware exists now (`devices/esp32p4_jc4880`) and the T-Deck Plus is no longer supported.
+
 SimpleGo's C codebase (21,863 lines across 47 files) is designed to be portable across ESP32 variants. The Hardware Abstraction Layer (HAL) in `devices/t_deck_plus/hal_impl/` encapsulates all hardware-specific code:
 
 | HAL Component | ESP32-S3 (T-Deck Plus) | ESP32-P4 (Guition) | Migration Effort |

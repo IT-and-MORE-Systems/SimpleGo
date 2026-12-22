@@ -2,6 +2,8 @@
 
 Low-level technical details for SimpleGo development, debugging, and porting.
 
+> **Status:** this page is an older design description. The hardware abstraction layer and the T-Deck examples in it are not part of the current firmware (the T-Deck Plus is no longer supported). For what exists see [ARCHITECTURE.md](ARCHITECTURE.md) and [BUILD_SYSTEM.md](BUILD_SYSTEM.md).
+
 ---
 
 ## Table of Contents
@@ -79,7 +81,8 @@ cd esp-idf
 
 | Target | Command | Description |
 |--------|---------|-------------|
-| ESP32-S3 | `idf.py set-target esp32s3` | LilyGo T-Deck Plus/Pro, T-Lora Pager |
+| ESP32-P4 | none needed (from the defaults file) | SimpleGo Phone |
+| ESP32-S3 | `idf.py set-target esp32s3` | the protocol core (no device in this repository) |
 | ESP32-S2 | `idf.py set-target esp32s2` | Future support |
 | Native | See SDL2 HAL | Desktop testing |
 

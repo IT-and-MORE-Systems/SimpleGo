@@ -18,23 +18,23 @@ same commit, in the App's `main/idf_component.yml`:
 ```yaml
 dependencies:
   simplego_core:
-    git: https://github.com/IT-and-MORE-Systems/SimpleGo.git
+    git: https://github.com/IT-and-MORE-Systems/simplego-phone.git
     path: components/simplego_core
     version: <commit or tag>
   wolfssl:
-    git: https://github.com/IT-and-MORE-Systems/SimpleGo.git
+    git: https://github.com/IT-and-MORE-Systems/simplego-phone.git
     path: components/wolfssl
     version: <the same commit or tag>
   zstd:
-    git: https://github.com/IT-and-MORE-Systems/SimpleGo.git
+    git: https://github.com/IT-and-MORE-Systems/simplego-phone.git
     path: components/zstd
     version: <the same commit or tag>
   sntrup761:
-    git: https://github.com/IT-and-MORE-Systems/SimpleGo.git
+    git: https://github.com/IT-and-MORE-Systems/simplego-phone.git
     path: components/sntrup761
     version: <the same commit or tag>
   sg_mem:
-    git: https://github.com/IT-and-MORE-Systems/SimpleGo.git
+    git: https://github.com/IT-and-MORE-Systems/simplego-phone.git
     path: components/sg_mem
     version: <the same commit or tag>
 ```
@@ -55,7 +55,7 @@ dependencies:
 | | |
 |---|---|
 | ESP-IDF | 5.5 (5.5.6 tested) and 6.x (6.1.1 tested) |
-| Targets | ESP32-S3 (T-Deck Plus) and ESP32-P4 (JC4880 board); other targets are not built or tested |
+| Targets | ESP32-S3 (used by SimpleGo Track) and ESP32-P4 (JC4880 board); other targets are not built or tested |
 | PSRAM | required: the core keeps its larger state in PSRAM (`MALLOC_CAP_SPIRAM`) |
 
 ## What the App provides

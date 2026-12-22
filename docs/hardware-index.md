@@ -10,7 +10,7 @@ SimpleGo targets three hardware tiers, each addressing a different threat model.
 
 ## SimpleGo Phone (ESP32-P4)
 
-The main device in development, beta.
+The only supported device, beta.
 
 | Property | Value |
 |----------|-------|
@@ -21,20 +21,6 @@ The main device in development, beta.
 | Input | Touch screen with on-screen keyboard |
 | Connectivity | WiFi through an ESP32-C6 (esp_hosted) |
 | Storage | MicroSD card |
-
-## Development and Reference Device: LilyGo T-Deck Plus
-
-The development and reference platform. Off-the-shelf, available for approximately EUR 50-70.
-
-| Property | Value |
-|----------|-------|
-| MCU | ESP32-S3 Dual-Core 240 MHz |
-| RAM | 512 KB SRAM + 8 MB PSRAM |
-| Display | 320x240 ST7789V |
-| Input | BB Q20 QWERTY keyboard (I2C at 0x55) |
-| Connectivity | WiFi 802.11 b/g/n, Bluetooth 5.0 |
-| Storage | MicroSD card slot (SPI2 bus shared with display) |
-| Backlight | GPIO 42, pulse-counting protocol, 16 levels |
 
 ## Three Security Tiers
 

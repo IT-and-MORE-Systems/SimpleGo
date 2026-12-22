@@ -18,7 +18,7 @@ Unacceptable behavior:
 
 ## Enforcement
 
-Report violations via GitHub Security: https://github.com/IT-and-MORE-Systems/SimpleGo/security
+Report violations via GitHub Security: https://github.com/IT-and-MORE-Systems/simplego-phone/security
 
 Maintainers will review and respond appropriately.
 

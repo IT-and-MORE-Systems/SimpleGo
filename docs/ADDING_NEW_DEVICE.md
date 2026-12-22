@@ -2,7 +2,7 @@
 
 SimpleGo is one firmware repository for several devices. The SimpleX protocol (relays, agent protocol, double ratchet, contacts, history) is the protocol core, `components/simplego_core`, and is the same on every device. A device adds its start-up code, its UI and a few platform functions. This guide shows how, using `devices/template` as the starting point.
 
-> **Status:** two devices are in the repository. `devices/t_deck_plus` (LilyGo T-Deck Plus, ESP32-S3) is the development and reference device. `devices/esp32p4_jc4880` is the SimpleGo Phone (ESP32-P4, ESP-IDF 6.1.1) with its own interface and network through a C6; it shows a device on another target and IDF. See [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
+> **Status:** one device is in the repository: `devices/esp32p4_jc4880`, the SimpleGo Phone (ESP32-P4, ESP-IDF 6.1.1) with its own interface and network through a C6. It is the example to read next to `devices/template` (which targets the ESP32-S3). See [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
 
 ---
 
@@ -45,7 +45,7 @@ In `main/Kconfig.projbuild`, add an entry to the `SIMPLEGO_DEVICE` choice and it
     default "my_board" if SIMPLEGO_DEVICE_MY_BOARD
 ```
 
-If the board's target differs from the other devices', add a default for that target to the choice (`default SIMPLEGO_DEVICE_MY_BOARD if IDF_TARGET_...`) and, in `main/CMakeLists.txt`, map the target to the folder for the first build pass (requirements are read before any `sdkconfig` exists).
+If the board is not an ESP32-P4, add a default for its target to the choice (`default SIMPLEGO_DEVICE_MY_BOARD if IDF_TARGET_...`). Without a device for the chip, `main/CMakeLists.txt` stops the build. For the first build pass (requirements are read before any `sdkconfig` exists) it takes the template's requirements for any chip but the ESP32-P4; if your board needs more components, map its target to your folder there.
 
 ### 3. Build configuration
 
@@ -60,7 +60,7 @@ CONFIG_PARTITION_TABLE_FILENAME="devices/my_board/partitions.csv"
 CONFIG_SPIRAM=y
 ```
 
-and the flash, PSRAM and console settings of the board. `devices/t_deck_plus/sdkconfig.defaults` is a complete, working configuration to compare with (TLS, libsodium, task stacks).
+and the flash, PSRAM and console settings of the board. `devices/esp32p4_jc4880/sdkconfig.defaults` is a complete, working configuration to compare with (TLS, libsodium, task stacks).
 
 ### 4. Platform functions
 
@@ -76,11 +76,11 @@ static const sg_platform_t s_platform = {
 };
 ```
 
-Leave a member NULL for the default: no SD card (no history), no lock, network always up. If the board's own chip starts a radio (Wi-Fi on the ESP32-S3), call `smp_entropy_rf_starting()` before `esp_wifi_start()` and `smp_entropy_rf_started(ok)` after it, as `devices/t_deck_plus/platform/wifi_manager.c` does.
+Leave a member NULL for the default: no SD card (no history), no lock, network always up. If the board's own chip starts a radio (Wi-Fi on the ESP32-S3; not on the ESP32-P4, whose radio is the C6), call `smp_entropy_rf_starting()` before `esp_wifi_start()` and `smp_entropy_rf_started(ok)` after it.
 
 ### 5. Start-up and UI
 
-`app/app_main.c` in the template has the order the core needs. Register the event handler before `simplego_core_mount_storage()`; the handler runs on the core's tasks, so copy each event to the UI's own task (the T-Deck: `main/main.c`, `core_event_handler`).
+`app/app_main.c` in the template has the order the core needs. Register the event handler before `simplego_core_mount_storage()`; the handler runs on the core's tasks, so copy each event to the UI's own task (the Phone: `devices/esp32p4_jc4880/app/`).
 
 ### 6. Build
 

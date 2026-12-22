@@ -6,7 +6,7 @@ sidebar_position: 20
 # Profiles, keys and the calculator lock
 
 **Document version:** Phone 15 | December 2026
-**Applies to:** SimpleGo core (`components/simplego_core`), SimpleGo Phone (ESP32-P4), T-Deck Plus
+**Applies to:** SimpleGo core (`components/simplego_core`), SimpleGo Phone (ESP32-P4)
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems
 **License:** AGPL-3.0
 
@@ -145,7 +145,7 @@ The open profile's primary entry is resealed under the new calculation (new entr
 - Test builds keep a copy of the PMK and of one record key in RTC memory so the RAM scan can look for them; release builds have no such copies.
 - While locked the core holds no profile: no Wi-Fi association, no DNS, no relay connection, no SNTP, no notification.
 - Unlock loads the profile (contacts, chats, history, vault) and then starts Wi-Fi and the relay connection; the chats are visible before the connection exists (Phone 15, section 1). The contacts and the chat summaries are read before the chat list is built (Phone 15c), so the list is complete on its first frame. The calculator pushes away to the left under the incoming chats.
-- The T-Deck has no calculator and never locks.
+- A device without a calculator never locks.
 
 ## 10. Boot
 
@@ -164,7 +164,7 @@ Once, when no key store exists and the core's plaintext state does:
 1. Slot A is created without protection (new PMK, its primary entry device-only, the three other entries random). As built: the first profile goes into slot 0 or slot 1 at random (entry 0 or 2), so a slot's position says nothing about which profile it holds.
 2. Every blob in namespace `simplego` except the device keys is read, written as a record of A, read back and compared, and only then erased in plain.
 3. `hist_mk` moves the same way (it is one of those blobs). History files `msgs/chat_XX.{bin,old,tmp}` are renamed to their keyed names in `data/`.
-4. A device with a key store is never migrated again. The T-Deck has no calculator and stays without protection.
+4. A device with a key store is never migrated again. A device without a calculator stays without protection.
 
 NVS erases an entry by marking it; its bytes stay in the flash page until NVS reuses the page. The plaintext copies left by the migration are therefore not physically gone at once (see the report).
 

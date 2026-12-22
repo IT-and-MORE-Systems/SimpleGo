@@ -7,6 +7,7 @@ sidebar_position: 1
 
 **Document version:** Session 43 | March 2026  
 **Hardware:** LilyGo T-Deck Plus  
+**Historical:** this document describes the firmware for the T-Deck Plus as of March 2026. The T-Deck Plus is no longer supported; the current firmware is for the SimpleGo Phone, see [ARCHITECTURE.md](ARCHITECTURE.md).  
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen  
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 

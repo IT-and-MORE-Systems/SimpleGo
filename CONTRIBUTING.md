@@ -38,7 +38,7 @@ This project is governed by our Code of Conduct (CODE_OF_CONDUCT.md). By partici
 |-----------|---------|
 | ESP-IDF | 5.5.x (tested with 5.5.6), unmodified |
 | Python | 3.8+ |
-| Hardware | ESP32-S3 (T-Deck Plus) or ESP32-P4 (SimpleGo Phone board, ESP-IDF 6.1.1) |
+| Hardware | ESP32-P4 (SimpleGo Phone board, ESP-IDF 6.1.1) |
 
 ### Build and Flash
 

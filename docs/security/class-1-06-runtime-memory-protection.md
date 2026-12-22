@@ -8,7 +8,7 @@ sidebar_position: 7
 # Runtime Memory Protection
 
 **Document version:** Session 44 | March 2026
-**Applies to:** All SimpleGo Hardware Classes (Class 1 implementation, concepts extend to Class 2/3)
+**Applies to:** All hardware classes (Class 1 implementation, concepts extend to Class 2/3)
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 

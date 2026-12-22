@@ -15,7 +15,7 @@ v0.4.0-beta or later.
 
 Report vulnerabilities privately through GitHub's **Private Vulnerability
 Reporting** on this repository:
-[Report a vulnerability](https://github.com/IT-and-MORE-Systems/SimpleGo/security/advisories/new).
+[Report a vulnerability](https://github.com/IT-and-MORE-Systems/simplego-phone/security/advisories/new).
 Do NOT open a public issue for a security vulnerability.
 
 **What to expect:**
@@ -31,7 +31,7 @@ Do NOT open a public issue for a security vulnerability.
 
 ## Scope
 
-SimpleGo Hardware is an encrypted messenger on a microcontroller that
+SimpleGo Phone is an encrypted messenger on a microcontroller that
 implements the SimpleX Messaging Protocol (SMP). Security-relevant areas
 include:
 - Cryptographic implementation (double ratchet, post-quantum key exchange,

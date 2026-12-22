@@ -8,7 +8,7 @@ sidebar_position: 3
 # ESP32-S3 eFuse Architecture
 
 **Document version:** Session 44 | March 2026
-**Applies to:** ESP32-S3 (LilyGo T-Deck Plus), with comparison notes for ESP32-P4
+**Applies to:** ESP32-S3 (analysed on the T-Deck Plus, no longer supported), with comparison notes for ESP32-P4 (SimpleGo Phone)
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 

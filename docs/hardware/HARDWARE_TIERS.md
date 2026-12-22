@@ -1,9 +1,9 @@
-# SimpleGo Hardware Tiers
+# Hardware Tiers for SimpleGo Devices
 
 > **Parent Document:** [HARDWARE_OVERVIEW.md](./HARDWARE_OVERVIEW.md)  
 > **Version:** 0.2.0-draft
 
-This document provides detailed specifications for each SimpleGo hardware tier, including connectivity options for cellular and LoRaWAN gateway operation.
+This document provides detailed specifications for each hardware tier of SimpleGo devices, including connectivity options for cellular and LoRaWAN gateway operation.
 
 ---
 

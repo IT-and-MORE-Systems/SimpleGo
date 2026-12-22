@@ -8,7 +8,7 @@ sidebar_position: 2
 # Hardware Class 1 - Overview and Threat Model
 
 **Document version:** Session 44 | March 2026
-**Applies to:** LilyGo T-Deck Plus (ESP32-S3), Guition JC4880P443C (ESP32-P4 + ESP32-C6)
+**Applies to:** the SimpleGo Phone, Guition JC4880P443C (ESP32-P4 + ESP32-C6). The ESP32-S3 analysis was made on the LilyGo T-Deck Plus, which is no longer supported.
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
@@ -146,7 +146,7 @@ Every criminal encrypted phone network that has been shut down (EncroChat 2020, 
 
 ## Hardware Class 1 Devices
 
-### Currently supported: LilyGo T-Deck Plus (ESP32-S3)
+### Analysed first: LilyGo T-Deck Plus (ESP32-S3), no longer supported
 
 | Property | Specification |
 |----------|--------------|
@@ -163,7 +163,7 @@ Every criminal encrypted phone network that has been shut down (EncroChat 2020, 
 | Side-channel countermeasures | None |
 | Price | $50-70 (retail) |
 
-### Planned evolution: ESP32-P4 + ESP32-C6 dual-chip board
+### Current device: ESP32-P4 + ESP32-C6 dual-chip board (hardware protections not yet active)
 
 | Property | Specification |
 |----------|--------------|

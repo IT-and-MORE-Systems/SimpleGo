@@ -52,7 +52,7 @@ EU: Article 14(1)(c) of Directive (EU) 2015/2436. Germany: Section 23 MarkenG.
 
 ### Contact
 
-Trademark concerns: https://github.com/IT-and-MORE-Systems/SimpleGo/issues
+Trademark concerns: https://github.com/IT-and-MORE-Systems/simplego-phone/issues
 
 SimpleX trademark: chat@simplex.chat
 
@@ -106,7 +106,7 @@ EU: Artikel 14 Absatz 1 Buchstabe c der Richtlinie (EU) 2015/2436. Deutschland: 
 
 ### Kontakt
 
-Markenrechtliche Anliegen: https://github.com/IT-and-MORE-Systems/SimpleGo/issues
+Markenrechtliche Anliegen: https://github.com/IT-and-MORE-Systems/simplego-phone/issues
 
 SimpleX-Marke: chat@simplex.chat
 

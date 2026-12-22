@@ -11,31 +11,36 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License"></a>
   <a href="#license"><img src="https://img.shields.io/badge/Hardware-CERN--OHL--W--2.0-green.svg" alt="Hardware License"></a>
   <a href="docs/core-component.md"><img src="https://img.shields.io/badge/core-0.6.0--beta-orange.svg" alt="Core version"></a>
-  <a href="https://github.com/IT-and-MORE-Systems/SimpleGo/releases"><img src="https://img.shields.io/badge/release_files-0.4.0--beta-lightgrey.svg" alt="Latest release files"></a>
-  <a href="#hardware"><img src="https://img.shields.io/badge/platform-ESP32--S3_%7C_ESP32--P4-lightgrey.svg" alt="Platform"></a>
+  <a href="#hardware"><img src="https://img.shields.io/badge/platform-ESP32--P4-lightgrey.svg" alt="Platform"></a>
   <a href="#documentation"><img src="https://img.shields.io/badge/docs-in_this_repository-blue.svg" alt="Documentation"></a>
 </p>
 
 ---
 
-## What SimpleGo is now
+## What SimpleGo Phone is
 
-SimpleGo is a native C client for the SimpleX Messaging Protocol on microcontrollers. It is beta software. One protocol core serves two devices:
+SimpleGo Phone is a native C client for the SimpleX Messaging Protocol on a microcontroller. It is beta software. The firmware runs on one device:
 
-| Device | Chip | Role |
-|:-------|:-----|:-----|
-| **SimpleGo Phone** (board Guition JC4880P443C_I_W, 480x800 touch screen) | ESP32-P4, Wi-Fi through an ESP32-C6 | The main device in development. Firmware in [`devices/esp32p4_jc4880`](devices/esp32p4_jc4880). |
-| **LilyGo T-Deck Plus** | ESP32-S3 | Development and reference device, not a supported product. |
+| Device | Chip | Firmware |
+|:-------|:-----|:---------|
+| **SimpleGo Phone** (board Guition JC4880P443C_I_W, 480x800 touch screen) | ESP32-P4, Wi-Fi through an ESP32-C6 | [`devices/esp32p4_jc4880`](devices/esp32p4_jc4880) |
 
 Messages are encrypted end to end, including the post-quantum key exchange. The normal builds have **no Tor**: the relay sees the device's IP address. Secure boot, flash encryption and signed updates are designed but **not active**.
 
-The release files (v0.4.0-beta) are for the T-Deck Plus only and are older than this README. The Phone and the newer core functions are built from source.
+There is no release of the Phone firmware yet: it is built from source.
+
+The LilyGo T-Deck Plus is no longer supported: [v0.4.0-beta](https://github.com/IT-and-MORE-Systems/simplego-phone/releases/tag/v0.4.0-beta) was its last release and it gets no more updates.
 
 ---
 
 ## SimpleGo Phone: what it does
 
 The Phone has its own touch interface in English and German, with an on-screen keyboard. The features below were tried on the device during development with test builds, mostly over a direct connection and against the SimpleX command line client.
+
+**Protocol**
+- SMP versions 15 to 23 and SimpleX agent version 8 (6 to 8 accepted), the fast handshake of current SimpleX apps
+- Relay authentication: TLS 1.3 only, with the relay's CA certificate pinned by the key hash in its address
+- Short links: joins one-time links and contact addresses, shows its own invitations as short links
 
 **Chats**
 - One-to-one chats with SimpleX, up to 128 contacts, post-quantum end-to-end encryption
@@ -75,20 +80,6 @@ The Phone has its own touch interface in English and German, with an on-screen k
 
 ---
 
-## T-Deck Plus: what it does
-
-- One-to-one chats with current SimpleX apps, with delivery receipts
-- SMP versions 15 to 23 and SimpleX agent version 8 (6 to 8 accepted)
-- End-to-end encryption with the double ratchet, with the post-quantum key exchange (sntrup761) added once the first messages have been exchanged
-- Relay authentication: TLS 1.3 only, with the relay's CA certificate pinned by the key hash in its address
-- The fast handshake of current SimpleX apps
-- Short links: join one-time links and contact addresses, show its own invitations as short links, and join a link that a contact sends in a message
-- Shows the contact's name, edits, deletions and reactions
-
-It does not receive or send files, pictures or voice messages (a line says that one arrived), and it has no groups, calls or Tor. Recent changes of the core are tried mainly on the Phone; for the T-Deck they are checked by building.
-
----
-
 ## Apps in their own repositories
 
 These Apps are public and built. They are standalone projects and do **not** run on a SimpleGo device yet.
@@ -116,8 +107,7 @@ SimpleGo is one suite of parts that work together. Every part is open source.
 | SimpleGo Messenger | [simplego-messenger](https://github.com/IT-and-MORE-Systems/simplego-messenger) | The messenger on the phone, today on a Pixel with GrapheneOS; the iPhone app is in preparation |
 | SimpleGo Desktop | [simplego-messenger/desktop](https://github.com/IT-and-MORE-Systems/simplego-messenger/tree/main/apps/multiplatform/desktop) | The same messenger on the laptop; runs inside SimpleGo OS |
 | SimpleGo OS | [simplego-os](https://github.com/IT-and-MORE-Systems/simplego-os) | The hardened laptop system; off means encrypted |
-| SimpleGo Phone | [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone) | Our own phone with an ESP32-P4 and a touchscreen; its firmware is in the SimpleGo repository |
-| SimpleGo Hardware | [SimpleGo](https://github.com/IT-and-MORE-Systems/SimpleGo) | The ESP32 messenger: dedicated secure communication devices |
+| SimpleGo Phone | [simplego-phone](https://github.com/IT-and-MORE-Systems/simplego-phone) | Our own phone with an ESP32-P4 and a touchscreen; its firmware is in this repository |
 | SimpleGo MCU | [simplego-mcu](https://github.com/IT-and-MORE-Systems/simplego-mcu) | Control and automation on ESP32 microcontrollers |
 | SimpleGo Provisioning | [simplego-provisioning](https://github.com/IT-and-MORE-Systems/simplego-provisioning) | The admin tool: checks, prepares, activates and delivers every device of a customer, sets its options, prepares its groups and directory |
 | SimpleGo Distribution | [simplego-distribution](https://github.com/IT-and-MORE-Systems/simplego-distribution) | Install images and packages, built from source |
@@ -141,233 +131,62 @@ All messages are padded to a fixed 16 KB block size at every layer. A network ob
 
 Every relay connection (main server, contact servers, reconnect, queue rotation) goes through one routine that authenticates the server before any SMP command is sent: TLS 1.3 only, the certificate chain must be [leaf, CA] with the SHA-256 of the CA certificate equal to the key hash in the server address, the leaf must be signed by that CA, the server must prove its key (CertificateVerify), and the SMP session must be bound to that TLS connection. A server without a known key hash is not contacted.
 
-Versions up to v0.2.1-beta compared the key hash with the certificate the server sent, without checking that the server holds the matching key, and skipped the check for contacts without a stored key hash. A network attacker could intercept those connections. Update to v0.4.0-beta; see the [security advisories](https://github.com/IT-and-MORE-Systems/SimpleGo/security/advisories).
+Versions up to v0.2.1-beta compared the key hash with the certificate the server sent, without checking that the server holds the matching key, and skipped the check for contacts without a stored key hash. A network attacker could intercept those connections. Those were T-Deck Plus releases; anyone still running one should install v0.4.0-beta. The [web installer](https://simplego.dev/installer) still installed v0.2.1-beta at the time of v0.4.0-beta, so check the version it offers. See the [security advisories](https://github.com/IT-and-MORE-Systems/simplego-phone/security/advisories).
 
 ---
 
 ## Getting Started
 
-### Option 1: Release files
+### Build from source
 
-For the T-Deck Plus only. Download from the [releases page](https://github.com/IT-and-MORE-Systems/SimpleGo/releases). Choose **Open** or **Vault** (see [Security Modes](#security-modes); read the warning before you choose Vault).
-
-| File | Flash at | Use |
-|:-----|:---------|:----|
-| `simplego-v0.4.0-beta-<mode>.bin` | `0x0` | New installation. Erases settings, contacts and keys stored on the device. |
-| `simplego-v0.4.0-beta-<mode>-update.bin` | `0x110000` | Update of an installed SimpleGo of the same mode. Keeps Wi-Fi settings and keys. |
-
-Check the SHA-256 checksum against the one on the release page, then flash with [esptool](https://github.com/espressif/esptool) (`pip install esptool`), here with the Open files:
-
-```bash
-# New installation
-python -m esptool --chip esp32s3 -p COM6 write_flash 0x0 simplego-v0.4.0-beta-open.bin
-
-# Update, keeps Wi-Fi settings and keys
-python -m esptool --chip esp32s3 -p COM6 write_flash 0x110000 simplego-v0.4.0-beta-open-update.bin
-```
-
-Replace `COM6` with your port (Linux: for example `/dev/ttyACM0`).
-
-> **Web installer:** at the time of this release, [simplego.dev/installer](https://simplego.dev/installer) still installs v0.2.1-beta, which has the security problems fixed in v0.4.0-beta. Use the release files until the installer offers v0.4.0-beta or later.
-
-### Option 2: Build from Source
-
-The steps below build for the T-Deck Plus. For the SimpleGo Phone see [Building for the SimpleGo Phone](#building-for-the-simplego-phone-esp32-p4).
+There are no release files for the Phone yet.
 
 #### What you need
 
 | Item | Details |
 |:-----|:--------|
-| **LilyGo T-Deck Plus** | The development and reference device. Available for $50-70 from [lilygo.cc](https://www.lilygo.cc/products/t-deck-plus) or AliExpress |
-| **MicroSD card** | Any size, formatted as **FAT32**. Required for encrypted chat history storage. |
+| **Board** | Guition JC4880P443C_I_W (ESP32-P4 chip revision 3.01 or newer, 16 MB flash) |
+| **MicroSD card** | Formatted as **FAT32**. Needed for chat history and the Vault. |
 | **USB-C cable** | For flashing and serial monitoring |
-| **ESP-IDF 5.5.x** | Espressif IoT Development Framework, unmodified (tested with 5.5.6, [download](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/get-started/)) |
+| **ESP-IDF 6.1.1** | Unmodified, installed with the `esp32p4` target ([documentation](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/)) |
 
-**No patches to ESP-IDF.** Versions up to v0.2.1-beta asked you to patch three mbedTLS files of your ESP-IDF. Those patches weaken TLS certificate checks for every project built with that installation. If you applied them, restore the files (run in your ESP-IDF folder) and delete the `.bak` copies:
+**No patches to ESP-IDF.** Versions up to v0.2.1-beta asked you to patch three mbedTLS files of your ESP-IDF. Those patches weaken TLS certificate checks for every project built with that installation. If you applied them, restore the files (run in that ESP-IDF folder) and delete the `.bak` copies:
 
 ```bash
 git -C components/mbedtls/mbedtls checkout -- library/ssl_tls.c library/ssl_tls13_generic.c library/x509_crt.c
 ```
 
----
+#### Clone, build, flash
 
-#### Installation on Windows
+In a shell with ESP-IDF 6.1.1 exported (on Windows: the ESP-IDF PowerShell of that version):
 
-**1. Install ESP-IDF**
-
-Download and run the [ESP-IDF Offline Installer](https://dl.espressif.com/dl/esp-idf/) for version 5.5.6 (any 5.5.x release works). After installation, open **"ESP-IDF 5.5 PowerShell"** from the Start menu. All following commands are entered there.
-
-**2. Clone the repository**
-
-```powershell
-cd C:\Espressif\projects
-git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
-cd SimpleGo
-```
-
-The TLS library (wolfSSL 5.9.4) is a git submodule; `--recursive` fetches it. In an existing clone run `git submodule update --init --depth 1`.
-
-**3. Build**
-
-A plain `idf.py build` builds **Open Mode**: NVS is not encrypted and no eFuse is touched. **Vault Mode** must be selected explicitly with its overlay:
-
-```powershell
-# Default build: Open Mode (no NVS encryption, no eFuse change)
+```bash
+git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/simplego-phone.git
+cd simplego-phone
 idf.py build
-
-# Vault Mode (NVS encryption, burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE)
-idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
+idf.py -p <port> flash monitor
 ```
 
-> **Warning:** The first boot of a Vault build burns a random HMAC key into eFuse `BLOCK_KEY1` of the ESP32-S3. This is irreversible: the key block can never be changed or erased, and the encrypted NVS data can only be read with it. Use Vault only on a device you intend to keep in Vault mode.
+The TLS library (wolfSSL 5.9.4) and the picture decoders are git submodules; `--recursive` fetches them. In an existing clone run `git submodule update --init --depth 1`.
 
-> **Switching modes:** the defaults files only fill options that are not yet in `sdkconfig`. Delete `sdkconfig` in your build directory (or run `idf.py fullclean`) before you build the other mode.
-
-**4. Flash**
-
-Connect the T-Deck Plus via USB-C. Check which COM port it uses in the Device Manager.
-
-```powershell
-idf.py flash monitor -p COM6
-```
-
-Replace `COM6` with your actual port.
-
-**5. First boot**
-
-The device shows a WiFi setup screen. Select your network and enter the password using the keyboard. After connecting, the main screen appears. Insert a FAT32-formatted MicroSD card for encrypted message storage.
-
----
-
-#### Installation on Linux
-
-**1. Install ESP-IDF**
-
-```bash
-sudo apt update && sudo apt install -y git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0
-mkdir -p ~/esp && cd ~/esp
-git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
-cd esp-idf
-./install.sh esp32s3
-source export.sh
-```
-
-Note: You need to run `source ~/esp/esp-idf/export.sh` in every new terminal session.
-
-**2. Clone the repository**
-
-```bash
-cd ~
-git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-Systems/SimpleGo.git
-cd SimpleGo
-```
-
-The TLS library (wolfSSL 5.9.4) is a git submodule; `--recursive` fetches it. In an existing clone run `git submodule update --init --depth 1`.
-
-**3. Build**
-
-```bash
-# Default build: Open Mode (no NVS encryption, no eFuse change)
-idf.py build
-
-# Vault Mode (burns eFuse BLOCK_KEY1 on first boot, IRREVERSIBLE)
-idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
-```
-
-See the warnings in the Windows section before building Vault Mode.
-
-**4. Set serial port permissions**
-
-```bash
-sudo usermod -a -G dialout $USER
-```
-
-Log out and log back in for this to take effect.
-
-**5. Flash**
-
-Connect the T-Deck Plus via USB-C. Find the port:
-
-```bash
-ls /dev/ttyACM* /dev/ttyUSB*
-```
-
-Flash and monitor:
-
-```bash
-idf.py flash monitor -p /dev/ttyACM0
-```
-
-Replace `/dev/ttyACM0` with your actual port.
-
-**6. First boot**
-
-The device shows a WiFi setup screen. Select your network and enter the password using the keyboard. After connecting, the main screen appears. Insert a FAT32-formatted MicroSD card for encrypted message storage.
-
----
-
-#### Building for the SimpleGo Phone (ESP32-P4)
-
-You need the Guition JC4880P443C_I_W board (chip revision 3.01 or newer, 16 MB flash), a microSD card and **ESP-IDF 6.1.1** (not 5.5; keep the two installations apart) with the `esp32p4` target. Clone as above, then, with ESP-IDF 6.1.1 exported:
-
-```bash
-idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
-idf.py -B build-p4 -p <port> flash monitor
-```
+A plain `idf.py build` builds for the Phone; no `set-target` step is needed. Replace `<port>` with your port (Windows: for example `COM6`; Linux: for example `/dev/ttyACM0`, where your user must be in the `dialout` group).
 
 Two things are not part of this flash step:
 
 - **Wi-Fi chip firmware.** The ESP32-C6 must run esp_hosted 3.1 to match the P4. Build it once and write it as described in [`devices/esp32p4_jc4880/c6/README.md`](devices/esp32p4_jc4880/c6/README.md). The board ships with an older version.
 - **Emoji images.** They are built with `tools/gen_emoji_partition.py` and written into the `emoji` partition.
 
-This is an **Open** build: NVS is not encrypted and no eFuse is written. **Vault Mode has not been set up or tested on the Phone**; do not add the Vault overlay to a Phone build. Overlays and the Tor development build: [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md#esp32-p4-and-esp-idf-6). After the first start, join your Wi-Fi on the screen.
-
----
-
-#### Creating Release Images
-
-To create merged binary images for distribution:
-
-```bash
-# Build first (any mode), then merge with correct app offset 0x110000:
-python -m esptool --chip esp32s3 merge_bin \
-  -o simplego-v0.4.0-beta-open.bin \
-  --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x0 build/bootloader/bootloader.bin \
-  0x8000 build/partition_table/partition-table.bin \
-  0x110000 build/simplex_client.bin
-```
-
-The app offset is `0x110000` (not `0x10000`). This is determined by the custom partition table. Verify with `cat build/flash_args`. A merged image also covers the settings partition between `0x9000` and `0x109000` and therefore erases it.
-
-An update that keeps the settings writes **two** files: the partition table at `0x8000` and the application at `0x110000`. Up to v0.4.0-beta the application partition was 1.81 MB and the application alone was enough; it is 6 MB now, and a device that keeps the old table does not start a larger application. Publish both files with a release and flash them together:
-
-```bash
-python -m esptool --chip esp32s3 -p COM6 write_flash \
-  0x8000 build/partition_table/partition-table.bin \
-  0x110000 build/simplex_client.bin
-```
+After the first start, join your Wi-Fi on the screen. Overlays and the Tor development build: [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md).
 
 ---
 
 ## Security Modes
 
-These are the two configurations of the T-Deck Plus (for the Phone see above). The device's base configuration (`devices/t_deck_plus/sdkconfig.defaults`) is Open; `sdkconfig.defaults.vault` is the overlay for Vault.
+The build above is **Open**: NVS is not encrypted and no eFuse is written. Anyone who holds the device can read its flash; the lock screen and profiles protect less than that may suggest (see [profiles and keys](docs/security/profiles-and-keys.md)).
 
-| Mode | What it does |
-|:-----|:-------------|
-| **Open** (default) | NVS is not encrypted, no eFuse is touched. Keys are stored unencrypted. Anyone who holds the device can read them. |
-| **Vault** | NVS encryption with an HMAC key in eFuse `BLOCK_KEY1`. Keys are stored encrypted with a key in the chip. Full protection against someone holding the device needs secure boot and flash encryption, which are not active yet. Must be selected explicitly. |
+**Vault Mode** (NVS encryption with an HMAC key in eFuse `BLOCK_KEY1`) is planned for the Phone. The overlay `sdkconfig.defaults.vault` exists, but it **has not been set up or tested on the Phone**. Do not add it to a Phone build.
 
-| Feature | Open | Vault |
-|:--------|:----:|:-----:|
-| Encrypted messaging | Yes | Yes |
-| SD card encryption (AES-256-GCM, its key is in NVS) | Yes | Yes |
-| Post-quantum key exchange (sntrup761) | Yes | Yes |
-| NVS encryption | No | Yes (HMAC) |
-| eFuse key burned on first boot | No | Yes (`BLOCK_KEY1`) |
-
-> **Warning:** The first boot of a Vault build permanently burns a random HMAC key into eFuse `BLOCK_KEY1` on the ESP32-S3. This is irreversible. A wrong configuration will brick the device. Read the full documentation at [wiki.simplego.dev/security](https://wiki.simplego.dev/security/) before using Vault mode.
+> **Warning:** the first boot of a Vault build burns a random HMAC key into eFuse `BLOCK_KEY1`. This is irreversible.
 
 ---
 
@@ -381,7 +200,7 @@ SimpleGo ships with 21 preset SMP relay servers from three operators:
 | Flux | 6 | Decentralized hosting |
 | SimpleGo | 1 | Project relay |
 
-The T-Deck chooses one active server in its settings. Switching the server starts a queue rotation that moves contacts to the new server. This path has not been tested since the move to agent version 8.
+The Phone's settings list the relays and whether they can be reached. The protocol core can switch the own server, which starts a queue rotation; this path has not been tested since the move to agent version 8.
 
 The device does not use SimpleX private routing itself: it connects straight to a contact's relay. A contact who uses private routing needs their forwarding server to be able to reach your relay.
 
@@ -389,13 +208,13 @@ The device does not use SimpleX private routing itself: it connects straight to 
 
 ## Hardware
 
-| | SimpleGo Phone | T-Deck Plus |
-|:--|:--|:--|
-| MCU | ESP32-P4, RISC-V dual-core 400 MHz, 32 MB PSRAM | ESP32-S3, dual-core 240 MHz, 8 MB PSRAM |
-| Display | 480x800 touch | 320x240 with touch |
-| Input | Touch, on-screen keyboard | Physical QWERTY keyboard, trackball |
-| Connectivity | Wi-Fi through an ESP32-C6 | Wi-Fi 802.11 b/g/n, WPA3 |
-| Storage | MicroSD | MicroSD (AES-256-GCM encrypted) |
+| | SimpleGo Phone |
+|:--|:--|
+| MCU | ESP32-P4, RISC-V dual-core 400 MHz, 32 MB PSRAM |
+| Display | 480x800 touch |
+| Input | Touch, on-screen keyboard |
+| Connectivity | Wi-Fi through an ESP32-C6 |
+| Storage | MicroSD |
 
 The protocol core is a component of its own that a device uses through one header; see [docs/ADDING_NEW_DEVICE.md](docs/ADDING_NEW_DEVICE.md). Custom PCB designs with secure elements, LoRa, physical kill switches and optional LTE are planned. They are not part of the current firmware.
 
@@ -405,9 +224,9 @@ The protocol core is a component of its own that a device uses through one heade
 
 ```
 +---------------------------------------------------------------+
-|  Device UI (LVGL): Phone 480x800 touch, T-Deck 320x240        |
+|  Phone UI (LVGL), 480x800 touch                               |
 +---------------------------------------------------------------+
-|  Phone: App host, Vault files, profiles | T-Deck: app logic   |
+|  App host, Vault files, profiles                              |
 +---------------------------------------------------------------+
 |  Protocol core: SMP, agent protocol, double ratchet, TLS 1.3  |
 +---------------------------------------------------------------+
@@ -418,11 +237,10 @@ The protocol core is a component of its own that a device uses through one heade
 ## Project Structure
 
 ```
-SimpleGo/
-+-- main/               # device app component; the T-Deck's app and UI
+simplego-phone/
++-- main/               # device app component (build list from devices/<board>)
 +-- devices/
 |   +-- esp32p4_jc4880/ # SimpleGo Phone: app, apps, board, platform, UI
-|   +-- t_deck_plus/    # LilyGo T-Deck Plus drivers
 |   +-- template/       # starting point for a new device
 +-- components/
 |   +-- simplego_core/  # protocol core (own component, pinnable)
@@ -454,10 +272,8 @@ Beta software under active development.
 | Multi-server infrastructure (21 presets) | Working |
 | Queue rotation started by a contact | Working |
 | Queue rotation by switching the own server | Not tested since agent version 8 |
-| Phone: Vault, sending and receiving files, metadata removal, App host, profiles and lock | Working in test builds |
-| T-Deck: encrypted SD card history, screen lock, WPA3 | Working |
-| T-Deck: NVS encryption (eFuse HMAC, Vault mode) | Working |
-| Tor | Phone development build only, not reproducible from this repository |
+| Vault, sending and receiving files, metadata removal, App host, profiles and lock | Working in test builds |
+| Tor | Development build only, not reproducible from this repository |
 | Secure boot, flash encryption, signed updates | Designed, not active |
 | Groups, calls, voice playback | Not available |
 | IoT sensor channels, remote device control | Design phase |
@@ -475,13 +291,13 @@ Beta software under active development.
 | Release notes | [docs/release-info/](docs/release-info/) |
 | Core component | [docs/core-component.md](docs/core-component.md) |
 | Build system | [docs/BUILD_SYSTEM.md](docs/BUILD_SYSTEM.md) |
-| Profiles and keys (Phone) | [docs/security/profiles-and-keys.md](docs/security/profiles-and-keys.md) |
+| Profiles and keys | [docs/security/profiles-and-keys.md](docs/security/profiles-and-keys.md) |
 | Third-party components and licences | [docs/LEGAL.md](docs/LEGAL.md) |
 | Trademarks | [docs/TRADEMARK.md](docs/TRADEMARK.md) |
 | Contributing guidelines | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Protocol analysis journal | [docs/protocol-analysis/](docs/protocol-analysis/) |
 
-Security vulnerabilities should be reported privately via GitHub's [Private Vulnerability Reporting](https://github.com/IT-and-MORE-Systems/SimpleGo/security/advisories/new). See [SECURITY.md](SECURITY.md).
+Security vulnerabilities should be reported privately via GitHub's [Private Vulnerability Reporting](https://github.com/IT-and-MORE-Systems/simplego-phone/security/advisories/new). See [SECURITY.md](SECURITY.md).
 
 ---
 

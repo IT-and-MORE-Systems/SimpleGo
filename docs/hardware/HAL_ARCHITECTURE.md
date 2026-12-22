@@ -3,7 +3,7 @@
 > **Parent Document:** [HARDWARE_OVERVIEW.md](./HARDWARE_OVERVIEW.md)  
 > **Version:** 0.1.0-draft
 
-> **Status:** the hardware abstraction layer described here is a design that was not built; its headers (`main/hal/`) were removed in Phone 10. What exists: the protocol core as a component with a public API and a small platform interface, one folder per device, and `devices/template`. See [ARCHITECTURE.md](../ARCHITECTURE.md) and [ADDING_NEW_DEVICE.md](../ADDING_NEW_DEVICE.md). The only supported device is the LilyGo T-Deck Plus.
+> **Status:** the hardware abstraction layer described here is a design that was not built; its headers (`main/hal/`) were removed in Phone 10. What exists: the protocol core as a component with a public API and a small platform interface, one folder per device, and `devices/template`. See [ARCHITECTURE.md](../ARCHITECTURE.md) and [ADDING_NEW_DEVICE.md](../ADDING_NEW_DEVICE.md). The only supported device is the SimpleGo Phone; the T-Deck Plus in the examples below is no longer supported.
 
 ## Design Philosophy
 

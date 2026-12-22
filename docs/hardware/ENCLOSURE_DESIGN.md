@@ -3,7 +3,7 @@
 > **Parent Document:** [HARDWARE_OVERVIEW.md](./HARDWARE_OVERVIEW.md)  
 > **Version:** 0.1.0-draft
 
-This document covers enclosure design, materials, manufacturing methods, and tamper-evident features for SimpleGo hardware.
+This document covers enclosure design, materials, manufacturing methods, and tamper-evident features for SimpleGo devices.
 
 ---
 
@@ -442,7 +442,7 @@ Effectiveness: >60dB attenuation at 1GHz
 │                    ERGONOMIC GUIDELINES                         │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│  Dimensions (T-Deck style):                                     │
+│  Dimensions (handheld):                                          │
 │    Width:  110-130mm (comfortable grip)                        │
 │    Height: 70-85mm                                             │
 │    Depth:  15-25mm                                             │

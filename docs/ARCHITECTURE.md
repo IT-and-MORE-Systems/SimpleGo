@@ -2,7 +2,7 @@
 
 This document describes the software architecture of SimpleGo, an implementation of the SimpleX Messaging Protocol for dedicated secure communication devices.
 
-> **Status:** the protocol core is its own ESP-IDF component, `components/simplego_core`, with no screen or device code. A device uses it through one public header (`simplego_core.h`) and provides a small platform interface (`sg_platform.h`). Two devices are built on it: the SimpleGo Phone (ESP32-P4, `devices/esp32p4_jc4880`) and the LilyGo T-Deck Plus, the development and reference device; `devices/template` is the starting point for a new one. Other repositories can build against the core as a pinned component ([core-component.md](core-component.md)). The earlier HAL design (`main/hal/*.h`, never implemented) was removed. The devices, tiers and hardware further down in this document are plans unless marked otherwise.
+> **Status:** the protocol core is its own ESP-IDF component, `components/simplego_core`, with no screen or device code. A device uses it through one public header (`simplego_core.h`) and provides a small platform interface (`sg_platform.h`). One device is built on it: the SimpleGo Phone (ESP32-P4, `devices/esp32p4_jc4880`); `devices/template` is the starting point for a new one. Other repositories can build against the core as a pinned component ([core-component.md](core-component.md)). The earlier HAL design (`main/hal/*.h`, never implemented) was removed. The devices, tiers and hardware further down in this document are plans unless marked otherwise.
 
 ---
 
@@ -55,9 +55,9 @@ Software security alone is insufficient against physical attacks. Planned for la
 
 ```
 +---------------------------------------------------------------------+
-|  DEVICE (devices/<board>/, for the T-Deck also main/)               |
+|  DEVICE (devices/<board>/)                                          |
 |                                                                     |
-|   app_main: start order        UI (T-Deck: main/ui, LVGL)           |
+|   app_main: start order        UI (Phone: its ui/, LVGL)            |
 |   drivers (display, keyboard)  Wi-Fi, SNTP                          |
 |   platform functions (sg_platform_t): SD card, bus lock, network   |
 +----------------------------|----------------------^-----------------+
@@ -127,7 +127,7 @@ components/simplego_core/
 | network up, clock set | the device (Wi-Fi, SNTP) |
 | `simplego_core_run()` | PQ task, relays, session restore, connect, subscribe, network task, app loop: blocks |
 
-**Events (core to UI).** One handler, called on the core's tasks: `sg_event_t` with a type (`SG_EVT_MESSAGE`, `SG_EVT_DELIVERY_STATUS`, `SG_EVT_SHOW_QR`, `SG_EVT_CONNECT_*`, `SG_EVT_LINK_*`, `SG_EVT_HISTORY_BATCH`, `SG_EVT_BOOT_STATUS` and others), a contact index, a sequence number and up to 255 bytes of text. The handler must not block and must not call the UI toolkit unless that call is safe from any task: the T-Deck copies the event into a queue that an LVGL timer empties (`main/main.c`). Boot progress (`SG_EVT_BOOT_STATUS`) goes to the splash screen's thread-safe setters directly.
+**Events (core to UI).** One handler, called on the core's tasks: `sg_event_t` with a type (`SG_EVT_MESSAGE`, `SG_EVT_DELIVERY_STATUS`, `SG_EVT_SHOW_QR`, `SG_EVT_CONNECT_*`, `SG_EVT_LINK_*`, `SG_EVT_HISTORY_BATCH`, `SG_EVT_BOOT_STATUS` and others), a contact index, a sequence number and up to 255 bytes of text. The handler must not block and must not call the UI toolkit unless that call is safe from any task: the Phone hands the event over to its UI task (`devices/esp32p4_jc4880/app/`). Boot progress (`SG_EVT_BOOT_STATUS`) goes to the splash screen's thread-safe setters directly.
 
 **Commands and queries (UI to core).** All callable from the UI task:
 
@@ -142,16 +142,16 @@ components/simplego_core/
 | Server switch | `rotation_start/_is_active/_has_pending/_get_contact_state` |
 | Settings | display name, time zone (`g_tz_offset_hours`, read only), `smp_storage_save/load_blob` for the device's own settings in the core's NVS namespace |
 
-Names with the `smp_`, `storage_` and `rotation_` prefixes are the functions the T-Deck UI already used; they keep their names and stored formats, so the update from v0.4.0-beta changes nothing on a device.
+Names with the `smp_`, `storage_` and `rotation_` prefixes are older names; they keep their names and stored formats.
 
 ### The platform interface (`sg_platform.h`)
 
 A device fills an `sg_platform_t` and registers it before `simplego_core_init()`. A member left NULL keeps the default.
 
-| Member | Default | T-Deck Plus |
+| Member | Default | A board where SD and display share a bus |
 |---|---|---|
 | `sd_mount`, `sd_unmount` | no card (no history) | SPI SD card at `/sdcard` on the display's bus |
-| `storage_lock`, `storage_unlock` | no lock | the LVGL mutex (display and SD share SPI2) |
+| `storage_lock`, `storage_unlock` | no lock | the display's mutex |
 | `network_up` | always up | Wi-Fi has an IP address |
 
 Beyond the table: the device initialises NVS (the core's namespace is `simplego`), sets the clock (the core reads `time()`), brings the network up (the core opens TCP sockets through lwIP) and tells the entropy pool when its own radio starts (`smp_entropy_rf_starting/_started`; not on a chip without radio, such as the ESP32-P4). Task placement is Kconfig: `SIMPLEGO_CORE_NET_TASK_CORE`, `SIMPLEGO_CORE_NET_TASK_STACK_PSRAM`; the app logic runs on the task that calls `simplego_core_run()`, which needs an internal RAM stack (NVS writes).
@@ -392,13 +392,6 @@ The UI adapts to device capabilities:
 
 ```
 devices/
-+-- t_deck_plus/                # LilyGo T-Deck Plus (ESP32-S3), supported
-|   +-- sdkconfig.defaults      # target, device choice, the full configuration
-|   +-- partitions.csv
-|   +-- device.cmake            # sources, include dirs, requirements
-|   +-- config/device_config.h  # hardware constants and pins
-|   +-- hal_impl/               # display, LVGL port, touch, keyboard, backlight
-|   +-- platform/               # sg_platform_t (SD, bus lock, network), wifi_manager
 +-- esp32p4_jc4880/             # SimpleGo Phone (ESP32-P4), ESP-IDF 6.1.1
 |   +-- sdkconfig.defaults, partitions.csv, device.cmake, dependencies.lock
 |   +-- app/                    # app_main, events, files and sending, memory broker
@@ -409,7 +402,7 @@ devices/
 +-- template/                   # starting point for a new device
 ```
 
-The T-Deck's app (`main/main.c`) and UI (`main/ui/`) live in `main/`; `device.cmake` of the T-Deck adds them. A new device keeps its app in its own folder (see `devices/template/app/`). How to add one: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
+A new device keeps its app in its own folder (see `devices/template/app/`). How to add one: [ADDING_NEW_DEVICE.md](ADDING_NEW_DEVICE.md).
 
 ### SimpleGo Phone: App host and App payloads
 
@@ -417,18 +410,18 @@ On the Phone, chats, lock, profiles, Settings and Dock belong to the host firmwa
 
 ### Device Comparison
 
-The table compares the T-Deck Plus with devices that are planned, not built. The built devices are the T-Deck Plus and the SimpleGo Phone (ESP32-P4, 480x800 touch screen, Wi-Fi through an ESP32-C6).
+The table lists devices that are planned, not built. The built device is the SimpleGo Phone (ESP32-P4, 480x800 touch screen, Wi-Fi through an ESP32-C6).
 
-| Feature | T-Deck Plus | T-Deck Pro | T-Lora Pager | SimpleGo Secure |
-|---------|-------------|------------|--------------|-----------------|
-| MCU | ESP32-S3 | ESP32-S3 | ESP32-S3 | STM32U585 |
-| Display | 320x240 IPS | 320x240 IPS | 128x64 OLED | 320x240 IPS |
-| Input | KB + Trackball + Touch | KB + Trackball + Touch | Encoder + Buttons | KB + Touch |
-| Audio | I2S Speaker | I2S Speaker | Buzzer | I2S Speaker |
-| Secure Element | None | None | None | Dual (ATECC + OPTIGA) |
-| Radio | WiFi + LoRa (opt) | WiFi + LoRa (opt) | WiFi + LoRa | WiFi + LTE + LoRa |
-| Power | AXP2101 PMU | AXP2101 PMU | Battery ADC | Full PMU |
-| Target | Tier 1 Dev | Tier 1 Dev | Tier 1 Compact | Tier 2 Production |
+| Feature | T-Lora Pager | SimpleGo Secure |
+|---------|--------------|-----------------|
+| MCU | ESP32-S3 | STM32U585 |
+| Display | 128x64 OLED | 320x240 IPS |
+| Input | Encoder + Buttons | KB + Touch |
+| Audio | Buzzer | I2S Speaker |
+| Secure Element | None | Dual (ATECC + OPTIGA) |
+| Radio | WiFi + LoRa | WiFi + LTE + LoRa |
+| Power | Battery ADC | Full PMU |
+| Target | Tier 1 Compact | Tier 2 Production |
 
 ---
 
@@ -514,7 +507,7 @@ hal_err_t safe_copy(void *dst, size_t dst_size,
 ### Layout
 
 ```
-CMakeLists.txt                  # project; default device: the T-Deck Plus
+CMakeLists.txt                  # project; default device: the SimpleGo Phone
 sdkconfig.defaults.vault|.test|.open   # edition overlays
 main/                           # the device app component (sources from device.cmake)
 components/simplego_core/       # the protocol core
@@ -531,12 +524,8 @@ devices/<board>/                # per device: defaults, partitions, device.cmake
 The device is the Kconfig choice `SIMPLEGO_DEVICE` (`main/Kconfig.projbuild`). The board's defaults file sets it together with the target and the partition table, so choosing the defaults file chooses the device:
 
 ```bash
-# T-Deck Plus (also the default without SDKCONFIG_DEFAULTS)
-idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults" build
-# T-Deck Plus, Vault edition
-idf.py -DSDKCONFIG_DEFAULTS="devices/t_deck_plus/sdkconfig.defaults;sdkconfig.defaults.vault" build
-# SimpleGo Phone, ESP32-P4 (ESP-IDF 6.1.1)
-idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
+# SimpleGo Phone, ESP32-P4 (ESP-IDF 6.1.1), the default
+idf.py build
 ```
 
 Use one build directory per device: the target and the device are fixed in a build directory's `sdkconfig`.

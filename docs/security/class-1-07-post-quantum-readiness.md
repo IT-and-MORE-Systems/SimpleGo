@@ -8,7 +8,7 @@ sidebar_position: 8
 # Post-Quantum Readiness
 
 **Document version:** Session 44 | March 2026
-**Applies to:** All SimpleGo Hardware Classes
+**Applies to:** All hardware classes
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 

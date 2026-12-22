@@ -8,7 +8,7 @@ sidebar_position: 4
 # HMAC-Based NVS Encryption
 
 **Document version:** Session 44 | March 2026
-**Applies to:** ESP32-S3 (LilyGo T-Deck Plus), ESP32-P4 (planned)
+**Applies to:** ESP32-P4 (SimpleGo Phone, planned, not active), ESP32-S3
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems, Recklinghausen
 **License:** AGPL-3.0 (Software) | CERN-OHL-W-2.0 (Hardware)
 
@@ -183,7 +183,7 @@ Note the use of `mbedtls_platform_zeroize()` instead of `memset()` - this preven
 
 ## Migration from Unencrypted NVS
 
-SimpleGo currently uses `nvs_flash_init()` in `main.c`. Switching to encrypted NVS is a one-way migration: existing unencrypted NVS data cannot be read after encryption is enabled.
+The device's start code calls `nvs_flash_init()`. Switching to encrypted NVS is a one-way migration: existing unencrypted NVS data cannot be read after encryption is enabled.
 
 ### Migration procedure
 
@@ -203,7 +203,7 @@ SimpleGo currently uses `nvs_flash_init()` in `main.c`. Switching to encrypted N
 
 This is equivalent to a factory reset. For Alpha testing this is acceptable - testers expect to reconfigure their devices. For production, the migration should be documented clearly: "Enabling the hardware vault erases all existing contacts. Back up your connection links before upgrading."
 
-### Recommended error handling in main.c
+### Recommended error handling in the device's start code
 
 ```c
 esp_err_t ret = nvs_flash_init();

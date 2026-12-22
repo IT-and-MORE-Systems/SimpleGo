@@ -538,6 +538,8 @@ bool p4_tor_start_pending(void)
  * archive 0.161.0: 0.5 to 2.7 s (P4_TOR_STOP_LATE_MS) */
 #define TORCTL_CANCEL_MS P4_TOR_STOP_LATE_MS
 #define TORCTL_POLL_MS 50               /* simplego_tor_stopped() asked again */
+#define TORCTL_WIPE_TRIES 10            /* the wipe again while its check fails, */
+#define TORCTL_WIPE_GAP_MS 100          /* this long apart */
 #define TORCTL_LATE_LOG_MS 10000        /* a late stop says so again */
 
 typedef enum { CTL_START, CTL_STOP } ctl_op_t;
@@ -557,7 +559,13 @@ static struct {
     int32_t wipe_after_lock_ms; /* -1: not a lock's stop */
     int8_t wiped;               /* 1 ok, 0 not wiped (no region), -1 failed */
     uint32_t left_blocks, left_bytes;
+    uint8_t wipe_tries;         /* the wipe and its check, until the check found all zero */
+    bool intact;                /* the region's heap after it */
+    uint32_t not_wiped;         /* free bytes the last check found not zero */
     uint32_t n, late;           /* stops since boot, late ones */
+    volatile int64_t since_us;  /* a stop on its way: began then (0: none), */
+    volatile int rc;            /* its last cancel, */
+    volatile uint32_t running;  /* what of Tor still ran (simplego_tor_stopped) */
 } s_last_stop = { .wipe_after_lock_ms = -1 };
 
 static SemaphoreHandle_t s_ctl_mu;      /* one start or stop at a time */
@@ -919,6 +927,7 @@ static void stop_tor(void)
     int32_t cancel_ms = -1;
     int rc = -1;
     simplego_tor_stopped_t st = {0};
+    s_last_stop.since_us = t0;
     for (;;) {
         if (rc != 0) {
             rc = sgtor_start_cancel(TORCTL_CANCEL_MS);
@@ -928,6 +937,8 @@ static void stop_tor(void)
             }
         }
         bool stopped = simplego_tor_stopped(&st) == ESP_OK;
+        s_last_stop.rc = rc;
+        s_last_stop.running = st.running;
         if (rc == 0 && stopped) break;
         int64_t now = esp_timer_get_time();
         if (since_ms(t0) >= (int32_t)P4_TOR_STOP_LATE_MS && now - said >= (int64_t)TORCTL_LATE_LOG_MS * 1000) {
@@ -939,6 +950,7 @@ static void stop_tor(void)
         }
         vTaskDelay(pdMS_TO_TICKS(TORCTL_POLL_MS));
     }
+    s_last_stop.since_us = 0;
     s_last_stop.n++;
     s_last_stop.cancel_ms = cancel_ms;
     s_last_stop.stopped_ms = since_ms(t0);
@@ -952,20 +964,31 @@ static void stop_tor(void)
      * one that ends in the background while the device is locked. */
     int64_t z = esp_timer_get_time();
     simplego_tor_region_wipe_t w;
-    memset(&w, 0, sizeof(w));
-    esp_err_t wr = simplego_tor_region_wipe(&w);
+    esp_err_t wr;
+    int tries = 0;
+    do {
+        /* a lock takes the Wi-Fi down meanwhile, and Tor's link row uses the
+         * region for a moment: its bytes fail the wipe's own check. Wiped
+         * again until that check finds every free byte zero */
+        if (tries) vTaskDelay(pdMS_TO_TICKS(TORCTL_WIPE_GAP_MS));
+        memset(&w, 0, sizeof(w));
+        wr = simplego_tor_region_wipe(&w);
+    } while (++tries < TORCTL_WIPE_TRIES && wr != ESP_OK);
     s_last_stop.wiped = wr == ESP_OK ? 1 : -1;
     s_last_stop.wiped_ms = since_ms(t0);
     s_last_stop.left_blocks = (uint32_t)w.left_blocks;
     s_last_stop.left_bytes = (uint32_t)w.left_bytes;
+    s_last_stop.wipe_tries = (uint8_t)tries;
+    s_last_stop.not_wiped = (uint32_t)w.not_wiped;
+    s_last_stop.intact = w.intact != 0;
     int64_t lk0 = s_lock_stop_us;
     if (lk0) {
         s_last_stop.wipe_after_lock_ms = since_ms(lk0);
         ESP_LOGI(TAG, "TORWIPE the region wiped %ld ms after the lock began Tor's stop",
                  (long)s_last_stop.wipe_after_lock_ms);
     }
-    ESP_LOGI(TAG, "Tor region wipe %s in %ld ms: wiped %u, not_wiped %u, intact %u, left %u blocks / %u B, "
-             "threads_alive %u, escaped_live %u", wr == ESP_OK ? "ok" : esp_err_to_name(wr), (long)since_ms(z),
+    ESP_LOGI(TAG, "Tor region wipe %s in %ld ms (%d tries): wiped %u, not_wiped %u, intact %u, left %u blocks / %u B, "
+             "threads_alive %u, escaped_live %u", wr == ESP_OK ? "ok" : esp_err_to_name(wr), (long)since_ms(z), tries,
              (unsigned)w.wiped, (unsigned)w.not_wiped, (unsigned)w.intact, (unsigned)w.left_blocks,
              (unsigned)w.left_bytes, (unsigned)w.threads_alive, (unsigned)w.escaped_live);
 }
@@ -1604,6 +1627,11 @@ void p4_tor_console(const char *arg)
                  : "NOT WIPED", (long)s_last_stop.wiped_ms, (long)s_last_stop.wipe_after_lock_ms,
                  (unsigned long)s_last_stop.left_blocks, (unsigned long)s_last_stop.left_bytes, s_tor_started,
                  s_start_queued, s_stops_pending, (unsigned)uxTaskGetNumberOfTasks());
+        ESP_LOGI(TAG, "TORSTOP wipe: %u tries, not wiped %lu B, heap %s", s_last_stop.wipe_tries,
+                 (unsigned long)s_last_stop.not_wiped, s_last_stop.intact ? "intact" : "not checked or damaged");
+        if (s_last_stop.since_us)
+            ESP_LOGI(TAG, "TORSTOP on its way: %ld ms, cancel rc %d, still running 0x%lx",
+                     (long)since_ms(s_last_stop.since_us), s_last_stop.rc, (unsigned long)s_last_stop.running);
         return;
     }
     if (strcmp(arg, "ram") == 0) {
@@ -1751,7 +1779,9 @@ void p4_tor_end(void)
     /* Phone 26 (Sascha 2026-12-20): the lock never waits; Tor finishes its
      * stop (and a save) in the background */
     if (!p4_tor_stopped()) {
-        s_lock_stop_us = esp_timer_get_time();
+        /* the lock comes here twice (the Tor App's lock state, then the core's
+         * end): the first one began the stop */
+        if (!s_lock_stop_us) s_lock_stop_us = esp_timer_get_time();
         ctl(CTL_STOP);
     }
 #endif

@@ -81,7 +81,7 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
  * ratchet, the chat history). Not offered in TLS: the cipher list in
  * smp_tls.c names only ChaCha20-Poly1305. GCM needs only the encryption
  * direction of AES (no inverse tables), and the small S-box tables keep the
- * image size: the T-Deck's Wi-Fi supplicant links Mbed TLS AES anyway. */
+ * image size: an ESP32-S3 Wi-Fi supplicant links Mbed TLS AES anyway. */
 #define HAVE_AESGCM
 #define HAVE_AESGCM_DECRYPT       /* GCM decryption without AES decryption */
 #define NO_AES_DECRYPT
@@ -105,7 +105,7 @@ extern int smp_wolfssl_seed(unsigned char *output, unsigned int sz);
 /* Phone 18: the P4 (16 MB flash, the code runs from PSRAM) takes the
  * table-driven Curve448 and Ed448: a TLS connection to an Ed448 server
  * and the XFTP hello's Ed448 signature cost seconds with the small code.
- * The T-Deck keeps the small code (its app slot). */
+ * Other chips keep the small code (app slot size). */
 #if !defined(CONFIG_IDF_TARGET_ESP32P4)
 #define CURVE448_SMALL
 #define ED448_SMALL

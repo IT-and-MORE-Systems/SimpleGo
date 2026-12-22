@@ -43,7 +43,7 @@
 #include "sg_crypto.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "core_platform.h"      // storage bus lock (T-Deck: the LVGL mutex, Session 37b)
+#include "core_platform.h"      // storage bus lock (a shared bus: a mutex, Session 37b)
 #include "esp_heap_caps.h"     // Session 40a: PSRAM allocation for raw record buffer
 #include "esp_timer.h"
 #include "esp_mac.h"           // SEC-05: Device-bound HKDF via chip MAC

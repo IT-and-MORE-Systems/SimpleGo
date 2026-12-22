@@ -95,8 +95,8 @@ void simplego_core_set_event_handler(sg_event_handler_t handler, void *ctx);
 /*============================================================================
  * START
  *
- * A device starts the core in this order (the T-Deck: devices/t_deck_plus,
- * main/main.c):
+ * A device starts the core in this order (an example:
+ * devices/template/app/app_main.c):
  *   simplego_core_init()            crypto, before anything else
  *   nvs_flash_init()                device: plain or encrypted NVS
  *   sg_profile_boot()               the key store (sg_profile.h); with the
@@ -145,7 +145,7 @@ int simplego_core_load(void);
  *  sg_chat_summaries_load(). For a device whose Tor start comes first
  *  (TOR_STRICT): nothing reads that state before a relay connection, and
  *  none opens before Tor is ready. Call before simplego_core_load() for
- *  each unlock; false (the default, the T-Deck) loads it there as before. */
+ *  each unlock; false (the default) loads it there as before. */
 void simplego_core_defer_chats(bool defer);
 
 /** Any task: the deferred chat state is loaded on the App Task's next turn
@@ -407,7 +407,7 @@ bool smp_request_history_remove(int slot, const char *msg_id);
 /** Message counts of a slot without loading messages. */
 esp_err_t smp_history_get_counts(uint8_t slot, uint16_t *total, uint16_t *unread);
 
-/** Batches carry the display marks of the T-Deck: " (edited)", reactions
+/** Batches carry the display marks: " (edited)", reactions
  *  as "[+1]" and "Message deleted" written into text (default on). A UI
  *  that shows flags and reactions itself turns them off; text is then the
  *  message as stored (empty for a deleted one). Call before the first

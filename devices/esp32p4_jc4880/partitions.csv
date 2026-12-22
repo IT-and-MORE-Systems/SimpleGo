@@ -3,7 +3,7 @@
 # Phone 09 (section 12) proposed this layout with the table at 0x10000: the
 # ESP-IDF 6.1.1 bootloader leaves only 2 % free below the default 0x8000,
 # and the table offset cannot move by OTA later. Changed here: nvs is
-# 1 MB as on the T-Deck (the core keeps about 5.7 KB per contact with
+# 1 MB (the core keeps about 5.7 KB per contact with
 # post-quantum keys, 128 contacts); the rest moves up, storage shrinks.
 #
 # Phone 12: c6_fw holds the ESP32-C6's esp_hosted co-processor image (raw,

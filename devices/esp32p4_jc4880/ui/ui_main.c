@@ -462,7 +462,7 @@ static ui_go_status_t link_status(void)
 }
 
 /* Phone 19 addendum 1: the Wi-Fi's steps in the status bar, as the
- * T-Deck's main.c shows them (the core's steps come as its status lines) */
+ * T-Deck's main.c showed them (the core's steps come as its status lines) */
 static void link_step(ui_go_status_t st)
 {
     (void)st;

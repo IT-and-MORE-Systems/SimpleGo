@@ -18,7 +18,7 @@
 /** Create the bar on screen, behind dock (ui_go_init) */
 void ui_statusbar_init(lv_obj_t *screen, lv_obj_t *dock);
 
-/** A status line of the core (English, as the T-Deck shows it), from any
+/** A status line of the core (English, as the T-Deck showed it), from any
  *  task: shown in its turn if it is a step (ui_status_step) */
 void ui_statusbar_core(const char *text);
 

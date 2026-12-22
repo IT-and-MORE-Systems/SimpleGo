@@ -2,7 +2,7 @@
  * SimpleGo - template_platform.c
  * The core's platform functions (sg_platform.h) for <board name>. A member
  * left NULL keeps the core's default: no SD card, no bus lock, network
- * always up. The T-Deck's version: devices/t_deck_plus/platform/.
+ * always up. The Phone's version: devices/esp32p4_jc4880/platform/.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

@@ -12,8 +12,8 @@
  *  - The messenger keeps its files under "/sdcard/simplego/"; the Tor
  *    component owns "/sdcard/simplego_tor/" alone.
  *  - sg_storage_lock() is the lock the core takes around its own SD file
- *    operations (sg_platform_t.storage_lock: on the T-Deck the display's
- *    recursive mutex, as SD and display share the SPI bus; on the ESP32-P4
+ *    operations (sg_platform_t.storage_lock: where SD and display share a
+ *    SPI bus, the display's recursive mutex; on the ESP32-P4
  *    board no lock, as the SDMMC driver serialises its two slots). It is
  *    recursive. Hold it per file operation, never across a network
  *    operation. On the P4 the SD card shares its controller with the C6

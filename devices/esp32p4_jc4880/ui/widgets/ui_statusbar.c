@@ -4,8 +4,8 @@
  *
  * A 36 px black strip that slides up from behind the dock while the phone
  * connects: one centred line, each step cross-faded in and shown at least
- * 600 ms, every step in the order it happened (addendum 1: the T-Deck's
- * steps, the core's status lines). A breathing gold dot while it works, an
+ * 600 ms, every step in the order it happened (addendum 1: the steps the
+ * T-Deck showed, the core's status lines). A breathing gold dot while it works, an
  * amber dot on a problem, a gold tick when it is done, a grey dot for a
  * note (mute); after a tick or a note the bar stays 1.5 s and slides back.
  * Only texts of the step table (ui_status_step) are shown: a status line

@@ -60,7 +60,7 @@ typedef struct {
     void (*sd_unmount)(void);
 
     /** Take the lock of the bus the SD card shares with other devices (the
-     *  T-Deck's display). Recursive: the same task may take it again.
+     *  display). Recursive: the same task may take it again.
      *  Returns false on timeout. Default: no lock (always true). */
     bool (*storage_lock)(uint32_t timeout_ms);
 
@@ -76,7 +76,7 @@ typedef struct {
      *  simplego_core_load(), with the stored mode. Runs on the task that
      *  changed the mode; must not block for long. The device starts or
      *  stops its Tor component and its own direct network paths (SNTP).
-     *  NULL: the device has no Tor (the T-Deck). */
+     *  NULL: the device has no Tor. */
     void (*transport_mode_changed)(sg_transport_mode_t mode);
 } sg_platform_t;
 

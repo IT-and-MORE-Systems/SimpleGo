@@ -67,7 +67,7 @@ size_t sg_mem_state_reset(void);
  * zero whenever no one holds it: each holder hands it back with the
  * bytes it wrote, sg_mem_arena_give() zeroes them (in PSRAM, not only in
  * the cache) before the latch opens. sg_mem_arena_wipe() zeroes all of
- * it (the lock). Without sg_mem_arena_reserve() (the T-Deck) every take
+ * it (the lock). Without sg_mem_arena_reserve() (a build without it) every take
  * fails and the users fall back to the heap. */
 
 typedef enum {

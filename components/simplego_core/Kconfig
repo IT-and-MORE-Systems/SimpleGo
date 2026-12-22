@@ -72,7 +72,7 @@ menu "SimpleGo core"
         default 32768
         help
             Phone 19d: the P4 measured 2.7 KB used of 32 KB (Phone 19c, after
-            every state and a download) and sets 16 KB; the T-Deck keeps
+            every state and a download) and sets 16 KB; the default stays
             32 KB.
 
     config SIMPLEGO_CORE_PQ_TASK_STACK
@@ -81,7 +81,7 @@ menu "SimpleGo core"
         default 81920
         help
             The sntrup761 task's stack. Phone 19d: the P4 measured 15 KB used
-            of 80 KB and sets 32 KB; the T-Deck keeps 80 KB.
+            of 80 KB and sets 32 KB; the default stays 80 KB.
 
     config SIMPLEGO_XFTP_OWN_SERVERS
         string "Own XFTP servers (files load from them without asking)"
@@ -103,7 +103,7 @@ menu "SimpleGo core"
             (sg_files.h). The core opens the profile's file index with
             the profile and closes it with the lock, removes a deleted
             contact's chat references and keeps the notes' items. Off
-            (the T-Deck): none of it is linked.
+            (the default): none of it is linked.
 
 endmenu
 

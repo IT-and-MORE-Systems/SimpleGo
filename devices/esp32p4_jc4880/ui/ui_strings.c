@@ -1323,7 +1323,7 @@ static const char *const s_core[][2] = {
 };
 
 /* Phone 19 addendum 1: the connection steps of the status bar, the core's
- * status lines (and the device's Wi-Fi and mute) as the T-Deck shows them.
+ * status lines (and the device's Wi-Fi and mute) as the T-Deck showed them.
  * A text not listed here is never shown: a status line can name a contact. */
 static const struct {
     const char *en, *de;

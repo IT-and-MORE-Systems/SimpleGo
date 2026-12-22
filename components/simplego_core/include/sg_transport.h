@@ -308,7 +308,7 @@ const sg_transport_t *simplego_core_transport(void);
  * simplego_core_init() with the stored mode. The device starts or stops the
  * Tor component accordingly. Runs on the task that changed the mode; it
  * must not block for long (start Tor asynchronously, report progress
- * through status()). NULL: the device has no Tor (the T-Deck). */
+ * through status()). NULL: the device has no Tor. */
 
 #ifdef __cplusplus
 }

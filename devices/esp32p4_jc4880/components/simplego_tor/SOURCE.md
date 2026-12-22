@@ -11,7 +11,7 @@ The Tor transport of the Native Tor team, copied unchanged for the Phone build (
   `CMakeLists.txt` refuses any file whose SHA-256 differs from `prebuilt/archive.cmake`.
 - Guide: `docs/integration-phone.md` of the same repository.
 - In the image only of a P4 build with `sdkconfig.defaults.devtor` (root `CMakeLists.txt`).
-  The T-Deck never gets it.
+  No other build gets it.
 
 Changes go to the Native Tor repository and come back as a new copy with a new pinned archive;
 nothing here is edited by hand.

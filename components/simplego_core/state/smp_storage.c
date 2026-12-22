@@ -7,8 +7,8 @@
  *   Step 1: smp_storage_init()    -> NVS only (before display, no SPI)
  *   Step 2: smp_storage_init_sd() -> SD card on existing SPI bus (after display)
  *
- * The T-Deck display owns SPI2_HOST. We share that bus for SD card
- * with a separate CS pin. Never call spi_bus_initialize() ourselves.
+ * On a board whose display shares the SPI bus, the device sets the bus up
+ * and gives the SD card its own CS pin. Never spi_bus_initialize() here.
  *
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -125,7 +125,7 @@ esp_err_t smp_storage_init_sd(void) {
         return ESP_OK;
     }
 
-    /* The device mounts the card (sg_platform.h); on the T-Deck it shares
+    /* The device mounts the card (sg_platform.h); it may share
      * the display's SPI bus. */
     if (sg_platform_sd_mount() != 0) {
         ESP_LOGW(TAG, "  (This is OK - message history will use NVS fallback)");

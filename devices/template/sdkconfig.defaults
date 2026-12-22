@@ -18,6 +18,6 @@ CONFIG_PARTITION_TABLE_FILENAME="devices/<board>/partitions.csv"
 # The core keeps its contact and ratchet arrays in PSRAM
 CONFIG_SPIRAM=y
 
-# The core's TLS and crypto (see devices/t_deck_plus/sdkconfig.defaults for
-# the full set the T-Deck uses)
+# The core's TLS and crypto (see devices/esp32p4_jc4880/sdkconfig.defaults for
+# the full set the Phone uses)
 CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y

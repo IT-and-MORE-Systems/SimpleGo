@@ -359,7 +359,7 @@ void smp_tasks_reset_rotation_guard(void)
 }
 
 // Shared buffer for history batch (App Task writes, UI timer reads)
-/* sg_history_set_display_marks: the T-Deck's marks written into text */
+/* sg_history_set_display_marks: the display marks written into text */
 static volatile bool s_display_marks = true;
 
 void sg_history_set_display_marks(bool on)
@@ -2315,7 +2315,7 @@ static void app_test_serial_poll(void)
     static bool inited = false;
     static char line[300];
     static size_t n = 0;
-    /* The T-Deck's USB port is the chip's USB Serial/JTAG (the secondary
+    /* A board's USB port may be the chip's USB Serial/JTAG (the secondary
      * console): its driver is needed to read from it. */
     if (!inited) {
         inited = true;
@@ -3330,7 +3330,7 @@ int smp_tasks_start(smp_session_t *session)
     ESP_LOGI(TAG, "Starting tasks (all in PSRAM)...");
     log_heap("before_tasks");
 
-    // Network task on CONFIG_SIMPLEGO_CORE_NET_TASK_CORE (T-Deck: core 0,
+    // Network task on CONFIG_SIMPLEGO_CORE_NET_TASK_CORE (default: core 0,
     // stack in PSRAM)
     BaseType_t ret = xTaskCreatePinnedToCoreWithCaps(
         network_task, "net_task",

@@ -26,7 +26,7 @@ CONFIG_SPIRAM_SPEED_250M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=n
 # Phone 15b: no PSRAM memory test at boot (350 ms to the first frame)
 CONFIG_SPIRAM_MEMTEST=n
-# lwIP buffers in PSRAM first: internal RAM is short (as on the T-Deck)
+# lwIP buffers in PSRAM first: internal RAM is short
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # Phone 18, file downloads: the TCP receive window from 5.7 to 64 KB, the
 # mailboxes to hold a window of segments; esp_hosted's SDIO buffers in
@@ -69,7 +69,7 @@ CONFIG_SIMPLEGO_CORE_NET_TASK_STACK=16384
 CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK=32768
 CONFIG_FREERTOS_HZ=1000
 
-# libsodium's SHA-2 as on the T-Deck
+# libsodium's SHA-2 from mbedTLS
 CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y
 
 # LVGL 9: RGB888 (24-bit colour), FreeRTOS, two software draw units. Its

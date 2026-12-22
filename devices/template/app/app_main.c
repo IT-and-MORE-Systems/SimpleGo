@@ -1,6 +1,6 @@
 /**
  * SimpleGo - app_main.c (template)
- * The start order of a device. The T-Deck's version is main/main.c.
+ * The start order of a device. The Phone's version: devices/esp32p4_jc4880/app/.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

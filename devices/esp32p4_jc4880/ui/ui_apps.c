@@ -400,7 +400,7 @@ static void job_done(void *arg)
 }
 
 /* Phone 26: a lifecycle step runs on a task of its own, made for it (a
- * service's stop may be waited for up to 120 s: the UI worker stays free
+ * service's stop may be waited for up to 4 s: the UI worker stays free
  * for everything else, and no lock waits for it); its end is shown on the
  * LVGL task. One step at a time. The stack is internal RAM (a wipe writes
  * the flash), only while the step runs. */

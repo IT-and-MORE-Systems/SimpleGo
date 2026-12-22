@@ -31,10 +31,7 @@
 
 extern const sg_app_desc_t p4_app_vault;
 
-/** How long the Tor App's stop waits for Tor's real stop (Sascha
- *  2026-12-20) */
-#define APP_TOR_STOP_LIMIT_MS 120000u
-/** Tests: the Tor App's stop waits ms instead (0: the 120 s again) */
+/** Tests: the Tor App's stop waits ms instead (0: P4_TOR_STOP_WAIT_MS again) */
 void app_tor_test_stop_limit(uint32_t ms);
 extern const sg_app_desc_t p4_app_tor;
 extern const sg_app_desc_t p4_app_incognito;

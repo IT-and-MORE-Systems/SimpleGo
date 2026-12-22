@@ -127,8 +127,8 @@ int64_t ui_lock_started_us(void);
 bool ui_lock_closing_is_switch(void);
 
 /** Phone 26 (Sascha 2026-12-20): a restart that waits until Tor has
- *  stopped and saved its directory, with "Stopping Tor…" on the screen, at
- *  most 120 s; then the chip restarts. LVGL task. (The Phone's Settings have
+ *  stopped and its region is wiped, with "Stopping Tor…" on the screen (1 to
+ *  3 s, at most 10 s); then the chip restarts. LVGL task. (The Phone's Settings have
  *  no Restart or Power off yet; the test console's "reboot" uses it.) */
 void ui_restart(void);
 

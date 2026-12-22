@@ -43,14 +43,15 @@ static sg_app_err_t tor_start(void *ctx)
     return rc == SG_STREAM_ERR_ARG ? SG_APP_E_FAIL : SG_APP_OK;
 }
 
-/* Sascha 2026-12-20: Deactivate returns when Tor has really stopped, also
- * while it saves its directory (its start too, if one was on its way), at
- * most 120 s; then "Tor did not stop" with "Try again" */
-static uint32_t s_stop_limit_ms = APP_TOR_STOP_LIMIT_MS;
+/* Sascha 2026-12-20: Deactivate returns when Tor has really stopped (its
+ * start too, if one was on its way), at most P4_TOR_STOP_WAIT_MS (120 s before
+ * Phone 30, when a stop waited for a save); then "Tor did not stop" with "Try
+ * again" */
+static uint32_t s_stop_limit_ms = P4_TOR_STOP_WAIT_MS;
 
 void app_tor_test_stop_limit(uint32_t ms)
 {
-    s_stop_limit_ms = ms ? ms : APP_TOR_STOP_LIMIT_MS;
+    s_stop_limit_ms = ms ? ms : P4_TOR_STOP_WAIT_MS;
     ESP_LOGW(TAG, "test: Tor's stop is waited for %lu ms", (unsigned long)s_stop_limit_ms);
 }
 

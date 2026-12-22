@@ -1,13 +1,15 @@
 /**
  * SimpleGo - ui_restart.c
- * Phone 26 (Sascha 2026-12-20): a restart that never cuts Tor's directory
- * save (ui_main.h ui_restart).
+ * Phone 26 (Sascha 2026-12-20): a restart stops Tor first (ui_main.h
+ * ui_restart).
  *
- * A restart in the middle of Tor's save left no usable stored directory (the
- * next start downloaded the consensus again). So a restart first stops Tor
- * and waits until it has really stopped (its save included), at most 120 s,
- * with "Stopping Tor…" on the screen; then the chip restarts. Without Tor
- * running it restarts at once. The lock never waits like this.
+ * Tor's stop ends its files on the card cleanly and wipes its region, so a
+ * restart waits until Tor has really stopped, with "Stopping Tor…" on the
+ * screen; then the chip restarts. Without Tor running it restarts at once.
+ * Phone 30 (archive 0.161.0): a stop never waits for a save (a cut save
+ * leaves the last complete directory), so this takes 1 to 3 s; the limit is
+ * far above that because a restart before the wipe would leave Tor's memory
+ * as it was. The lock never waits like this.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -17,7 +19,6 @@
 #include "theme/ui_theme.h"
 #include "screens/ui_screens.h"
 #include "p4_tor.h"
-#include "p4_apps.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -27,11 +28,13 @@
 
 static const char *TAG = "UI_RESTART";
 
+#define RESTART_TOR_MS 10000u
+
 static void restart_task(void *arg)
 {
     (void)arg;
     int64_t t0 = esp_timer_get_time();
-    bool ok = p4_tor_stop_wait_ms(APP_TOR_STOP_LIMIT_MS);
+    bool ok = p4_tor_stop_wait_ms(RESTART_TOR_MS);
     ESP_LOGW(TAG, "restart: Tor %s after %lld ms; restarting", ok ? "stopped" : "has NOT stopped",
              (long long)((esp_timer_get_time() - t0) / 1000));
     vTaskDelay(pdMS_TO_TICKS(100));     /* the log out */

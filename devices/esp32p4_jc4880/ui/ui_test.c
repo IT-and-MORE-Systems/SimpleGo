@@ -2707,7 +2707,7 @@ bool ui_test_line(const char *line)
         /* Phone 19t: tor [cold|dirclear] */
         p4_tor_console(line + 3);
     } else if (strcmp(line, "reboot") == 0) {
-        /* Phone 26: a restart that waits for Tor's stop and save */
+        /* Phone 26: a restart that waits for Tor's stop */
         lvgl_port_lock(0);
         ui_restart();
         lvgl_port_unlock();

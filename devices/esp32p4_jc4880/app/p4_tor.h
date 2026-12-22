@@ -69,10 +69,18 @@ int p4_tor_app_wipe(void);
 /** The device's note that the Tor App is removed (its record) */
 void p4_tor_app_set_removed(bool on);
 /** Phone 26 (Sascha 2026-12-20): Tor has really stopped: no start task
- *  waits, no stop runs, Tor is not started (its directory saved) */
+ *  waits, no stop runs (its wipe of the region included), nothing of Tor
+ *  runs (Phone 30: simplego_tor_stopped) */
 bool p4_tor_stopped(void);
-/** A stop, and wait until Tor has really stopped (also while it saves its
- *  directory), at most ms; true: stopped. Not on the LVGL task. */
+/** Phone 30 (archive 0.161.0): a stop never waits for a directory save (the
+ *  save is dropped, the last complete directory stays): 0.5 to 2.7 s. After
+ *  P4_TOR_STOP_LATE_MS it counts as late (logged; it goes on, and the region
+ *  is wiped only when nothing of Tor runs). P4_TOR_STOP_WAIT_MS: how long
+ *  someone who shows the stop waits for it, the wipe (0.2 s) included. */
+#define P4_TOR_STOP_LATE_MS 3000u
+#define P4_TOR_STOP_WAIT_MS 4000u
+/** A stop, and wait until Tor has really stopped, at most ms; true:
+ *  stopped. Not on the LVGL task. */
 bool p4_tor_stop_wait_ms(uint32_t ms);
 
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */

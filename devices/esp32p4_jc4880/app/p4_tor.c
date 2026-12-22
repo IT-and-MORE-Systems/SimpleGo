@@ -126,16 +126,15 @@ static volatile bool s_offline;     /* addendum 1: cancelled, until a restart */
  * from every mode change */
 static volatile bool s_strict;
 
-/* ---- Phone 19w: what Tor needs of the PSRAM outside its region ----
- * Asked of the memory broker (p4_broker.h) before a start and a new
- * identity, when a start begins to fetch a whole consensus and when the
- * directory refresh begins: the free PSRAM plus what Tor holds already must
- * reach the total (MiB). Measured on the Phone with archive 0.122.0 (Phone
- * 19x), as the fall of the free PSRAM from Tor's start to its lowest point,
- * Tor's stacks and the chat state loaded at READY included: a cold start
- * 8.5, 9.5 and 9.7 MiB, a warm start 7.4 and 7.4 MiB. The totals are the
- * highest of these plus 0.8 MiB. The block: every request of 1 MiB or more
- * goes to the region (CONFIG_SIMPLEGO_TOR_ARENA_THRESHOLD_KB). */
+/* ---- what Tor needs before a phase ----
+ * Phone 30 (archive 0.161.0): all of Tor lives in its region, so the region
+ * alone decides (simplego_tor_need, asked in region_need()). The free PSRAM
+ * outside it neither serves Tor nor helps it.
+ * The figures below are the rule of Phone 19w and 19x for a Tor without a
+ * region ("tor region off", test builds): the free PSRAM plus what Tor holds
+ * must reach the total. Measured with archive 0.122.0 as the fall of the free
+ * PSRAM from Tor's start to its lowest point: a cold start 8.5 to 9.7 MiB, a
+ * warm start 7.4 MiB, plus 0.8 MiB. */
 #define MB_X10(n)           ((size_t)(n) * 1024u * 1024u / 10u)
 #define NEED_COLD           MB_X10(105)
 #define NEED_WARM           MB_X10(83)
@@ -154,7 +153,6 @@ static volatile bool s_strict;
 #define MEM_RETRY_MS        3000
 typedef enum { NEED_K_COLD = 0, NEED_K_WARM, NEED_K_REFRESH, NEED_K_IDENTITY } need_kind_t;
 static volatile bool s_mem_blocked;     /* Tor waits for memory (BLOCKED, reason MEMORY) */
-static volatile uint32_t s_mem_short_kb; /* how much the last need was short (free total) */
 static volatile bool s_need_cold;       /* stopped for a whole consensus: the next start needs NEED_COLD */
 /* the archive's requests of 64 KB or more since the start (measure only):
  * 64-128 K, 128-256 K, 256-512 K, 512 K-1 M, 1 M or more; the largest below
@@ -1140,11 +1138,35 @@ static bool dir_stored(void)
     return any;
 }
 
+static const char *const NEED_KIND[] = { "cold", "warm", "refresh", "identity" };
+
+/* Phone 30: judged inside Tor's region alone. False: no region is set (the
+ * broker's rule applies). why NULL: no log line. */
+static bool region_need(need_kind_t k, const char *why, bool *met)
+{
+    static const sg_tor_need_kind_t KIND[] = { SG_TOR_NEED_COLD, SG_TOR_NEED_WARM, SG_TOR_NEED_REFRESH,
+                                               SG_TOR_NEED_IDENTITY };
+    simplego_tor_need_t n;
+    if (simplego_tor_need(KIND[k], s_tor_started, &n) != ESP_OK) return false;
+    *met = n.met != 0;
+    if (!why) return true;
+    if (n.met)
+        ESP_LOGI(TAG, "memory for %s (%s), in the region: needs %u KB, has %u KB; block %u KB, largest %u KB: met",
+                 why, NEED_KIND[k], (unsigned)(n.need / 1024), (unsigned)(n.have / 1024),
+                 (unsigned)(n.block_need / 1024), (unsigned)(n.largest / 1024));
+    else
+        ESP_LOGW(TAG, "memory for %s (%s), in the region: needs %u KB, has %u KB, short by %u KB; block %u KB, "
+                 "largest %u KB: SHORT", why, NEED_KIND[k], (unsigned)(n.need / 1024), (unsigned)(n.have / 1024),
+                 (unsigned)(n.short_by / 1024), (unsigned)(n.block_need / 1024), (unsigned)(n.largest / 1024));
+    return true;
+}
+
 static bool tor_need(need_kind_t k, const char *why)
 {
     if (!p4_broker_enabled()) return true;      /* tests: no check (as before Phone 19w) */
+    bool met;
+    if (region_need(k, why, &met)) return met;
     static const size_t TOTAL[] = { NEED_COLD, NEED_WARM, NEED_REFRESH, NEED_IDENTITY };
-    static const char *const KIND[] = { "cold", "warm", "refresh", "identity" };
     size_t have = 0;
     if (k != NEED_K_REFRESH && k != NEED_K_IDENTITY && s_tor_started) {
         sg_tor_status_unlocked_v2_t u;
@@ -1159,18 +1181,17 @@ static bool tor_need(need_kind_t k, const char *why)
     size_t f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     uint32_t nbig = 0;
     size_t big = p4_broker_big_free(&nbig);
-    s_mem_short_kb = ok ? 0 : (uint32_t)((need > f ? need - f : 0) / 1024);
     ESP_LOGI(TAG, "memory for %s (%s): Tor needs %u KB with %u KB held, block %u KB; free %u KB, block %u KB, "
              "in blocks of 256 KB or more %u KB (%u): %s%s",
-             why, KIND[k], (unsigned)(TOTAL[k] / 1024), (unsigned)(have / 1024), (unsigned)(NEED_BLOCK / 1024),
+             why, NEED_KIND[k], (unsigned)(TOTAL[k] / 1024), (unsigned)(have / 1024), (unsigned)(NEED_BLOCK / 1024),
              (unsigned)(f / 1024), (unsigned)(b / 1024), (unsigned)(big / 1024), (unsigned)nbig, ok ? "met" : "SHORT",
              ok ? "" : b < blk && f >= need ? " (no block large enough)" : "");
-    if (!ok) ESP_LOGW(TAG, "memory for %s: short by %u KB", why, (unsigned)s_mem_short_kb);
+    if (!ok) ESP_LOGW(TAG, "memory for %s: short by %u KB", why, (unsigned)((need > f ? need - f : 0) / 1024));
     return ok;
 }
 
 /* a new try of a start that waits for memory: a cheap look every
- * MEM_RETRY_MS, the broker asked again every 20th (it logs) */
+ * MEM_RETRY_MS, a full try every 20th (it logs) */
 static esp_timer_handle_t s_mem_retry;
 static uint32_t s_mem_tries;
 
@@ -1179,7 +1200,10 @@ static void mem_retry_cb(void *arg)
     (void)arg;
     if (!s_mem_blocked || s_tor_started || s_start_queued || s_offline || !s_strict) return;
     bool cold = !prov_get() || s_need_cold || !dir_stored();
-    if (++s_mem_tries % 20 != 0 && (!p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK))) return;
+    bool met;
+    if (!region_need(cold ? NEED_K_COLD : NEED_K_WARM, NULL, &met))
+        met = p4_broker_met(cold ? NEED_COLD : NEED_WARM, NEED_BLOCK);
+    if (++s_mem_tries % 20 != 0 && !met) return;
     ESP_LOGI(TAG, "Tor waits for memory: trying the start again (try %lu)", (unsigned long)s_mem_tries);
     ctl(CTL_START);
 }

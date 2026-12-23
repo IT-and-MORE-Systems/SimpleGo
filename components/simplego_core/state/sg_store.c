@@ -5,6 +5,11 @@
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
+#if defined(__has_include)
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+#endif
 #include "sg_store.h"
 #include "sg_profile_keys.h"
 #include "core_platform.h"
@@ -147,6 +152,27 @@ int sg_store_create(uint64_t *id, sg_store_w_t **out)
     return SG_STORE_OK;
 }
 
+#if CONFIG_SIMPLEGO_TEST_RX_LOAD
+#include "esp_timer.h"
+static sg_store_writes_t s_writes;      /* test builds: counted without a lock */
+
+void sg_store_test_writes(sg_store_writes_t *out, bool reset)
+{
+    if (out) *out = s_writes;
+    if (reset) memset(&s_writes, 0, sizeof(s_writes));
+}
+
+static void write_note(int64_t t_ask, int64_t t_got, int64_t t_end)
+{
+    uint32_t w = (uint32_t)(t_got - t_ask), us = (uint32_t)(t_end - t_got);
+    s_writes.n++;
+    s_writes.us += us;
+    s_writes.us_waited += w;
+    if (us > s_writes.us_max) s_writes.us_max = us;
+    if (w > s_writes.us_waited_max) s_writes.us_waited_max = w;
+}
+#endif
+
 /* encrypt the waiting data as one message and write its block */
 static int w_flush(sg_store_w_t *w, bool final)
 {
@@ -158,8 +184,17 @@ static int w_flush(sg_store_w_t *w, bool final)
     crypto_secretstream_xchacha20poly1305_push(&w->st, w->ct + hdr, NULL, w->pt, 2 + cap, NULL, 0,
                                                final ? crypto_secretstream_xchacha20poly1305_TAG_FINAL : 0);
     int rc = SG_STORE_OK;
+#if CONFIG_SIMPLEGO_TEST_RX_LOAD
+    int64_t t_ask = esp_timer_get_time();
+#endif
     if (!sg_platform_storage_lock(LOCK_MS)) return SG_STORE_ERR_IO;
+#if CONFIG_SIMPLEGO_TEST_RX_LOAD
+    int64_t t_got = esp_timer_get_time();
+#endif
     if (fwrite(w->ct, 1, SG_STORE_BLOCK, w->f) != SG_STORE_BLOCK) rc = SG_STORE_ERR_IO;
+#if CONFIG_SIMPLEGO_TEST_RX_LOAD
+    write_note(t_ask, t_got, esp_timer_get_time());
+#endif
     sg_platform_storage_unlock();
     sodium_memzero(w->pt, sizeof(w->pt));
     w->fill = 0;

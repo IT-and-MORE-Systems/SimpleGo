@@ -11,7 +11,7 @@
 
 #include <stdbool.h>
 
-/** True if line was "rxload ..." */
+/** True if line was "rxload ..." or "storewrites [reset]" */
 bool sg_rxload_line(const char *line);
 
 /** The core stops (smp_tasks_stop, every stream is shut down already): the

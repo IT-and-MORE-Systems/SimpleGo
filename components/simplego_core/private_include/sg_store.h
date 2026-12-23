@@ -92,4 +92,14 @@ int sg_store_delete(uint64_t id);
 /** A whole buffer as a new blob (descriptions, previews). */
 int sg_store_put(const uint8_t *data, size_t len, uint64_t *id);
 
+/** Test builds (CONFIG_SIMPLEGO_TEST_RX_LOAD): the block writes to the card since the last
+ *  reset: how many, their time together and the longest, in microseconds.
+ *  "waited" is the time for the card's lock. */
+typedef struct {
+    uint32_t n;
+    uint64_t us, us_waited;
+    uint32_t us_max, us_waited_max;
+} sg_store_writes_t;
+void sg_store_test_writes(sg_store_writes_t *out, bool reset);
+
 #endif /* SG_STORE_H */

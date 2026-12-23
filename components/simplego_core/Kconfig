@@ -228,7 +228,8 @@ menu "Debug Options"
             their figures, "rxload msg" sends random bytes to each,
             "rxload 0" deletes the queues. Nothing is stored. A lock closes
             the connections; their queues then stay on the relay.
-            See core/sg_test_rxload.c.
+            "storewrites [reset]" prints the file store's writes to the SD
+            card. See core/sg_test_rxload.c.
 
     config SIMPLEGO_NET_LEAK_COUNT
         bool "Count what the IP stack sends outside Tor (Tor builds)"

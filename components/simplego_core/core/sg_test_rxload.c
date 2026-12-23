@@ -17,6 +17,11 @@
  *                     connection, sent as a contact sends it: over a
  *                     connection of its own, closed afterwards
  *
+ * and for the file download measured beside them:
+ *
+ *   storewrites [reset]   the file store's block writes to the card: how
+ *                         many, their time together, the longest
+ *
  * The isolation tuple is SG_PURPOSE_PEER with contact slots from the top
  * that hold no contact (127, 126, 125; the sender: 124): SG_PURPOSE_MAIN
  * has no slot, so several main streams to one relay would share a circuit.
@@ -49,6 +54,7 @@
 
 #include "core_platform.h"
 #include "sg_entropy.h"
+#include "sg_store.h"
 #include "sg_transport_core.h"
 #include "smp_ack.h"
 #include "smp_cmd.h"
@@ -614,9 +620,24 @@ static void status(void)
     heap_line("status", n);
 }
 
+static void store_writes(bool reset)
+{
+    sg_store_writes_t w;
+    sg_store_test_writes(&w, reset);
+    ESP_LOGI(TAG, "storewrites%s: %lu block(s) of %u B, %llu us in all, longest %lu us; waited for the card %llu us, "
+             "longest %lu us", reset ? " (now cleared)" : "", (unsigned long)w.n, (unsigned)SG_STORE_BLOCK,
+             (unsigned long long)w.us, (unsigned long)w.us_max, (unsigned long long)w.us_waited,
+             (unsigned long)w.us_waited_max);
+}
+
 bool sg_rxload_line(const char *line)
 {
-    if (!line || strncmp(line, "rxload ", 7) != 0) return false;
+    if (!line) return false;
+    if (strcmp(line, "storewrites") == 0 || strcmp(line, "storewrites reset") == 0) {
+        store_writes(line[11] != '\0');
+        return true;
+    }
+    if (strncmp(line, "rxload ", 7) != 0) return false;
     const char *a = line + 7;
     bool seq = a[0] >= '0' && a[0] <= '0' + RX_MAX && strcmp(a + 1, " seq") == 0;
     bool num = a[0] >= '0' && a[0] <= '0' + RX_MAX && (a[1] == '\0' || seq);

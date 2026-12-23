@@ -1630,6 +1630,20 @@ void p4_tor_ip(bool up)
 #define TOR_DIR         "/sdcard/tor"
 #define TOR_DIR_KEPT    "/sdcard/torkeep"
 
+/* the files of a folder; how many (0 without it) */
+static int dir_files(const char *dir)
+{
+    int n = 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_type != DT_DIR) n++;
+    }
+    closedir(d);
+    return n;
+}
+
 /* the files of a folder removed; how many */
 static int dir_empty(const char *dir, int *failed)
 {
@@ -1751,6 +1765,11 @@ void p4_tor_console(const char *arg)
             return;
         }
         bool back = arg[3] == 'b';
+        /* Phone 33: without a kept copy the present directory stays */
+        if (back && !dir_files(TOR_DIR_KEPT)) {
+            ESP_LOGW(TAG, "tor: dirback: there is no kept copy, the stored directory is left as it is");
+            return;
+        }
         int failed = 0, n = 0;
         dir_empty(back ? TOR_DIR : TOR_DIR_KEPT, &failed);
         if (arg[3] != 'd') n = dir_copy(back ? TOR_DIR_KEPT : TOR_DIR, back ? TOR_DIR : TOR_DIR_KEPT, &failed);

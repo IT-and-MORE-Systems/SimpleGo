@@ -133,7 +133,7 @@ idf.py -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;sdkconfig
 idf.py -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;sdkconfig.defaults.vault;sdkconfig.defaults.test" build
 ```
 
-The core's test switches (`CONFIG_SIMPLEGO_TEST_*`, in `components/simplego_core/Kconfig`) are set additionally for their tests. A test firmware is never given to anyone.
+The core's test switches (`CONFIG_SIMPLEGO_TEST_*`, in `components/simplego_core/Kconfig`) are set additionally for their tests. For measurements, `CONFIG_SIMPLEGO_TEST_RX_LOAD` adds the serial console lines `rxload N` (up to three further receiving relay connections beside the main one) and `storewrites` (the file store's writes to the SD card); `mon read` lists the CPU share per task in a build with `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`. A test firmware is never given to anyone.
 
 ## Build Commands
 

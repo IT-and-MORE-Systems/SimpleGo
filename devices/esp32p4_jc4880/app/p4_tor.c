@@ -1440,12 +1440,38 @@ bool p4_tor_stopped(void)
 #endif
 }
 
+/* Phone 33: a caller of p4_tor_stop_wait_ms is in its loop */
+static volatile bool s_stop_waiting;
+static void (*s_stop_wait_fn)(void);
+
+bool p4_tor_stop_waiting(void)
+{
+    return s_stop_waiting;
+}
+
+void p4_tor_on_stop_wait(void (*fn)(void))
+{
+    s_stop_wait_fn = fn;
+}
+
+#if P4_TOR_LINKED
+static void stop_waiting_set(bool on)
+{
+    s_stop_waiting = on;
+    if (s_stop_wait_fn) s_stop_wait_fn();
+}
+#endif
+
 bool p4_tor_stop_wait_ms(uint32_t ms)
 {
 #if P4_TOR_LINKED
     int64_t t0 = esp_timer_get_time();
-    if (!p4_tor_stopped()) ctl(CTL_STOP);
-    while (!p4_tor_stopped() && esp_timer_get_time() - t0 < (int64_t)ms * 1000) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!p4_tor_stopped()) {
+        ctl(CTL_STOP);
+        stop_waiting_set(true);
+        while (!p4_tor_stopped() && esp_timer_get_time() - t0 < (int64_t)ms * 1000) vTaskDelay(pdMS_TO_TICKS(100));
+        stop_waiting_set(false);
+    }
     bool ok = p4_tor_stopped();
     ESP_LOGI(TAG, "Tor App: Tor %s (waited %ld ms of %lu)", ok ? "stopped" : "has NOT stopped yet",
              (long)since_ms(t0), (unsigned long)ms);

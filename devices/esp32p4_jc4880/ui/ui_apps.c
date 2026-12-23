@@ -400,7 +400,7 @@ static void job_done(void *arg)
 }
 
 /* Phone 26: a lifecycle step runs on a task of its own, made for it (a
- * service's stop may be waited for up to 4 s: the UI worker stays free
+ * service's stop may be waited for up to 15 s: the UI worker stays free
  * for everything else, and no lock waits for it); its end is shown on the
  * LVGL task. One step at a time. The stack is internal RAM (a wipe writes
  * the flash), only while the step runs. */
@@ -780,6 +780,9 @@ static void apps_build(ui_l2_t *l)
         bool conflict = sg_apphost_conflict_applies(d->id);
         cell_state_t cs = cell_state(d);
         if (cs != CS_NONE) on = false;      /* removing, stopping, did not stop: shown off */
+        /* Phone 33: while Tor's stop is really being waited for, also during
+         * Remove; other Apps say "Stopping…" */
+        bool tor_wait = d == &p4_app_tor && (cs == CS_STOPPING || cs == CS_REMOVING) && p4_tor_stop_waiting();
         char nostop[64];
         snprintf(nostop, sizeof(nostop), ui_str(S_APP_ST_NOSTOP), app_name(d));
         ui_l2_cell_t c = {
@@ -788,7 +791,8 @@ static void apps_build(ui_l2_t *l)
             .name = app_name(d),
             .tech = tech,
             .status = cs == CS_NOSTOP ? nostop
-                      : ui_str(cs == CS_REMOVING ? S_APP_ST_REMOVING
+                      : ui_str(tor_wait ? S_TOR_STOPPING_SCREEN
+                               : cs == CS_REMOVING ? S_APP_ST_REMOVING
                                : cs == CS_STOPPING ? S_APP_ST_STOPPING
                                : !built ? S_APP_NOT_BUILT
                                : conflict ? S_APP_ST_CONFLICT
@@ -821,6 +825,7 @@ void ui_apps_init(void)
 {
     p4_apps_init();
     p4_apps_set_refresh(refresh);
+    p4_tor_on_stop_wait(refresh_async);     /* Phone 33: "Stopping Tor…" */
     ui_l2_register(UI_SEC_APPS, apps_build);
 }
 

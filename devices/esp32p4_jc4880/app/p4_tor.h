@@ -76,12 +76,20 @@ bool p4_tor_stopped(void);
  *  save is dropped, the last complete directory stays): 0.5 to 2.7 s. After
  *  P4_TOR_STOP_LATE_MS it counts as late (logged; it goes on, and the region
  *  is wiped only when nothing of Tor runs). P4_TOR_STOP_WAIT_MS: how long
- *  someone who shows the stop waits for it, the wipe (0.2 s) included. */
+ *  Deactivate and Remove of the Tor App wait for it, the wipe (0.2 s)
+ *  included; then the sheet with "Try again". The lock never waits. With an
+ *  expired stored directory Tor stops only after about 590 s (known,
+ *  Native Tor #167), past this wait. */
 #define P4_TOR_STOP_LATE_MS 3000u
-#define P4_TOR_STOP_WAIT_MS 4000u
+#define P4_TOR_STOP_WAIT_MS 15000u
 /** A stop, and wait until Tor has really stopped, at most ms; true:
  *  stopped. Not on the LVGL task. */
 bool p4_tor_stop_wait_ms(uint32_t ms);
+/** Phone 33: a p4_tor_stop_wait_ms is waiting for Tor now (the Tor App's
+ *  cell says "Stopping Tor…"); fn (on the waiting task) hears its begin
+ *  and end */
+bool p4_tor_stop_waiting(void);
+void p4_tor_on_stop_wait(void (*fn)(void));
 
 /** After every simplego_core_init(): Tor's transport for TOR_STRICT */
 void p4_tor_register(void);

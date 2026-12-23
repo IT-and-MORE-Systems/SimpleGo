@@ -214,6 +214,22 @@ menu "Debug Options"
             drops every TCP packet to and from that remote port (a dead
             path for the keep-alive tests), "netcut off" ends it.
 
+    config SIMPLEGO_TEST_RX_LOAD
+        bool "Further receiving relay connections as a load (test builds only)"
+        depends on SIMPLEGO_TEST_LINK_PASTE
+        default n
+        help
+            Test builds only. The serial console line "rxload N" (0 to 3)
+            opens N further receiving connections to the home relay beside
+            the main one, each with a TLS connection, a queue with random
+            keys, PING, dead-connection watch and reconnect of its own, over
+            Tor also a circuit of its own: what several chat profiles that
+            receive at the same time would cost. "rxload status" prints
+            their figures, "rxload msg" sends random bytes to each,
+            "rxload 0" deletes the queues. Nothing is stored. A lock closes
+            the connections; their queues then stay on the relay.
+            See core/sg_test_rxload.c.
+
     config SIMPLEGO_NET_LEAK_COUNT
         bool "Count what the IP stack sends outside Tor (Tor builds)"
         default n

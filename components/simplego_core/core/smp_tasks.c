@@ -33,6 +33,7 @@
 #include "smp_msg_act.h"   // Phone 23b: replies, forwards, edits, deletions, reactions
 #include "sg_app_payload_int.h" // Phone 27: App payloads
 #include "sg_test_payload.h"   // Phone 27: test builds' msgtest and apptest
+#include "sg_test_rxload.h"    // Phone 32: test builds' further connections
 #include "smp_chat_local.h"   // Phone 23c: unread, clear history, security code
 #include "sg_outfile.h"    // Phone 18f: files that wait to be sent
 #include "smp_handshake.h" // handshake_get_last_msg_id()
@@ -2212,6 +2213,9 @@ bool simplego_core_test_line(const char *line)
         return true;
     }
     if (sg_test_payload_line(line)) return true;     /* Phone 27: msgtest, apptest */
+#if CONFIG_SIMPLEGO_TEST_RX_LOAD
+    if (sg_rxload_line(line)) return true;
+#endif
     if (strcmp(line, "join") == 0) {
         ESP_LOGI(TAG_APP, "TEST: join confirmed over serial");
         notify_link(SG_EVT_LINK_CONFIRM, NULL, 0);
@@ -3384,6 +3388,9 @@ int smp_tasks_stop(void)
         vTaskDeleteWithCaps(network_task_handle);
         network_task_handle = NULL;
     }
+#if CONFIG_SIMPLEGO_TEST_RX_LOAD
+    if (sg_rxload_stop() != 0) return -1;
+#endif
 
     /* every connection the App Task owns */
     s_ssl = NULL;

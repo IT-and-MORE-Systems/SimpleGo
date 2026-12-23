@@ -2228,10 +2228,16 @@ bool simplego_core_test_line(const char *line)
         return true;
     }
     if (n > 6 && strncmp(line, "msg ", 4) == 0) {
-        /* "msg N text": send text to contact N, as typed in its chat */
+        /* "msg N text": send text to contact N, as typed in its chat.
+         * Phone 33: only a slot that holds a contact (else the text went to
+         * the contact that was active last) */
         char *end = NULL;
         long idx = strtol(line + 4, &end, 10);
-        if (end && *end == ' ' && idx >= 0 && idx < MAX_CONTACTS) {
+        if (end && end != line + 4 && *end == ' ') {
+            if (idx < 0 || idx >= MAX_CONTACTS || !contacts_db.contacts || !contacts_db.contacts[idx].active) {
+                ESP_LOGW(TAG_APP, "TEST: no contact in slot [%ld], nothing sent", idx);
+                return true;
+            }
             /* a sequence number of its own range, so the receipt
              * reaches the device as SG_EVT_DELIVERY_STATUS */
             static uint32_t test_seq = 0x40000000u;

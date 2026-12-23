@@ -1116,6 +1116,7 @@ void ui_security_measure(void)
     int labels = 0, bad = 0;
     lv_obj_update_layout(p->root);
     measure_obj(p->root, p->def == &ui_pg_security_relays, &labels, &bad);
+    // log-ok: a fixed page name and two counts
     ESP_LOGI(TAG, "measure: %s, %d labels, %d bad", p->def->name, labels, bad);
 }
 

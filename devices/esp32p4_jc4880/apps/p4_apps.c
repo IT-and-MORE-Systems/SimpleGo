@@ -237,6 +237,7 @@ static void lab_payload(int slot, const uint8_t *data, size_t len, void *ctx)
     uint8_t h[32];
     char hex[65];
     crypto_hash_sha256(h, data, len);
+    // log-ok: test builds only; a SHA-256 of the lab payload for the lab to compare, never its bytes
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
     ESP_LOGI(TAG, "TEST: lab.payload got from [%d] len %u sha256 %s", slot, (unsigned)len, hex);
 }

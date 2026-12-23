@@ -69,6 +69,7 @@ static void hex32(const uint8_t *d, size_t n, char out[65])
 {
     uint8_t h[32];
     crypto_hash_sha256(h, d, n);
+    // log-ok: test builds only; a SHA-256 of lab data for the lab to compare, never its bytes
     for (int i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", h[i]);
 }
 

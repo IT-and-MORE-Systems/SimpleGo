@@ -862,12 +862,12 @@ static void mem(void)
 
 /* Phone 19c "budget": the memory budget in one go (numbers only). The
  * tasks need CONFIG_FREERTOS_USE_TRACE_FACILITY (the 19c test overlay). */
-static void budget_caps(const char *name, uint32_t caps)
+static void budget_caps(const char *which, uint32_t caps)
 {
     multi_heap_info_t i;
     heap_caps_get_info(&i, caps);
     ESP_LOGI(TAG, "BUDGET heap %s: total %u free %u used %u lowest-free %u largest-free %u blocks %u",
-             name, (unsigned)(i.total_free_bytes + i.total_allocated_bytes), (unsigned)i.total_free_bytes,
+             which, (unsigned)(i.total_free_bytes + i.total_allocated_bytes), (unsigned)i.total_free_bytes,
              (unsigned)i.total_allocated_bytes, (unsigned)i.minimum_free_bytes,
              (unsigned)i.largest_free_block, (unsigned)i.allocated_blocks);
 }

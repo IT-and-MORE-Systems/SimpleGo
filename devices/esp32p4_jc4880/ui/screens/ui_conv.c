@@ -2744,7 +2744,8 @@ static void field_alt(ui_page_t *p)
 
     c->bar = ui_box(p->root);
     lv_obj_set_size(c->bar, UI_W, PILL_H + 2 * BAR_M);
-    lv_obj_set_style_bg_color(c->bar, UI_COL(UI_C_BACKGROUND), 0);
+    /* Phone 33: the bar stands in the Dock's place and takes its ground */
+    lv_obj_set_style_bg_color(c->bar, UI_COL(UI_BG_DOCK_GROUND), 0);
     lv_obj_set_style_bg_opa(c->bar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(c->bar, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(c->bar, 1, 0);

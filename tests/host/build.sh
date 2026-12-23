@@ -18,7 +18,8 @@
 #                 client's own cases, the block syntax, the preview line,
 #                 hostile input (cut, repeated marks, random)
 # test_ui_preview the P4's preview and caption text: no markup, never a secret
-# test_ui_prefs  Phone 33: the stored values of the automatic lock
+# test_ui_prefs  Phone 33: the stored values of the automatic lock and what a
+#                 stored appearance record means
 # test_app_host   the App host core (Phone 26): lifecycle, hooks, grants,
 #                 lock order, conflicts, the Dock's keys, Erase all
 # test_rx_watch   a connection that answers nothing for 60 s after a command
@@ -126,7 +127,7 @@ gcc -O1 -Wall -Wextra -I "$HERE/stub" -I "$R/components/sg_markdown/include" -I 
     -I "$R/devices/esp32p4_jc4880/ui" "$R/components/sg_markdown/sg_markdown.c" \
     "$R/devices/esp32p4_jc4880/ui/ui_preview.c" "$HERE/test_ui_preview.c" -o "$OUT/test_ui_preview"
 
-# the Phone's stored settings (Phone 33: the automatic lock)
+# the Phone's stored settings (Phone 33: the automatic lock, the appearance record)
 gcc -O1 -Wall -Wextra -I "$R/devices/esp32p4_jc4880/ui" "$HERE/test_ui_prefs.c" -o "$OUT/test_ui_prefs"
 # Phone 26: the App host core (components/sg_apphost) with a stand-in host
 gcc -O1 -Wall -Wextra -I "$R/components/sg_app_sdk/include" -I "$R/components/sg_apphost/include" \

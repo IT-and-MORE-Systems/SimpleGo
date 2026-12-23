@@ -1322,7 +1322,8 @@ void ui_go_init(lv_obj_t *screen, ui_go_cb_t cb)
     ui_overflow(dock, 64);           /* the GO glow, also while dragged */
     lv_obj_set_size(dock, UI_W, UI_DOCK_H);
     lv_obj_set_pos(dock, 0, UI_H - UI_DOCK_H);
-    lv_obj_set_style_bg_color(dock, UI_COL(UI_C_BACKGROUND), 0);
+    /* Phone 33: its plain ground, also without a background (ui_bg_kinds.h) */
+    lv_obj_set_style_bg_color(dock, UI_COL(UI_BG_DOCK_GROUND), 0);
     lv_obj_set_style_bg_opa(dock, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(dock, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(dock, 1, 0);

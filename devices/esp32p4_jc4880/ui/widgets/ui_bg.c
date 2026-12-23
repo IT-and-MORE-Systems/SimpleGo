@@ -75,7 +75,7 @@ static const char *TAG = "UI_BG";
 #define PART_MAX        128             /* Phone 24f: a chat's strips in parts beside the bubbles */
 #define COVER_MAX       16              /* ... the bubbles' inner rows left out in one pass */
 
-#define GROUND_SKY      0x06070A        /* MainSky's dock */
+#define GROUND_SKY      UI_BG_DOCK_GROUND /* MainSky's dock */
 #define GROUND_AURORA   0x0A0E1C        /* the aurora: a night blue, never black */
 #define GROUND_DUST     0x08070A        /* the gold dust's preview */
 
@@ -352,6 +352,11 @@ static ui_bg_kind_t wanted(const bg_view_t *v, int *strength)
 
 static void free_parts(bg_view_t *v)
 {
+    /* Phone 33: a chat's strips around the bubbles go with the picture (made
+     * again when it is drawn) */
+    heap_caps_free(v->parts);
+    v->parts = NULL;
+    v->nparts = 0;
     if (v->nchunk) {
         for (int i = 0; i < v->nchunk; i++) heap_caps_free(v->chunk[i]);
         memset(v->chunk, 0, sizeof(v->chunk));
@@ -1996,7 +2001,6 @@ static void view_deleted(lv_event_t *e)
     }
     free_parts(v);
     if (v == s_cover_v) s_cover_v = NULL;
-    if (v->parts) heap_caps_free(v->parts);
     heap_caps_free(v);
 }
 

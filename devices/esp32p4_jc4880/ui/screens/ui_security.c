@@ -7,7 +7,8 @@
  * What it shows is what the device knows: Tor's status interface (PUBLIC and
  * UNLOCKED class only; never a relay, guard, address, country, onion
  * address, server name or key), the calculator lock, the received-files
- * setting and the key store. What has no backend says so (rule 8).
+ * setting, the verified contacts and the key store. What has no backend says
+ * so (rule 8).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -341,13 +342,15 @@ static void centre_paint(ui_page_t *p)
      * exists (the only one there is); LEVEL_CUSTOM: none of the three */
     const int level = LEVEL_STANDARD;
     unsigned long leaks = tor ? (unsigned long)v.pub.leak_direct_tcp + v.pub.leak_dns + v.pub.leak_udp : 0;
-    set_text(c->title, ui_str(leaks ? S_SEC_LEAK : S_SEC_PROTECTED));
+    /* Phone 33: "Protected" only while Tor alone carries everything */
+    const bool tor_only = tor && v.pub.tor_only;
+    set_text(c->title, ui_str(leaks ? S_SEC_LEAK : tor_only ? S_SEC_PROTECTED : S_SEC_DIRECT));
     set_colour(c->title, leaks ? C_WARN : UI_C_TEXT);
     const int sel = level == LEVEL_CUSTOM ? -1 : level;    /* settings of one's own: none */
     if (ui_segment_get(c->seg) != sel) ui_segment_set(c->seg, sel);
     if (level == LEVEL_CUSTOM) {
         snprintf(t, sizeof(t), "%s", ui_str(S_SEC_CUSTOM));
-    } else if (tor && v.pub.tor_only) {
+    } else if (tor_only) {
         if (leaks == 1) snprintf(t, sizeof(t), "%s", ui_str(S_SEC_LINE_TOR_1));
         else snprintf(t, sizeof(t), ui_str(S_SEC_LINE_TOR), leaks);
     } else {
@@ -375,9 +378,14 @@ static void centre_paint(ui_page_t *p)
     }
     tile_line_set(c->tile_line[T_LOCK], t, UI_C_META);
 
-    tile_line_set(c->tile_line[T_EMG], ui_str(sg_profile_emergency_is_set() ? S_SEC_PROFILE_B : S_SEC_OFF),
+    tile_line_set(c->tile_line[T_EMG], ui_str(sg_profile_emergency_is_set() ? S_SEC_EMG_SET : S_SEC_OFF),
                   UI_C_META);
-    tile_line_set(c->tile_line[T_CONTACTS], ui_str(S_SEC_TILE_NOT_SET), UI_C_META);
+    /* Phone 33: counted by the core when the page shows (centre_shown) */
+    int verified = sg_verified_count_get();
+    if (verified < 0) t[0] = '\0';
+    else if (!verified) snprintf(t, sizeof(t), "%s", ui_str(S_SEC_VERIFIED_NONE));
+    else snprintf(t, sizeof(t), ui_str_n(S_SEC_VERIFIED_1, S_SEC_VERIFIED_N, verified), verified);
+    tile_line_set(c->tile_line[T_CONTACTS], t, UI_C_META);
     tile_line_set(c->tile_line[T_FILES],
                   ui_str(sg_send_strip_global() ? S_SEC_META_REMOVED : S_SEC_META_KEPT),   /* Phone 18f: when sending */
                   UI_C_META);
@@ -395,6 +403,12 @@ static void centre_paint(ui_page_t *p)
         lv_obj_set_style_image_recolor_opa(c->plate_icon, possible ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     }
     lv_obj_set_hidden(c->none_line, supported);
+}
+
+static void centre_shown(ui_page_t *p)
+{
+    smp_request_verified_count();
+    centre_paint(p);
 }
 
 static void open_tile(lv_event_t *e)
@@ -563,7 +577,7 @@ static void centre_build(ui_page_t *p)
     lv_obj_set_style_text_align(c->none_line, LV_TEXT_ALIGN_CENTER, 0);
 
     c->timer = lv_timer_create(centre_timer, PAINT_MS, p);
-    centre_paint(p);
+    centre_shown(p);
 }
 
 static void centre_destroy(ui_page_t *p)
@@ -579,7 +593,7 @@ const ui_page_def_t ui_pg_security = {
     .go_open = true,
     .build = centre_build,
     .destroy = centre_destroy,
-    .shown = centre_paint,
+    .shown = centre_shown,
     .ctx_size = sizeof(centre_ctx_t),
 };
 
@@ -1019,9 +1033,12 @@ static void info_build(ui_page_t *p)
     ui_str_t title = p->arg == UI_SEC_INFO_CONTACTS ? S_SEC_T_CONTACTS
                      : p->arg == UI_SEC_INFO_LEVEL ? S_SEC_T_LEVEL : S_SEC_T_DEVICE;
     lv_obj_t *col = info_column(p, ui_str(title));
-    if (p->arg != UI_SEC_INFO_DEVICE) {
-        text_card(col, ui_str(S_SEC_NOT_SET),
-                  ui_str(p->arg == UI_SEC_INFO_CONTACTS ? S_SEC_CONTACTS_TEXT : S_SEC_LEVEL_TEXT));
+    if (p->arg == UI_SEC_INFO_CONTACTS) {
+        text_card(col, ui_str(S_SEC_CODES_T), ui_str(S_SEC_CONTACTS_TEXT));
+        return;
+    }
+    if (p->arg == UI_SEC_INFO_LEVEL) {
+        text_card(col, ui_str(S_SEC_NOT_SET), ui_str(S_SEC_LEVEL_TEXT));
         return;
     }
     lv_obj_t *card = ui_card(col);

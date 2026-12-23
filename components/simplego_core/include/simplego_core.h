@@ -526,6 +526,14 @@ void sg_security_code_drop(void);
  *  the mark by itself. The result shows in sg_security_code_get. */
 bool smp_request_security_verified(int slot, bool on);
 
+/** Phone 33: count the open profile's contacts that are marked verified and
+ *  whose mark still fits the code they have now (a mark of another code goes,
+ *  as on the code's page). Ask when a page shows the number. */
+bool smp_request_verified_count(void);
+
+/** The last count of the open profile, -1 before the first one is there */
+int sg_verified_count_get(void);
+
 /*============================================================================
  * INFO RECORDS
  *

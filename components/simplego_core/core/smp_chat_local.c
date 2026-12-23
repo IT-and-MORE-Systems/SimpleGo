@@ -2,7 +2,7 @@
  * SimpleGo - smp_chat_local.c
  * Phone 23c: chat functions that stay on the device (smp_chat_local.h):
  * mark a chat as unread, clear its history, the connection's security code
- * and the verified mark.
+ * and the verified mark (Phone 33: and how many contacts have it).
  *
  * The requests are queued by any task and done by the App Task, which owns
  * the SD card, NVS and the ratchets. The security code is made as
@@ -37,7 +37,7 @@
 
 static const char *TAG = "CHAT_LOCAL";
 
-typedef enum { OP_UNREAD = 1, OP_CLEAR, OP_CODE, OP_VERIFY_ON, OP_VERIFY_OFF } op_t;
+typedef enum { OP_UNREAD = 1, OP_CLEAR, OP_CODE, OP_VERIFY_ON, OP_VERIFY_OFF, OP_VERIFY_COUNT } op_t;
 
 #define Q_MAX 8
 
@@ -56,6 +56,8 @@ static struct {
     char text[SG_SECCODE_DIGITS_MAX + 17];
 } s_code = { .slot = -1 };
 
+static int s_verified = -1;         /* Phone 33: the last count; -1: none yet */
+
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static bool slot_ok(int slot)
@@ -63,9 +65,8 @@ static bool slot_ok(int slot)
     return slot >= 0 && slot < SG_MAX_CONTACTS && slot < 128 && sg_contact_is_active(slot);
 }
 
-static bool enqueue(op_t op, int slot)
+static bool push(op_t op, int slot)
 {
-    if (!slot_ok(slot)) return false;
     bool ok = true;
     portENTER_CRITICAL(&s_lock);
     bool have = false;
@@ -84,6 +85,11 @@ static bool enqueue(op_t op, int slot)
     return ok;
 }
 
+static bool enqueue(op_t op, int slot)
+{
+    return slot_ok(slot) && push(op, slot);
+}
+
 bool smp_request_mark_unread(int slot) { return enqueue(OP_UNREAD, slot); }
 
 bool smp_request_clear_history(int slot) { return enqueue(OP_CLEAR, slot); }
@@ -99,6 +105,16 @@ bool smp_request_security_code(int slot)
     s_code.state = 0;
     portEXIT_CRITICAL(&s_lock);
     return enqueue(OP_CODE, slot);
+}
+
+bool smp_request_verified_count(void) { return push(OP_VERIFY_COUNT, 0); }
+
+int sg_verified_count_get(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    int n = s_verified;
+    portEXIT_CRITICAL(&s_lock);
+    return n;
 }
 
 int sg_security_code_get(int slot, sg_security_code_t *out)
@@ -184,6 +200,29 @@ static void code_compute(int slot)
     sodium_memzero(text, sizeof(text));
 }
 
+/* the contacts whose mark fits the code they have now */
+static void verified_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < SG_MAX_CONTACTS; i++) {
+        if (!sg_contact_is_active(i)) continue;
+        char key[16];
+        ver_key(i, key, sizeof(key));
+        uint8_t stored[32];
+        size_t len = 0;
+        bool marked = smp_storage_load_blob(key, stored, sizeof(stored), &len) == ESP_OK;
+        sodium_memzero(stored, sizeof(stored));
+        if (!marked) continue;      /* most have none: no ratchet switched for them */
+        uint8_t hash[32];
+        if (code_hash(i, hash) && verified_now(i, hash)) n++;
+        sodium_memzero(hash, sizeof(hash));
+    }
+    portENTER_CRITICAL(&s_lock);
+    s_verified = n;
+    portEXIT_CRITICAL(&s_lock);
+    ESP_LOGI(TAG, "verified contacts counted: %d", n);
+}
+
 static void verify_set(int slot, bool on)
 {
     char key[16];
@@ -221,6 +260,10 @@ bool chat_local_process(void)
         }
         portEXIT_CRITICAL(&s_lock);
         if (slot < 0) return changed;
+        if (op == OP_VERIFY_COUNT) {
+            verified_count();
+            continue;
+        }
         if (!sg_contact_is_active(slot)) continue;
         switch (op) {
         case OP_UNREAD:
@@ -259,6 +302,7 @@ void chat_local_drop(void)
     portENTER_CRITICAL(&s_lock);
     s_n = 0;
     memset(s_q, 0, sizeof(s_q));
+    s_verified = -1;                /* the next profile's count is its own */
     portEXIT_CRITICAL(&s_lock);
     sg_security_code_drop();
 }

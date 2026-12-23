@@ -577,7 +577,7 @@ static void centre_build(ui_page_t *p)
     lv_obj_set_style_text_align(c->none_line, LV_TEXT_ALIGN_CENTER, 0);
 
     c->timer = lv_timer_create(centre_timer, PAINT_MS, p);
-    centre_shown(p);
+    centre_paint(p);        /* counted once, when shown */
 }
 
 static void centre_destroy(ui_page_t *p)

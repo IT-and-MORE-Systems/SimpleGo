@@ -367,7 +367,7 @@ static void centre_paint(ui_page_t *p)
     if (!sg_profile_calc_enabled()) {
         snprintf(t, sizeof(t), "%s", ui_str(S_SEC_OFF));
     } else {
-        static const ui_str_t after[UI_AUTOLOCK_COUNT] = { S_NOW, S_MIN_1, S_MIN_5, S_MIN_15 };
+        static const ui_str_t after[UI_AUTOLOCK_COUNT] = { S_MIN_1, S_MIN_5, S_MIN_15 };
         int i = ui_autolock();
         snprintf(t, sizeof(t), "%s · %s",
                  ui_str(ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? S_SEC_DEACT : S_SEC_STANDBY),

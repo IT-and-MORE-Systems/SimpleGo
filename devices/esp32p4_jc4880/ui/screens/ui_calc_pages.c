@@ -1231,7 +1231,7 @@ static void setlock_build(ui_page_t *p)
 
     lv_obj_t *cap = ui_cap(col, ui_str(S_CAP_AUTOLOCK));
     lv_obj_set_style_margin_top(cap, 6, 0);
-    const char *labels[UI_AUTOLOCK_COUNT] = { ui_str(S_NOW), ui_str(S_MIN_1), ui_str(S_MIN_5), ui_str(S_MIN_15) };
+    const char *labels[UI_AUTOLOCK_COUNT] = { ui_str(S_MIN_1), ui_str(S_MIN_5), ui_str(S_MIN_15) };
     lv_obj_t *seg = ui_segment(col, labels, UI_AUTOLOCK_COUNT, ui_autolock(), setlock_autolock, NULL);
     lv_obj_set_width(seg, lv_pct(100));
     lv_obj_t *note = ui_label_center(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, UI_W - 48, ui_str(S_LOCK_NOTE));

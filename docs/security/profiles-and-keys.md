@@ -133,7 +133,7 @@ The open profile's primary entry is resealed under the new calculation (new entr
 
 ## 9. Locked state
 
-- Lock now, auto-lock (Now, 1, 5, 15 minutes without touch), a double tap on GO and every boot lead to the calculator.
+- Lock now, auto-lock (1, 5 or 15 minutes without touch), a double tap on GO and every boot lead to the calculator. Lock now and the double tap lock at once.
 - As built (Phone 15b, 15c): the P4 locks without a restart. The calculator replaces the open page at once, without motion: any transition that runs ends, the pages are hidden and the calculator is drawn in the same refresh (Phone 15c; Phone 15b pushed the page away). Then, behind the calculator, the device takes the open profile apart in place:
   1. The UI stops taking core events, the pages, toasts and image caches are freed (the snapshots of open pages zeroed first) and all three frame buffers are drawn again with the calculator only.
   2. Wi-Fi stops: no association, no relay connection.

@@ -18,6 +18,7 @@
 #                 client's own cases, the block syntax, the preview line,
 #                 hostile input (cut, repeated marks, random)
 # test_ui_preview the P4's preview and caption text: no markup, never a secret
+# test_ui_prefs  Phone 33: the stored values of the automatic lock
 # test_app_host   the App host core (Phone 26): lifecycle, hooks, grants,
 #                 lock order, conflicts, the Dock's keys, Erase all
 # test_rx_watch   a connection that answers nothing for 60 s after a command
@@ -124,6 +125,9 @@ gcc -O1 -Wall -Wextra -I "$R/components/sg_markdown/include" \
 gcc -O1 -Wall -Wextra -I "$HERE/stub" -I "$R/components/sg_markdown/include" -I "$R/components/simplego_core/include" \
     -I "$R/devices/esp32p4_jc4880/ui" "$R/components/sg_markdown/sg_markdown.c" \
     "$R/devices/esp32p4_jc4880/ui/ui_preview.c" "$HERE/test_ui_preview.c" -o "$OUT/test_ui_preview"
+
+# the Phone's stored settings (Phone 33: the automatic lock)
+gcc -O1 -Wall -Wextra -I "$R/devices/esp32p4_jc4880/ui" "$HERE/test_ui_prefs.c" -o "$OUT/test_ui_prefs"
 # Phone 26: the App host core (components/sg_apphost) with a stand-in host
 gcc -O1 -Wall -Wextra -I "$R/components/sg_app_sdk/include" -I "$R/components/sg_apphost/include" \
     "$R/components/sg_apphost/sg_apphost.c" "$HERE/test_app_host.c" -o "$OUT/test_app_host"
@@ -360,4 +364,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_keepalive $OUT/test_relay_addr $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info"
+echo "built: $OUT/test_keepalive $OUT/test_relay_addr $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info $OUT/test_ui_prefs"

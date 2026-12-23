@@ -45,6 +45,7 @@
 #include "simplego_core.h"
 #include "p4_board.h"
 #include "ui_nav.h"
+#include "ui_prefs_rules.h"
 #include "ui_dock.h"
 #include "p4_apps.h"
 #include "misc/cache/instance/lv_image_cache.h"
@@ -66,7 +67,6 @@ static const char *TAG = "UI_LOCK";
 
 #define NVS_NS          "p4ui"
 #define NVS_AUTOLOCK    "autolock"
-#define AUTOLOCK_DEFAULT 1              /* 1 minute */
 /* Phone 19y: an unlock (Argon2id) uses 7,892 bytes here; sized for that
  * plus 25 % */
 #define UNLOCK_STACK    10240
@@ -653,8 +653,8 @@ void ui_lock_teardown(void)
     vSemaphoreDelete(done);
 }
 
-static const uint32_t AUTOLOCK_S[UI_AUTOLOCK_COUNT] = { 15, 60, 300, 900 };
-static int s_autolock = AUTOLOCK_DEFAULT;
+/* the choice, 0: 1 min (ui_prefs_rules.h) */
+static int s_autolock;
 
 int ui_autolock(void)
 {
@@ -664,12 +664,12 @@ int ui_autolock(void)
 void ui_autolock_load(void)
 {
     nvs_handle_t h;
-    uint8_t v = AUTOLOCK_DEFAULT;
+    uint8_t v = ui_autolock_to_stored(0);
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, NVS_AUTOLOCK, &v);
         nvs_close(h);
     }
-    s_autolock = v < UI_AUTOLOCK_COUNT ? v : AUTOLOCK_DEFAULT;
+    s_autolock = ui_autolock_from_stored(v);
 }
 
 void ui_autolock_set(int i)
@@ -678,7 +678,7 @@ void ui_autolock_set(int i)
     s_autolock = i;
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, NVS_AUTOLOCK, (uint8_t)i);
+        nvs_set_u8(h, NVS_AUTOLOCK, ui_autolock_to_stored(i));
         nvs_commit(h);
         nvs_close(h);
     }
@@ -687,16 +687,17 @@ void ui_autolock_set(int i)
 
 const char *ui_autolock_text(int i)
 {
-    static const ui_str_t s[UI_AUTOLOCK_COUNT] = { S_AFTER_NOW, S_AFTER_1, S_AFTER_5, S_AFTER_15 };
-    return ui_str(s[i >= 0 && i < UI_AUTOLOCK_COUNT ? i : AUTOLOCK_DEFAULT]);
+    static const ui_str_t s[UI_AUTOLOCK_COUNT] = { S_AFTER_1, S_AFTER_5, S_AFTER_15 };
+    return ui_str(s[i >= 0 && i < UI_AUTOLOCK_COUNT ? i : 0]);
 }
 
 static void autolock_tick(lv_timer_t *t)
 {
     (void)t;
     if (s_state != LK_OPEN || !sg_profile_calc_enabled() || !sg_profile_is_open()) return;
-    if (lv_display_get_inactive_time(NULL) < AUTOLOCK_S[s_autolock] * 1000u) return;
-    ESP_LOGI(TAG, "auto-lock after %u s", (unsigned)AUTOLOCK_S[s_autolock]);
+    uint32_t secs = ui_autolock_secs(s_autolock);
+    if (lv_display_get_inactive_time(NULL) < secs * 1000u) return;
+    ESP_LOGI(TAG, "auto-lock after %u s", (unsigned)secs);
     ui_lock_now();
 }
 

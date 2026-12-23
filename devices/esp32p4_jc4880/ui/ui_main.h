@@ -18,6 +18,7 @@
 #include "simplego_core.h"
 #include "ui_nav.h"
 #include "widgets/ui_bg.h"
+#include "ui_prefs_rules.h"
 
 /** Build the first page: setup while no profile or no Wi-Fi network is
  *  stored, otherwise the chats. After simplego_core_load and the SD card
@@ -152,12 +153,12 @@ uint32_t ui_stack_peak_before_wipes(const char *name);
 extern volatile bool g_ui_stack_peak_pause;
 #endif
 
-/** Auto-lock: 0 "Now" (15 s untouched), 1, 5 or 15 minutes */
-#define UI_AUTOLOCK_COUNT 4
+/** Auto-lock without touch: the choice 0: 1 minute, 1: 5, 2: 15 minutes
+ *  (UI_AUTOLOCK_COUNT and the stored values: ui_prefs_rules.h) */
 int ui_autolock(void);
 void ui_autolock_set(int i);
 void ui_autolock_load(void);
-/** The wait in words ("15 seconds", "1 minute") */
+/** The wait in words ("1 minute", "15 minutes") */
 const char *ui_autolock_text(int i);
 /** The timer that locks after the wait (ui_start) */
 void ui_autolock_start(void);

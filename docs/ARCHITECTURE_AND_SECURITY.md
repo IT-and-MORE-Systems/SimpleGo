@@ -123,7 +123,7 @@ Two non-obvious protocol details that took significant effort to discover and ar
 | 2. SMP Handshake | Server sends version range and public key. Client responds with own key and auth. Version negotiation picks the highest version both sides speak, SMP v15 to v23. |
 | 3. Subscribe | For each contact: SUB command. `NEW` already creates the queue subscribed. SUB is a noop but re-delivers the last unACKed message. `subscribe_all_contacts()` iterates all 128 slots. |
 | 4. Message Loop | Decrypt MSG frames (all 3 message layers), parse JSON, write SD history, update UI, send ACK. |
-| 5. Keep-Alive | SMP PING on the home relay connection after an idle period (default 30 s, `simplego_core_set_keepalive`), TCP keep-alive 30/15/4 on every direct connection; a connection that answers no command for 60 s is reconnected. |
+| 5. Keep-Alive | SMP PING on the home relay connection after an idle period (the core's default 30 s, `simplego_core_set_keepalive`; the SimpleGo Phone uses 300 s in DIRECT and over Tor), TCP keep-alive 30/15/4 on every direct connection; a connection that answers no command for 60 s is reconnected. The price of 300 s: over Tor, where there is no TCP keep-alive, a dead relay is noticed only after up to 6 minutes (the PING plus 60 s). |
 
 ### Lost Response Handling
 

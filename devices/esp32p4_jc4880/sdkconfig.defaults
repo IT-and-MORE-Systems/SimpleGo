@@ -67,6 +67,11 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=14848
 CONFIG_SIMPLEGO_CORE_NET_TASK_STACK=16384
 CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK=32768
+# Phone 33: the SMP PING on the home relay after 300 s without traffic, in
+# DIRECT and over Tor (over Tor one PING costs 39 KB). The core's own default
+# stays 30 s (an App that pins the core sets its own). TCP keep-alive stays
+# 30/15/4; over Tor, without it, a dead relay is noticed after up to 6 min.
+CONFIG_SIMPLEGO_PING_IDLE_SEC=300
 CONFIG_FREERTOS_HZ=1000
 
 # libsodium's SHA-2 from mbedTLS

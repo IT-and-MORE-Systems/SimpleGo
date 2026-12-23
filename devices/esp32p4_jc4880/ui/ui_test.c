@@ -1996,25 +1996,36 @@ static uint32_t s_mon_f0;
 static int64_t s_mon_t0;
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && CONFIG_FREERTOS_USE_TRACE_FACILITY
-/* Phone 19v (comm-034): idle time per core, and the busiest tasks, between
+/* Phone 19v (comm-034): idle time per core, and the tasks, between
  * "mon start" and "mon read" (FreeRTOS run-time stats; the counter is
- * microseconds). Names and percentages only. */
-#define CPU_MAX 80
-static TaskStatus_t s_cpu0[CPU_MAX];
+ * microseconds). Phone 32: every task above 0.5 % with its priority and its
+ * core ("any": not pinned, its share per core is not known). Names and
+ * figures only. */
+#define CPU_MAX 144
+static TaskStatus_t *s_cpu0, *s_cpu1;            /* PSRAM: the figures of the internal RAM stay */
 static UBaseType_t s_cpu0_n;
 
 static void cpu_start(void)
 {
-    s_cpu0_n = uxTaskGetSystemState(s_cpu0, CPU_MAX, NULL);
+    if (!s_cpu0) s_cpu0 = heap_caps_calloc(CPU_MAX, sizeof(*s_cpu0), MALLOC_CAP_SPIRAM);
+    if (!s_cpu1) s_cpu1 = heap_caps_calloc(CPU_MAX, sizeof(*s_cpu1), MALLOC_CAP_SPIRAM);
+    s_cpu0_n = s_cpu0 && s_cpu1 ? uxTaskGetSystemState(s_cpu0, CPU_MAX, NULL) : 0;
 }
 
 static void cpu_read(int64_t wall_us)
 {
-    static TaskStatus_t now[CPU_MAX];
-    UBaseType_t n = uxTaskGetSystemState(now, CPU_MAX, NULL);
-    double idle[2] = { 0, 0 };
-    struct { char name[16]; double pct; } top[6];
-    memset(top, 0, sizeof(top));
+    static int8_t cores[CPU_MAX];
+    TaskStatus_t *now = s_cpu1;
+    UBaseType_t n = s_cpu0_n ? uxTaskGetSystemState(now, CPU_MAX, NULL) : 0;
+    double idle[2] = { 0, 0 }, small = 0, all = 0;
+    if (!n) {
+        ESP_LOGW(TAG, "CPU: no figures (no memory, or more than %d tasks)", CPU_MAX);
+        return;
+    }
+    for (UBaseType_t i = 0; i < n; i++) {
+        BaseType_t c = xTaskGetCoreID(now[i].xHandle);
+        cores[i] = c == 0 || c == 1 ? (int8_t)c : -1;
+    }
     for (UBaseType_t i = 0; i < n; i++) {
         uint32_t base = 0;
         for (UBaseType_t j = 0; j < s_cpu0_n; j++)
@@ -2025,19 +2036,20 @@ static void cpu_read(int64_t wall_us)
             idle[c] += pct;
             continue;
         }
-        for (int k = 0; k < 6; k++) {
-            if (pct > top[k].pct) {
-                for (int m = 5; m > k; m--) top[m] = top[m - 1];
-                snprintf(top[k].name, sizeof(top[k].name), "%s", now[i].pcTaskName);
-                top[k].pct = pct;
-                break;
-            }
+        all += pct;
+        if (pct <= 0.5) {
+            small += pct;
+            continue;
         }
+        // log-ok: a FreeRTOS task name
+        ESP_LOGI(TAG, "CPU: task %s %.1f %%, priority %u, core %s", now[i].pcTaskName, pct,
+                 (unsigned)now[i].uxCurrentPriority, cores[i] < 0 ? "any" : cores[i] ? "1" : "0");
+        vTaskDelay(pdMS_TO_TICKS(20));      /* a burst of lines loses some on the USB console */
     }
     ESP_LOGI(TAG, "CPU: idle core0 %.1f %%, core1 %.1f %% (busy %.1f / %.1f %%) in %lld ms", idle[0], idle[1],
              100.0 - idle[0], 100.0 - idle[1], (long long)(wall_us / 1000));
-    for (int k = 0; k < 6 && top[k].pct > 0.05; k++)
-        ESP_LOGI(TAG, "CPU: task %s %.1f %%", top[k].name, top[k].pct);
+    ESP_LOGI(TAG, "CPU: the other tasks together %.1f %%; not listed (ended meanwhile, interrupts) %.1f %%", small,
+             200.0 - idle[0] - idle[1] - all);
 }
 #else
 static void cpu_start(void) {}

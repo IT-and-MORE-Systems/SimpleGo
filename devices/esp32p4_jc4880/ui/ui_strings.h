@@ -105,6 +105,9 @@ typedef enum {
     S_ST_SENT,
     S_ST_DELIVERED,
     S_ST_FAILED,
+    /* Phone 33: what did not happen, where nothing was to be sent */
+    S_SETTING_NOT_SAVED, S_SERVER_NOT_REMOVED, S_SEARCH_NOT_STARTED, S_NOT_COPIED, S_NOT_DELETED, S_NOT_OPENED,
+    S_EDIT_NOT_POSSIBLE, S_SELECT_NOT_POSSIBLE, S_LINK_NOT_CREATED,
     S_BAR_SENDING, S_BAR_SENT, S_BAR_DELIVERED, S_BAR_FAILED,   /* Phone 24c: the info bar's words */
     S_FI_VAULT, S_FI_NOT_VAULT,                 /* Phone 24c: a file bubble's info lines */
     S_FI_M_LOC, S_FI_M_META, S_FI_M_NONE, S_FI_M_UNK,

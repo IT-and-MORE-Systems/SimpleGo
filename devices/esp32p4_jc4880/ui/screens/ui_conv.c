@@ -868,7 +868,7 @@ static void link_copy(void *user)
 {
     conv_ctx_t *c = user;
     if (c->link_url && ui_clip_set(c->link_url)) ui_toast(ui_str(S_LINK_COPIED));
-    else ui_toast(ui_str(S_ST_FAILED));
+    else ui_toast(ui_str(S_NOT_COPIED));
 }
 
 static void link_sheet_gone(lv_event_t *e)
@@ -2509,7 +2509,7 @@ static void tile_link(lv_event_t *e)
     char name[32];
     ui_contact_name_new(name, sizeof(name));
     if (smp_request_add_contact(name) != 0) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_LINK_NOT_CREATED));
         return;
     }
     p4_mem_state(P4_MEM_INVITATION);

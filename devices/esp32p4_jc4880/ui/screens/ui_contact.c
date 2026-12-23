@@ -128,7 +128,7 @@ static void store_done(void *arg)
 {
     store_t *st = arg;
     if (st->rc == 0) return;
-    ui_toast(ui_str(S_ST_FAILED));
+    ui_toast(ui_str(S_SETTING_NOT_SAVED));
     /* shown as it is stored */
     ui_page_t *p = ui_nav_find(&ui_pg_contact);
     if (!p) return;
@@ -150,7 +150,7 @@ static void seg_tapped(lv_event_t *e)
     static const uint8_t ov[3] = { SG_STRIP_INHERIT, SG_STRIP_ON, SG_STRIP_OFF };
     s_store = (store_t){ .slot = c->slot, .ov = ov[i] };
     if (!ui_work(store_run, store_done, &s_store)) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_SETTING_NOT_SAVED));
         return;
     }
     ESP_LOGI(TAG, "contact [%d]: files sent %s", c->slot, i == 0 ? "as in Settings" : i == 1 ? "cleaned" : "as they are");

@@ -82,7 +82,7 @@ static void copy_clicked(lv_event_t *e)
     (void)e;
     if (ui_nav_busy()) return;
     if (s_rd.text && ui_clip_set(s_rd.text)) ui_toast(ui_str(S_LINK_COPIED));
-    else ui_toast(ui_str(S_ST_FAILED));
+    else ui_toast(ui_str(S_NOT_COPIED));
 }
 
 /* the title and a second line under it (the sender, the time) */
@@ -224,7 +224,7 @@ void ui_reader_open(int slot, bool out, int64_t ts, const char *text, size_t len
     ui_reader_wipe();
     s_rd.text = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
     if (!s_rd.text) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_NOT_OPENED));
         return;
     }
     memcpy(s_rd.text, text, len);

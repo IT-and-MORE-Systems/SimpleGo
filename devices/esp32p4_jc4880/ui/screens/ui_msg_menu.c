@@ -266,7 +266,7 @@ static void delete_confirmed(void *user)
         ESP_LOGI(TAG, "a message of [%d] deleted for me", s.m.slot);
         ui_conv_remove_msg(p, s.m.id);
     } else {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_NOT_DELETED));
     }
 }
 
@@ -279,7 +279,7 @@ static void delete_all_confirmed(void *user)
     if (sg_msg_delete_for_all(s.m.slot, s.m.id, ui_conv_act_seq(p))) {
         ESP_LOGI(TAG, "a message of [%d]: delete for everyone asked", s.m.slot);
     } else {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_NOT_DELETED));
     }
 }
 
@@ -360,14 +360,14 @@ static void act(ui_page_t *p, int action)
         break;
     case A_EDIT:
         if (s.m.text && in_window(&s.m)) ui_conv_edit(p, s.m.id, s.m.text);
-        else ui_toast(ui_str(S_ST_FAILED));
+        else ui_toast(ui_str(S_EDIT_NOT_POSSIBLE));
         break;
     case A_FORWARD:
         if (s.m.text) ui_forward_open(s.m.slot, s.m.text);
         break;
     case A_COPY:
         if (s.m.text && ui_clip_set(s.m.text)) ui_toast(ui_str(S_LINK_COPIED));
-        else ui_toast(ui_str(S_ST_FAILED));
+        else ui_toast(ui_str(S_NOT_COPIED));
         break;
     case A_INFO:
         info_sheet(p, &s.m);
@@ -1238,7 +1238,7 @@ static void sel_copy(lv_event_t *e)
             bool ok = at && ui_clip_set(out);
             memset(out, 0, cap);
             heap_caps_free(out);
-            ui_toast(ui_str(ok ? S_LINK_COPIED : S_ST_FAILED));
+            ui_toast(ui_str(ok ? S_LINK_COPIED : S_NOT_COPIED));
         }
     }
     sel_end();
@@ -1258,7 +1258,7 @@ static void rm_cb(lv_timer_t *t)
         s_rm.tries = 0;
     }
     if (s_rm.n && ++s_rm.tries < 50) return;
-    if (s_rm.n) ui_toast(ui_str(S_ST_FAILED));
+    if (s_rm.n) ui_toast(ui_str(S_NOT_DELETED));
     s_rm.n = 0;
     lv_timer_delete(t);
     s_rm.t = NULL;
@@ -1394,7 +1394,7 @@ static void sel_start(ui_page_t *p, int slot, const char *first)
     if (!s_sel.id) s_sel.id = heap_caps_calloc(SEL_MAX, sizeof(s_sel.id[0]), MALLOC_CAP_SPIRAM);
     if (!s_rm.id) s_rm.id = heap_caps_calloc(SEL_MAX, sizeof(s_rm.id[0]), MALLOC_CAP_SPIRAM);
     if (!s_sel.id || !s_rm.id) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_SELECT_NOT_POSSIBLE));
         return;
     }
     s_sel.page = p;

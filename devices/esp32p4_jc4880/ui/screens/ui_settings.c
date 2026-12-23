@@ -932,7 +932,7 @@ static void relay_row(relays_ctx_t *c, lv_obj_t *card, int i)
 static void trusted_remove_yes(void *user)
 {
     int i = (int)(intptr_t)user;
-    if (sg_xftp_trusted_remove(i) != 0) ui_toast(ui_str(S_ST_FAILED));
+    if (sg_xftp_trusted_remove(i) != 0) ui_toast(ui_str(S_SERVER_NOT_REMOVED));
     ui_page_t *p = ui_nav_find(&ui_pg_set_relays);
     if (p) ui_nav_rebuild(p);
 }
@@ -1219,7 +1219,7 @@ static void copy_tapped(lv_event_t *e)
     storage_ctx_t *c = p->ctx;
     bool on = !sg_files_auto_copy();
     if (sg_files_set_auto_copy(on) != SG_FILES_OK) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_SETTING_NOT_SAVED));
         return;
     }
     ui_switch_set(c->copy_sw, on);
@@ -1300,7 +1300,7 @@ static void files_store_done(void *arg)
     s_fstore_busy = false;
     ui_page_t *p = ui_nav_find(&ui_pg_set_files);
     if (f->rc != 0) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_SETTING_NOT_SAVED));
         if (p) {
             files_ctx_t *c = p->ctx;
             ui_switch_set(f->send ? c->send_sw : c->recv_sw, !f->on);
@@ -1317,7 +1317,7 @@ static void files_switch(ui_page_t *p, bool send)
     bool on = !(send ? sg_send_strip_global() : sg_files_auto_clean());
     s_fstore = (fstore_t){ .send = send, .on = on };
     if (!ui_work(files_store_run, files_store_done, &s_fstore)) {
-        ui_toast(ui_str(S_ST_FAILED));
+        ui_toast(ui_str(S_SETTING_NOT_SAVED));
         return;
     }
     s_fstore_busy = true;
@@ -1398,7 +1398,7 @@ static void rec_tapped(lv_event_t *e)
     p4_recover_t r;
     p4_files_recover_get(&r);
     if (r.state == P4_REC_RUNNING) p4_files_recover_stop();
-    else if (!p4_files_recover_start()) ui_toast(ui_str(S_ST_FAILED));
+    else if (!p4_files_recover_start()) ui_toast(ui_str(S_SEARCH_NOT_STARTED));
     rec_paint(p);
 }
 

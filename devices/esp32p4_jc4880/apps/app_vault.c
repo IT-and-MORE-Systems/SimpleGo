@@ -43,7 +43,11 @@ static void vault_open(void *ctx)
 static sg_app_err_t vault_wipe(void *ctx)
 {
     (void)ctx;
+    /* no lock waits for this: once another profile is open, the store is
+     * that one's, and nothing of it is deleted */
+    const uint32_t profile = sg_apphost_profile();
     if (p4_apps_wipe_should_fail(P4_APP_VAULT_ID)) return SG_APP_E_FAIL;
+    if (sg_apphost_profile() != profile) return SG_APP_E_PROFILE;
     if (!sg_files_ready()) {
         ESP_LOGW(TAG, "Vault wipe: the store is not open");
         return SG_APP_E_FAIL;
@@ -63,8 +67,12 @@ static sg_app_err_t vault_wipe(void *ctx)
         for (int round = 0; round < 64; round++) {
             int n = sg_files_list((sg_area_t)a, 0, nodes, 256);
             if (n <= 0) break;
-            for (int i = 0; i < (n < 256 ? n : 256); i++) {
+            for (int i = 0; i < (n < 256 ? n : 256) && sg_apphost_profile() == profile; i++) {
                 if (sg_files_delete(nodes[i].id) == SG_FILES_OK) gone++;
+            }
+            if (sg_apphost_profile() != profile) {
+                heap_caps_free(nodes);
+                return SG_APP_E_PROFILE;
             }
         }
         int n = sg_files_list((sg_area_t)a, 0, nodes, 256);
@@ -72,7 +80,8 @@ static sg_app_err_t vault_wipe(void *ctx)
     }
     heap_caps_free(nodes);
     ESP_LOGI(TAG, "Vault wiped: %d top item(s) and folder(s) deleted, %d left", gone, left);  // log-ok: counts
-    return left == 0 ? SG_APP_OK : SG_APP_E_FAIL;
+    /* a store that closed under the wipe lists nothing: not a confirmation */
+    return left == 0 && sg_files_ready() ? SG_APP_OK : SG_APP_E_FAIL;
 }
 
 static const sg_hook_settings_ops_t SETTINGS = { vault_settings };

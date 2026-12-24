@@ -34,6 +34,7 @@ typedef struct {
     uint16_t seq;
     bool open;
     bool busy;
+    volatile uint32_t profile;  /* counts the profiles opened */
     sg_apphost_hook_host_t host[SG_HOOK_TYPE_COUNT];
     const sg_quickfn_t *hostfn;
     uint8_t n_hostfn;
@@ -103,6 +104,7 @@ const char *sg_apphost_err_name(sg_app_err_t e)
     case SG_APP_E_WIPE: return "wipe failed";
     case SG_APP_E_ARG: return "bad argument";
     case SG_APP_E_STOP: return "did not stop";
+    case SG_APP_E_PROFILE: return "profile closed";
     default: return "?";
     }
 }
@@ -393,9 +395,20 @@ static sg_app_err_t grants_take(int a, bool resume, uint8_t *took)
     return SG_APP_OK;
 }
 
+/* a step keeps the number of the profile it began in (g): */
+static bool next_open(uint32_t g)       /* another profile is open by now */
+{
+    return S->profile != g;
+}
+
+static bool closed(uint32_t g)          /* its own is not open any more */
+{
+    return !S->open || S->profile != g;
+}
+
 /* every running service in mask, in reverse; a service that did not stop
  * stays running (and keeps its grant): SG_APP_E_STOP */
-static sg_app_err_t services_stop(int a, uint8_t mask)
+static sg_app_err_t services_stop(int a, uint8_t mask, uint32_t g)
 {
     app_t *x = &S->app[a];
     sg_app_err_t r = SG_APP_OK;
@@ -404,6 +417,7 @@ static sg_app_err_t services_stop(int a, uint8_t mask)
         if (!(mask & b) || !(x->running & b)) continue;
         const sg_service_desc_t *sv = &x->d->services[s];
         sg_app_err_t e = sv->svc_stop ? sv->svc_stop(sv->ctx) : SG_APP_OK;
+        if (next_open(g)) return SG_APP_E_PROFILE;      /* its flags are not this step's any more */
         if (e != SG_APP_OK) {
             logf_("app host: %s/%s did not stop", x->d->id, sv->id);
             x->stopping |= b;
@@ -420,7 +434,7 @@ static sg_app_err_t services_stop(int a, uint8_t mask)
 /* every service that does not run; one that was told to stop and did not in
  * its time may have ended since: it is started again as well (svc_start only
  * makes sure that it runs) */
-static sg_app_err_t services_start(int a, uint8_t *started)
+static sg_app_err_t services_start(int a, uint8_t *started, uint32_t g)
 {
     app_t *x = &S->app[a];
     *started = 0;
@@ -429,9 +443,10 @@ static sg_app_err_t services_start(int a, uint8_t *started)
         if ((x->running & b) && !(x->stopping & b)) continue;
         const sg_service_desc_t *sv = &x->d->services[s];
         sg_app_err_t e = sv->svc_start ? sv->svc_start(sv->ctx) : SG_APP_OK;
+        if (next_open(g)) return SG_APP_E_PROFILE;
         if (e != SG_APP_OK) {
             logf_("app host: %s/%s did not start (%s)", x->d->id, sv->id, sg_apphost_err_name(e));
-            services_stop(a, *started);
+            services_stop(a, *started, g);
             *started = 0;
             return SG_APP_E_FAIL;
         }
@@ -550,6 +565,15 @@ static void end(void)
     U();
 }
 
+/* a step whose profile closed ends here; with a next one open, that one's
+ * sg_apphost_open() has taken "busy" over */
+static sg_app_err_t abandon(const char *id, uint32_t g)
+{
+    logf_("app host: %s: the profile closed while the step ran: nothing more of it is done", id);
+    if (!next_open(g)) end();
+    return SG_APP_E_PROFILE;
+}
+
 bool sg_apphost_busy(void)
 {
     return S && S->busy;
@@ -558,27 +582,28 @@ bool sg_apphost_busy(void)
 /* everything of the App down (services stopped, every hook removed in
  * reverse, the grants of the stopped services released); the record is not
  * touched. SG_APP_E_STOP: a service still runs (and keeps its grant) */
-static sg_app_err_t take_down(int a)
+static sg_app_err_t take_down(int a, uint32_t g)
 {
-    sg_app_err_t e = services_stop(a, 0xFF);
+    sg_app_err_t e = services_stop(a, 0xFF, g);
+    if (e == SG_APP_E_PROFILE) return e;
     hooks_remove(a, hooks_mask(a, false));
     grants_release(a, (uint8_t)~S->app[a].running);
     return e;
 }
 
-static sg_app_err_t activate_in(int a, bool confirmed, bool resume);
+static sg_app_err_t activate_in(int a, bool confirmed, bool resume, uint32_t g);
 
 /* conflicting Apps the user agreed to stop: they are switched off (their
  * services stopped whatever their policy), and back on if Activate fails */
-static void conflicts_undo(const int *stopped, int ns)
+static void conflicts_undo(const int *stopped, int ns, uint32_t g)
 {
-    for (int i = ns - 1; i >= 0; i--) {
-        sg_app_err_t e = activate_in(stopped[i], true, false);
+    for (int i = ns - 1; i >= 0 && !closed(g); i--) {
+        sg_app_err_t e = activate_in(stopped[i], true, false, g);
         logf_("app host: %s back on after a failed Activate: %s", S->app[stopped[i]].d->id, sg_apphost_err_name(e));
     }
 }
 
-static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
+static sg_app_err_t activate_in(int a, bool confirmed, bool resume, uint32_t g)
 {
     app_t *x = &S->app[a];
     const sg_app_desc_t *d = x->d;
@@ -602,7 +627,9 @@ static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
         if (!confirmed) return SG_APP_E_CONFLICT;
         for (int i = 0; i < nc && i < SG_APPHOST_APPS_MAX; i++) {
             int j = cj[i];
-            if (take_down(j) != SG_APP_OK) {
+            sg_app_err_t down = take_down(j, g);
+            if (down == SG_APP_E_PROFILE || closed(g)) return SG_APP_E_PROFILE;
+            if (down != SG_APP_OK) {
                 /* it is going off but did not stop: nothing of the new App
                  * starts beside it */
                 sg_app_rec_t r = S->app[j].rec;
@@ -610,7 +637,7 @@ static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
                 rec_save(j, &r);
                 sg_dock_app_gone(S->app[j].d->id);
                 changed(j);
-                conflicts_undo(stopped, ns);
+                conflicts_undo(stopped, ns, g);
                 logf_("app host: %s not activated: %s did not stop", d->id, S->app[j].d->id);
                 return SG_APP_E_STOP;
             }
@@ -628,7 +655,7 @@ static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
     uint8_t took = 0;
     sg_app_err_t e = grants_take(a, resume, &took);
     if (e != SG_APP_OK) {
-        conflicts_undo(stopped, ns);
+        conflicts_undo(stopped, ns, g);
         return e;
     }
 
@@ -638,17 +665,19 @@ static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
     if (e != SG_APP_OK) {
         hooks_remove(a, added);
         grants_release(a, took);
-        conflicts_undo(stopped, ns);
+        conflicts_undo(stopped, ns, g);
         return e;
     }
 
     /* 4. services */
     uint8_t started = 0;
-    e = services_start(a, &started);
+    e = services_start(a, &started, g);
+    /* a lock while a service started: close() took the hooks and grants */
+    if (e == SG_APP_E_PROFILE || closed(g)) return SG_APP_E_PROFILE;
     if (e != SG_APP_OK) {
         hooks_remove(a, added);
         grants_release(a, took);
-        conflicts_undo(stopped, ns);
+        conflicts_undo(stopped, ns, g);
         logf_("app host: %s: Activate undone", d->id);
         return e;
     }
@@ -658,10 +687,10 @@ static sg_app_err_t activate_in(int a, bool confirmed, bool resume)
         sg_app_rec_t r = x->rec;
         r.active = 1;
         if (!rec_save(a, &r)) {
-            services_stop(a, started);
+            services_stop(a, started, g);
             hooks_remove(a, added);
             grants_release(a, took);
-            conflicts_undo(stopped, ns);
+            conflicts_undo(stopped, ns, g);
             logf_("app host: %s: Activate undone", d->id);
             return SG_APP_E_FAIL;
         }
@@ -678,7 +707,9 @@ sg_app_err_t sg_apphost_activate(const char *id, bool conflicts_confirmed)
     int a = idx_of(id);
     if (a < 0) return SG_APP_E_ARG;
     if (!begin()) return SG_APP_E_BUSY;
-    sg_app_err_t e = activate_in(a, conflicts_confirmed, false);
+    const uint32_t g = S->profile;
+    sg_app_err_t e = activate_in(a, conflicts_confirmed, false, g);
+    if (e == SG_APP_E_PROFILE) return abandon(id, g);
     end();
     return e;
 }
@@ -691,12 +722,14 @@ sg_app_err_t sg_apphost_deactivate(const char *id)
     if (!x->rec.installed) return SG_APP_E_NOT_INSTALLED;
     if (x->rec.required) return SG_APP_E_REQUIRED;
     if (!begin()) return SG_APP_E_BUSY;
+    const uint32_t g = S->profile;
     bool hide = x->d->deactivate_policy == SG_APP_HIDE_KEEP_RUNNING;
     sg_app_err_t e = SG_APP_OK;
     if (hide) {
         hooks_remove(a, hooks_mask(a, true));
     } else {
-        e = take_down(a);
+        e = take_down(a, g);
+        if (e == SG_APP_E_PROFILE || closed(g)) return abandon(id, g);
     }
     if (x->rec.active) {
         sg_app_rec_t r = x->rec;
@@ -717,20 +750,23 @@ sg_app_err_t sg_apphost_deactivate(const char *id)
 }
 
 /* every service's svc_wipe, then the App's wipe hooks (from the descriptor:
- * Remove has unwired them already); false: one did not confirm */
-static bool wipe_app(int a)
+ * Remove has unwired them already); false: one did not confirm, or another
+ * profile is open and the rest was not run */
+static bool wipe_app(int a, uint32_t g)
 {
     const sg_app_desc_t *d = S->app[a].d;
     bool ok = true;
     for (int s = 0; s < d->n_services; s++) {
         const sg_service_desc_t *sv = &d->services[s];
         if (!sv->svc_wipe) continue;
+        if (next_open(g)) return false;
         sg_app_err_t e = sv->svc_wipe(sv->ctx);
         logf_("app host: %s/%s wipe: %s", d->id, sv->id, sg_apphost_err_name(e));
         ok = ok && e == SG_APP_OK;
     }
     for (int h = 0; h < d->n_hooks; h++) {
         if (d->hooks[h].type != SG_HOOK_WIPE) continue;
+        if (next_open(g)) return false;
         const sg_hook_wipe_ops_t *w = d->hooks[h].ops;
         sg_app_err_t e = w && w->wipe ? w->wipe(d->hooks[h].ctx) : SG_APP_OK;
         logf_("app host: %s wipe: %s", d->id, sg_apphost_err_name(e));
@@ -747,8 +783,10 @@ sg_app_err_t sg_apphost_remove(const char *id)
     if (!x->rec.installed) return SG_APP_E_NOT_INSTALLED;
     if (x->rec.required) return SG_APP_E_REQUIRED;
     if (!begin()) return SG_APP_E_BUSY;
+    const uint32_t g = S->profile;
     /* 2. Deactivate (whatever the policy: everything goes) */
-    sg_app_err_t st = take_down(a);
+    sg_app_err_t st = take_down(a, g);
+    if (st == SG_APP_E_PROFILE) return abandon(id, g);
     if (x->rec.active) {
         sg_app_rec_t r = x->rec;
         r.active = 0;
@@ -762,7 +800,9 @@ sg_app_err_t sg_apphost_remove(const char *id)
         return SG_APP_E_STOP;
     }
     /* 3. the wipe, confirmed */
-    if (!wipe_app(a)) {
+    bool wiped = wipe_app(a, g);
+    if (next_open(g)) return abandon(id, g);
+    if (!wiped) {
         logf_("app host: %s: Remove stopped, a wipe did not confirm (installed, off; try again)", id);
         end();
         return SG_APP_E_WIPE;
@@ -782,11 +822,13 @@ sg_app_err_t sg_apphost_remove(const char *id)
 sg_app_err_t sg_apphost_erase_all(void)
 {
     if (!begin()) return SG_APP_E_BUSY;
+    const uint32_t g = S->profile;
     int failed = 0;
     for (int a = S->n - 1; a >= 0; a--) {
         if (!S->app[a].rec.installed && !S->app[a].running) continue;
-        if (take_down(a) != SG_APP_OK) failed++;
-        if (!wipe_app(a)) failed++;
+        if (take_down(a, g) != SG_APP_OK) failed++;
+        if (!wipe_app(a, g)) failed++;
+        if (next_open(g)) return abandon("erase all", g);
     }
     sg_app_err_t e = P->host_erase ? P->host_erase() : SG_APP_OK;
     logf_("app host: erase all: %d App wipe(s) failed, the host's erase %s", failed, sg_apphost_err_name(e));
@@ -860,6 +902,7 @@ void sg_apphost_open(void)
     L();
     S->open = true;
     S->busy = true;
+    S->profile++;
     U();
     for (int a = 0; a < S->n; a++) {
         app_t *x = &S->app[a];
@@ -871,12 +914,15 @@ void sg_apphost_open(void)
         }
         L();
         x->rec = r;
+        /* nothing of a step that ran on into the lock carries over */
+        x->running = 0;
+        x->stopping = 0;
         U();
     }
     int resumed = 0;
     for (int a = 0; a < S->n; a++) {
         if (!S->app[a].rec.active) continue;
-        sg_app_err_t e = activate_in(a, false, true);
+        sg_app_err_t e = activate_in(a, false, true, S->profile);
         if (e == SG_APP_OK) resumed++;
     }
     end();
@@ -910,6 +956,11 @@ void sg_apphost_close(sg_lock_state_t why)
 bool sg_apphost_is_open(void)
 {
     return S && S->open;
+}
+
+uint32_t sg_apphost_profile(void)
+{
+    return S ? S->profile : 0;
 }
 
 /* ======================================================================

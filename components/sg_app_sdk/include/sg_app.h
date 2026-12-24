@@ -58,6 +58,7 @@ typedef enum {
     SG_APP_E_WIPE = -8,             /* a wipe did not confirm: visible, can be tried again */
     SG_APP_E_ARG = -9,              /* an unknown App or a malformed descriptor */
     SG_APP_E_STOP = -10,            /* a service did not stop in its time: shown, can be tried again */
+    SG_APP_E_PROFILE = -11,         /* the profile the step began in closed: it ended there */
 } sg_app_err_t;
 
 /* ======================================================================

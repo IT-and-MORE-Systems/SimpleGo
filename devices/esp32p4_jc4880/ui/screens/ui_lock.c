@@ -47,6 +47,7 @@
 #include "ui_nav.h"
 #include "ui_prefs_rules.h"
 #include "ui_dock.h"
+#include "ui_apps.h"
 #include "p4_apps.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include "misc/cache/instance/lv_image_header_cache.h"
@@ -619,6 +620,7 @@ static void wipe_async(void *arg)
     ui_toast_clear();
     ui_calc_pages_wipe();
     ui_settings_wipe();
+    ui_apps_wipe();                 /* the Apps page's cell states */
     ui_security_wipe();             /* Phone 19e: a new identity's watcher */
     ui_files_wipe();                /* Phone 18: the picture the viewer showed */
     ui_reader_wipe();               /* Phone 24d: the long message read in full */

@@ -14,7 +14,8 @@
  * (confirmation, a required App blocks, the stopped App back on after a
  * failed Activate); the Dock's keys (migration, the rule that an App's
  * slots become free, no refill); Erase all; a failed wipe is reported and
- * Remove can be tried again.
+ * Remove can be tried again; a lock that closes the profile while a step
+ * runs, with and without the next one opened before the step ends.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -66,6 +67,7 @@ typedef struct {
 } rec_slot_t;
 static rec_slot_t s_rec[8];
 static int s_rec_fail;          /* the next rec_save fails */
+static int s_rec_saves;
 
 static rec_slot_t *rec_slot(const char *id)
 {
@@ -95,6 +97,7 @@ static bool port_rec_save(const sg_app_desc_t *d, const sg_app_rec_t *rec)
         s_rec_fail = 0;
         return false;
     }
+    s_rec_saves++;
     rec_slot_t *r = rec_slot(d->id);
     r->rec = *rec;
     r->stored = 1;
@@ -219,18 +222,35 @@ typedef struct {
 static counter_t c_vault, c_tor, c_inc, c_fail, c_bt, c_conf;
 static char s_order[256];
 
+/* a lock while a step runs: in the next service start, stop or wipe the
+ * profile closes (1), or closes and the next one opens (2) */
+static int s_during;
+static int s_saves_after;       /* rec_saves when that happened */
+
+static void lock_during(void)
+{
+    int w = s_during;
+    s_during = 0;
+    if (!w) return;
+    sg_apphost_close(SG_LOCK_DEACTIVATED);
+    if (w == 2) sg_apphost_open();
+    s_saves_after = s_rec_saves;
+}
+
 static sg_app_err_t svc_start(void *ctx)
 {
     counter_t *c = ctx;
     if (c->fail_start) return SG_APP_E_FAIL;
     if (!c->running) c->starts++;
     c->running = 1;
+    lock_during();
     return SG_APP_OK;
 }
 
 static sg_app_err_t svc_stop(void *ctx)
 {
     counter_t *c = ctx;
+    lock_during();
     if (c->fail_stop) {
         c->fail_stop--;
         return SG_APP_E_STOP;
@@ -262,6 +282,7 @@ static sg_app_err_t app_wipe(void *ctx)
         return SG_APP_E_FAIL;
     }
     c->wipes++;
+    lock_during();
     return SG_APP_OK;
 }
 
@@ -754,6 +775,64 @@ static void case_wipe_fail_and_erase(void)
     printf("wipe failure and erase all: %s\n", s_bad == bad0 ? "ok" : "FAILED");
 }
 
+/* a lock does not wait for a step: what the step does when it comes back */
+static void case_lock_during_step(void)
+{
+    int bad0 = s_bad;
+    const char *tor = "simplego.tor";
+    /* Erase all left the records as they were: from off */
+    if (sg_apphost_active(tor)) CHECK(sg_apphost_deactivate(tor) == SG_APP_OK);
+    /* Deactivate, locked while the stop runs: it ends there, nothing recorded */
+    CHECK(sg_apphost_activate(tor, false) == SG_APP_OK);
+    s_during = 1;
+    CHECK(sg_apphost_deactivate(tor) == SG_APP_E_PROFILE);
+    CHECK(!sg_apphost_is_open() && !sg_apphost_busy());
+    CHECK(s_rec_saves == s_saves_after && s_grants_open == 0);
+    sg_apphost_open();
+    CHECK(sg_apphost_active(tor) && sg_apphost_running(tor) == 1);      /* as recorded */
+    /* the next profile opens while the stop runs: its state is left alone */
+    uint32_t p = sg_apphost_profile();
+    s_during = 2;
+    CHECK(sg_apphost_deactivate(tor) == SG_APP_E_PROFILE);
+    CHECK(sg_apphost_profile() == p + 1 && !sg_apphost_busy());
+    CHECK(s_rec_saves == s_saves_after);
+    CHECK(sg_apphost_active(tor) && sg_apphost_running(tor) == 1 && hooks_of(tor) == 4);
+    CHECK(sg_apphost_deactivate(tor) == SG_APP_OK);
+    CHECK(s_ledger_int == 0 && s_grants_open == 0);
+    /* Activate, locked while the service starts: not recorded */
+    s_during = 1;
+    CHECK(sg_apphost_activate(tor, false) == SG_APP_E_PROFILE);
+    CHECK(s_rec_saves == s_saves_after && s_grants_open == 0 && !sg_apphost_busy());
+    sg_apphost_open();
+    CHECK(!sg_apphost_active(tor) && sg_apphost_running(tor) == 0 && hooks_of(tor) == 0);
+    s_during = 2;
+    CHECK(sg_apphost_activate(tor, false) == SG_APP_E_PROFILE);
+    CHECK(s_rec_saves == s_saves_after && !sg_apphost_active(tor) && s_grants_open == 0);
+    /* Remove, the next profile open before the stop ends: no wipe, installed */
+    CHECK(sg_apphost_activate(tor, false) == SG_APP_OK);
+    int w = c_tor.wipes, v = c_tor.svc_wipes;
+    s_during = 2;
+    CHECK(sg_apphost_remove(tor) == SG_APP_E_PROFILE);
+    CHECK(c_tor.wipes == w && c_tor.svc_wipes == v && sg_apphost_installed(tor));
+    CHECK(s_rec_saves == s_saves_after && !sg_apphost_busy());
+    /* the next profile open during the first wipe: the second does not run */
+    CHECK(sg_apphost_deactivate(tor) == SG_APP_OK);
+    CHECK(sg_apphost_activate("simplego.vault", false) == SG_APP_OK);
+    s_during = 2;
+    CHECK(sg_apphost_remove("simplego.vault") == SG_APP_E_PROFILE);
+    CHECK(sg_apphost_installed("simplego.vault") && s_rec_saves == s_saves_after);
+    /* Remove, only locked: the confirmed wipe is finished */
+    CHECK(sg_apphost_activate(tor, false) == SG_APP_OK);
+    w = c_tor.wipes;
+    s_during = 1;
+    CHECK(sg_apphost_remove(tor) == SG_APP_OK);
+    CHECK(c_tor.wipes == w + 1 && !sg_apphost_busy());
+    sg_apphost_open();
+    CHECK(!sg_apphost_installed(tor) && s_grants_open == 0);
+    CHECK(sg_apphost_install(tor) == SG_APP_OK);
+    printf("lock during a step: %s\n", s_bad == bad0 ? "ok" : "FAILED");
+}
+
 int main(int argc, char **argv)
 {
     s_verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
@@ -767,6 +846,7 @@ int main(int argc, char **argv)
     case_dock();
     case_stop_fail();
     case_wipe_fail_and_erase();
+    case_lock_during_step();
     printf("%d ok, %d failed\n%s\n", s_ok, s_bad, s_bad ? "FAIL" : "PASS");
     return s_bad ? 1 : 0;
 }

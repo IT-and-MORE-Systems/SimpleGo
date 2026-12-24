@@ -217,6 +217,7 @@ typedef struct {
     const sg_app_desc_t *d;
     bool confirmed;
     bool quiet;                 /* tests: no sheet, the result in the log */
+    uint32_t wipes;             /* ui_apps_wipe's count when it began */
     sg_app_err_t rc;
     int64_t us;
 } job_t;
@@ -229,7 +230,9 @@ static volatile bool s_job_busy;
  * wipe is confirmed; a failed wipe brings the switch back with the sheet's
  * "Try again"); "Stopping…" with a spinner while a service's stop is
  * waited for; "<App> did not stop" with "Try again" when it did not stop
- * in its time (never a silent stop in the background) */
+ * in its time (never a silent stop in the background). It goes when Tor has
+ * really stopped, and every cell state goes when the profile closes
+ * (ui_apps_wipe) */
 typedef enum { CS_NONE = 0, CS_REMOVING, CS_STOPPING, CS_NOSTOP } cell_state_t;
 
 #define CELLS_MAX 4
@@ -238,6 +241,9 @@ static struct {
     uint8_t st;                 /* cell_state_t */
     uint8_t op;                 /* CS_NOSTOP: the step to try again (op_t) */
 } s_cells[CELLS_MAX];
+static uint32_t s_wipes;                /* profiles closed (ui_apps_wipe) */
+static lv_timer_t *s_nostop_watch;      /* while "Tor did not stop" shows */
+static op_t s_retry_op;                 /* the step of the open sheet's "Try again" */
 
 static cell_state_t cell_state(const sg_app_desc_t *d)
 {
@@ -330,13 +336,7 @@ static void retry_remove(void *user)
 
 static void retry_stop(void *user)
 {
-    const sg_app_desc_t *d = user;
-    for (int i = 0; i < CELLS_MAX; i++) {
-        if (s_cells[i].d == d) {
-            job_start((op_t)s_cells[i].op, d, false, false);
-            return;
-        }
-    }
+    job_start(s_retry_op, user, false, false);
 }
 
 /* the App did not stop in its time: the sheet with "Try again" */
@@ -345,9 +345,32 @@ static void ask_nostop(const sg_app_desc_t *d)
     ui_page_t *top = ui_nav_top();
     if (!top) return;
     char t[96], body[256];
+    /* the sheet may outlive the cell's state (Tor stopped meanwhile) */
+    for (int i = 0; i < CELLS_MAX; i++) {
+        if (s_cells[i].d == d) s_retry_op = (op_t)s_cells[i].op;
+    }
     snprintf(t, sizeof(t), ui_str(S_APP_NOSTOP_T), app_name(d));
     snprintf(body, sizeof(body), ui_str(S_APP_NOSTOP), app_name(d));
     ui_sheet(top->root, &ui_img_lr_warning_72, t, body, ui_str(S_APP_RETRY), true, retry_stop, (void *)d);
+}
+
+static void nostop_unwatch(void)
+{
+    if (s_nostop_watch) lv_timer_delete(s_nostop_watch);
+    s_nostop_watch = NULL;
+}
+
+/* only Tor's stop can outlast its time: its "did not stop" goes with it */
+static void nostop_poll(lv_timer_t *t)
+{
+    (void)t;
+    bool shown = cell_state(&p4_app_tor) == CS_NOSTOP;
+    if (shown && !p4_tor_stop_over()) return;
+    nostop_unwatch();
+    if (!shown) return;
+    cell_state_set(&p4_app_tor, CS_NONE, OP_ACT);
+    ESP_LOGI(TAG, "%s: it has stopped", p4_app_tor.id);  // log-ok: an App ID
+    refresh();
 }
 
 static void job_done(void *arg)
@@ -356,12 +379,15 @@ static void job_done(void *arg)
     ESP_LOGI(TAG, "APPOP %s %s: %s in %lld ms", OP_NAME[j->op], j->d->id, sg_apphost_err_name(j->rc),
              (long long)(j->us / 1000));  // log-ok: an App ID and a result
     s_job_busy = false;
-    cell_state_set(j->d, j->rc == SG_APP_E_STOP ? CS_NOSTOP : CS_NONE, j->op);
-    if (!sg_apphost_is_open()) {
-        /* the profile closed meanwhile (a lock): nothing to show */
+    if (j->wipes != s_wipes || !sg_apphost_is_open()) {
+        /* its profile closed meanwhile (a lock): no state, nothing to show,
+         * also when the next one is open by now */
         heap_caps_free(j);
         return;
     }
+    cell_state_set(j->d, j->rc == SG_APP_E_STOP ? CS_NOSTOP : CS_NONE, j->op);
+    if (j->rc == SG_APP_E_STOP && j->d == &p4_app_tor && !s_nostop_watch)
+        s_nostop_watch = lv_timer_create(nostop_poll, 500, NULL);
     refresh();
     ui_page_t *top = j->quiet ? NULL : ui_nav_top();
     char t[96], body[256];
@@ -429,7 +455,7 @@ static bool job_start(op_t op, const sg_app_desc_t *d, bool confirmed, bool quie
     }
     job_t *j = heap_caps_calloc(1, sizeof(job_t), MALLOC_CAP_SPIRAM);
     if (!j) return false;
-    *j = (job_t){ .op = op, .d = d, .confirmed = confirmed, .quiet = quiet };
+    *j = (job_t){ .op = op, .d = d, .confirmed = confirmed, .quiet = quiet, .wipes = s_wipes };
     /* the cell's state from the first refresh on: "Removing…" (the App's
      * hooks go when Remove begins), "Stopping…" while a running service of
      * a stopping App is waited for */
@@ -819,6 +845,14 @@ static void apps_build(ui_l2_t *l)
     ui_l2_action(l, 0, &ui_img_a18_sec_refresh, ui_str(S_APPS_UPDATES), soon, NULL);
     ui_l2_action(l, 1, &ui_img_a18_bag, ui_str(S_APPS_STORE), soon, NULL);
     ui_l2_action(l, 2, &ui_img_a18_settings, ui_str(S_APPS_MANAGE), manage, NULL);
+}
+
+void ui_apps_wipe(void)
+{
+    s_wipes++;                  /* a step still running reports to nobody */
+    memset(s_cells, 0, sizeof(s_cells));
+    nostop_unwatch();
+    s_ctx = NULL;
 }
 
 void ui_apps_init(void)

@@ -1440,6 +1440,16 @@ bool p4_tor_stopped(void)
 #endif
 }
 
+bool p4_tor_stop_over(void)
+{
+#if P4_TOR_LINKED
+    /* the control task's stop ends only with Tor's own "stopped" */
+    return !s_tor_started && !s_start_queued && s_stops_pending == 0;
+#else
+    return true;
+#endif
+}
+
 /* Phone 33: a caller of p4_tor_stop_wait_ms is in its loop */
 static volatile bool s_stop_waiting;
 static void (*s_stop_wait_fn)(void);

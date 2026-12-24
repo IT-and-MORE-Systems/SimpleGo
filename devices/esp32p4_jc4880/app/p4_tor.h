@@ -72,6 +72,10 @@ void p4_tor_app_set_removed(bool on);
  *  waits, no stop runs (its wipe of the region included), nothing of Tor
  *  runs (Phone 30: simplego_tor_stopped) */
 bool p4_tor_stopped(void);
+/** No stop is on its way and Tor is not started: a stop that was waited for
+ *  has ended. Unlike p4_tor_stopped() it does not ask Tor itself, so it may
+ *  be asked often and from any task. */
+bool p4_tor_stop_over(void);
 /** Phone 30 (archive 0.161.0): a stop never waits for a directory save (the
  *  save is dropped, the last complete directory stays): 0.5 to 2.7 s. After
  *  P4_TOR_STOP_LATE_MS it counts as late (logged; it goes on, and the region

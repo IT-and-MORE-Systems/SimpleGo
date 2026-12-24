@@ -37,6 +37,9 @@ typedef enum {
 
 /** The open profile's records, the Apps resumed (after the profile opened) */
 void ui_apps_load(void);
+/** The lock's teardown (LVGL task): every cell state goes, and a step that
+ *  still runs writes none into the profile opened next */
+void ui_apps_wipe(void);
 
 bool ui_app_installed(ui_app_t a);
 bool ui_app_active(ui_app_t a);         /* installed and switched on */

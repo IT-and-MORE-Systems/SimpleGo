@@ -33,6 +33,13 @@
  * or a wipe may take seconds). The queries and the registry's readers may be
  * called from any task.
  *
+ * A lock does not wait for a running step. When the step comes back from a
+ * service's start or stop or from a wipe and the profile it began in has
+ * closed, Activate and Deactivate end there (SG_APP_E_PROFILE). Remove goes
+ * on while no profile is open (the user confirmed it; what is the device's
+ * can still be done) and ends as soon as another one is open: nothing of an
+ * old step is recorded, wired or wiped in the next profile.
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -129,6 +136,9 @@ sg_app_err_t sg_apphost_install(const char *id);
 sg_app_err_t sg_apphost_set_required(const char *id, bool on);
 /** A lifecycle step runs */
 bool sg_apphost_busy(void);
+/** Counts the profiles opened. A wipe that takes long asks it between its
+ *  parts and ends when it changed: what follows would be another profile's. */
+uint32_t sg_apphost_profile(void);
 
 /* ---- conflicts (section 6) ---- */
 

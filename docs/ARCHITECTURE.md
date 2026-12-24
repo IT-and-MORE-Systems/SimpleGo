@@ -406,7 +406,7 @@ A new device keeps its app in its own folder (see `devices/template/app/`). How 
 
 ### SimpleGo Phone: App host and App payloads
 
-On the Phone, chats, lock, profiles, Settings and Dock belong to the host firmware. Optional parts are **Apps**, registered with the App host (`components/sg_apphost`, portable C) and written against `components/sg_app_sdk/include/sg_app.h`. Apps are compiled into the firmware; nothing is downloaded or loaded at run time. The host installs, activates, deactivates and removes them, checks conflicts and memory, and undoes a failed activation. An App can register a route for App payloads (`sg_app_payload.h`); limits are in [core-component.md](core-component.md).
+On the Phone, chats, lock, profiles, Settings and Dock belong to the host firmware. Optional parts are **Apps**, registered with the App host (`components/sg_apphost`, portable C) and written against `components/sg_app_sdk/include/sg_app.h`. Apps are compiled into the firmware; nothing is downloaded or loaded at run time. The host installs, activates, deactivates and removes them, checks conflicts and memory, and undoes a failed activation. A lock does not wait for a running step: Activate and Deactivate end where the profile closed, Remove finishes while the Phone stays locked and ends when a profile opens, so an old step writes and deletes nothing in the next profile. An App can register a route for App payloads (`sg_app_payload.h`); limits are in [core-component.md](core-component.md).
 
 ### Device Comparison
 

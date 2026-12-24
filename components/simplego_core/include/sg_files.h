@@ -12,6 +12,11 @@
  * cannot be decrypted, and it is removed. An SD card may keep old copies
  * of overwritten blocks: the protection is the encryption (sg_store.h).
  *
+ * No lock waits for a deletion: once the core stops
+ * (simplego_core_request_stop), every deletion ends before its next file.
+ * What it did not reach is either still listed or finished at the next
+ * unlock, never half there.
+ *
  * The vault has four areas (Photos, Notes, Files, Voice messages), each
  * a tree of folders, at most SG_FILES_DEPTH_MAX deep. Folders that
  * attachments are filed into automatically are bound to the contact's
@@ -68,7 +73,7 @@ typedef enum {
     SG_FILES_ERR_DEPTH = -7,       /* deeper than SG_FILES_DEPTH_MAX, or into itself */
     SG_FILES_ERR_AUTH = -8,        /* a stored file is damaged */
     SG_FILES_ERR_TOO_LARGE = -9,
-    SG_FILES_ERR_CANCELLED = -10,  /* the *_into reads: stop() said so */
+    SG_FILES_ERR_CANCELLED = -10,  /* the *_into reads: stop() said so; a deletion: the lock */
 } sg_files_err_t;
 
 /* The values are stored: those of addenda 4 and 5 come after the first
@@ -256,7 +261,8 @@ int sg_files_rename(uint32_t id, const char *name);
 int sg_files_move(uint32_t id, uint32_t parent);
 /** A copy (folders with what is inside): new references, no new files. */
 int sg_files_copy(uint32_t id, uint32_t parent, uint32_t *new_id);
-/** An item, or a folder with everything inside. */
+/** An item, or a folder with everything inside. SG_FILES_ERR_CANCELLED: a
+ *  lock stopped it (Phone 34); what is left is listed and complete. */
 int sg_files_delete(uint32_t id);
 
 /** The content of an item's file (free with sg_files_free). */
@@ -333,12 +339,14 @@ int sg_files_chat_preview(int slot, const char *msg_id, uint8_t **buf, size_t *l
  *  reference to the item's stored file (shown like a received one; the
  *  vault item stays when the message goes). name: what it was sent as. */
 int sg_files_chat_link_sent(int slot, const char *msg_id, uint32_t item, const char *name, uint64_t size);
-/** "Delete from this chat": the chat's reference goes, a vault copy stays. */
+/** "Delete from this chat": the chat's reference goes, a vault copy stays.
+ *  Also while a lock is on its way; a file it did not reach any more goes
+ *  at the next unlock. */
 int sg_files_chat_remove(int slot, const char *msg_id);
 /** Phone 18s: a disappearing message's time is up: its vault items (the
  *  one it was filed as and every item of the same file with the timer
  *  mark) and the chat's reference go; the file goes with its last
- *  reference. */
+ *  reference. SG_FILES_ERR_CANCELLED: a lock stopped it, ask again. */
 int sg_files_chat_expire(int slot, const char *msg_id);
 /** "Save to another folder": a new vault item for it in folder (of the
  *  file's area). */

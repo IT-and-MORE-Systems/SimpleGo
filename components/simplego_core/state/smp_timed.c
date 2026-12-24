@@ -19,6 +19,11 @@
 #if CONFIG_SIMPLEGO_FILES
 #include "sg_files.h"
 #endif
+#ifdef ESP_PLATFORM
+#include "smp_tasks.h"
+#else
+bool smp_tasks_stopping(void);      /* the host tests have their own */
+#endif
 
 #include <stdlib.h>
 #include <string.h>
@@ -229,12 +234,18 @@ int timed_run(int64_t now, timed_gone_fn gone)
             i++;
             continue;
         }
+        /* Phone 34: a lock on its way; the entry stays, the message goes
+         * after the next unlock */
+        if (smp_tasks_stopping()) break;
         int slot = e->slot;
         char id[HISTORY_MSG_ID_MAX];
         memcpy(id, e->id, sizeof(id));
         esp_err_t err = smp_history_update_by_id((uint8_t)slot, id, apply_gone, NULL);
 #if CONFIG_SIMPLEGO_FILES
-        if (sg_files_ready()) sg_files_chat_expire(slot, id);
+        if (sg_files_ready() && sg_files_chat_expire(slot, id) == SG_FILES_ERR_CANCELLED) {
+            sodium_memzero(id, sizeof(id));
+            break;
+        }
 #endif
         ESP_LOGI(TAG, "contact [%d]: a disappearing message went (%lld s after its time)%s", slot,
                  (long long)(until - e->delete_at), err == ESP_OK || err == ESP_ERR_NOT_FOUND ? "" : ", history busy");

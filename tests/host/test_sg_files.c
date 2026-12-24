@@ -92,6 +92,17 @@ int sg_profile_store_key(uint64_t id, uint8_t key[32])
     return crypto_auth_hmacsha256(key, in, sizeof(in), s_kstore);
 }
 
+/* Phone 34: a lock on its way: yes from the ask after the next n on (-1: none) */
+static int s_stop_at = -1;
+bool smp_tasks_stopping(void);
+bool smp_tasks_stopping(void)
+{
+    if (s_stop_at < 0) return false;
+    if (s_stop_at == 0) return true;
+    s_stop_at--;
+    return false;
+}
+
 static sg_note_info_t s_notes[3];
 static int s_nnotes;
 int sg_vault_list(sg_note_info_t *out, int cap)
@@ -2177,6 +2188,192 @@ static void test_destroy(void)
     CHECK(sg_store_delete(id) == 0 && dir_files(NULL, NULL) == 0, "delete: the rest removed");
 }
 
+/* a power cut with block 0 of the s_cut_at-th file destroyed and the file
+ * not yet removed: the card as it is then */
+static int s_cut_at, s_destroyed;
+static void cut_here(void)
+{
+    s_destroyed++;
+    if (s_cut_at && --s_cut_at == 0) snapshot();
+}
+
+/* every item listed opens and is whole; how many, -1 when one does not */
+static int items_whole(void)
+{
+    int n = 0;
+    for (int a = 0; a < SG_AREA_COUNT; a++) {
+        if (a == SG_AREA_NOTES) continue;
+        sg_files_node_t v[64], w[64];
+        int nt = sg_files_list((sg_area_t)a, 0, v, 64);
+        for (int i = 0; i < nt && i < 64; i++) {
+            int nk = v[i].folder ? sg_files_list((sg_area_t)a, v[i].id, w, 64) : 1;
+            for (int k = 0; k < nk && k < 64; k++) {
+                const sg_files_node_t *x = v[i].folder ? &w[k] : &v[i];
+                uint8_t *b = NULL;
+                size_t bl = 0;
+                if (sg_files_load(x->id, 1024 * 1024, &b, &bl) != 0 || bl != x->size) return -1;
+                sg_files_free(b, bl);
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+static int reopen(void)
+{
+    sg_files_close();
+    return sg_files_open();
+}
+
+/* N files of slot's contact, auto copy on: all in its folder of Files */
+static uint32_t fill_folder(int slot, int n, const uint8_t *d, size_t len)
+{
+    uint32_t folder = 0;
+    for (int i = 0; i < n; i++) {
+        char mid[16], name[24];
+        snprintf(mid, sizeof(mid), "d%d_%d", slot, i);
+        snprintf(name, sizeof(name), "File %d.dat", i);
+        uint32_t it = rcv(slot, mid, name, d, len, 0);
+        sg_files_node_t nd;
+        if (!it || sg_files_get(it, &nd) != 0) return 0;
+        folder = nd.parent;
+    }
+    return folder;
+}
+
+static void chats_gone(int slot, int n)
+{
+    for (int i = 0; i < n; i++) {
+        char mid[16];
+        snprintf(mid, sizeof(mid), "d%d_%d", slot, i);
+        sg_files_chat_remove(slot, mid);
+    }
+}
+
+static void test_delete(void)
+{
+    char msg[160];
+    static uint8_t d[4 * 4096];
+    randombytes_buf(d, sizeof(d));
+
+    /* a folder, a lock in the middle */
+    enum { N = 12 };
+    CHECK(sg_files_open() == 0, "delete: a new index");
+    uint32_t fo = fill_folder(2, N, d, 5000);
+    chats_gone(2, N);                       /* the vault holds the only reference now */
+    int full = dir_files(NULL, NULL);
+    CHECK(fo && items_whole() == N && sg_files_count_in(fo) == N, "delete: a folder of 12 files");
+    s_stop_at = 5;
+    int rc = sg_files_delete(fo);
+    int left = sg_files_count_in(fo);
+    snprintf(msg, sizeof(msg), "delete: a lock in the middle of the folder: %d of 12 left, each listed and whole", left);
+    CHECK(rc == SG_FILES_ERR_CANCELLED && left > 0 && left < N && items_whole() == left, msg);
+    CHECK(sg_files_delete(fo) == SG_FILES_ERR_CANCELLED && sg_files_count_in(fo) == left,
+          "delete: and none starts while the lock runs");
+    s_stop_at = -1;
+    int gone_f = full - dir_files(NULL, NULL);
+    CHECK(gone_f == N - left, "delete: each one that is not listed is off the card");
+    CHECK(reopen() == 0 && sg_files_count_in(fo) == left && items_whole() == left &&
+              dir_files(NULL, NULL) == full - (N - left),
+          "delete: after the unlock the same ones, no file without an entry");
+    CHECK(sg_files_delete(fo) == 0 && items_whole() == 0 && dir_files(NULL, NULL) == full - N,
+          "delete: the rest goes the second time");
+
+    /* a power cut at every file of a folder */
+    bool ok_cut = true;
+    for (int at = 1; at <= 6; at++) {
+        uint32_t fc = fill_folder(3, 6, d, 5000);
+        chats_gone(3, 6);
+        s_cut_at = at;
+        sg_store_test_destroyed = cut_here;
+        ok_cut &= fc && sg_files_delete(fc) == 0;
+        sg_store_test_destroyed = NULL;
+        sg_files_close();
+        restore();
+        ok_cut &= sg_files_open() == 0 && items_whole() >= 0;
+        int files_l = dir_files(NULL, NULL), items_l = items_whole();
+        ok_cut &= reopen() == 0 && dir_files(NULL, NULL) == files_l && items_whole() == items_l;
+        sg_files_node_t nd;
+        if (sg_files_get(fc, &nd) == 0) ok_cut &= sg_files_delete(fc) == 0;
+        ok_cut &= items_whole() == 0 && dir_files(NULL, NULL) == full - N;
+        sg_files_contact_gone(3, "x");
+    }
+    CHECK(ok_cut, "delete: a power cut between destroyed and removed, at each of six files: the index opens, "
+                  "nothing half, the folder can be deleted");
+
+    /* one item, its chat's reference, the whole contact: the same cut */
+    bool ok1 = true;
+    for (int kind = 0; kind < 3; kind++) {
+        uint32_t it = rcv(4, "one", "One.dat", d, 9000, 0);
+        if (kind == 0) sg_files_chat_remove(4, "one");
+        else sg_files_delete(it);
+        int base = dir_files(NULL, NULL);
+        s_cut_at = 1;
+        sg_store_test_destroyed = cut_here;
+        if (kind == 0) ok1 &= sg_files_delete(it) == 0;
+        else if (kind == 1) ok1 &= sg_files_chat_remove(4, "one") == 0;
+        else sg_files_contact_gone(4, "x");
+        sg_store_test_destroyed = NULL;
+        ok1 &= s_cut_at == 0 && dir_files(NULL, NULL) == base - 1;
+        sg_files_close();
+        restore();
+        sg_files_chat_t ci;
+        ok1 &= dir_files(NULL, NULL) >= base && reopen() == 0 && items_whole() == 0 && dir_files(NULL, NULL) == base - 1;
+        ok1 &= sg_files_chat_get(4, "one", &ci) != 0 || ci.state == SG_FILES_CHAT_REMOVED;
+        sg_files_contact_gone(4, "x");
+    }
+    CHECK(ok1, "delete: the cut for one item, a chat's file, a contact: gone after the next open, no file left");
+
+    /* a lock while a contact goes: its files are finished at the next open,
+     * also when that is locked again at once */
+    fill_folder(5, 6, d, 5000);
+    sg_files_node_t top[8];
+    int nt = sg_files_list(SG_AREA_FILES, 0, top, 8);
+    for (int i = 0; i < nt; i++) sg_files_delete(top[i].id);
+    int base = dir_files(NULL, NULL);
+    s_stop_at = 2;
+    sg_files_contact_gone(5, "x");
+    int mid_l = dir_files(NULL, NULL);
+    s_stop_at = 3;                          /* the two gone already are asked for again */
+    int r1 = reopen(), mid2 = dir_files(NULL, NULL);
+    s_stop_at = -1;
+    int r2 = reopen(), end_l = dir_files(NULL, NULL);
+    snprintf(msg, sizeof(msg), "delete: a contact with six files, two locks: %d, %d, %d, %d files on the card", base,
+             mid_l, mid2, end_l);
+    CHECK(r1 == 0 && r2 == 0 && mid_l == base - 2 && mid2 == base - 3 && end_l == base - 6 && items_whole() == 0, msg);
+
+    /* a copy keeps the file; a video's preview kept for the vault goes too */
+    uint32_t fx = fill_folder(6, 3, d, 5000), side = 0, cp = 0;
+    chats_gone(6, 3);
+    sg_files_node_t kids[8];
+    CHECK(sg_files_folder_new(SG_AREA_FILES, 0, "Side", &side) == 0 && sg_files_list(SG_AREA_FILES, fx, kids, 8) == 3 &&
+              sg_files_copy(kids[0].id, side, &cp) == 0 && sg_files_delete(fx) == 0 && items_whole() == 1 &&
+              sg_files_delete(side) == 0 && items_whole() == 0,
+          "delete: a folder whose file has a copy elsewhere: the copy stays whole, then goes");
+    uint32_t v1 = 0;
+    offer(7, "vid", SG_XFTP_KIND_VIDEO, "Clip.mp4", 6000);
+    download(7, "vid", "Vera", d, 6000, false);
+    sg_files_chat_t ci;
+    if (sg_files_chat_get(7, "vid", &ci) == 0) v1 = ci.item;
+    sg_files_node_t vn;
+    sg_files_chat_remove(7, "vid");
+    int pre = dir_files(NULL, NULL);
+    CHECK(v1 && sg_files_get(v1, &vn) == 0 && sg_files_delete(vn.parent) == 0 && dir_files(NULL, NULL) == pre - 2,
+          "delete: a folder with a video: its file and the preview kept for it");
+
+    /* a disappearing message, a lock on its way: asked again later */
+    uint32_t t1 = rcv(8, "tim", "Timed.dat", d, 5000, 30);
+    s_stop_at = 0;
+    CHECK(t1 && sg_files_chat_expire(8, "tim") == SG_FILES_ERR_CANCELLED && items_whole() == 1 &&
+              sg_files_chat_get(8, "tim", &ci) == 0 && ci.state == SG_FILES_CHAT_STORED,
+          "delete: a disappearing message's file, a lock: all of it still there");
+    s_stop_at = -1;
+    CHECK(sg_files_chat_expire(8, "tim") == 0 && items_whole() == 0, "delete: and gone the next time");
+    sg_files_close();
+    dir_clear();
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
@@ -2189,6 +2386,7 @@ int main(void)
     test_recover();
     test_recovered_name();
     test_destroy();
+    test_delete();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;
 }

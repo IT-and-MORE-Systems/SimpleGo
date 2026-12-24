@@ -65,6 +65,17 @@ esp_err_t smp_history_update_by_id(uint8_t slot, const char *msg_id, history_upd
     return ESP_OK;
 }
 
+/* Phone 34: a lock on its way: yes from the ask after the next n on (-1: none) */
+static int s_stop_at = -1;
+bool smp_tasks_stopping(void);
+bool smp_tasks_stopping(void)
+{
+    if (s_stop_at < 0) return false;
+    if (s_stop_at == 0) return true;
+    s_stop_at--;
+    return false;
+}
+
 /* ---- the sealed records: one blob per key ---- */
 
 static struct {
@@ -191,6 +202,20 @@ int main(void)
     int k = timed_run(0, NULL);
     CHECK(k >= 1 && removed(4, "c3") && removed(4, "c2"),
           "no clock: what was due by the last stored time goes (c2, c3)");
+
+    /* Phone 34: a lock in the middle: the rest stays noted and goes later */
+    hist_add(7, "e1", 30);
+    hist_add(7, "e2", 30);
+    timed_note(7, "e1", 30, T + 2100);
+    timed_note(7, "e2", 30, T + 2100);
+    int before = timed_count(NULL);
+    s_stop_at = 1;
+    CHECK(timed_run(T + 2200, NULL) == 1 && timed_count(NULL) == before - 1 &&
+              removed(7, "e1") + removed(7, "e2") == 1,
+          "a lock after the first of two due: one went, the other is still noted");
+    s_stop_at = -1;
+    timed_test_reset();
+    CHECK(timed_run(T + 2200, NULL) == 1 && removed(7, "e1") && removed(7, "e2"), "it goes after the next start");
 
     /* sent with a started timer, a contact deleted */
     hist_add(5, "d1", 30);

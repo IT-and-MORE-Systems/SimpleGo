@@ -63,12 +63,15 @@ static sg_app_err_t vault_wipe(void *ctx)
     sg_files_node_t *nodes = heap_caps_malloc(sizeof(sg_files_node_t) * 256, MALLOC_CAP_SPIRAM);
     if (!nodes) return SG_APP_E_FAIL;
     int gone = 0, left = 0;
-    for (int a = 0; a < SG_AREA_COUNT; a++) {
-        for (int round = 0; round < 64; round++) {
+    bool stopped = false;               /* Phone 34: a lock: what is left is listed, Remove again takes it */
+    for (int a = 0; a < SG_AREA_COUNT && !stopped; a++) {
+        for (int round = 0; round < 64 && !stopped; round++) {
             int n = sg_files_list((sg_area_t)a, 0, nodes, 256);
             if (n <= 0) break;
-            for (int i = 0; i < (n < 256 ? n : 256) && sg_apphost_profile() == profile; i++) {
-                if (sg_files_delete(nodes[i].id) == SG_FILES_OK) gone++;
+            for (int i = 0; i < (n < 256 ? n : 256) && !stopped && sg_apphost_profile() == profile; i++) {
+                int rc = sg_files_delete(nodes[i].id);
+                if (rc == SG_FILES_OK) gone++;
+                stopped = rc == SG_FILES_ERR_CANCELLED || rc == SG_FILES_ERR_CLOSED;
             }
             if (sg_apphost_profile() != profile) {
                 heap_caps_free(nodes);
@@ -79,6 +82,10 @@ static sg_app_err_t vault_wipe(void *ctx)
         if (n > 0) left += n;
     }
     heap_caps_free(nodes);
+    if (stopped) {
+        ESP_LOGI(TAG, "Vault wipe: stopped by the lock, %d top item(s) and folder(s) deleted", gone);  // log-ok: counts
+        return SG_APP_E_FAIL;
+    }
     ESP_LOGI(TAG, "Vault wiped: %d top item(s) and folder(s) deleted, %d left", gone, left);  // log-ok: counts
     /* a store that closed under the wipe lists nothing: not a confirmation */
     return left == 0 && sg_files_ready() ? SG_APP_OK : SG_APP_E_FAIL;

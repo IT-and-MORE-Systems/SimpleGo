@@ -33,6 +33,14 @@
  * name for it (the language's when it was made): that is what an older
  * firmware shows, and it reads the flag byte whole, keeping both bits.
  *
+ * Phone 34: deleting. A stored file is destroyed only once the index on
+ * the card says that it goes (state BLOB_WRITING, "remove it at the next
+ * open", which every older firmware reads the same way), so a power cut
+ * leaves either the whole file, listed, or one the next open finishes.
+ * And no lock waits for more than one file: smp_tasks_stopping() is read
+ * before each. What a stopped deletion of a folder did not reach stays
+ * listed; what is out of the index already is finished at the next open.
+ *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
@@ -47,6 +55,11 @@
 #include "sg_name.h"
 #include "smp_storage.h"
 #include "core_platform.h"
+#ifdef ESP_PLATFORM
+#include "smp_tasks.h"
+#else
+bool smp_tasks_stopping(void);      /* the host tests have their own */
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -117,6 +130,9 @@ typedef struct {
     uint8_t kind;
     uint8_t ftype;              /* sg_ftype_t (addendum 4) */
     uint8_t mark;               /* sg_files_mark_t */
+    bool doomed;                /* Phone 34, RAM only: it goes (saved as BLOB_WRITING); destroyed
+                                 * after the save, once refs is 0 */
+    uint16_t going;             /* the same: references a folder's deletion takes */
 } blob_t;
 
 typedef struct {
@@ -397,7 +413,7 @@ static void serialise(const idx_t *x, wbuf_t *w)
         put_le(w, b->id, 8);
         put_le(w, b->size, 8);
         put_le(w, b->refs, 2);
-        put_le(w, b->state, 1);
+        put_le(w, b->doomed ? BLOB_WRITING : b->state, 1);
         put_le(w, b->kind, 1);
         put_le(w, b->ftype, 1);
         put_le(w, b->mark, 1);
@@ -1080,7 +1096,7 @@ static int led_save(void)
     uint32_t count = 0;
     for (uint32_t i = 0; i < s_x->nblobs; i++) {
         const blob_t *b = &s_x->blobs[i];
-        if (b->state != BLOB_OK) continue;
+        if (b->state != BLOB_OK || b->doomed) continue;
         use_t key = { .blob = b->id };
         /* the first use of it (items sort first) */
         uint32_t lo = 0, hi = nu;
@@ -1185,22 +1201,54 @@ static void blob_remove_at(uint32_t i)
     memset(&s_x->blobs[--s_x->nblobs], 0, sizeof(blob_t));
 }
 
-/* one reference less; the file goes with the last (the index is saved
- * by the caller) */
+/* one reference less; with the last the file is doomed: idx_commit()
+ * destroys it after the index is saved */
 static void blob_unref(uint64_t id)
 {
     if (!id) return;
     for (uint32_t i = 0; i < s_x->nblobs; i++) {
         blob_t *b = &s_x->blobs[i];
         if (b->id != id) continue;
-        if (b->refs > 1) {
-            b->refs--;
-            return;
-        }
-        sg_store_delete(b->id);
-        blob_remove_at(i);
+        if (b->refs) b->refs--;
+        if (!b->refs) b->doomed = true;
         return;
     }
+}
+
+/* the doomed files nothing refers to any more, one by one; a lock on its
+ * way ends it before the next (the next open goes on); asked: the caller
+ * has just looked for one. The index on the card lists them as going.
+ * Moves entries of the blob array. */
+static void purge(bool asked)
+{
+    for (uint32_t i = 0; i < s_x->nblobs;) {
+        const blob_t *b = &s_x->blobs[i];
+        if (!b->doomed || b->refs) {
+            i++;
+            continue;
+        }
+        if (!asked && smp_tasks_stopping()) return;
+        asked = false;
+        sg_store_delete(b->id);
+        blob_remove_at(i);
+    }
+}
+
+/* the index saved, then the files that went from it destroyed */
+static int idx_commit(void)
+{
+    int rc = idx_save();
+    if (rc == SG_FILES_OK) purge(false);
+    return rc;
+}
+
+/* a file whose entry never reached the card */
+static void blob_undo(uint64_t id)
+{
+    blob_t *b = blob_find(id);
+    if (!b) return;
+    sg_store_delete(id);
+    blob_remove_at((uint32_t)(b - s_x->blobs));
 }
 
 static void blob_ref(uint64_t id)
@@ -1267,6 +1315,28 @@ static void to_pub(const node_t *n, sg_files_node_t *o)
 
 static uint32_t contact_folder(uint8_t area, int slot, const char *name);
 static void node_remove(uint32_t id);
+
+/* what refers to a file that went: its items go, a chat's entry becomes
+ * "removed" (the caller saves) */
+static void uses_drop(uint64_t id)
+{
+    for (uint32_t i = 0; i < s_x->nnodes;) {
+        if (s_x->nodes[i].folder || s_x->nodes[i].blob != id) {
+            i++;
+            continue;
+        }
+        uint32_t item = s_x->nodes[i].id;
+        s_x->nodes[i].blob = 0;             /* its reference is dropped with the file */
+        node_remove(item);
+    }
+    for (uint32_t i = 0; i < s_x->nrefs; i++) {
+        cref_t *c = &s_x->refs[i];
+        if (c->preview == id) c->preview = 0;
+        if (c->blob != id && c->descr != id) continue;
+        c->blob = c->descr = 0;
+        c->state = SG_FILES_CHAT_REMOVED;
+    }
+}
 
 static void migrate_notes(void)
 {
@@ -1349,17 +1419,20 @@ int sg_files_open(void)
          * leaves nothing on the card */
         dirty = s_x->nnodes > 0;
     }
-    /* files a lock or a power cut left half-written */
-    for (uint32_t i = 0; i < s_x->nblobs;) {
-        if (s_x->blobs[i].state == BLOB_WRITING) {
-            sg_store_delete(s_x->blobs[i].id);
-            blob_remove_at(i);
-            dirty = true;
-        } else {
-            i++;
-        }
+    /* files a lock or a power cut left half-written, or half-deleted
+     * (Phone 34: with what still refers to them) */
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        blob_t *b = &s_x->blobs[i];
+        if (b->state != BLOB_WRITING) continue;
+        if (b->refs) uses_drop(b->id);
+        b->refs = 0;
+        b->doomed = true;
+        dirty = true;
     }
-    if (dirty) idx_save();
+    if (dirty) {
+        purge(false);
+        idx_save();
+    }
     mx_give();
     return SG_FILES_OK;
 }
@@ -1826,12 +1899,9 @@ static sg_files_clean_t clean_blob(uint64_t old)
                     s_x->refs[i].size = len;
                 }
             }
-            uint32_t at = (uint32_t)(ob - s_x->blobs);
-            blob_remove_at(at);
-            if (idx_save() == SG_FILES_OK) {
-                sg_store_delete(old);
-                res = SG_CLEAN_DONE;
-            }
+            ob->refs = 0;
+            ob->doomed = true;
+            if (idx_commit() == SG_FILES_OK) res = SG_CLEAN_DONE;
         } else {
             if (nb) blob_remove_at((uint32_t)(nb - s_x->blobs));
             sg_store_delete(nid);
@@ -2412,10 +2482,12 @@ static void node_remove(uint32_t id)
     }
 }
 
-static void delete_locked(uint32_t id)
+/* a node and everything inside it; destroy: each file at once, and a lock
+ * on its way ends it before the next one (false) */
+static bool tree_remove(uint32_t id, bool destroy)
 {
     node_t *n = node_find(id);
-    if (!n) return;
+    if (!n) return true;
     if (n->folder) {
         for (;;) {
             uint32_t child = 0;
@@ -2423,19 +2495,76 @@ static void delete_locked(uint32_t id)
                 if (s_x->nodes[i].parent == id) child = s_x->nodes[i].id;
             }
             if (!child) break;
-            delete_locked(child);
+            if (!tree_remove(child, destroy)) return false;
         }
     }
+    if (destroy && smp_tasks_stopping()) return false;
     node_remove(id);
+    if (destroy) purge(true);
+    return true;
+}
+
+static void delete_locked(uint32_t id)
+{
+    tree_remove(id, false);
+}
+
+/* counts the references that go with a node and everything inside it (as
+ * node_remove drops them) */
+static void tree_going(uint32_t id)
+{
+    for (uint32_t i = 0; i < s_x->nnodes; i++) {
+        if (s_x->nodes[i].parent == id) tree_going(s_x->nodes[i].id);
+    }
+    const node_t *n = node_find(id);
+    if (!n || n->folder) return;
+    blob_t *b = blob_find(n->blob);
+    if (b) b->going++;
+    for (uint32_t k = 0; k < s_x->nrefs; k++) {
+        const cref_t *r = &s_x->refs[k];
+        if (r->item != id || r->state != SG_FILES_CHAT_REMOVED) continue;
+        b = blob_find(r->preview);
+        if (b) b->going++;
+    }
+}
+
+/* A folder: the index first says which files go, then each goes with its
+ * item, then the index is saved without them: two saves for any number of
+ * files. Stopped in between, the rest keeps its items. */
+static int folder_delete(uint32_t id)
+{
+    uint32_t files = 0;
+    tree_going(id);
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        blob_t *b = &s_x->blobs[i];
+        if (b->going && b->going >= b->refs) {
+            b->doomed = true;
+            files++;
+        }
+        b->going = 0;
+    }
+    int rc = files ? idx_save() : SG_FILES_OK;
+    bool all = rc == SG_FILES_OK && tree_remove(id, true);
+    for (uint32_t i = 0; i < s_x->nblobs; i++) {
+        if (s_x->blobs[i].refs) s_x->blobs[i].doomed = false;
+    }
+    if (rc != SG_FILES_OK) return rc;
+    rc = idx_save();
+    return all ? rc : SG_FILES_ERR_CANCELLED;
 }
 
 int sg_files_delete(uint32_t id)
 {
     if (!enter()) return SG_FILES_ERR_CLOSED;
     int rc = SG_FILES_ERR_NOT_FOUND;
-    if (node_find(id)) {
-        delete_locked(id);
-        rc = idx_save();
+    const node_t *n = node_find(id);
+    if (n && smp_tasks_stopping()) {
+        rc = SG_FILES_ERR_CANCELLED;
+    } else if (n && n->folder) {
+        rc = folder_delete(id);
+    } else if (n) {
+        node_remove(id);
+        rc = idx_commit();
     }
     mx_give();
     return rc;
@@ -2680,7 +2809,11 @@ int sg_files_chat_offer(int slot, const char *msg_id, const sg_xftp_rx_info_t *i
         c->descr = d;
         c->preview = p;
         rc = idx_save();
-        if (rc != SG_FILES_OK) cref_drop(c);
+        if (rc != SG_FILES_OK) {
+            cref_drop(c);
+            blob_undo(d);
+            blob_undo(p);
+        }
     }
     mx_give();
     return rc;
@@ -2835,7 +2968,7 @@ int sg_files_chat_remove(int slot, const char *msg_id)
         }
         c->blob = c->descr = 0;
         c->state = SG_FILES_CHAT_REMOVED;
-        rc = idx_save();
+        rc = idx_commit();
     }
     mx_give();
     return rc;
@@ -2843,8 +2976,9 @@ int sg_files_chat_remove(int slot, const char *msg_id)
 
 /* Phone 18s: a disappearing message's time is up. Its vault items go
  * (the one it was filed as, and every item of the same stored file that
- * carries the timer mark), then the chat's reference: the stored file is
- * destroyed and removed with its last reference. */
+ * carries the timer mark), then the chat's reference: the stored file
+ * goes with its last reference. Stopped by a lock: SG_FILES_ERR_CANCELLED,
+ * the chat's reference is still there and the caller asks again. */
 int sg_files_chat_expire(int slot, const char *msg_id)
 {
     if (!enter()) return SG_FILES_ERR_CLOSED;
@@ -2866,6 +3000,7 @@ int sg_files_chat_expire(int slot, const char *msg_id)
     int rc = SG_FILES_OK;
     for (int i = 0; i < n; i++) {
         int r = sg_files_delete(ids[i]);
+        if (r == SG_FILES_ERR_CANCELLED) return r;
         if (r != SG_FILES_OK && r != SG_FILES_ERR_NOT_FOUND) rc = r;
     }
     int r = sg_files_chat_remove(slot, msg_id);
@@ -2972,7 +3107,7 @@ void sg_files_contact_gone(int slot, const char *last_name)
             if (name_ok(last_name)) copy_name(n->name, last_name);
         }
     }
-    idx_save();
+    idx_commit();
     mx_give();
 }
 
@@ -3110,14 +3245,12 @@ static int dl_commit(void *ctx)
             node_t *n = folder ? item_add(c, folder) : NULL;
             if (n) c->item = n->id;
         }
-        rc = idx_save() == SG_FILES_OK ? 0 : -1;
+        rc = idx_commit() == SG_FILES_OK ? 0 : -1;
         dl->committed = rc == 0;
     } else if (b) {
         /* the chat's entry went meanwhile (the contact was deleted) */
-        uint32_t i = (uint32_t)(b - s_x->blobs);
-        sg_store_delete(b->id);
-        blob_remove_at(i);
-        idx_save();
+        b->doomed = true;
+        idx_commit();
     }
     mx_give();
     return rc;
@@ -3493,7 +3626,7 @@ int sg_files_test_lose(int n)
         gone++;
         i = 0;
     }
-    int rc = gone ? idx_save() : SG_FILES_OK;
+    int rc = gone ? idx_commit() : SG_FILES_OK;
     mx_give();
     return rc == SG_FILES_OK ? gone : rc;
 }

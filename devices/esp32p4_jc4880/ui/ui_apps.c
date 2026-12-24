@@ -389,7 +389,9 @@ static void job_done(void *arg)
     if (j->rc == SG_APP_E_STOP && j->d == &p4_app_tor && !s_nostop_watch)
         s_nostop_watch = lv_timer_create(nostop_poll, 500, NULL);
     refresh();
-    ui_page_t *top = j->quiet ? NULL : ui_nav_top();
+    /* Phone 34: a lock ends a step at once, before its profile closes: its
+     * result is not shown over the calculator (a Standby's waits below it) */
+    ui_page_t *top = j->quiet || !(ui_lock_is_open() || ui_lock_standby_on()) ? NULL : ui_nav_top();
     char t[96], body[256];
     if (top) {
         switch (j->rc) {

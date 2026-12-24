@@ -16,7 +16,7 @@
  *  Name         a folder's or file's name with the keyboard
  *
  * The index is in RAM: lists are read on the LVGL task. Changes write it
- * to the card and deleting overwrites files: they run on the UI worker.
+ * to the card and deleting destroys files: they run on the UI worker.
  * Pictures come from the file service (p4_files.h), decoded only while
  * their cells are near the screen. Names are never logged.
  *
@@ -1000,6 +1000,7 @@ static void op_run(void *arg)
     o->rc = 0;
     switch (o->kind) {
     case OP_DELETE:
+        /* Phone 34: a lock ends it before the next file (SG_FILES_ERR_CANCELLED) */
         for (int i = 0; i < o->n && !o->rc; i++) o->rc = sg_files_delete(o->ids[i]);
         break;
     case OP_MOVE:

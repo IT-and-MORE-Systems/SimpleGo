@@ -60,6 +60,7 @@ The Phone has its own touch interface in English and German, with an on-screen k
 - Every sent file keeps a send record: cleaned or not, and what the sent copy contained
 - Long file names are kept (up to 191 bytes, longer ones are shortened and keep the extension)
 - **Recovery of lost files:** after a damaged file index, and on request in Settings, the Phone brings files back into a folder "Recovered". It cannot recover files whose ledger entry is missing or unreadable, damaged file contents, or deleted messages.
+- Deleting a file destroys its first block and removes it; the rest can no longer be decrypted. An SD card may keep old copies of overwritten blocks, so the real protection is the encryption.
 - Pictures can be viewed. Voice, audio and video playback and opening documents are not built yet.
 
 **Spaces, Dock and Apps**
@@ -72,6 +73,7 @@ The Phone has its own touch interface in English and German, with an on-screen k
 - The lock screen can be a working calculator: your own calculation opens the messenger, any other one just shows its result
 - Separate profiles, each opened by its own calculation
 - Automatic lock, standby and a deactivated state that stops Wi-Fi and wipes keys; the clipboard is wiped on lock
+- A lock does not wait for a deletion: it stops before the next file, and what is left stays encrypted and listed
 - Limits: the Phone build does not encrypt NVS (Vault Mode is not set up for it) and has no secure boot or flash encryption. Someone who takes the device and reads its flash can try calculations offline. Read [profiles and keys](docs/security/profiles-and-keys.md) before you rely on the lock.
 
 **Not on the Phone:** groups, calls, notifications and sounds, camera or QR scanning.

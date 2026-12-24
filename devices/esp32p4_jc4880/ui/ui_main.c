@@ -43,9 +43,11 @@ static const char *TAG = "UI";
 #define NVS_TZ_ZONE     "tz_zone"       /* its name: the list marks it */
 #define BRIGHT_DEFAULT  80
 #define WORK_QUEUE_LEN  24
+#define NET_QUEUE_LEN   40              /* every listed relay at once, and a few more */
 /* Phone 19y: the calculation check of Settings (Argon2id) uses 7,496 bytes
  * here; sized for that plus 25 % */
 #define WORK_STACK      9728
+#define NET_STACK       8192            /* PSRAM: these jobs write no flash */
 
 static void tz_load(void);
 static void link_start(void);
@@ -278,14 +280,17 @@ typedef struct {
     void *arg;
 } work_t;
 
-static QueueHandle_t s_work;
+/* Phone 34: jobs that wait for the network have a queue and a task of their
+ * own. Over Tor one relay check can take many seconds, and a Vault page
+ * must not wait for a row of them. */
+static QueueHandle_t s_work, s_net;
 
 static void work_task(void *arg)
 {
-    (void)arg;
+    QueueHandle_t q = arg;
     work_t w;
     for (;;) {
-        if (xQueueReceive(s_work, &w, portMAX_DELAY) != pdTRUE) continue;
+        if (xQueueReceive(q, &w, portMAX_DELAY) != pdTRUE) continue;
         if (w.fn) w.fn(w.arg);
         if (w.done) {
             lvgl_port_lock(0);
@@ -299,7 +304,14 @@ void ui_work_start(void)
 {
     if (s_work) return;
     s_work = xQueueCreate(WORK_QUEUE_LEN, sizeof(work_t));
-    xTaskCreatePinnedToCore(work_task, "ui_work", WORK_STACK, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(work_task, "ui_work", WORK_STACK, s_work, 3, NULL, 0);
+    QueueHandle_t net = xQueueCreate(NET_QUEUE_LEN, sizeof(work_t));
+    if (net && xTaskCreatePinnedToCoreWithCaps(work_task, "ui_net", NET_STACK, net, 3, NULL, 0, MALLOC_CAP_SPIRAM) ==
+                   pdPASS) {
+        s_net = net;
+    } else if (net) {
+        vQueueDelete(net);              /* ui_work_net() uses the one worker */
+    }
 }
 
 static void quiesce_run(void *arg)
@@ -308,14 +320,20 @@ static void quiesce_run(void *arg)
     xSemaphoreGive((SemaphoreHandle_t)arg);
 }
 
-void ui_work_quiesce(void)
+static void quiesce(QueueHandle_t q)
 {
-    if (!s_work) return;
+    if (!q) return;
     SemaphoreHandle_t sem = xSemaphoreCreateBinary();
     if (!sem) return;
     work_t w = { quiesce_run, NULL, sem };
-    if (xQueueSend(s_work, &w, portMAX_DELAY) == pdTRUE) xSemaphoreTake(sem, portMAX_DELAY);
+    if (xQueueSend(q, &w, portMAX_DELAY) == pdTRUE) xSemaphoreTake(sem, portMAX_DELAY);
     vSemaphoreDelete(sem);
+}
+
+void ui_work_quiesce(void)
+{
+    quiesce(s_net);
+    quiesce(s_work);
 }
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -381,6 +399,13 @@ bool ui_work(ui_work_fn_t fn, ui_work_fn_t done, void *arg)
     if (!s_work) return false;
     work_t w = { fn, done, arg };
     return xQueueSend(s_work, &w, 0) == pdTRUE;
+}
+
+bool ui_work_net(ui_work_fn_t fn, ui_work_fn_t done, void *arg)
+{
+    if (!s_net) return ui_work(fn, done, arg);
+    work_t w = { fn, done, arg };
+    return xQueueSend(s_net, &w, 0) == pdTRUE;
 }
 
 /* ======================================================================

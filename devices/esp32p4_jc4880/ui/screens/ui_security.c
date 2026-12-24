@@ -47,7 +47,6 @@ static const char *TAG = "UI_SEC";
 #define C_WARN          0xF2A23A
 #define PAINT_MS        500             /* the pages poll Tor twice a second */
 #define RELAYS_FRESH_US (30LL * 1000 * 1000)    /* loaded and probed again */
-#define PROBE_MS        4000
 #define C_DOT_GREY      0x6E6E75
 
 enum { T_TOR = 0, T_RELAYS, T_LOCK, T_EMG, T_CONTACTS, T_FILES, T_DEVICE, T_LEVEL, T_N };
@@ -168,7 +167,7 @@ static void probe_next(int idx);
 static void probe_run(void *arg)
 {
     probe_t *pr = arg;
-    pr->result = simplego_core_probe_relay(pr->host, pr->port, pr->key_hash, PROBE_MS);
+    pr->result = simplego_core_probe_relay(pr->host, pr->port, pr->key_hash, ui_relay_probe_ms());
 }
 
 static void probe_done(void *arg)
@@ -202,7 +201,7 @@ static void probe_next(int idx)
     memcpy(pr->key_hash, file ? f->key_hash : r->key_hash, sizeof(pr->key_hash));
     pr->gen = s_relays_gen;
     pr->idx = idx;
-    if (!ui_work(probe_run, probe_done, pr)) lv_free(pr);
+    if (!ui_work_net(probe_run, probe_done, pr)) lv_free(pr);
 }
 
 static void load_run(void *arg)

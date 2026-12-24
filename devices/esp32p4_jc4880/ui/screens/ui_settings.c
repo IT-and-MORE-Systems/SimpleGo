@@ -37,6 +37,7 @@
 #include <sys/stat.h>
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "sg_transport.h"
 #include "esp_app_desc.h"
 #include "esp_vfs_fat.h"
 #include "esp_idf_version.h"
@@ -45,6 +46,7 @@ static const char *TAG = "UI_SET";
 
 #define RELAY_MAX           32      /* the core keeps at most 32 relays */
 #define RELAY_PROBE_MS      4000
+#define RELAY_PROBE_TOR_MS  20000   /* measured on the device: 2.1 to 6.3 s, one 20 s and more */
 #define RELAY_FRESH_US      (60LL * 1000 * 1000)
 #define SD_BASE             "/sdcard"
 #define HISTORY_DIR         "/sdcard/simplego/msgs"
@@ -104,10 +106,15 @@ typedef struct {
     sg_probe_result_t result;
 } probe_t;
 
+uint32_t ui_relay_probe_ms(void)
+{
+    return simplego_core_transport_mode() == SG_TRANSPORT_TOR_STRICT ? RELAY_PROBE_TOR_MS : RELAY_PROBE_MS;
+}
+
 static void probe_run(void *arg)
 {
     probe_t *pr = arg;
-    pr->result = simplego_core_probe_relay(pr->host, pr->port, pr->key_hash, RELAY_PROBE_MS);
+    pr->result = simplego_core_probe_relay(pr->host, pr->port, pr->key_hash, ui_relay_probe_ms());
 }
 
 static void relays_repaint(void);
@@ -162,7 +169,7 @@ static void relays_check(bool force)
         snprintf(pr->host, sizeof(pr->host), "%s", s->host);
         pr->port = s->port ? s->port : 5223;
         memcpy(pr->key_hash, s->key_hash, sizeof(pr->key_hash));
-        if (!ui_work(probe_run, probe_done, pr)) {
+        if (!ui_work_net(probe_run, probe_done, pr)) {
             lv_free(pr);
             break;
         }

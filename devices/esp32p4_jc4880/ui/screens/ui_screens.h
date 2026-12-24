@@ -350,7 +350,7 @@ void ui_conv_bcache_view(void);
 /** Set text in the first of fonts (n, largest first) it fits w px in */
 void ui_calc_label_fit(lv_obj_t *l, const char *text, int w, const lv_font_t *const *fonts, int n);
 
-/* ---- worker task for blocking calls (scan, relay probe, SD) ---- */
+/* ---- worker task for blocking calls (scan, SD) ---- */
 
 typedef void (*ui_work_fn_t)(void *arg);
 
@@ -358,9 +358,18 @@ typedef void (*ui_work_fn_t)(void *arg);
  *  the lock). False if the queue is full. */
 bool ui_work(ui_work_fn_t fn, ui_work_fn_t done, void *arg);
 
+/** The same for a job that waits for the network (a relay check): on a task
+ *  of its own, so nothing else waits for it. Its stack lies in PSRAM: fn
+ *  writes no flash (no NVS). */
+bool ui_work_net(ui_work_fn_t fn, ui_work_fn_t done, void *arg);
+
+/** How long a relay check waits: DIRECT 4 s, over Tor longer (the first
+ *  connection to an onion host needs its descriptor and new circuits). */
+uint32_t ui_relay_probe_ms(void);
+
 void ui_work_start(void);
-/** Block until every job queued so far has run (done steps included);
- *  the worker's free stack is wiped. Not on the LVGL task. */
+/** Block until every job queued so far has run, the network's too (done
+ *  steps included); the workers' free stacks are wiped. Not on the LVGL task. */
 void ui_work_quiesce(void);
 /** The lock: state kept outside the pages (the emergency calculation
  *  between two pages, relay and storage results) zeroed. LVGL task. */

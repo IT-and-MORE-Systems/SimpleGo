@@ -328,7 +328,7 @@ static void stacks_report(void)
 #else
     /* without the trace facility: the tasks known by name */
     static const char *const names[] = {
-        "main", "taskLVGL", "p4_events", "ui_work", "ui_test", "net_task", "smp_net", "smp_app",
+        "main", "taskLVGL", "p4_events", "ui_work", "ui_net", "ui_test", "net_task", "smp_net", "smp_app",
         "pq_crypto", "tiT", "wifi", "esp_timer", "sys_evt", "p4_memwatch", "IDLE0", "IDLE1",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {

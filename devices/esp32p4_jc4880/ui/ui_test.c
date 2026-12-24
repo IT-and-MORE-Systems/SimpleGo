@@ -853,7 +853,7 @@ static void mem(void)
              (unsigned)(g.peak / 1024), (unsigned long)g.zeroed_kb, (unsigned long)g.zero_ms,
              (unsigned long)g.handed_back);
     /* stack never used so far by the tasks that build and draw pages */
-    static const char *const tasks[] = { "taskLVGL", "p4_events", "ui_work", "ui_test", "ui_zero" };
+    static const char *const tasks[] = { "taskLVGL", "p4_events", "ui_work", "ui_net", "ui_test", "ui_zero" };
     for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
         TaskHandle_t t = xTaskGetHandle(tasks[i]);
         if (t) ESP_LOGI(TAG, "MEM: %s stack: %u bytes never used", tasks[i], (unsigned)uxTaskGetStackHighWaterMark(t));

@@ -141,6 +141,7 @@ sl_err_t sl_decrypt(const sl_link_t *link,
 
 typedef struct {
     const char    *host;                    /* the queue's server */
+    const char    *onion;                   /* its onion host, NULL if none */
     uint16_t       port;
     const uint8_t *key_hash;                /* 32 */
     const uint8_t *snd_id;                  /* queue sender id */
@@ -167,10 +168,11 @@ sl_err_t sl_encode_invitation(const sl_own_inv_t *in, uint8_t link_key[SL_KEY_LE
 
 /**
  * Format a one-time invitation link:
- *   https://<host>/i#<linkId>/<linkKey>?[p=<port>&]c=<keyHash>
- * (p only if the port is not 5223). Returns the length, or -1.
+ *   https://<host>/i#<linkId>/<linkKey>?[h=<onion>&][p=<port>&]c=<keyHash>
+ * (h only with an onion host, p only if the port is not 5223). Returns the
+ * length, or -1.
  */
-int sl_format_invitation(const char *host, uint16_t port, const uint8_t key_hash[32],
+int sl_format_invitation(const char *host, const char *onion, uint16_t port, const uint8_t key_hash[32],
                          const uint8_t link_id[SL_LINK_ID_LEN],
                          const uint8_t link_key[SL_KEY_LEN], char *out, size_t cap);
 
@@ -179,10 +181,11 @@ int sl_format_invitation(const char *host, uint16_t port, const uint8_t key_hash
  * contact request (AgentInvitation) to an address:
  *   simplex:/invitation#/?v=6-8&smp=<queue>&e2e=<v=3&x3dh=k1,k2>
  *   queue = smp://keyHash@host:port/senderId#/?v=1-4&dh=<key>&q=m&k=s
+ *           [&srv=<onion>]
  * Keys and ids base64url with padding, both parameters query-escaped.
  * Returns the length, or -1 if it does not fit.
  */
-int sl_format_invitation_uri(const char *host, uint16_t port,
+int sl_format_invitation_uri(const char *host, const char *onion, uint16_t port,
                              const uint8_t *key_hash, size_t key_hash_len,
                              const uint8_t *snd_id, size_t snd_id_len,
                              const uint8_t dh_public[32],

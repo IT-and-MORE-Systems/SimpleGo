@@ -20,6 +20,8 @@
 #include "smp_chat.h"
 #include "zstd.h"
 
+#define ONION_HOST "abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefgh.onion"
+
 static int g_fail = 0;
 
 #define CHECK(cond, name) do { \
@@ -331,15 +333,47 @@ int main(void)
     CHECK(sl_encode_invitation(&in, lk, ef, eu, g_work, sizeof(g_work)) == SL_OK, "own invitation encoded");
     memcpy(ef0, ef, sizeof(ef)); memcpy(eu0, eu, sizeof(eu));
     char link[300];
-    int n = sl_format_invitation("smp.simplego.dev", 5223, kh, link_id, lk, link, sizeof(link));
+    int n = sl_format_invitation("smp.simplego.dev", NULL, 5223, kh, link_id, lk, link, sizeof(link));
     CHECK(n > 0 && strncmp(link, "https://smp.simplego.dev/i#", 27) == 0 && !strstr(link, "p=") && strstr(link, "?c="),
           "own invitation link formatted (no port for 5223)");
     {
         char l2[300];
-        CHECK(sl_format_invitation("smp.simplego.dev", 443, kh, link_id, lk, l2, sizeof(l2)) > 0 && strstr(l2, "?p=443&c="),
+        CHECK(sl_format_invitation("smp.simplego.dev", NULL, 443, kh, link_id, lk, l2, sizeof(l2)) > 0 && strstr(l2, "?p=443&c="),
               "own invitation link with another port");
-        CHECK(sl_format_invitation("smp.simplego.dev", 5223, kh, link_id, lk, l2, 40) == -1 && l2[0] == '\0',
+        CHECK(sl_format_invitation("smp.simplego.dev", NULL, 5223, kh, link_id, lk, l2, 40) == -1 && l2[0] == '\0',
               "link format refuses a small buffer");
+        /* Phone 34: the relay's onion host */
+        CHECK(sl_format_invitation("smp.simplego.dev", ONION_HOST, 5223, kh, link_id, lk, l2, sizeof(l2)) > 0 &&
+              strstr(l2, "?h=" ONION_HOST "&c=") && strncmp(l2, "https://smp.simplego.dev/i#", 27) == 0,
+              "own invitation link with two hosts");
+        sl_link_t t;
+        CHECK(parse(l2, &t) == SL_OK && t.n_hosts == 2 && strcmp(t.hosts[0], "smp.simplego.dev") == 0 &&
+              strcmp(t.hosts[1], ONION_HOST) == 0 && t.port == 5223 && memcmp(t.key_hash, kh, 32) == 0,
+              "own invitation link with two hosts: read back");
+        CHECK(sl_format_invitation("smp.simplego.dev", ONION_HOST, 443, kh, link_id, lk, l2, sizeof(l2)) > 0 &&
+              strstr(l2, "?h=" ONION_HOST "&p=443&c=") && parse(l2, &t) == SL_OK && t.port == 443,
+              "own invitation link with two hosts and another port");
+        /* the longest one the QR event takes (255 characters) */
+        CHECK(sl_format_invitation("smp1.simplexonflux.com", ONION_HOST, 65535, kh, link_id, lk, l2, 256) > 0,
+              "own invitation link of every preset relay fits the event");
+        /* the link data of two hosts */
+        sl_own_inv_t in2 = in;
+        uint8_t lk2[32];
+        sl_data_t d2;
+        in2.onion = ONION_HOST;
+        CHECK(sl_encode_invitation(&in2, lk2, ef, eu, g_work, sizeof(g_work)) == SL_OK &&
+              sl_format_invitation("smp.simplego.dev", ONION_HOST, 5223, kh, link_id, lk2, l2, sizeof(l2)) > 0 &&
+              parse(l2, &t) == SL_OK &&
+              sl_decrypt(&t, snd_id, 24, ef, sizeof(ef), eu, sizeof(eu), g_work, sizeof(g_work), &d2) == SL_OK &&
+              memcmp(d2.q_dh_public, dh, 32) == 0 && d2.q_mode == 'M',
+              "own invitation with two hosts: link data verified");
+        /* the same link by its public host only: the queue lists that host */
+        CHECK(sl_format_invitation("smp.simplego.dev", NULL, 5223, kh, link_id, lk2, l2, sizeof(l2)) > 0 &&
+              parse(l2, &t) == SL_OK &&
+              sl_decrypt(&t, snd_id, 24, ef, sizeof(ef), eu, sizeof(eu), g_work, sizeof(g_work), &d2) == SL_OK,
+              "link data with two hosts behind a link with one");
+        sl_encode_invitation(&in, lk, ef, eu, g_work, sizeof(g_work));
+        memcpy(ef0, ef, sizeof(ef)); memcpy(eu0, eu, sizeof(eu));
     }
     sl_data_t d;
     CHECK(parse(link, &l) == SL_OK && l.type == 'i' && memcmp(l.link_id, link_id, 24) == 0 &&
@@ -528,11 +562,19 @@ int main(void)
             "&e2e=v%3D3%26x3dh%3DMEIwBQYDK2VvAzkAmKuSYeQ_m0SixPDS8Wq8VBaTS1cW-Lp0n0h4Diu-kUpR-qXx4SDJ32YGEFoGFGSbGPry5Ychr6U%3D"
             "%2CMEIwBQYDK2VvAzkAmKuSYeQ_m0SixPDS8Wq8VBaTS1cW-Lp0n0h4Diu-kUpR-qXx4SDJ32YGEFoGFGSbGPry5Ychr6U%3D";
         char uri[1024];
-        int n = sl_format_invitation_uri("smp.simplex.im", 5223, kh, khl, sid, sidl, dhs + 12,
+        int n = sl_format_invitation_uri("smp.simplex.im", NULL, 5223, kh, khl, sid, sidl, dhs + 12,
                                          x448 + 12, x448 + 12, uri, sizeof(uri));
         CHECK(khl == 4 && sidl == 4 && dhl == 44 && xl == 68 && n == (int)strlen(want) &&
               strcmp(uri, want) == 0, "full invitation URI matches upstream connectionRequest1");
-        CHECK(sl_format_invitation_uri("smp.simplex.im", 5223, kh, khl, sid, sidl, dhs + 12,
+        /* Phone 34: two hosts, upstream queue1Uri with "&srv=" (an SMPServer
+         * of several hosts for client versions from 1) */
+        char two[1024], wtwo[1024];
+        const char *cut = strstr(want, "&e2e=");
+        snprintf(wtwo, sizeof(wtwo), "%.*s%%26srv%%3D%s%s", (int)(cut - want), want, ONION_HOST, cut);
+        CHECK(sl_format_invitation_uri("smp.simplex.im", ONION_HOST, 5223, kh, khl, sid, sidl, dhs + 12,
+                                       x448 + 12, x448 + 12, two, sizeof(two)) == (int)strlen(wtwo) &&
+              strcmp(two, wtwo) == 0, "full invitation URI with an onion host: \"srv=\" behind the queue's query");
+        CHECK(sl_format_invitation_uri("smp.simplex.im", NULL, 5223, kh, khl, sid, sidl, dhs + 12,
                                        x448 + 12, x448 + 12, uri, 100) == -1 && uri[0] == '\0',
               "full invitation URI: too small a buffer refused");
     }

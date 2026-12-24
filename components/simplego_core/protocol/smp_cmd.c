@@ -409,13 +409,15 @@ int smp_cmd_priv_header_empty(uint8_t *out, size_t cap) {
 }
 
 int smp_cmd_queue_info(uint8_t *out, size_t cap,
-                       const char *host, int port, const uint8_t key_hash[32],
+                       const char *host, const char *onion, int port,
+                       const uint8_t key_hash[32],
                        const uint8_t *snd_id, uint8_t snd_id_len,
                        const uint8_t dh_x25519[32], bool sender_can_secure) {
     if (!out || !host || !key_hash || !snd_id || snd_id_len == 0 ||
         snd_id_len > SMP_QUEUE_ID_MAX || !dh_x25519 || port <= 0 || port > 65535) return -1;
     size_t host_len = strlen(host);
-    if (host_len == 0 || host_len > 255) return -1;
+    size_t onion_len = onion ? strlen(onion) : 0;
+    if (host_len == 0 || host_len > 255 || onion_len > 255) return -1;
 
     char port_str[6];
     int pl = 0;
@@ -429,8 +431,9 @@ int smp_cmd_queue_info(uint8_t *out, size_t cap,
     wr_t w = { out, cap, 0, false };
     put_u8(&w, 0x00);
     put_u8(&w, SMP_CLIENT_VERSION_QUEUE_INFO);
-    put_u8(&w, 1);                                 /* one host */
+    put_u8(&w, onion_len ? 2 : 1);                 /* hosts, the public one first */
     put_short(&w, (const uint8_t *)host, (uint8_t)host_len);
+    if (onion_len) put_short(&w, (const uint8_t *)onion, (uint8_t)onion_len);
     put_short(&w, (const uint8_t *)port_str, (uint8_t)pl);
     put_short(&w, key_hash, 32);
     put_short(&w, snd_id, snd_id_len);

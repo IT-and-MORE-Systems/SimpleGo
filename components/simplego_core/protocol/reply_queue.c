@@ -23,6 +23,8 @@
 #include "smp_cmd.h"       // NEW/IDS at the negotiated SMP version
 #include "sg_entropy.h"     // corrIds (the sender id is derived from one)
 #include "smp_short_link.h" // link data of our own invitation
+#include "smp_presets.h"
+#include "smp_contact_hs.h"
 
 static const char *TAG = "RQ";
 
@@ -232,7 +234,9 @@ static int rq_create(smp_tls_t *ssl, uint8_t *block,
         uint8_t root_pub[32], root_sec[64];
         crypto_sign_keypair(root_pub, root_sec);
         sl_own_inv_t in = {
-            .host = home_relay.host, .port = home_relay.port, .key_hash = home_relay.key_hash,
+            .host = home_relay.host,
+            .onion = smp_relay_second_host(home_relay.host, home_relay.key_hash),
+            .port = home_relay.port, .key_hash = home_relay.key_hash,
             .snd_id = want_snd_id, .snd_id_len = sizeof(want_snd_id),
             .dh_public = rq->e2e_public,
             .e2e_key1 = link->e2e_key1, .e2e_key2 = link->e2e_key2,
@@ -395,6 +399,12 @@ int reply_queue_create_link(smp_tls_t *ssl, uint8_t *block,
 
 // ============== SMPQueueInfo Encoding ==============
 
+const char *reply_queue_second_host(int slot)
+{
+    if (!(contact_hs_flags(slot) & CONTACT_HS_RQ_TWO_HOSTS)) return NULL;
+    return smp_relay_second_host(home_relay.host, home_relay.key_hash);
+}
+
 int reply_queue_encode_info(int slot, uint8_t *buf, int max_len, bool sender_can_secure)
 {
     reply_queue_t *rq = reply_queue_get(slot);
@@ -413,7 +423,7 @@ int reply_queue_encode_info(int slot, uint8_t *buf, int max_len, bool sender_can
     // senderId, E2E public key; queue mode 'M' if sender-securable.
     if (max_len <= 0) return -3;
     int p = smp_cmd_queue_info(buf, (size_t)max_len, home_relay.host,
-                               home_relay.port, home_relay.key_hash,
+                               reply_queue_second_host(slot), home_relay.port, home_relay.key_hash,
                                rq->snd_id, rq->snd_id_len, rq->e2e_public,
                                sender_can_secure);
     if (p < 0) return -3;

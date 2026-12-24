@@ -56,6 +56,7 @@
 #include <stdio.h>             // Session 48: snprintf for splash status
 #include <time.h>          // time(NULL) for history timestamps
 #include "freertos/event_groups.h" // hand-over of the main connection
+#include "smp_presets.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"      // Session 47: Timing analysis (us precision)
@@ -518,6 +519,8 @@ static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
                  rq_snd_secure ? "sender-securable" : "recipient secures");
         if (rq_snd_secure)
             contact_hs_add_flags(slot, CONTACT_HS_RQ_SND_SECURE);
+        contact_hs_put_flag(slot, CONTACT_HS_RQ_TWO_HOSTS,
+                            smp_relay_second_host(home_relay.host, home_relay.key_hash) != NULL);
         if (has_link) {
             invite_keys_stage(slot, keys);
             contact_hs_add_flags(slot, CONTACT_HS_INVITER);
@@ -549,7 +552,7 @@ static void net_add_contact(uint8_t *block, const net_cmd_t *cmd)
                                                       home_relay.host, home_relay.port,
                                                       full, 1024);
     bool have_short = has_link &&
-        sl_format_invitation(home_relay.host, home_relay.port, home_relay.key_hash,
+        sl_format_invitation(home_relay.host, reply_queue_second_host(slot), home_relay.port, home_relay.key_hash,
                              link.link_id, link.link_key, short_link, sizeof(short_link)) > 0;
     sodium_memzero(&link, sizeof(link));
     if (have_short) {
@@ -1924,7 +1927,7 @@ static void app_rotation_step(void)
                     continue;
                 }
 
-                uint8_t quse_buf[128];
+                uint8_t quse_buf[256];
                 int quse_len = rotation_build_quse_payload(i, quse_buf, sizeof(quse_buf));
                 if (quse_len < 0) {
                     ESP_LOGE(TAG_APP, "[ROT][%d] Failed to build QUSE payload!", i);
@@ -1958,7 +1961,7 @@ static void app_rotation_step(void)
                     continue;
                 }
 
-                uint8_t quse_buf[128];
+                uint8_t quse_buf[256];
                 int quse_len = rotation_build_quse_payload(i, quse_buf, sizeof(quse_buf));
                 if (quse_len < 0) {
                     ESP_LOGE(TAG_APP, "[ROT][%d] Failed to build QUSE payload!", i);

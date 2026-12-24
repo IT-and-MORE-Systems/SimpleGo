@@ -33,6 +33,7 @@ extern void smp_clear_42d(int idx);  // 36b: reset 42d bitmap on delete
 #include "esp_timer.h"
 #include "smp_sub_batch.h"
 #include "smp_tasks.h"      // smp_notify_ui_status  // Phone 19b: batched SUB
+#include "smp_presets.h"
 
 // Ring buffer for forwarding batched TX2 frames to App Task
 extern RingbufHandle_t net_to_app_buf;
@@ -1089,9 +1090,12 @@ bool get_invite_link_for_slot(int slot, const uint8_t *ca_hash,
         dh_with_encoded_padding[j] = '\0';
     }
 
+    /* the relay's onion host as the apps write it, in "srv=" */
+    const char *onion = smp_relay_second_host(host, ca_hash);
     snprintf(smp_uri, sizeof(smp_uri),
-             "smp://%s@%s:%d/%s#/?v=1-4&dh=%s&q=c",
-             hash_b64, host, port, snd_b64, dh_with_encoded_padding);
+             "smp://%s@%s:%d/%s#/?v=1-4&dh=%s&q=c%s%s",
+             hash_b64, host, port, snd_b64, dh_with_encoded_padding,
+             onion ? "&srv=" : "", onion ? onion : "");
 
     url_encode(smp_uri, smp_uri_encoded, sizeof(smp_uri_encoded));
     snprintf(out_link, out_len, "simplex:/contact#/?v=%d-%d&smp=%s",

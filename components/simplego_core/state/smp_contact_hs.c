@@ -158,6 +158,17 @@ void contact_hs_add_flags(int idx, uint8_t flags) {
     portEXIT_CRITICAL(&s_lock);
 }
 
+void contact_hs_put_flag(int idx, uint8_t flag, bool on) {
+    if (!in_range(idx) || !s_tab) return;
+    portENTER_CRITICAL(&s_lock);
+    uint8_t f = on ? (s_tab->flags[idx] | flag) : (s_tab->flags[idx] & (uint8_t)~flag);
+    if (f != s_tab->flags[idx]) {
+        s_tab->flags[idx] = f;
+        s_tab->dirty[idx / 8] |= (uint8_t)(1u << (idx % 8));
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
+
 void contact_hs_forget(int idx) {
     if (!in_range(idx) || !s_tab) return;
     portENTER_CRITICAL(&s_lock);

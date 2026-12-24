@@ -38,6 +38,8 @@
 #include "esp_random.h"
 #include "esp_heap_caps.h"      // heap_caps_calloc for PSRAM
 #include "sodium.h"
+#include "smp_presets.h"
+#include "smp_contact_hs.h"
 
 static const char *TAG = "ROTATION";
 
@@ -131,26 +133,33 @@ static void clear_all_rotation_nvs(void)
 // Returns bytes written, or -1 on error.
 // Format: hosts(length 1*host) port keyHash
 //   host = shortString, port = shortString, keyHash = shortString
+// onion: the second host, NULL for one host
 
 static int encode_smp_server(uint8_t *buf, int buf_size,
-                              const char *host, uint16_t port,
+                              const char *host, const char *onion, uint16_t port,
                               const uint8_t *key_hash)
 {
     int p = 0;
     int host_len = (int)strlen(host);
+    int onion_len = onion ? (int)strlen(onion) : 0;
     char port_str[8];
     snprintf(port_str, sizeof(port_str), "%d", port);
     int port_len = (int)strlen(port_str);
 
-    // Minimum size: 1 + 1 + host_len + 1 + port_len + 1 + 32
-    int needed = 1 + 1 + host_len + 1 + port_len + 1 + 32;
+    // Size: 1 + 1 + host_len [+ 1 + onion_len] + 1 + port_len + 1 + 32
+    int needed = 1 + 1 + host_len + (onion_len ? 1 + onion_len : 0) + 1 + port_len + 1 + 32;
     if (p + needed > buf_size) return -1;
 
-    // hosts: [count=1][len][host]
-    buf[p++] = 1;                              // 1 host
+    // hosts: [count][len][host][len][onion]
+    buf[p++] = onion_len ? 2 : 1;
     buf[p++] = (uint8_t)host_len;
     memcpy(&buf[p], host, host_len);
     p += host_len;
+    if (onion_len) {
+        buf[p++] = (uint8_t)onion_len;
+        memcpy(&buf[p], onion, onion_len);
+        p += onion_len;
+    }
 
     // port: [len][port_str]
     buf[p++] = (uint8_t)port_len;
@@ -484,6 +493,7 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
     buf[p++] = 0x00; buf[p++] = 0x01;
     buf[p++] = 0x00; buf[p++] = 0x04;
     int srv_len = encode_smp_server(&buf[p], buf_size - p, s_ctx.target_host,
+                                    smp_relay_second_host(s_ctx.target_host, s_ctx.target_key_hash),
                                     s_ctx.target_port, s_ctx.target_key_hash);
     if (srv_len < 0) return -1;
     p += srv_len;
@@ -500,11 +510,12 @@ int rotation_build_qadd_payload(int contact_idx, uint8_t *buf, int buf_size)
     buf[p++] = 'M';   /* QMMessaging: the contact secures it (SKEY) */
 
     /* replacedSndQueue = Just (old server, old senderId), as the contact
-     * stored it from our confirmation (reply_queue_encode_info) */
+     * stored it from our confirmation (reply_queue_encode_info) or from the
+     * last QADD: with one host or two */
     if (p + 1 > buf_size) return -1;
     buf[p++] = '1';
     srv_len = encode_smp_server(&buf[p], buf_size - p, home_relay.host,
-                                home_relay.port, home_relay.key_hash);
+                                reply_queue_second_host(contact_idx), home_relay.port, home_relay.key_hash);
     if (srv_len < 0) return -1;
     p += srv_len;
     if (p + 1 + old_rq->snd_id_len > buf_size) return -1;
@@ -721,6 +732,7 @@ int rotation_build_quse_payload(int contact_idx, uint8_t *buf, int buf_size)
     /* SndQAddr: SMPServer(new) + SenderId(new_snd_id) */
     int srv_len = encode_smp_server(&buf[p], buf_size - p,
                                      s_ctx.target_host,
+                                     smp_relay_second_host(s_ctx.target_host, s_ctx.target_key_hash),
                                      s_ctx.target_port,
                                      s_ctx.target_key_hash);
     if (srv_len < 0) return -1;
@@ -935,6 +947,9 @@ void rotation_complete(void)
             memcpy(rq->srv_dh_public, rd->rq_new_srv_dh_public, 32);
             memcpy(rq->shared_secret, rd->rq_new_shared_secret, 32);
             rq->valid = true;
+            /* the address the contact got in our QADD */
+            contact_hs_put_flag(i, CONTACT_HS_RQ_TWO_HOSTS,
+                                smp_relay_second_host(s_ctx.target_host, s_ctx.target_key_hash) != NULL);
         }
 
         ESP_LOGI(TAG, "  [%d] credentials migrated (rcvId prefix=%02x%02x)",
@@ -983,6 +998,7 @@ void rotation_complete(void)
     ESP_LOGI(TAG, "  Saving contacts to NVS...");
     save_contacts_to_nvs();
 
+    contact_hs_flush();
     ESP_LOGI(TAG, "  Saving reply queues to NVS...");
     for (int i = 0; i < 128; i++) {
         if (!contacts_db.contacts[i].active) continue;

@@ -49,6 +49,12 @@ typedef enum {
  * contact request to an address): a confirmation with e2e params arrives
  * there and the device answers as the inviting party (smp_invite.h). */
 #define CONTACT_HS_INVITER        0x40
+/* The contact got our reply queue's address with two hosts, the public one
+ * and the onion host of our relay (Phone 34). A contact finds the queue a
+ * switch replaces by its whole address: a contact from before, without this
+ * flag, is given the one host it stored. Older firmware keeps the flag and
+ * does not read it. */
+#define CONTACT_HS_RQ_TWO_HOSTS   0x80
 
 
 /** Allocate the table and read the records of all active contacts. */
@@ -63,6 +69,9 @@ void contact_hs_begin(int idx, uint8_t flags);
 
 /** Set flags in RAM; written by the next flush or set. */
 void contact_hs_add_flags(int idx, uint8_t flags);
+
+/** Set or clear one flag in RAM; written by the next flush or set. */
+void contact_hs_put_flag(int idx, uint8_t flag, bool on);
 
 /** Set state (and add flags) and write the record now. */
 bool contact_hs_set(int idx, contact_hs_state_t st, uint8_t add_flags);

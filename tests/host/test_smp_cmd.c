@@ -92,11 +92,27 @@ static void test_queue_info(void) {
     exp[n++] = 32; memcpy(exp + n, KH, 32); n += 32;
     exp[n++] = 24; memcpy(exp + n, QID, 24); n += 24;
     exp[n++] = 44; memcpy(exp + n, X_HDR, 12); n += 12; memcpy(exp + n, DH, 32); n += 32;
-    int r = smp_cmd_queue_info(out, sizeof(out), host, 5223, KH, QID, 24, DH, false);
+    int r = smp_cmd_queue_info(out, sizeof(out), host, NULL, 5223, KH, QID, 24, DH, false);
     check(r == (int)n && memcmp(out, exp, n) == 0, "queue info v4 without mode (peer hands over its key)");
     exp[n++] = 'M';
-    r = smp_cmd_queue_info(out, sizeof(out), host, 5223, KH, QID, 24, DH, true);
+    r = smp_cmd_queue_info(out, sizeof(out), host, NULL, 5223, KH, QID, 24, DH, true);
     check(r == (int)n && memcmp(out, exp, n) == 0, "queue info v4 ... 'M' (peer secures with SKEY)");
+
+    /* Phone 34: the relay's onion host as the second one */
+    const char *onion = "abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefgh.onion";
+    size_t hl = strlen(host), ol = strlen(onion);
+    r = smp_cmd_queue_info(out, sizeof(out), host, onion, 5223, KH, QID, 24, DH, true);
+    check(r == (int)(n + 1 + ol) && out[2] == 2 && out[3] == hl && memcmp(out + 4, host, hl) == 0 &&
+          out[4 + hl] == ol && memcmp(out + 5 + hl, onion, ol) == 0 &&
+          memcmp(out + 5 + hl + ol, exp + 4 + hl, n - 4 - hl) == 0,
+          "queue info with two hosts: the public one first, the rest unchanged");
+    smp_queue_info_t qi;
+    size_t used = 0;
+    check(smp_cmd_parse_queue_info(out, (size_t)r, &qi, &used) == 0 && used == (size_t)r &&
+          strcmp(qi.hosts.clear, host) == 0 && strcmp(qi.hosts.onion, onion) == 0,
+          "queue info with two hosts: read back");
+    r = smp_cmd_queue_info(out, sizeof(out), host, "", 5223, KH, QID, 24, DH, true);
+    check(r == (int)n && memcmp(out, exp, n) == 0, "queue info: an empty onion host is one host");
 }
 
 static void test_uri(void) {
@@ -369,7 +385,7 @@ static void test_parse_queue_info(void) {
     for (int i = 0; i < 24; i++) QID[i] = (uint8_t)(0x40 + i);
     for (int i = 0; i < 32; i++) { DH[i] = (uint8_t)(0x90 + i); KH[i] = (uint8_t)(0x10 + i); }
 
-    int n = smp_cmd_queue_info(b, sizeof(b), "smp7.simplex.im", 5223, KH, QID, 24, DH, true);
+    int n = smp_cmd_queue_info(b, sizeof(b), "smp7.simplex.im", NULL, 5223, KH, QID, 24, DH, true);
     memcpy(b + n, "{\"v\":1}", 7);
     check(n > 0 && smp_cmd_parse_queue_info(b, (size_t)n + 7, &qi, &used) == 0 &&
           used == (size_t)n && qi.client_version == 4 &&
@@ -378,7 +394,7 @@ static void test_parse_queue_info(void) {
           memcmp(qi.snd_id, QID, 24) == 0 && memcmp(qi.dh_public, DH, 32) == 0 &&
           qi.mode == 'M', "queue info: round trip, mode M, connInfo follows");
 
-    n = smp_cmd_queue_info(b, sizeof(b), "relay.example", 443, KH, QID, 24, DH, false);
+    n = smp_cmd_queue_info(b, sizeof(b), "relay.example", NULL, 443, KH, QID, 24, DH, false);
     memcpy(b + n, "X\x28\xb5", 3);
     check(smp_cmd_parse_queue_info(b, (size_t)n + 3, &qi, &used) == 0 && used == (size_t)n &&
           qi.port == 443 && qi.mode == 0, "queue info: no mode before compressed connInfo");
@@ -418,7 +434,7 @@ static void test_parse_queue_info(void) {
     check(smp_cmd_parse_queue_info(b, k, &qi, NULL) == -1, "queue info: onion-only server refused");
 
     /* port with a letter, key hash of the wrong length */
-    n = smp_cmd_queue_info(b, sizeof(b), "relay.example", 443, KH, QID, 24, DH, true);
+    n = smp_cmd_queue_info(b, sizeof(b), "relay.example", NULL, 443, KH, QID, 24, DH, true);
     memcpy(c, b, (size_t)n);
     c[2 + 1 + 1 + 13 + 1] = 'x';
     check(smp_cmd_parse_queue_info(c, (size_t)n, &qi, NULL) == -1, "queue info: bad port refused");

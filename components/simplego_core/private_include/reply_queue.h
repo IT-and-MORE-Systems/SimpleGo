@@ -140,6 +140,11 @@ int reply_queue_create_link(smp_tls_t *ssl, uint8_t *block,
  */
 int reply_queue_encode_info(int slot, uint8_t *buf, int max_len, bool sender_can_secure);
 
+/** The onion host in the address of this contact's reply queue, as the
+ *  contact was given it; NULL if its address has the public host only
+ *  (CONTACT_HS_RQ_TWO_HOSTS). */
+const char *reply_queue_second_host(int slot);
+
 // ============== Lookup ==============
 
 /**

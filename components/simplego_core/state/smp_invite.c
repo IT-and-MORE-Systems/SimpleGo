@@ -436,7 +436,8 @@ static bool join_address(int slot, char *err, size_t err_cap)
     }
     contact_hs_set(slot, CONTACT_HS_WAIT_INVITATION, CONTACT_HS_INVITER);
 
-    int ul = sl_format_invitation_uri(home_relay.host, home_relay.port, home_relay.key_hash, 32,
+    int ul = sl_format_invitation_uri(home_relay.host, reply_queue_second_host(slot),
+                                      home_relay.port, home_relay.key_hash, 32,
                                       rq->snd_id, (size_t)rq->snd_id_len, rq->e2e_public,
                                       keys->key1.public_key, keys->key2.public_key,
                                       uri, 1024);

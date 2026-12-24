@@ -104,8 +104,8 @@ Total: 2 + 1 + 68 + 4 + 4 + 9 = 88 bytes
 | Field | Encoding |
 |-------|----------|
 | clientVersion | Word16 BE (8) |
-| hostCount | 1 byte (1) |
-| host | Length-prefixed string |
+| hostCount | 1 byte: 2 if an onion host of the relay is known, else 1 |
+| host | Length-prefixed string, hostCount times: the public host, then the onion host |
 | port | Length-prefixed string |
 | keyHash | 1-byte length + 32 bytes |
 | senderId | 1-byte length + N bytes |

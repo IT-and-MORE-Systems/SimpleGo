@@ -252,11 +252,14 @@ int smp_cmd_priv_header_empty(uint8_t *out, size_t cap);
  *   [queueMode]
  * with client version 4, so queueMode is 'M' (sender can secure) or left
  * out (the sender must hand over its key; the recipient uses KEY).
+ * onion: the relay's onion host, the second one of the address; NULL or ""
+ * for an address with one host.
  * dh_x25519 is the E2E public key of this queue. Returns the length or -1.
  */
 #define SMP_CLIENT_VERSION_QUEUE_INFO 4
 int smp_cmd_queue_info(uint8_t *out, size_t cap,
-                       const char *host, int port, const uint8_t key_hash[32],
+                       const char *host, const char *onion, int port,
+                       const uint8_t key_hash[32],
                        const uint8_t *snd_id, uint8_t snd_id_len,
                        const uint8_t dh_x25519[32], bool sender_can_secure);
 

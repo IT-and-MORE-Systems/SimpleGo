@@ -771,7 +771,7 @@ sl_err_t sl_encode_invitation(const sl_own_inv_t *in, uint8_t link_key[SL_KEY_LE
                               uint8_t *work, size_t work_cap)
 {
     if (work_cap < SL_USER_PAD_LEN || in->snd_id_len == 0 || in->snd_id_len > SL_MAX_QUEUE_ID ||
-        strlen(in->host) >= SL_HOST_MAX)
+        strlen(in->host) >= SL_HOST_MAX || (in->onion && strlen(in->onion) >= SL_HOST_MAX))
         return SL_ERR_SIZE;
 
     /* fixed data, built after room for the signature */
@@ -784,8 +784,10 @@ sl_err_t sl_encode_invitation(const sl_own_inv_t *in, uint8_t link_key[SL_KEY_LE
     w_u16(&w, OWN_AGENT_MIN); w_u16(&w, OWN_AGENT_MAX);
     w_u8(&w, 1);                                    /* one queue */
     w_u16(&w, OWN_CLIENT_MIN); w_u16(&w, OWN_CLIENT_MAX);
-    w_u8(&w, 1);                                    /* one host */
+    bool two = in->onion && in->onion[0];
+    w_u8(&w, two ? 2 : 1);                          /* hosts, the public one first */
     w_short(&w, in->host, strlen(in->host));
+    if (two) w_short(&w, in->onion, strlen(in->onion));
     char port[8];
     int pn = snprintf(port, sizeof(port), "%u", (unsigned)in->port);
     w_short(&w, port, (size_t)pn);
@@ -831,7 +833,8 @@ done:
     return e;
 }
 
-int sl_format_invitation(const char *host, uint16_t port, const uint8_t key_hash[32],
+int sl_format_invitation(const char *host, const char *onion, uint16_t port,
+                         const uint8_t key_hash[32],
                          const uint8_t link_id[SL_LINK_ID_LEN],
                          const uint8_t link_key[SL_KEY_LEN], char *out, size_t cap)
 {
@@ -840,11 +843,11 @@ int sl_format_invitation(const char *host, uint16_t port, const uint8_t key_hash
         b64_encode(link_key, SL_KEY_LEN, key, sizeof(key)) < 0 ||
         b64_encode(key_hash, 32, kh, sizeof(kh)) < 0)
         return -1;
-    int n;
-    if (port != SL_DEFAULT_PORT)
-        n = snprintf(out, cap, "https://%s/i#%s/%s?p=%u&c=%s", host, id, key, (unsigned)port, kh);
-    else
-        n = snprintf(out, cap, "https://%s/i#%s/%s?c=%s", host, id, key, kh);
+    bool two = onion && onion[0];
+    char p[12] = "";
+    if (port != SL_DEFAULT_PORT) snprintf(p, sizeof(p), "p=%u&", (unsigned)port);
+    int n = snprintf(out, cap, "https://%s/i#%s/%s?%s%s%s%sc=%s", host, id, key,
+                     two ? "h=" : "", two ? onion : "", two ? "&" : "", p, kh);
     if (n < 0 || (size_t)n >= cap) {
         if (cap) out[0] = '\0';
         return -1;
@@ -910,7 +913,7 @@ static const uint8_t X448_SPKI_PFX[12] = {
     0x30, 0x42, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6f, 0x03, 0x39, 0x00
 };
 
-int sl_format_invitation_uri(const char *host, uint16_t port,
+int sl_format_invitation_uri(const char *host, const char *onion, uint16_t port,
                              const uint8_t *key_hash, size_t key_hash_len,
                              const uint8_t *snd_id, size_t snd_id_len,
                              const uint8_t dh_public[32],
@@ -938,8 +941,9 @@ int sl_format_invitation_uri(const char *host, uint16_t port,
     memcpy(spki + 12, e2e_key2, 56);
     if (b64_encode_padded(spki, 68, k2, sizeof(k2)) < 0) return -1;
 
-    /* the queue: smp://keyHash@host:port/senderId#/?v=1-4&dh=..&q=m&k=s,
-     * its own query escaped once */
+    /* the queue: smp://keyHash@host:port/senderId#/?v=1-4&dh=..&q=m&k=s
+     * [&srv=onion], its own query escaped once. The authority holds one host
+     * and "srv=" the others: the encoding for client versions from 1. */
     char q[400];
     sb_t qb = { q, sizeof(q), 0, false };
     char port_s[8];
@@ -955,6 +959,10 @@ int sl_format_invitation_uri(const char *host, uint16_t port,
     sb_str(&qb, "#/?v=1-4&dh=");
     sb_esc(&qb, dh, strlen(dh));
     sb_str(&qb, "&q=m&k=s");
+    if (onion && onion[0]) {
+        sb_str(&qb, "&srv=");
+        sb_esc(&qb, onion, strlen(onion));
+    }
     if (qb.err) return -1;
 
     /* e2e: v=3&x3dh=k1,k2 (not escaped inside) */

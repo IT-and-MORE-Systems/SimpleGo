@@ -23,9 +23,15 @@ typedef bool (*sg_netleaks_is_tor_fn)(uint32_t ip_be, uint16_t port);
  *  Without one every TCP connect counts as not Tor's. */
 void sg_netleaks_set_classifier(sg_netleaks_is_tor_fn fn);
 
-/** Since boot or the last profile lock: TCP connects to a target not
- *  Tor's, DNS lookups tried (name lookups through lwIP), UDP datagrams
+/** Since boot, the last profile lock or the last switch from DIRECT to
+ *  TOR_STRICT, whichever came last: TCP connects to a target not Tor's, DNS lookups tried (name lookups through lwIP), UDP datagrams
  *  other than DHCP. All 0 in a build without the counter. */
 void sg_netleaks_get(uint32_t *tcp_not_tor, uint32_t *dns, uint32_t *udp_other);
+
+/** All three from 0 again. The core calls it when a switch from DIRECT to
+ *  TOR_STRICT is complete (every direct stream closed, the platform's own
+ *  direct traffic off), and nowhere else: never while TOR_STRICT stays on,
+ *  so that nothing sent beside Tor is hidden. */
+void sg_netleaks_reset(void);
 
 #endif /* SG_NETLEAKS_H */

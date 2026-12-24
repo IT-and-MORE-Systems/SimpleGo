@@ -33,7 +33,8 @@
 static atomic_uint s_tcp, s_udp, s_gai, s_dns;
 static int64_t s_since;
 
-/* Phone 19t: the leak counters (sg_netleaks.h), never reset */
+/* Phone 19t: the leak counters (sg_netleaks.h); from 0 again only by
+ * sg_netleaks_reset() and the lock's reset of the core's static state */
 static atomic_uint s_leak_tcp, s_leak_dns, s_leak_udp;
 static sg_netleaks_is_tor_fn s_is_tor;
 
@@ -47,6 +48,13 @@ void sg_netleaks_get(uint32_t *tcp_not_tor, uint32_t *dns, uint32_t *udp_other)
     if (tcp_not_tor) *tcp_not_tor = atomic_load(&s_leak_tcp);
     if (dns) *dns = atomic_load(&s_leak_dns);
     if (udp_other) *udp_other = atomic_load(&s_leak_udp);
+}
+
+void sg_netleaks_reset(void)
+{
+    atomic_store(&s_leak_tcp, 0);
+    atomic_store(&s_leak_dns, 0);
+    atomic_store(&s_leak_udp, 0);
 }
 
 err_t __real_tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port,
@@ -223,6 +231,10 @@ void sg_netleaks_get(uint32_t *tcp_not_tor, uint32_t *dns, uint32_t *udp_other)
     if (tcp_not_tor) *tcp_not_tor = 0;
     if (dns) *dns = 0;
     if (udp_other) *udp_other = 0;
+}
+
+void sg_netleaks_reset(void)
+{
 }
 
 #endif

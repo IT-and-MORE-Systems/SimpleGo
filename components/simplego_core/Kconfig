@@ -241,6 +241,8 @@ menu "Debug Options"
             targets), DNS lookups and UDP datagrams other than DHCP
             (sg_netleaks.h). Nothing about a destination is kept. The
             device hands the counts to its Tor status (leak counters).
+            They start at 0 again when a switch from DIRECT to TOR_STRICT
+            is complete.
 
     config SIMPLEGO_TEST_SERIAL_BY_DEVICE
         bool "The device reads the serial console (test builds only)"

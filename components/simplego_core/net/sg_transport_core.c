@@ -21,6 +21,7 @@
 
 #include "simplego_core.h"
 #include "core_platform.h"
+#include "sg_netleaks.h"
 #include "smp_types.h"          /* MAX_CONTACTS */
 #include "smp_storage.h"
 #include "smp_tasks.h"          /* network_task_handle */
@@ -121,10 +122,15 @@ static void finish_switch(void)
 {
     lock();
     sg_transport_mode_t m = s_target;
+    const bool to_tor = s_mode == SG_TRANSPORT_DIRECT && m == SG_TRANSPORT_TOR_STRICT;
     s_mode = m;
     unlock();
     smp_set_onion_allowed(m == SG_TRANSPORT_TOR_STRICT);
     sg_platform_transport_mode_changed(m);              /* step 4 */
+    /* every direct stream is closed and the platform's own direct traffic
+     * (SNTP) is off: what goes beside Tor from here on is a leak, what went
+     * before was DIRECT's */
+    if (to_tor) sg_netleaks_reset();
     lock();
     s_switching = false;                                /* step 5 */
     s_finishing = false;

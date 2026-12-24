@@ -19,6 +19,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#define fsync(fd) _commit(fd)       /* the host tests */
+#else
+#include <unistd.h>
+#endif
 #include "sodium.h"
 
 #ifndef SG_STORE_DIR
@@ -84,22 +90,28 @@ static void w_free(sg_store_w_t *w)
     free(w);
 }
 
-/* overwrite with random bytes, then remove (the lock is held) */
-static void wipe_file(const char *path)
+#ifdef SG_FILES_TEST_HOOKS
+void (*sg_store_test_destroyed)(void);
+#endif
+
+/* Block 0 destroyed (random bytes, on the card before anything else
+ * happens), then the file removed (the lock is held). Without block 0 the
+ * others cannot be decrypted, and a card may keep old copies of whatever
+ * is overwritten: sg_store.h says why the rest is left. */
+static void destroy_file(const char *path)
 {
-    struct stat st;
-    if (stat(path, &st) == 0 && st.st_size > 0) {
-        FILE *f = fopen(path, "r+b");
-        if (f) {
-            uint8_t junk[1024];
-            for (off_t o = 0; o < st.st_size; o += (off_t)sizeof(junk)) {
-                size_t n = (size_t)(st.st_size - o) < sizeof(junk) ? (size_t)(st.st_size - o) : sizeof(junk);
-                randombytes_buf(junk, n);
-                if (fwrite(junk, 1, n, f) != n) break;
-            }
-            fflush(f);
-            fclose(f);
+    FILE *f = fopen(path, "r+b");
+    if (f) {
+        uint8_t junk[1024];
+        for (size_t o = 0; o < SG_STORE_BLOCK; o += sizeof(junk)) {
+            randombytes_buf(junk, sizeof(junk));
+            if (fwrite(junk, 1, sizeof(junk), f) != sizeof(junk)) break;
         }
+        if (fflush(f) == 0) fsync(fileno(f));
+        fclose(f);
+#ifdef SG_FILES_TEST_HOOKS
+        if (sg_store_test_destroyed) sg_store_test_destroyed();
+#endif
     }
     remove(path);
 }
@@ -254,7 +266,7 @@ void sg_store_abort(sg_store_w_t *w)
     if (sg_platform_storage_lock(LOCK_MS)) {
         if (w->f) fclose(w->f);
         w->f = NULL;
-        wipe_file(w->path);
+        destroy_file(w->path);
         sg_platform_storage_unlock();
     }
     w_free(w);
@@ -470,7 +482,7 @@ int sg_store_delete(uint64_t id)
     char path[64];
     if (!path_of(id, path, sizeof(path))) return SG_STORE_ERR_NOKEY;
     if (!sg_platform_storage_lock(LOCK_MS)) return SG_STORE_ERR_IO;
-    wipe_file(path);
+    destroy_file(path);
     sg_platform_storage_unlock();
     return SG_STORE_OK;
 }

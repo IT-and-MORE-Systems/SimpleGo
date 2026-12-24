@@ -2104,6 +2104,79 @@ static void test_recovered_name(void)
     sg_files_close();
 }
 
+/* ---------------------------------------------------------------------
+ * Phone 34: deleting
+ * ------------------------------------------------------------------- */
+
+static uint8_t s_kept[5 * 4096], s_half[5 * 4096];
+static char s_kept_path[300];
+static void keep_half(void)
+{
+    FILE *f = fopen(s_kept_path, "rb");
+    size_t got = f ? fread(s_half, 1, sizeof(s_half), f) : 0;
+    if (f) fclose(f);
+    if (got != sizeof(s_half)) memset(s_half, 0, sizeof(s_half));
+}
+
+/* block n of a stored file (n >= 1) with the file's own key and the
+ * header h, the chain moved on by mac (the message before; NULL: not) */
+static bool block_opens(uint64_t id, const uint8_t h[24], const uint8_t *before, size_t before_len, const uint8_t *blk)
+{
+    uint8_t key[32], pt[4096];
+    unsigned long long pl = 0;
+    unsigned char tag = 0;
+    crypto_secretstream_xchacha20poly1305_state st;
+    sg_profile_store_key(id, key);
+    if (crypto_secretstream_xchacha20poly1305_init_pull(&st, h, key) != 0) return false;
+    if (before && crypto_secretstream_xchacha20poly1305_pull(&st, pt, &pl, &tag, before, before_len, NULL, 0) != 0) {
+        /* as far as someone gets who has the rest: the counter by hand */
+        st.nonce[0]++;
+    }
+    return crypto_secretstream_xchacha20poly1305_pull(&st, pt, &pl, &tag, blk, 4096, NULL, 0) == 0;
+}
+
+static void test_destroy(void)
+{
+    dir_clear();
+    s_open = true;
+    s_nnotes = 0;
+    profile(9);
+    static uint8_t d[4 * 4096];
+    randombytes_buf(d, sizeof(d));
+
+    /* the store: only block 0 is destroyed, and without it nothing opens */
+    uint64_t id = 0;
+    CHECK(put_blob(d, sizeof(d), &id, 1000) == 0, "delete: a file of five blocks");
+    blob_path(id, s_kept_path, sizeof(s_kept_path));
+    FILE *f = fopen(s_kept_path, "rb");
+    CHECK(f && fsize(s_kept_path) == sizeof(s_kept) && fread(s_kept, 1, sizeof(s_kept), f) == sizeof(s_kept),
+          "delete: its blocks kept");
+    fclose(f);
+    sg_store_test_destroyed = keep_half;
+    CHECK(sg_store_delete(id) == 0 && fsize(s_kept_path) == -1, "delete: removed");
+    sg_store_test_destroyed = NULL;
+    int same0 = 0;
+    for (int i = 0; i < 4096; i++) same0 += s_kept[i] == s_half[i];
+    CHECK(same0 < 64 && memcmp(s_kept + 4096, s_half + 4096, sizeof(s_kept) - 4096) == 0,
+          "delete: block 0 random before the file goes, the others as they were");
+    f = fopen(s_kept_path, "wb");
+    fwrite(s_half, 1, sizeof(s_half), f);
+    fclose(f);
+    uint8_t *b = NULL;
+    size_t bl = 0;
+    CHECK(sg_store_load(id, sizeof(d), &b, &bl) != 0 && !b, "delete: what is left does not open from the start");
+    bool any = false;
+    for (int n = 1; n < 5; n++) {
+        const uint8_t *blk = s_half + n * 4096;
+        any |= block_opens(id, s_half, NULL, 0, blk) || block_opens(id, s_half, s_half + 24, 4096 - 24, blk);
+        if (n > 1) any |= block_opens(id, s_half, s_half + (n - 1) * 4096, 4096, blk);
+    }
+    CHECK(!any, "delete: nor any later block, with the file's own key");
+    CHECK(block_opens(id, s_kept, s_kept + 24, 4096 - 24, s_kept + 4096),
+          "delete: the same block opens with the old block 0 (the test can tell)");
+    CHECK(sg_store_delete(id) == 0 && dir_files(NULL, NULL) == 0, "delete: the rest removed");
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
@@ -2115,6 +2188,7 @@ int main(void)
     test_names();
     test_recover();
     test_recovered_name();
+    test_destroy();
     printf("%d ok, %d failed\n", s_ok, s_fail);
     return s_fail ? 1 : 0;
 }

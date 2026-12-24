@@ -6,8 +6,11 @@
  * store, sg_store.c). Who uses it is counted: the chat message that
  * brought it holds one reference, each vault item showing it holds one
  * more (a copy in the vault is a second reference, not a second file).
- * The file is overwritten and removed when its last reference goes, so a
- * vault copy stays when the message, the chat or the contact is deleted.
+ * The file goes when its last reference goes, so a vault copy stays when
+ * the message, the chat or the contact is deleted. Going means (Phone 34):
+ * its first 4 KB are overwritten with random bytes, without which the rest
+ * cannot be decrypted, and it is removed. An SD card may keep old copies
+ * of overwritten blocks: the protection is the encryption (sg_store.h).
  *
  * The vault has four areas (Photos, Notes, Files, Voice messages), each
  * a tree of folders, at most SG_FILES_DEPTH_MAX deep. Folders that

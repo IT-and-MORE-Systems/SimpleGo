@@ -17,7 +17,19 @@
  * so a file shows its size only to the next 4 KB, and nothing plain
  * (name, type, size) is outside the encryption. A file is written in
  * order and read in order; a cut-off, reordered, swapped or damaged file
- * is refused. Deleting overwrites every block with random bytes first.
+ * is refused.
+ *
+ * Deleting (Phone 34) overwrites block 0 with random bytes, waits until
+ * the card has them and removes the file. The other blocks stay on the
+ * card as they are until something else is written there. They cannot be
+ * read any more, not even with the profile's key: a stream's own key is
+ * HChaCha20(blob key, the first 16 bytes of the header) and the other 8
+ * bytes of the header are in every nonce, the header is random and is
+ * nowhere but in block 0. The limit of that: an SD card writes to other
+ * cells than the old ones and may keep a copy of any block that was
+ * overwritten, this one or every one. What protects a deleted file from
+ * someone who reads the card's chips is the encryption under the
+ * profile's key, not the overwriting.
  *
  * Every buffer comes from the core's heap (PSRAM, tracked by sg_mem on
  * the P4) and is wiped before it is freed. Any task; the SD card is
@@ -57,8 +69,8 @@ uint64_t sg_store_disk_size(uint64_t len);
 /** The 8.3 name of blob id (false: no profile open). */
 bool sg_store_name(uint64_t id, char out[13]);
 
-/* Writing: create, write in order, finish (or abort: overwritten and
- * removed). Nothing of it is readable before finish. */
+/* Writing: create, write in order, finish (or abort: removed as by
+ * sg_store_delete). Nothing of it is readable before finish. */
 typedef struct sg_store_w sg_store_w_t;
 int sg_store_create(uint64_t *id, sg_store_w_t **w);
 int sg_store_write(sg_store_w_t *w, const uint8_t *data, size_t len);
@@ -86,8 +98,13 @@ void sg_store_free(uint8_t *buf, size_t len);
 typedef bool (*sg_store_stop_t)(void *ctx);
 int sg_store_load_into(uint64_t id, uint8_t *dst, size_t cap, size_t *len, sg_store_stop_t stop, void *ctx);
 
-/** Overwrite and remove. SG_STORE_OK also when it was not there. */
+/** Block 0 destroyed, then removed (see above): the same short time for
+ *  every size. SG_STORE_OK also when it was not there. */
 int sg_store_delete(uint64_t id);
+#ifdef SG_FILES_TEST_HOOKS
+/* host tests: called with block 0 destroyed and the file not yet removed */
+extern void (*sg_store_test_destroyed)(void);
+#endif
 
 /** A whole buffer as a new blob (descriptions, previews). */
 int sg_store_put(const uint8_t *data, size_t len, uint64_t *id);

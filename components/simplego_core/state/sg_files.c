@@ -2844,7 +2844,7 @@ int sg_files_chat_remove(int slot, const char *msg_id)
 /* Phone 18s: a disappearing message's time is up. Its vault items go
  * (the one it was filed as, and every item of the same stored file that
  * carries the timer mark), then the chat's reference: the stored file is
- * overwritten and removed with its last reference. */
+ * destroyed and removed with its last reference. */
 int sg_files_chat_expire(int slot, const char *msg_id)
 {
     if (!enter()) return SG_FILES_ERR_CLOSED;

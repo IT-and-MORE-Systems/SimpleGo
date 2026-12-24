@@ -65,6 +65,18 @@ static sg_app_err_t tor_stop(void *ctx)
     return p4_tor_stop_wait_ms(s_stop_limit_ms) ? SG_APP_OK : SG_APP_E_STOP;
 }
 
+/* Phone 34: a stop that outlasted its time has ended: the App host's own
+ * state follows (after a lock there is none, and nothing changes) */
+static void tor_ended(void)
+{
+    sg_apphost_service_ended(P4_APP_TOR_ID, "tor");
+}
+
+void app_tor_init(void)
+{
+    p4_tor_on_stopped(tor_ended);
+}
+
 static void tor_on_lock(sg_lock_state_t st, void *ctx)
 {
     (void)ctx;

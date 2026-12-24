@@ -127,6 +127,12 @@ sg_app_err_t sg_apphost_activate(const char *id, bool conflicts_confirmed);
 sg_app_err_t sg_apphost_deactivate(const char *id);
 sg_app_err_t sg_apphost_remove(const char *id);
 sg_app_err_t sg_apphost_erase_all(void);
+/** A service whose svc_stop gave SG_APP_E_STOP has ended after all (its App
+ *  reports it, for every end, late or not): it does not count as running any
+ *  more and its grant is released, at once or when the step that runs ends.
+ *  Nothing changes for a service that stopped in its time or was started
+ *  again. Writes no record. Any task but an interrupt. */
+void sg_apphost_service_ended(const char *id, const char *service);
 /** Standby (or any lock state without a close): the running services hear
  *  it, in the reverse order of activation. Any task. */
 void sg_apphost_lock_state(sg_lock_state_t s);

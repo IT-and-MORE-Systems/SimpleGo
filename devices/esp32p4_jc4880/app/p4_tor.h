@@ -89,6 +89,10 @@ bool p4_tor_stop_over(void);
 /** A stop, and wait until Tor has really stopped, at most ms; true:
  *  stopped. Not on the LVGL task. */
 bool p4_tor_stop_wait_ms(uint32_t ms);
+/** Phone 34: fn is called after every stop of Tor, when nothing of it runs
+ *  any more, however long the stop took. On the stop's task: a stack in
+ *  PSRAM, no NVS. One function, set once at start. */
+void p4_tor_on_stopped(void (*fn)(void));
 /** Phone 33: a p4_tor_stop_wait_ms is waiting for Tor now (the Tor App's
  *  cell says "Stopping Tor…"); fn (on the waiting task) hears its begin
  *  and end */

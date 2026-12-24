@@ -519,6 +519,8 @@ bool p4_tor_start_pending(void)
  * Phone 19t: the real Tor's lifecycle
  * ====================================================================*/
 
+static void (*s_stopped_fn)(void);     /* p4_tor_on_stopped */
+
 #if P4_TOR_LINKED
 /* Start and stop run on a task of their own: sgtor_start_cancel() needs at
  * least 24 KB of stack (docs/integration-phone.md 5a), more than the LVGL
@@ -1071,6 +1073,7 @@ static void ctl_task(void *arg)
     }
     xSemaphoreGive(s_ctl_mu);
     if (op == CTL_STOP) {               /* PSRAM stack: never prov_confirm() (NVS) */
+        if (p4_tor_stop_over() && s_stopped_fn) s_stopped_fn();
         if (again && s_strict && !s_offline) {
             ESP_LOGI(TAG, "the start that waited for the stop begins");
             ctl(CTL_START);
@@ -1457,6 +1460,11 @@ static void (*s_stop_wait_fn)(void);
 bool p4_tor_stop_waiting(void)
 {
     return s_stop_waiting;
+}
+
+void p4_tor_on_stopped(void (*fn)(void))
+{
+    s_stopped_fn = fn;
 }
 
 void p4_tor_on_stop_wait(void (*fn)(void))

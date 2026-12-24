@@ -17,6 +17,7 @@ typedef struct {
     sg_app_rec_t rec;
     uint8_t running;            /* bit per service: started and not stopped */
     uint8_t stopping;           /* of those: told to stop, not stopped in its time */
+    uint8_t ended;              /* reported ended (sg_apphost_service_ended), not looked at yet */
     uint8_t granted;            /* bit per service: a grant held */
     int grant[SG_APPHOST_SVC_MAX];
 } app_t;
@@ -558,11 +559,53 @@ static bool begin(void)
     return ok;
 }
 
+/* Services that were told to stop, outlasted their time and have ended since
+ * (sg_apphost_service_ended): not running any more, their grants released.
+ * A report about a service that is not in that state changes nothing: it
+ * stopped in its time, or it was started again. Within a step. */
+static void settle(int a)
+{
+    app_t *x = &S->app[a];
+    L();
+    uint8_t gone = S->open ? (uint8_t)(x->ended & x->stopping & x->running) : 0;
+    x->ended = 0;
+    x->running &= (uint8_t)~gone;
+    x->stopping &= (uint8_t)~gone;
+    U();
+    if (!gone) return;
+    grants_release(a, gone);
+    for (int s = 0; s < x->d->n_services; s++)
+        if (gone & (1u << s)) logf_("app host: %s/%s stopped, after its time", x->d->id, x->d->services[s].id);
+    changed(a);
+}
+
 static void end(void)
 {
-    L();
-    S->busy = false;
-    U();
+    for (;;) {
+        int a = 0;
+        L();
+        while (a < S->n && !S->app[a].ended) a++;
+        if (a == S->n) S->busy = false;
+        U();
+        if (a == S->n) return;
+        settle(a);
+    }
+}
+
+void sg_apphost_service_ended(const char *id, const char *service)
+{
+    int a = idx_of(id);
+    if (a < 0 || !service) return;
+    app_t *x = &S->app[a];
+    for (int s = 0; s < x->d->n_services; s++) {
+        if (strcmp(x->d->services[s].id, service) != 0) continue;
+        L();
+        x->ended |= (uint8_t)(1u << s);
+        U();
+        /* a step that runs looks at it when it ends */
+        if (begin()) end();
+        return;
+    }
 }
 
 /* a step whose profile closed ends here; with a next one open, that one's
@@ -917,6 +960,7 @@ void sg_apphost_open(void)
         /* nothing of a step that ran on into the lock carries over */
         x->running = 0;
         x->stopping = 0;
+        x->ended = 0;
         U();
     }
     int resumed = 0;

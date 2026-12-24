@@ -34,6 +34,8 @@ extern const sg_app_desc_t p4_app_vault;
 /** Tests: the Tor App's stop waits ms instead (0: P4_TOR_STOP_WAIT_MS again) */
 void app_tor_test_stop_limit(uint32_t ms);
 extern const sg_app_desc_t p4_app_tor;
+/** Once, by p4_apps_init */
+void app_tor_init(void);
 extern const sg_app_desc_t p4_app_incognito;
 
 #define P4_APP_VAULT_ID     "simplego.vault"

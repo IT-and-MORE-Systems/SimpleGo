@@ -568,6 +568,7 @@ void p4_apps_init(void)
     sg_app_err_t e = sg_apphost_add(&p4_app_vault);
     if (e == SG_APP_OK) e = sg_apphost_add(&p4_app_tor);
     if (e == SG_APP_OK) e = sg_apphost_add(&p4_app_incognito);
+    app_tor_init();
     if (e != SG_APP_OK) ESP_LOGE(TAG, "an App's descriptor was refused: %s", sg_apphost_err_name(e));
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
     for (int i = 0; i < (int)SG_APP_COUNT_OF(LAB); i++) {

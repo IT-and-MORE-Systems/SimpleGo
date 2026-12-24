@@ -247,10 +247,13 @@ static sg_app_err_t svc_start(void *ctx)
     return SG_APP_OK;
 }
 
+static bool s_end_during_stop;      /* Tor reports its end while svc_stop runs */
+
 static sg_app_err_t svc_stop(void *ctx)
 {
     counter_t *c = ctx;
     lock_during();
+    if (s_end_during_stop) sg_apphost_service_ended("simplego.tor", "tor");
     if (c->fail_stop) {
         c->fail_stop--;
         return SG_APP_E_STOP;
@@ -751,6 +754,68 @@ static void case_stop_fail(void)
     printf("stop that does not end: %s\n", s_bad == bad0 ? "ok" : "FAILED");
 }
 
+/* Phone 34: a service reports that it has ended after its time */
+static void case_late_end(void)
+{
+    int bad0 = s_bad;
+    ledger_mark();
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    /* a report about a running service changes nothing */
+    sg_apphost_service_ended("simplego.tor", "tor");
+    CHECK(sg_apphost_running("simplego.tor") == 1 && s_grants_open == base_grants + 1);
+    c_tor.fail_stop = 1;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_E_STOP);
+    CHECK(sg_apphost_running("simplego.tor") == 1 && s_grants_open == base_grants + 1);
+    /* unknown names */
+    sg_apphost_service_ended("simplego.tor", "nothing");
+    sg_apphost_service_ended("simplego.nothing", "tor");
+    sg_apphost_service_ended("simplego.tor", NULL);
+    CHECK(sg_apphost_running("simplego.tor") == 1);
+    /* the end: not running, the grant released, off, no record written */
+    int stops = c_tor.stops, saves = s_rec_saves;
+    c_tor.running = 0;
+    sg_apphost_service_ended("simplego.tor", "tor");
+    CHECK(sg_apphost_running("simplego.tor") == 0 && ledger_back());
+    CHECK(!sg_apphost_active("simplego.tor") && sg_apphost_installed("simplego.tor"));
+    CHECK(c_tor.stops == stops && s_rec_saves == saves && !sg_apphost_busy());
+    /* a second report: nothing left to do */
+    sg_apphost_service_ended("simplego.tor", "tor");
+    CHECK(sg_apphost_running("simplego.tor") == 0 && ledger_back());
+    /* started again before the report: it stays running, with its grant */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    c_tor.fail_stop = 1;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_E_STOP);
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    sg_apphost_service_ended("simplego.tor", "tor");
+    CHECK(sg_apphost_running("simplego.tor") == 1 && s_grants_open == base_grants + 1);
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_OK && ledger_back());
+    /* the report comes while the stop's own step still runs */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    c_tor.fail_stop = 1;
+    s_end_during_stop = true;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_E_STOP);
+    s_end_during_stop = false;
+    CHECK(sg_apphost_running("simplego.tor") == 0 && ledger_back() && !sg_apphost_busy());
+    /* and while a stop in its time runs: nothing is counted twice */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    s_end_during_stop = true;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_OK);
+    s_end_during_stop = false;
+    CHECK(sg_apphost_running("simplego.tor") == 0 && ledger_back());
+    /* the profile closed meanwhile: a late report belongs to nobody */
+    CHECK(sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    c_tor.fail_stop = 1;
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_E_STOP);
+    sg_apphost_close(SG_LOCK_DEACTIVATED);
+    sg_apphost_service_ended("simplego.tor", "tor");
+    CHECK(!sg_apphost_busy());
+    sg_apphost_open();
+    CHECK(sg_apphost_running("simplego.tor") == 0 && sg_apphost_activate("simplego.tor", false) == SG_APP_OK);
+    CHECK(sg_apphost_running("simplego.tor") == 1);
+    CHECK(sg_apphost_deactivate("simplego.tor") == SG_APP_OK && sg_apphost_running("simplego.tor") == 0);
+    printf("end after its time: %s\n", s_bad == bad0 ? "ok" : "FAILED");
+}
+
 static void case_wipe_fail_and_erase(void)
 {
     int bad0 = s_bad;
@@ -845,6 +910,7 @@ int main(int argc, char **argv)
     case_conflicts();
     case_dock();
     case_stop_fail();
+    case_late_end();
     case_wipe_fail_and_erase();
     case_lock_during_step();
     printf("%d ok, %d failed\n%s\n", s_ok, s_bad, s_bad ? "FAIL" : "PASS");

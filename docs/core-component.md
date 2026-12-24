@@ -76,7 +76,9 @@ dependencies:
   not).
 - **Network**: the App brings the network up and reports it through
   `network_up()`; the core opens every relay connection itself through its
-  transport (`include/sg_transport.h`).
+  transport (`include/sg_transport.h`). With a Tor transport, a relay
+  whose onion host is known (from its address, or from the preset list by
+  its key hash) is reached by that host only.
 - **Start order**: `simplego_core_init()`, NVS, `sg_profile_boot()` (and
   the unlock), `simplego_core_load()`, the event handler,
   `simplego_core_mount_storage()`, `simplego_core_run()` on a task with an

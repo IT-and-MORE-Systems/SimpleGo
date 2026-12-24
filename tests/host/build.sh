@@ -27,6 +27,9 @@
 # test_keepalive  Phone 27c: the PING only after an idle period, its bounds,
 #                 a new value while connected, a cut path found by the TCP
 #                 keep-alive (direct) or the PING (Tor)
+# test_relay_host Phone 34: the preset relays and their onion hosts, which
+#                 host of a relay is used (every combination of address,
+#                 list and mode), the second host of our own addresses
 # test_relay_addr Phone 27c: the home relay address an App gives (valid and
 #                 refused forms) and what setting it does (state by state)
 # test_sub_batch  SUBs of 1 to 256 queues batched into blocks, answers in any
@@ -118,6 +121,8 @@ gcc -O1 -w -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DWOLFSSL_USER_SETTINGS \
     -o "$OUT/tls_client" -lws2_32 -lcrypt32 -ladvapi32
 
 gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/protocol/smp_cmd.c"     "$HERE/test_smp_cmd.c" -o "$OUT/test_smp_cmd"
+gcc -O1 -Wall -Wextra -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" "$R/components/simplego_core/protocol/smp_presets.c" \
+    "$R/components/simplego_core/protocol/smp_cmd.c" -idirafter "$HERE/stub" "$HERE/test_relay_host.c" -o "$OUT/test_relay_host"
 
 # Phone 19j: the message format (components/sg_markdown)
 gcc -O1 -Wall -Wextra -I "$R/components/sg_markdown/include" \
@@ -210,7 +215,7 @@ gcc -c -O1 -w "$HERE/host_port.c" -o "$OUT/host_port.o"
 # shellcheck disable=SC2086
 gcc -O1 -Wall -Wextra -DSODIUM_STATIC $WF $SI -I "$R/components/simplego_core/include" -I "$R/components/simplego_core/private_include" -idirafter "$HERE/stub" \
     -I "$R/components/zstd/include" -I "$J" \
-    "$R/components/simplego_core/protocol/smp_short_link.c" "$R/components/simplego_core/protocol/smp_cmd.c" "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_short_link.c" \
+    "$R/components/simplego_core/protocol/smp_short_link.c" "$R/components/simplego_core/protocol/smp_presets.c" "$R/components/simplego_core/protocol/smp_cmd.c" "$R/components/simplego_core/protocol/smp_chat.c" "$HERE/test_short_link.c" \
     "$OUT/sha3.o" "$OUT/host_port.o" "$OUT/zstd.o" "$OUT/cJSON.o" "$HERE/sodium_host_stub.c" \
     "$OUT/libsodium_host.a" -o "$OUT/test_short_link" -ladvapi32
 
@@ -365,4 +370,4 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/xftp_lab.c" $XFTP_TLS "$OUT/zst
     "$HERE/sodium_host_stub.c" "$OUT/libsodium_host.a" "$OUT/libwolf_host.a" -DXFTP_LAB_IMAGE -I "$IMG/include" $IMG_OBJ \
     -D__USE_MINGW_ANSI_STDIO=1 -o "$OUT/xftp_lab" -lws2_32 -lcrypt32 -ladvapi32 -pthread
 
-echo "built: $OUT/test_keepalive $OUT/test_relay_addr $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info $OUT/test_ui_prefs"
+echo "built: $OUT/test_keepalive $OUT/test_relay_host $OUT/test_relay_addr $OUT/test_app_host $OUT/test_sub_batch $OUT/test_timed $OUT/test_outbox $OUT/test_rx_watch $OUT/test_sg_files $OUT/test_sg_ftype $OUT/test_sg_meta $OUT/test_sg_image $OUT/xftp_lab $OUT/test_xftp $OUT/test_calc $OUT/test_transport_direct $OUT/test_entropy_sources $OUT/test_pq_commit $OUT/test_ratchet_slots $OUT/test_ratchet_sync $OUT/tls_client $OUT/test_smp_cmd $OUT/test_smp_chat $OUT/test_app_payload $OUT/test_short_link $OUT/test_sg_crypto $OUT/test_seccode $OUT/test_sg_info $OUT/test_ui_prefs"

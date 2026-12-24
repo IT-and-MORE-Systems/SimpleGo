@@ -731,8 +731,9 @@ typedef enum {
 
 /** Whether a relay answers, for the Settings page: a TCP stream through
  *  the transport of the current mode (purpose PROBE), closed at once; never
- *  a direct connection in TOR_STRICT. key_hash: the relay's (isolation;
- *  NULL allowed). port 0: 5223. Blocks up to timeout_ms: not on the UI
+ *  a direct connection in TOR_STRICT, and there the relay's onion host if
+ *  one is known for its key hash, as for every relay connection. key_hash:
+ *  the relay's (NULL allowed). port 0: 5223. Blocks up to timeout_ms: not on the UI
  *  task. */
 sg_probe_result_t simplego_core_probe_relay(const char *host, uint16_t port,
                                             const uint8_t key_hash[32], uint32_t timeout_ms);

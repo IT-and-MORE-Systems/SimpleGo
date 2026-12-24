@@ -282,8 +282,9 @@ void smp_hosts_add(smp_hosts_t *h, const char *host, size_t len);
 void smp_hosts_add_list(smp_hosts_t *h, const char *list, size_t len);
 
 /**
- * The one choice of a host, used for every relay the core connects to
- * (own relay, a contact's queues, links): in TOR_STRICT the onion host if
+ * The choice between the hosts of one address (own relay, a contact's
+ * queues, links; smp_relay_host() in smp_presets.h adds the preset list
+ * where the connection is opened): in TOR_STRICT the onion host if
  * the address lists one, else its other host; in DIRECT the host that is
  * not an onion address, never an onion one. clear and onion may be NULL or
  * "". A clear argument that is itself an onion name counts as the onion

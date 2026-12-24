@@ -19,6 +19,7 @@
 #include "simplego_core.h"
 #include "smp_contacts.h"
 #include "smp_home_relay.h"
+#include "smp_presets.h"
 #include "smp_servers.h"
 #include "smp_storage.h"
 #include "smp_tasks.h"
@@ -33,6 +34,8 @@ static bool zero_hash(const uint8_t h[32])
 static void add_relay(sg_relay_use_t *out, int cap, int *n, const char *host, const char *onion,
                       uint16_t port, const uint8_t key_hash[32], bool home)
 {
+    /* the host a connection over Tor uses (smp_relay_host) */
+    if (!onion || !onion[0]) onion = smp_relay_second_host(host, key_hash);
     for (int i = 0; i < *n; i++) {
         sg_relay_use_t *r = &out[i];
         bool same_key = !zero_hash(key_hash) && memcmp(r->key_hash, key_hash, 32) == 0;

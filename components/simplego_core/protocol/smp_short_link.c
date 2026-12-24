@@ -10,6 +10,7 @@
 
 #include "smp_short_link.h"
 #include "smp_cmd.h"         /* smp_onion_allowed */
+#include "smp_presets.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -99,39 +100,6 @@ static void derive_keys(sl_link_t *l)
     }
 }
 
-/* ---------------- preset servers ---------------- */
-
-/* The preset servers of the SimpleX apps (simplex-chat 7.1.5,
- * Simplex.Chat.Operators.Presets: allPresetServers). Links to these servers
- * leave out the port and the key hash. */
-static const struct { const char *host; const char *key_hash; } PRESETS[] = {
-    /* SimpleX Chat, enabled */
-    {"smp8.simplex.im",  "0YuTwO05YJWS8rkjn9eLJDjQhFKvIYd8d4xG8X1blIU"},
-    {"smp9.simplex.im",  "SkIkI6EPd2D63F4xFKfHk7I1UGZVNn6k1QWZ5rcyr6w"},
-    {"smp10.simplex.im", "6iIcWT_dF2zN_w5xzZEY7HI2Prbh3ldP07YTyDexPjE"},
-    {"smp11.simplex.im", "1OwYGt-yqOfe2IyVHhxz3ohqo3aCCMjtB-8wn4X_aoY"},
-    {"smp12.simplex.im", "UkMFNAXLXeAAe0beCa4w6X_zp18PwxSaSjY17BKUGXQ"},
-    {"smp14.simplex.im", "enEkec4hlR3UtKx2NMpOUK_K4ZuDxjWBO1d9Y4YXVaA"},
-    {"smp15.simplex.im", "h--vW7ZSkXPeOUpfxlFGgauQmXNFOzGoizak7Ult7cw"},
-    {"smp16.simplex.im", "hejn2gVIqNU6xjtGM3OwQeuk8ZEbDXVJXAlnSBJBWUA"},
-    {"smp17.simplex.im", "ZKe4uxF4Z_aLJJOEsC-Y6hSkXgQS5-oc442JQGkyP8M"},
-    {"smp18.simplex.im", "PtsqghzQKU83kYTlQ1VKg996dW4Cw4x_bvpKmiv8uns"},
-    {"smp19.simplex.im", "N_McQS3F9TGoh4ER0QstUf55kGnNSd-wXfNPZ7HukcM"},
-    /* SimpleX Chat, disabled by default */
-    {"smp4.simplex.im",  "u2dS9sG8nMNURyZwqASV4yROM28Er0luVTx5X1CsMrU"},
-    {"smp5.simplex.im",  "hpq7_4gGJiilmz5Rf-CswuU5kZGkm_zOIooSw6yALRg"},
-    {"smp6.simplex.im",  "PQUV2eL0t7OStZOoAsPEV2QYWt4-xilbakvGUGOItUo"},
-    /* Flux */
-    {"smp1.simplexonflux.com", "xQW_ufMkGE20UrTlBl8QqceG1tbuylXhr9VOLPyRJmw"},
-    {"smp2.simplexonflux.com", "LDnWZVlAUInmjmdpQQoIo6FUinRXGe0q3zi5okXDE4s"},
-    {"smp3.simplexonflux.com", "1jne379u7IDJSxAvXbWb_JgoE7iabcslX0LBF22Rej0"},
-    {"smp4.simplexonflux.com", "xmAmqj75I9mWrUihLUlI0ZuNLXlIwFIlHRq5Pb6cHAU"},
-    {"smp5.simplexonflux.com", "rWvBYyTamuRCBYb_KAn-nsejg879ndhiTg5Sq3k0xWA"},
-    {"smp6.simplexonflux.com", "PN7-uqLBToqlf1NxHEaiL35lV2vBpXq8Nj8BW11bU48"},
-    /* test server of the apps */
-    {"smp7.simplex.im",  "8Af90NX2TTkKEJAF1RCg69P_Odg2Z-6_J6DOKUqK3rQ"},
-};
-
 /* strict base64url (or base64), padding allowed only at the end;
  * returns the length or -1 */
 static int b64_decode(const char *s, size_t n, uint8_t *out, size_t cap)
@@ -183,11 +151,9 @@ static int b64_encode(const uint8_t *in, size_t n, char *out, size_t cap)
 
 bool sl_preset_key_hash(const char *host, uint8_t key_hash[32])
 {
-    for (size_t i = 0; i < sizeof(PRESETS) / sizeof(PRESETS[0]); i++) {
-        if (strcmp(PRESETS[i].host, host) == 0) {
-            const char *k = PRESETS[i].key_hash;
-            return b64_decode(k, strlen(k), key_hash, 32) == 32;
-        }
+    const smp_preset_t *p;
+    for (int i = 0; (p = smp_preset_get(i)); i++) {
+        if (p->app_preset && strcmp(p->host, host) == 0) return smp_preset_key_hash(p, key_hash);
     }
     return false;
 }

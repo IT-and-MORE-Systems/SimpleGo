@@ -2,7 +2,7 @@
  * SimpleGo - smp_servers.c
  * Multi-server management with single active server selection
  *
- * 21 preset servers from SimpleX Chat Presets.hs:
+ * 21 preset servers (smp_presets.c):
  *   - 14 SimpleX Chat (Storage + Proxy)
  *   - 6 Flux (Storage + Proxy)
  *   - 1 SimpleGo (Storage + Proxy, default active)
@@ -17,6 +17,7 @@
  */
 
 #include "smp_servers.h"
+#include "smp_presets.h"
 #include "smp_utils.h"      // base64url_decode()
 #include "smp_storage.h"    // NVS read/write
 #include <string.h>
@@ -25,48 +26,9 @@
 
 static const char *TAG = "SMP_SRV";
 
-// ============== Preset Definition ==============
+// ============== Presets (smp_presets.c) ==============
 
-typedef struct {
-    const char *host;
-    const char *fingerprint_b64;
-    uint8_t op;
-    uint8_t roles;
-} server_preset_t;
-
-// Source: simplex-chat/src/Simplex/Chat/Operators/Presets.hs
-static const server_preset_t PRESETS[] = {
-    // ---- SimpleX Chat (Operator 0) - Storage + Proxy ----
-    // enabledSimplexChatSMPServers (11 servers)
-    {"smp8.simplex.im",  "0YuTwO05YJWS8rkjn9eLJDjQhFKvIYd8d4xG8X1blIU=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp9.simplex.im",  "SkIkI6EPd2D63F4xFKfHk7I1UGZVNn6k1QWZ5rcyr6w=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp10.simplex.im", "6iIcWT_dF2zN_w5xzZEY7HI2Prbh3ldP07YTyDexPjE=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp11.simplex.im", "1OwYGt-yqOfe2IyVHhxz3ohqo3aCCMjtB-8wn4X_aoY=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp12.simplex.im", "UkMFNAXLXeAAe0beCa4w6X_zp18PwxSaSjY17BKUGXQ=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp14.simplex.im", "enEkec4hlR3UtKx2NMpOUK_K4ZuDxjWBO1d9Y4YXVaA=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp15.simplex.im", "h--vW7ZSkXPeOUpfxlFGgauQmXNFOzGoizak7Ult7cw=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp16.simplex.im", "hejn2gVIqNU6xjtGM3OwQeuk8ZEbDXVJXAlnSBJBWUA=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp17.simplex.im", "ZKe4uxF4Z_aLJJOEsC-Y6hSkXgQS5-oc442JQGkyP8M=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp18.simplex.im", "PtsqghzQKU83kYTlQ1VKg996dW4Cw4x_bvpKmiv8uns=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp19.simplex.im", "N_McQS3F9TGoh4ER0QstUf55kGnNSd-wXfNPZ7HukcM=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    // disabledSimplexChatSMPServers (3 servers)
-    {"smp4.simplex.im",  "u2dS9sG8nMNURyZwqASV4yROM28Er0luVTx5X1CsMrU=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp5.simplex.im",  "hpq7_4gGJiilmz5Rf-CswuU5kZGkm_zOIooSw6yALRg=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-    {"smp6.simplex.im",  "PQUV2eL0t7OStZOoAsPEV2QYWt4-xilbakvGUGOItUo=", SMP_OP_SIMPLEX, SMP_SERVER_ROLE_ALL},
-
-    // ---- Flux (Operator 1) - Storage + Proxy ----
-    {"smp1.simplexonflux.com", "xQW_ufMkGE20UrTlBl8QqceG1tbuylXhr9VOLPyRJmw=", SMP_OP_FLUX, SMP_SERVER_ROLE_ALL},
-    {"smp2.simplexonflux.com", "LDnWZVlAUInmjmdpQQoIo6FUinRXGe0q3zi5okXDE4s=", SMP_OP_FLUX, SMP_SERVER_ROLE_ALL},
-    {"smp3.simplexonflux.com", "1jne379u7IDJSxAvXbWb_JgoE7iabcslX0LBF22Rej0=", SMP_OP_FLUX, SMP_SERVER_ROLE_ALL},
-    {"smp4.simplexonflux.com", "xmAmqj75I9mWrUihLUlI0ZuNLXlIwFIlHRq5Pb6cHAU=", SMP_OP_FLUX, SMP_SERVER_ROLE_ALL},
-    {"smp5.simplexonflux.com", "rWvBYyTamuRCBYb_KAn-nsejg879ndhiTg5Sq3k0xWA=", SMP_OP_FLUX, SMP_SERVER_ROLE_ALL},
-    {"smp6.simplexonflux.com", "PN7-uqLBToqlf1NxHEaiL35lV2vBpXq8Nj8BW11bU48=", SMP_OP_FLUX, SMP_SERVER_ROLE_ALL},
-
-    // ---- SimpleGo (Operator 2) - Storage + Proxy, DEFAULT ----
-    {"smp.simplego.dev", "r45Jpaq2qnuZCMS4aRvppt7yCz3cj0Ha-6LUOKpfhNM=", SMP_OP_SIMPLEGO, SMP_SERVER_ROLE_ALL},
-};
-
-#define PRESET_COUNT  (sizeof(PRESETS) / sizeof(PRESETS[0]))
+#define PRESET_COUNT  21    /* the listed ones, in this order in NVS */
 
 // SimpleGo is the last preset, index 20
 #define DEFAULT_ACTIVE_INDEX  ((int)PRESET_COUNT - 1)
@@ -95,19 +57,17 @@ static bool s_initialized = false;
 
 // ============== Internal: Decode presets ==============
 
-static bool decode_preset(const server_preset_t *preset, smp_server_t *out) {
+static bool decode_preset(const smp_preset_t *preset, smp_server_t *out) {
     memset(out, 0, sizeof(smp_server_t));
     strncpy(out->host, preset->host, sizeof(out->host) - 1);
     out->port = 5223;
     out->op = preset->op;
-    out->roles = preset->roles;
+    out->roles = SMP_SERVER_ROLE_ALL;
     out->preset = 1;
     out->enabled = 1;   // All servers visible in list
 
-    int dec_len = base64url_decode(preset->fingerprint_b64,
-                                   out->key_hash, sizeof(out->key_hash));
-    if (dec_len != 32) {
-        ESP_LOGE(TAG, "Fingerprint decode failed for a preset server: got %d bytes", dec_len);
+    if (!smp_preset_key_hash(preset, out->key_hash)) {
+        ESP_LOGE(TAG, "Fingerprint decode failed for a preset server");
         return false;
     }
     return true;
@@ -250,7 +210,7 @@ void smp_servers_init(void) {
     s_server_count = 0;
 
     for (int i = 0; i < (int)PRESET_COUNT && s_server_count < MAX_SMP_SERVERS; i++) {
-        if (!decode_preset(&PRESETS[i], &s_servers[s_server_count])) {
+        if (!decode_preset(smp_preset_get(i), &s_servers[s_server_count])) {
             ESP_LOGW(TAG, "Skipping preset %d", i);
             continue;
         }

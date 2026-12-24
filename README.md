@@ -202,6 +202,8 @@ SimpleGo ships with 21 preset SMP relay servers from three operators:
 | Flux | 6 | Decentralized hosting |
 | SimpleGo | 1 | Project relay |
 
+Each preset relay also has an onion address in the firmware (`components/simplego_core/protocol/smp_presets.c`). It is used in the Tor development build only: over Tor, a relay with a known onion address is reached by that address and never by its public name, also not when the onion address does not answer. Without Tor the public name is used. Invitations the Phone makes name both addresses, so a contact who uses Tor reaches the relay without an exit.
+
 The Phone's settings list the relays and whether they can be reached. The protocol core can switch the own server, which starts a queue rotation; this path has not been tested since the move to agent version 8.
 
 The device does not use SimpleX private routing itself: it connects straight to a contact's relay. A contact who uses private routing needs their forwarding server to be able to reach your relay.

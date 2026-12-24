@@ -26,7 +26,8 @@ extern "C" {
 
 typedef struct {
     char host[64];              /* the clearnet host if there is one */
-    char onion_host[64];        /* "" if the address lists none */
+    char onion_host[64];        /* of the address, else of the preset list for
+                                 * this key hash; "" if none is known */
     uint16_t port;
     uint8_t key_hash[32];       /* all zero: not stored (an old contact) */
     uint8_t op;                 /* SMP_OP_* (simplego_core.h) */

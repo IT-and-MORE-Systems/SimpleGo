@@ -10,6 +10,7 @@
 #include "smp_network.h"
 #include "smp_types.h"
 #include "smp_cmd.h"
+#include "smp_presets.h"
 #include "sg_transport_core.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -318,6 +319,8 @@ sg_probe_result_t simplego_core_probe_relay(const char *host, uint16_t port,
                                             const uint8_t key_hash[32], uint32_t timeout_ms)
 {
     if (!host || !host[0] || timeout_ms > SG_STREAM_TIMEOUT_MAX_MS) return SG_PROBE_UNREACHABLE;
+    host = smp_relay_host(host, NULL, key_hash, smp_onion_allowed());
+    if (!host) return SG_PROBE_UNREACHABLE;
     const sg_transport_t *net = sg_core_net();
     sg_stream_opts_t opts;
     sg_core_isolation(&opts.isolation, key_hash, SG_PURPOSE_PROBE, -1);
@@ -337,10 +340,14 @@ int smp_server_connect(const char *host, int port, const uint8_t key_hash[32],
     if (!out) return SMP_CONN_ERR_ARG;
     memset(out, 0, sizeof(*out));
     if (!host || !host[0] || port <= 0 || port > 65535 || !block) return SMP_CONN_ERR_ARG;
-    /* Every connection goes through the one host choice (smp_cmd.h): an
-     * address with both hosts was already resolved to one by it; an onion
-     * name alone is never dialled in DIRECT. */
-    if (!smp_host_choose(host, NULL, smp_onion_allowed())) {
+    /* Every connection goes through the one host choice (smp_presets.h).
+     * The caller chose among the hosts of an address; here the relay's key
+     * hash adds the onion host the preset list knows. An onion name is never
+     * dialled in DIRECT, the public name of a relay with a known onion host
+     * never in TOR_STRICT, and a failed connection is not tried under
+     * another name. */
+    host = smp_relay_host(host, NULL, key_hash, smp_onion_allowed());
+    if (!host) {
         ESP_LOGW(TAG, "Relay: onion host, not reachable in this transport mode");
         return SMP_CONN_ERR_UNREACHABLE;
     }

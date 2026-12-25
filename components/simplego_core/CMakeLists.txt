@@ -37,6 +37,7 @@ idf_component_register(
         esp_timer
         esp_ringbuf
         esp_driver_usb_serial_jtag
+        esp_driver_uart
         bootloader_support
         esp_app_format
         lwip

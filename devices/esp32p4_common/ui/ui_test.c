@@ -136,8 +136,13 @@
 #include "p4_send.h"
 
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
+#if CONFIG_ESP_CONSOLE_UART
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
+#else
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
+#endif
 
 static const char *TAG = "UI_TEST";
 
@@ -2835,6 +2840,33 @@ bool ui_test_line(const char *line)
     return true;
 }
 
+/* The console the board has: a UART (through a USB bridge) or the chip's
+ * USB Serial/JTAG port */
+static void console_start(void)
+{
+#if CONFIG_ESP_CONSOLE_UART
+    if (!uart_is_driver_installed(CONFIG_ESP_CONSOLE_UART_NUM)) {
+        uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 4096, 0, 0, NULL, 0);
+        uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
+    }
+#else
+    if (!usb_serial_jtag_is_driver_installed()) {
+        usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+        usb_serial_jtag_driver_install(&cfg);
+        usb_serial_jtag_vfs_use_driver();
+    }
+#endif
+}
+
+static int console_read(uint8_t *ch)
+{
+#if CONFIG_ESP_CONSOLE_UART
+    return uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, ch, 1, portMAX_DELAY);
+#else
+    return usb_serial_jtag_read_bytes(ch, 1, portMAX_DELAY);
+#endif
+}
+
 static void test_task(void *arg)
 {
     (void)arg;
@@ -2842,7 +2874,7 @@ static void test_task(void *arg)
     size_t n = 0;
     for (;;) {
         uint8_t ch;
-        if (usb_serial_jtag_read_bytes(&ch, 1, portMAX_DELAY) != 1) continue;
+        if (console_read(&ch) != 1) continue;
         if (ch != '\r' && ch != '\n') {
             if (n < sizeof(line) - 1) line[n++] = (char)ch;
             continue;
@@ -2858,11 +2890,7 @@ static void test_task(void *arg)
 
 void ui_test_start(void)
 {
-    if (!usb_serial_jtag_is_driver_installed()) {
-        usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
-        usb_serial_jtag_driver_install(&cfg);
-        usb_serial_jtag_vfs_use_driver();
-    }
+    console_start();
     /* above the LVGL task (it sleeps between steps): below it, a busy frame
      * loop held the virtual finger back for up to 90 ms and a drag looked
      * uneven (addendum 3); a real finger is read in the LVGL task */

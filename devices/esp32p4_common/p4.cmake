@@ -55,6 +55,7 @@ set(DEVICE_REQUIRES
     esp_app_format
     lwip
     esp_driver_usb_serial_jtag
+    esp_driver_uart
     sg_mem
     sg_image
     sg_markdown

@@ -2203,7 +2203,11 @@ static void app_inviter_retry_due(void)
 }
 
 #if CONFIG_SIMPLEGO_TEST_LINK_PASTE
+#if CONFIG_ESP_CONSOLE_UART
+#include "driver/uart.h"
+#else
 #include "driver/usb_serial_jtag.h"
+#endif
 /* Test builds only: "link <link>", "join", "invite" and "msg N text" from
  * the serial console (simplego_core.h, simplego_core_test_line). Nothing
  * of the line is logged. */
@@ -2328,17 +2332,27 @@ static void app_test_serial_poll(void)
     static bool inited = false;
     static char line[300];
     static size_t n = 0;
-    /* A board's USB port may be the chip's USB Serial/JTAG (the secondary
-     * console): its driver is needed to read from it. */
+    /* The console is a UART, or a board's USB port may be the chip's USB
+     * Serial/JTAG (the secondary console): the driver is needed to read. */
     if (!inited) {
         inited = true;
+#if CONFIG_ESP_CONSOLE_UART
+        if (!uart_is_driver_installed(CONFIG_ESP_CONSOLE_UART_NUM)) {
+            uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 4096, 0, 0, NULL, 0);
+        }
+#else
         if (!usb_serial_jtag_is_driver_installed()) {
             usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
             usb_serial_jtag_driver_install(&cfg);
         }
+#endif
     }
     uint8_t c;
+#if CONFIG_ESP_CONSOLE_UART
+    while (uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &c, 1, 0) == 1) {
+#else
     while (usb_serial_jtag_read_bytes(&c, 1, 0) == 1) {
+#endif
         if (c != '\r' && c != '\n') {
             if (n < sizeof(line) - 1) line[n++] = (char)c;
             continue;

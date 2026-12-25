@@ -2,9 +2,13 @@
  * SimpleGo - app_vault.c
  * Phone 26: the Vault App's descriptor (simplego.vault).
  *
- * Deactivate hides it (HIDE_KEEP_RUNNING): the section row and the GO menu
- * lose its entry, received files are still stored (encrypted, invisibly).
- * Its hooks: settings_page (Settings > Storage), section_entry (the Vault's
+ * Phone 37: a fresh profile does not have it. While it is not active (off
+ * or not installed) the section row and the GO menu have no entry, and a
+ * received file stays in its chat only: nothing is filed behind the user's
+ * back (sg_files_set_vault). It opens from the chat, and from there it can
+ * still be copied into the Vault once that is active. Deactivate hides it
+ * (HIDE_KEEP_RUNNING), its files stay.
+ * Its hooks: settings_page (its own page), section_entry (the Vault's
  * cell of the section row), wipe (every item and folder of every area, and
  * every link in Spaces). It has no service of its own: the storing is the
  * host's file path.
@@ -14,6 +18,7 @@
  */
 #include "p4_apps.h"
 #include "ui_main.h"
+#include "ui_apps.h"
 #include "ui_spaces.h"
 #include "screens/ui_screens.h"
 #include "screens/ui_home.h"
@@ -28,7 +33,7 @@ static const char *TAG = "APP_VAULT";
 static void vault_settings(void *ctx)
 {
     (void)ctx;
-    ui_nav_push(&ui_pg_set_storage, 0, UI_TR_PUSH);
+    ui_apps_show(UI_APP_VAULT);
 }
 
 static void vault_open(void *ctx)
@@ -106,7 +111,7 @@ const sg_app_desc_t p4_app_vault = {
     .id = P4_APP_VAULT_ID,
     .name_key = "S_SEC_VAULT",
     .version = 1,
-    .default_state = SG_APP_ACTIVE,
+    .default_state = SG_APP_ABSENT,
     .deactivate_policy = SG_APP_HIDE_KEEP_RUNNING,
     .hooks = HOOKS,
     .n_hooks = SG_APP_COUNT_OF(HOOKS),

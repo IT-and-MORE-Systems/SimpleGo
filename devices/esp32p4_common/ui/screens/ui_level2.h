@@ -24,6 +24,10 @@
  * +14 u, 60 ms apart, the actions from +10 u, and each active ring
  * flashes once.
  *
+ * Phone 37: a page of a section may have a head (Back, a title, a line)
+ * in place of the summary, a line in place of the actions (the Store), or
+ * a scrolling column in place of the grid and the actions (an App's page).
+ *
  * A section registers its builder; the builder fills the page with the
  * calls below (ui_home.c owns the page and its motion).
  *
@@ -58,6 +62,7 @@ typedef struct {
     uint32_t dot_color;
     const char *tech;               /* the technical line, NULL: none */
     const char *status;             /* NULL: none */
+    const char *text;               /* up to two lines instead of tech and status (the Store) */
     uint32_t status_color;
     bool active;                    /* the ring flashes once on the entrance */
     lv_event_cb_t clicked;          /* a tap on the cell (its left part) */
@@ -81,6 +86,16 @@ void ui_l2_action(ui_l2_t *l, int i, const lv_image_dsc_t *icon, const char *lab
 void ui_l2_free_slot(ui_l2_t *l, const char *label);
 /** A line in place of the grid when it has no cells */
 void ui_l2_empty(ui_l2_t *l, const char *text);
+
+/** In place of the summary: Back (cb), the title and a line below it */
+void ui_l2_head(ui_l2_t *l, const char *title, const char *sub, lv_event_cb_t back);
+/** In place of the actions: a line of text */
+void ui_l2_note(ui_l2_t *l, const char *text);
+/** In place of the grid and the actions: a column that scrolls (padding 14
+ *  20 18) */
+lv_obj_t *ui_l2_body(ui_l2_t *l);
+/** In place of the cells: a centred column over the actions (no App yet) */
+lv_obj_t *ui_l2_middle(ui_l2_t *l);
 
 /* ---- ui_home.c ---- */
 

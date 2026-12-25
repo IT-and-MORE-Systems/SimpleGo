@@ -25,6 +25,8 @@
 #include "ui_main.h"
 #include "widgets/ui_go.h"
 #include "ui_dock.h"
+#include "ui_apps.h"
+#include "sg_profile.h"
 #include "sg_files.h"
 #include "sg_send.h"
 #include "sg_xftp.h"
@@ -328,6 +330,13 @@ static void open_page(lv_event_t *e)
     ui_nav_push(lv_event_get_user_data(e), 0, UI_TR_PUSH);
 }
 
+/* Phone 37: each App's settings are its own pages */
+static void open_apps(lv_event_t *e)
+{
+    (void)e;
+    ui_apps_show_settings();
+}
+
 static lv_obj_t *nav_row(lv_obj_t *card, const lv_image_dsc_t *icon, ui_str_t title, const char *sub,
                          lv_event_cb_t cb, void *user, lv_obj_t **sub_out)
 {
@@ -385,12 +394,15 @@ static void settings_build(ui_page_t *p)
     if (p4_tor_offline()) nav_row(card, &ui_img_lr_shield_44, S_TOR_START, ui_str(S_TOR_START_SUB), start_tor, NULL, NULL);
     cap_gap(col, ui_str(S_CAP_PRIVACY), false);
     card = ui_card(col);
+    if (sg_profile_calc_enabled())
+        nav_row(card, &ui_img_lr_lock_44, S_SEC_T_LOCK, ui_autolock_text(ui_autolock()), open_page, (void *)&ui_pg_set_lock, NULL);
     /* Phone 18f: Files (the vault must be open: its switches live in the profile's index) */
     if (sg_files_ready())
         nav_row(card, &ui_img_lr_shield_44, S_SET_FILES, "", open_page, (void *)&ui_pg_set_files, &c->files_sub);
     nav_row(card, &ui_img_lr_kb_tap_44, S_SET_GO, "", open_page, (void *)&ui_pg_set_go, &c->go_sub);
     cap_gap(col, ui_str(S_CAP_DEVICE), false);
     card = ui_card(col);
+    nav_row(card, &ui_img_lr_apps_44, S_SEC_APPS, ui_str(S_APPS_ROW_SUB), open_apps, NULL, NULL);
     nav_row(card, &ui_img_lr_palette_44, S_APPEARANCE, "", open_page, (void *)&ui_pg_set_appear, &c->appear_sub);
     nav_row(card, &ui_img_lr_sparkle_44, S_BACKGROUNDS, "", open_page, (void *)&ui_pg_set_bg, &c->bg_sub);
     nav_row(card, &ui_img_lr_keyboard_44, S_TYPING, ui_str(S_TYPING_SUB), open_page, (void *)&ui_pg_set_typing,
@@ -1182,7 +1194,7 @@ const ui_page_def_t ui_pg_set_tz = {
  * ====================================================================*/
 
 typedef struct {
-    lv_obj_t *sd_sub, *hist_sub, *copy_sw;
+    lv_obj_t *sd_sub, *hist_sub;
 } storage_ctx_t;
 
 static void storage_paint(ui_page_t *p)
@@ -1216,20 +1228,6 @@ static void storage_repaint(void)
     if (p) settings_paint(p);
 }
 
-/* Phone 18: "Copy attachments to the vault", per profile, on by default */
-static void copy_tapped(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    storage_ctx_t *c = p->ctx;
-    bool on = !sg_files_auto_copy();
-    if (sg_files_set_auto_copy(on) != SG_FILES_OK) {
-        ui_toast(ui_str(S_SETTING_NOT_SAVED));
-        return;
-    }
-    ui_switch_set(c->copy_sw, on);
-}
-
-
 /* a switch row with two balanced lines beside the switch */
 static lv_obj_t *switch_row(lv_obj_t *card, ui_str_t title, ui_str_t sub_s, bool on, lv_obj_t **sw)
 {
@@ -1252,12 +1250,6 @@ static void storage_build(ui_page_t *p)
     lv_obj_t *card = ui_card(col);
     ui_card_row(card, NULL, ui_str(S_SD_CARD), "", false, &c->sd_sub);
     ui_card_row(card, NULL, ui_str(S_HISTORY_SIZE), "", false, &c->hist_sub);
-    if (sg_files_ready()) {
-        lv_obj_t *vc = ui_card(col);
-        lv_obj_t *r = switch_row(vc, S_SET_COPY, S_SET_COPY_SUB, sg_files_auto_copy(), &c->copy_sw);
-        lv_obj_add_event_cb(r, copy_tapped, LV_EVENT_CLICKED, p);
-        /* Phone 18f: "Remove metadata from received files" moved to Settings > Files */
-    }
     storage_check();
     storage_paint(p);
 }
@@ -1276,8 +1268,6 @@ const ui_page_def_t ui_pg_set_storage = {
 
 typedef struct {
     lv_obj_t *send_sw, *recv_sw;
-    lv_obj_t *rec_sub;          /* Phone 24e: "Look for lost files": its state */
-    char rec_text[96];
 } files_ctx_t;
 
 /* The two switches are stored in the vault's index, which is written as
@@ -1368,47 +1358,33 @@ static void files_note(lv_obj_t *col, ui_str_t s)
     ui_label_balance(l, UI_W - 48 - 8);        /* P18s-2: two even lines */
 }
 
-/* Phone 24e: the recovery row's line: what it does, its progress, its
- * result (counts only) */
-static void rec_paint(ui_page_t *p)
+/* Phone 24e: the search for lost files (a row of the Vault's settings):
+ * its line says what it does, its progress, its result (counts only) */
+void ui_recover_text(char *t, size_t cap)
 {
-    files_ctx_t *c = p->ctx;
-    if (!c->rec_sub) return;
     p4_recover_t r;
     p4_files_recover_get(&r);
-    char t[96];
     switch (r.state) {
     case P4_REC_RUNNING:
-        if (r.total < 0) snprintf(t, sizeof(t), "%s", ui_str(S_REC_LOOKING));
-        else snprintf(t, sizeof(t), ui_str(S_REC_CHECKING), r.checked < r.total ? r.checked + 1 : r.total, r.total);
+        if (r.total < 0) snprintf(t, cap, "%s", ui_str(S_REC_LOOKING));
+        else snprintf(t, cap, ui_str(S_REC_CHECKING), r.checked < r.total ? r.checked + 1 : r.total, r.total);
         break;
     case P4_REC_DONE:
-        if (r.recovered > 0) snprintf(t, sizeof(t), ui_str_n(S_REC_DONE_1, S_REC_DONE_N, r.recovered), r.recovered);
-        else snprintf(t, sizeof(t), "%s", ui_str(S_REC_NONE));
+        if (r.recovered > 0) snprintf(t, cap, ui_str_n(S_REC_DONE_1, S_REC_DONE_N, r.recovered), r.recovered);
+        else snprintf(t, cap, "%s", ui_str(S_REC_NONE));
         break;
-    case P4_REC_STOPPED: snprintf(t, sizeof(t), ui_str(S_REC_STOPPED), r.recovered); break;
-    case P4_REC_FAILED: snprintf(t, sizeof(t), "%s", ui_str(S_REC_FAILED)); break;
-    default: snprintf(t, sizeof(t), "%s", ui_str(S_REC_LINE)); break;
+    case P4_REC_STOPPED: snprintf(t, cap, ui_str(S_REC_STOPPED), r.recovered); break;
+    case P4_REC_FAILED: snprintf(t, cap, "%s", ui_str(S_REC_FAILED)); break;
+    default: snprintf(t, cap, "%s", ui_str(S_REC_LINE)); break;
     }
-    if (strcmp(t, c->rec_text) == 0) return;
-    snprintf(c->rec_text, sizeof(c->rec_text), "%s", t);
-    lv_label_set_text(c->rec_sub, t);
-    ui_label_balance(c->rec_sub, UI_W - 48 - 32 - 44 - 14);
 }
 
-static void rec_tapped(lv_event_t *e)
+void ui_recover_toggle(void)
 {
-    ui_page_t *p = lv_event_get_user_data(e);
     p4_recover_t r;
     p4_files_recover_get(&r);
     if (r.state == P4_REC_RUNNING) p4_files_recover_stop();
     else if (!p4_files_recover_start()) ui_toast(ui_str(S_SEARCH_NOT_STARTED));
-    rec_paint(p);
-}
-
-static void files_tick(ui_page_t *p)
-{
-    rec_paint(p);
 }
 
 static void files_build(ui_page_t *p)
@@ -1427,24 +1403,11 @@ static void files_build(ui_page_t *p)
                         &c->recv_sw);
     lv_obj_add_event_cb(r, files_recv_tapped, LV_EVENT_CLICKED, p);
     files_note(col, S_FILES_RECV_NOTE);
-    /* Phone 24e: files of this profile the Vault lost */
-    cap_gap(col, ui_str(S_FILES_CAP_VAULT), false);
-    card = ui_card(col);
-    r = ui_card_row(card, &ui_img_lr_folder_44, ui_str(S_REC_TITLE), ui_str(S_REC_LINE), false, &c->rec_sub);
-    if (c->rec_sub) {
-        lv_label_set_long_mode(c->rec_sub, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_height(c->rec_sub, LV_SIZE_CONTENT);
-    }
-    lv_obj_set_clickable(r, true);
-    lv_obj_add_event_cb(r, rec_tapped, LV_EVENT_CLICKED, p);
-    files_note(col, S_REC_NOTE);
-    rec_paint(p);
 }
 
 const ui_page_def_t ui_pg_set_files = {
     .name = "files",
     .build = files_build,
-    .tick = files_tick,
     .ctx_size = sizeof(files_ctx_t),
 };
 

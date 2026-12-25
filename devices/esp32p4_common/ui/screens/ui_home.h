@@ -47,6 +47,9 @@ int ui_home_section_active(void);
  *  shown (the GO menu's Vault) */
 void ui_home_open_section(int sec);
 
+/** Phone 37: the open section shows another page of its own (its builder
+ *  knows which): sideways, dir 1 forward, -1 back; 0 at once */
+void ui_home_section_turn(int dir);
 /** The chat list shows again (its page's shown): a pending section opens */
 void ui_home_shown(void);
 

@@ -1213,6 +1213,14 @@ def tpl_ring(d, look):
     return over(img, layer(TPL_RING_BACK if look == 'back' else TPL_RING_OFF, down(ring, size)))
 
 
+def app_off_ring(d, icon, px):
+    """An App's ring on its own page while it is off or not installed."""
+    img = tpl_ring(d, 'off')
+    ic = tpl_icon(icon, px, GOLD_LIGHT, glow=False, stroke=2.4, alpha=0.55)
+    img.alpha_composite(ic, ((img.width - ic.width) // 2, (img.height - ic.height) // 2))
+    return img
+
+
 def tpl_images():
     L, D = GOLD_LIGHT, DOCK_DARK
     out = [
@@ -1238,6 +1246,14 @@ def tpl_images():
     # the actions row: 18 u #EACB6B, no glow
     for icon in ('sec_refresh', 'bag', 'settings', 'edit', 'plus', 'order', 'check', 'folder', 'sparkle'):
         out.append((f'ui_img_a18_{icon}', tpl_icon(icon, 18, GOLD_TOP, glow=False), f'Level-2 action: {icon}'))
+    # Phone 37: an App's own page (76 u, icon 34 u; off: the dim ring, the icon at 55 %)
+    for icon in ('vault', 'sec_tor', 'calculator'):
+        out.append((f'ui_img_app76_{icon}', leuchtring(76, 2, icon, 34, stroke=2.4, glow_blur=12, glow_opa=0.28),
+                    f'App page: {icon}'))
+        out.append((f'ui_img_app76_{icon}_off', app_off_ring(76, icon, 34), f'App page: {icon}, off'))
+    ICONS.setdefault('bag', TPL_ICONS['bag'])
+    out.append(('ui_img_lr_bag_84', leuchtring(84, 2, 'bag', 36, stroke=2.4, glow_blur=12, glow_opa=0.28),
+                'Apps page: no App yet'))
     out.append(('ui_img_link_14', tpl_icon('link', 14, GOLD, glow=False), 'Vault: a file linked into a Space'))
     # Phone 23: the long-press menus' entries, 20 u #EACB6B, Delete in #F2645A
     for name, icon in (('space', 'spaces'), ('read', 'm_read'), ('person', 'm_person'), ('copy', 'copy'),
@@ -1728,10 +1744,10 @@ def main() -> int:
         ('ui_img_lr_warning_72', leuchtring(72, 2.5, 'warning', 32, tone=(WARNING, WARNING_LIGHT)),
          'Safe state: entropy source failed (built from the tokens)'),
         # Phone 15: the calculator lock, the emergency profile, the vault
-        ('ui_img_lr_calc_72', leuchtring(72, 2.5, 'calculator', 32), 'Setup4Lock: header icon'),
-        ('ui_img_lr_calc_46', leuchtring(46, 2, 'calculator', 22), 'Setup4Lock: "As a calculator"'),
-        ('ui_img_lr_lock_open_46', leuchtring(46, 2, 'lock_open', 22), 'Setup4Lock: "Without protection"'),
-        ('ui_img_lr_calc_44', leuchtring(44, 2, 'calculator', 20), 'SettingsLock: the switch row'),
+        ('ui_img_lr_lock_open_46', leuchtring(46, 2, 'lock_open', 22), 'The sheet that switches a lock off'),
+        # Phone 37: the PIN entry (the lock of the host)
+        ('ui_img_lr_lock_84', leuchtring(84, 2.5, 'lock', 36), 'PIN entry: the lock'),
+        ('ui_img_lr_apps_44', leuchtring(44, 2, 'view_grid', 20), 'Settings: Apps'),
         ('ui_img_lr_lock_44', leuchtring(44, 2, 'lock', 20), 'Settings: Privacy row; EmergencyIntro'),
         ('ui_img_lr_key_44', leuchtring(44, 2, 'key', 20), 'SettingsLock: change calculation; EmergencyIntro'),
         ('ui_img_lr_shield_44', leuchtring(44, 2, 'shield_alert', 20), 'SettingsLock: emergency calculation'),

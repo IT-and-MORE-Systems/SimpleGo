@@ -8,9 +8,7 @@
  *  change calculation   ChangeCalculationReference: intro, then the black
  *                       calculator in three steps (current code, new one,
  *                       confirm) and the done pane
- *  SettingsLock         Incognito's settings: the switch; with the calculator
- *                       on also change, emergency calculation, auto-lock and
- *                       Lock now
+ *  SettingsLock         Settings > Lock: auto-lock and Lock now
  *  EmergencyIntro, EmergencyMode
  *
  * Every calculation is typed on the calculator keypad (ui_calc_pad) and
@@ -27,6 +25,7 @@
 #include "widgets/ui_calc_pad.h"
 #include "sg_profile.h"
 #include "ui_apps.h"
+#include "ui_home.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -63,6 +62,14 @@ static void back(lv_event_t *e)
 {
     (void)e;
     ui_nav_pop();
+}
+
+/* back to the App's settings, which show what changed (a page of the
+ * chat list's section row) */
+static void to_settings(void)
+{
+    ui_home_apps_changed();
+    ui_nav_pop_to(&ui_pg_chats);
 }
 
 /* every page here starts its context with its serial */
@@ -335,10 +342,6 @@ static void code_saved(ui_page_t *p)
 {
     code_ctx_t *c = p->ctx;
     bool remove = c->mode == UI_CODE_REMOVE;
-    ui_page_t *sl = ui_nav_find(&ui_pg_set_lock);
-    if (sl) sl->dirty = true;
-    ui_page_t *st = ui_nav_find(&ui_pg_settings);
-    if (st) st->dirty = true;
     if (!remove) ui_toast(ui_str(c->mode == UI_CODE_ON ? S_CALC_ON_DONE : S_CALC_OFF_DONE));
     ui_apps_calculator_changed(remove);
     ui_nav_pop();
@@ -835,9 +838,7 @@ static void cc_cancel(lv_event_t *e)
 static void cc_finish(lv_event_t *e)
 {
     (void)e;
-    ui_page_t *sl = ui_nav_find(&ui_pg_set_lock);
-    if (sl) sl->dirty = true;
-    ui_nav_pop_to(&ui_pg_set_lock);
+    to_settings();
 }
 
 static void cc_done_show(ui_page_t *p)
@@ -994,32 +995,8 @@ const ui_page_def_t ui_pg_cc = {
 };
 
 /* ======================================================================
- * Incognito's settings: SettingsLock
+ * Settings > Lock: SettingsLock
  * ====================================================================*/
-
-typedef struct {
-    uint32_t serial;
-    lv_obj_t *emg_sub;
-} setlock_ctx_t;
-
-static void setlock_switch(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_push(&ui_pg_code, sg_profile_calc_enabled() ? UI_CODE_OFF : UI_CODE_ON, UI_TR_PUSH);
-}
-
-static void setlock_change(lv_event_t *e)
-{
-    (void)e;
-    ui_nav_push(&ui_pg_cc_intro, 0, UI_TR_PUSH);
-}
-
-static void setlock_emergency(lv_event_t *e)
-{
-    (void)e;
-    if (sg_profile_emergency_is_set()) ui_nav_push(&ui_pg_emg_mode, 1, UI_TR_PUSH);
-    else ui_nav_push(&ui_pg_emg_intro, 0, UI_TR_PUSH);
-}
 
 static void setlock_autolock(lv_event_t *e)
 {
@@ -1034,18 +1011,9 @@ static void setlock_now(lv_event_t *e)
     ui_lock_now();
 }
 
-static const char *emg_sub(void)
-{
-    if (!sg_profile_emergency_is_set()) return ui_str(S_NOT_SET);
-    return ui_str(sg_profile_emergency_erases() ? S_EMG_ERASE_SHORT : S_EMG_KEEP_SHORT);
-}
-
 static void setlock_build(ui_page_t *p)
 {
-    setlock_ctx_t *c = p->ctx;
-    c->serial = ++s_serial;
-    bool on = sg_profile_calc_enabled();
-    ui_topbar(p->root, ui_str(S_CALCULATOR), back, NULL);
+    ui_topbar(p->root, ui_str(S_SEC_T_LOCK), back, NULL);
     lv_obj_t *col = ui_box(p->root);
     lv_obj_set_pos(col, 0, UI_TOPBAR_H);
     lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
@@ -1058,32 +1026,10 @@ static void setlock_build(ui_page_t *p)
     lv_obj_move_background(col);
     ui_nav_rows(p, col);
 
-    lv_obj_t *card = ui_card(col);
-    lv_obj_t *sw_sub;
-    lv_obj_t *r = ui_card_row(card, &ui_img_lr_calc_44, ui_str(S_OPEN_AS_CALC), ui_str(S_OPEN_AS_CALC_SUB), false,
-                              &sw_sub);
-    lv_label_set_long_mode(sw_sub, LV_LABEL_LONG_MODE_WRAP);    /* two lines, as on the artboard */
-    lv_obj_set_height(sw_sub, LV_SIZE_CONTENT);
-    ui_switch(r, on);
-    ui_style_pressable(r, UI_C_LINE);
-    lv_obj_add_event_cb(r, setlock_switch, LV_EVENT_CLICKED, NULL);
-    if (!on) return;            /* only the switch while it is off */
-
-    card = ui_card(col);
-    r = ui_card_row(card, &ui_img_lr_key_44, ui_str(S_CHANGE_CALC), ui_str(S_CHANGE_CALC_SUB), true, NULL);
-    ui_style_pressable(r, UI_C_LINE);
-    lv_obj_add_event_cb(r, setlock_change, LV_EVENT_CLICKED, NULL);
-    r = ui_card_row(card, &ui_img_lr_shield_44, ui_str(S_EMERGENCY), emg_sub(), true, &c->emg_sub);
-    ui_style_pressable(r, UI_C_LINE);
-    lv_obj_add_event_cb(r, setlock_emergency, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *cap = ui_cap(col, ui_str(S_CAP_AUTOLOCK));
-    lv_obj_set_style_margin_top(cap, 6, 0);
+    ui_cap(col, ui_str(S_CAP_AUTOLOCK));
     const char *labels[UI_AUTOLOCK_COUNT] = { ui_str(S_MIN_1), ui_str(S_MIN_5), ui_str(S_MIN_15) };
     lv_obj_t *seg = ui_segment(col, labels, UI_AUTOLOCK_COUNT, ui_autolock(), setlock_autolock, NULL);
     lv_obj_set_width(seg, lv_pct(100));
-    lv_obj_t *note = ui_label_center(col, UI_F_SUB, UI_C_TEXT_SECONDARY, 20, UI_W - 48, ui_str(S_LOCK_NOTE));
-    lv_obj_set_style_margin_top(note, 2, 0);
 
     lv_obj_t *plate = ui_plate_outline(p->root, ui_str(S_LOCK_NOW), setlock_now, NULL);
     lv_obj_align(plate, LV_ALIGN_BOTTOM_MID, 0, -24);
@@ -1093,17 +1039,9 @@ static void setlock_build(ui_page_t *p)
     lv_obj_move_to_index(ic, 0);
 }
 
-static void setlock_shown(ui_page_t *p)
-{
-    setlock_ctx_t *c = p->ctx;
-    if (c->emg_sub) lv_label_set_text(c->emg_sub, emg_sub());
-}
-
 const ui_page_def_t ui_pg_set_lock = {
     .name = "set_lock",
     .build = setlock_build,
-    .shown = setlock_shown,
-    .ctx_size = sizeof(setlock_ctx_t),
 };
 
 /* ======================================================================
@@ -1203,9 +1141,7 @@ static void emgmode_job(ui_page_t *p, op_t op, int rc)
     }
     ESP_LOGI(TAG, "emergency calculation stored");
     ui_toast(ui_str(S_EMG_SAVED));
-    ui_page_t *sl = ui_nav_find(&ui_pg_set_lock);
-    if (sl) sl->dirty = true;
-    ui_nav_pop_to(&ui_pg_set_lock);
+    to_settings();
 }
 
 static void emgmode_save(lv_event_t *e)

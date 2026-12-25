@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "ui_apps.h"
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_fx.h"
 #include "widgets/ui_emoji.h"
@@ -2531,6 +2532,11 @@ static void tile_pick(lv_event_t *e)
     }
     int tab = lv_event_get_current_target_obj(e) == c->tile[0] ? 0 : 3;
     cs_set(p, CS_REST);
+    /* Phone 37: what is sent comes from the Vault */
+    if (!ui_app_active(UI_APP_VAULT)) {
+        ui_toast(ui_str(S_NEED_VAULT));
+        return;
+    }
     ui_nav_push(&ui_pg_pick, (intptr_t)(c->idx | (tab << 8)), UI_TR_PUSH);
 }
 

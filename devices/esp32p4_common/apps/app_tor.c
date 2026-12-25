@@ -8,8 +8,8 @@
  * tor-main's 4 KB stack, the 8 KB card buffer while the directory is read
  * or written) and the 8,000,000 B region reserved at boot while the App is
  * active. Deactivate stops it and waits for the real stop (STOP_KEEP_DATA); a Deactivated lock and a
- * profile switch end its start (p4_tor_end). Hooks: settings_page (the
- * security centre), status_line ("Connected over Tor" and "Connecting over
+ * profile switch end its start (p4_tor_end). Phone 37: a fresh device does
+ * not have it. Hooks: settings_page (its own page), status_line ("Connected over Tor" and "Connecting over
  * Tor" in the header), wipe (the "tor_state" partition and /sdcard/tor),
  * lock_state.
  *
@@ -19,6 +19,7 @@
 #include "p4_apps.h"
 #include "p4_tor.h"
 #include "ui_main.h"
+#include "ui_apps.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_go.h"
 #include "simplego_core.h"
@@ -91,7 +92,7 @@ static void tor_on_lock(sg_lock_state_t st, void *ctx)
 static void tor_settings(void *ctx)
 {
     (void)ctx;
-    ui_nav_push(&ui_pg_security, 0, UI_TR_BOARD);
+    ui_apps_show(UI_APP_TOR);
 }
 
 /* "Connected over Tor" only while Tor really carries the connection (the
@@ -144,7 +145,7 @@ const sg_app_desc_t p4_app_tor = {
     .id = P4_APP_TOR_ID,
     .name_key = "S_APP_TOR",
     .version = 1,
-    .default_state = SG_APP_INSTALLED,
+    .default_state = SG_APP_ABSENT,
     .deactivate_policy = SG_APP_STOP_KEEP_DATA,
     .services = SERVICES,
     .n_services = SG_APP_COUNT_OF(SERVICES),

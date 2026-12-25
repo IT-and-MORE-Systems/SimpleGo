@@ -12,6 +12,7 @@
  */
 #include "ui_chat_menu.h"
 #include "ui_screens.h"
+#include "ui_apps.h"
 #include "ui_menu.h"
 #include "ui_spaces.h"
 #include "ui_home.h"
@@ -101,7 +102,8 @@ static void do_clear(void *u)
     char name[40], t[80];
     ui_contact_name(slot, name, sizeof(name));
     snprintf(t, sizeof(t), ui_str(S_CLEAR_TITLE), name);
-    lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, t, ui_str(S_CLEAR_TEXT), ui_str(S_CLEAR), true,
+    lv_obj_t *sh = ui_sheet(p->root, &ui_img_lr_trash_56, t,
+                            ui_str(ui_app_active(UI_APP_VAULT) ? S_CLEAR_TEXT : S_CLEAR_TEXT_NOV), ui_str(S_CLEAR), true,
                             clear_confirmed, u);
     ui_sheet_dim_closes(sh);
 }

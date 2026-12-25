@@ -2,8 +2,9 @@
  * SimpleGo - p4_apps.h
  * Phone 26: the Phone's side of the App host (components/sg_apphost).
  *
- * Three Apps are compiled in, each with its descriptor (sg_app.h):
- *  - the Vault (app_vault.c): hidden while deactivated, keeps storing;
+ * Three Apps are compiled in, each with its descriptor (sg_app.h); a fresh
+ * device has none of them installed (Phone 37):
+ *  - the Vault (app_vault.c): hidden while deactivated, its files stay;
  *    hooks settings_page, section_entry, wipe;
  *  - Tor (app_tor.c): one service, the Tor transport (its start is the
  *    transport mode TOR_STRICT, its stop DIRECT; budgets 56 KB internal and

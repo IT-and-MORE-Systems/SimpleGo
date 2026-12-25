@@ -30,6 +30,7 @@ static const char *TAG = "UI_L2";
 
 struct ui_l2 {
     lv_obj_t *box, *stash;
+    lv_obj_t *sumrow, *grid, *acts, *body;
     lv_obj_t *sum[3];
     lv_obj_t *act[3];
     lv_obj_t *cells[MAX_CELLS];
@@ -129,6 +130,12 @@ lv_obj_t *ui_l2_cell(ui_l2_t *l, const ui_l2_cell_t *d)
     if (d->dot) lv_obj_set_flex_grow(n, 1);
     else lv_obj_set_width(n, lv_pct(100));
     ui_label_one_line(n);
+    if (d->text) {
+        lv_obj_t *t = ui_label(col, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 15, d->text);
+        lv_obj_set_width(t, lv_pct(100));
+        lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_max_height(t, 32, 0);
+    }
     if (d->tech) {
         lv_obj_t *t = ui_label(col, &ui_font_sg_500_11, C_TECH, 14, d->tech);
         lv_obj_set_style_text_letter_space(t, 0, 0);    /* 0.2 u rounds to 0 px */
@@ -189,6 +196,64 @@ void ui_l2_action(ui_l2_t *l, int i, const lv_image_dsc_t *icon, const char *lab
         ui_style_pressable(c, 0x141416);
         lv_obj_add_event_cb(c, cb, LV_EVENT_CLICKED, user);
     }
+}
+
+/* ---- a page of a section (Phone 37) ---- */
+
+void ui_l2_head(ui_l2_t *l, const char *title, const char *sub, lv_event_cb_t back)
+{
+    lv_obj_clean(l->sumrow);
+    memset(l->sum, 0, sizeof(l->sum));
+    memset(s_ent.num, 0, sizeof(s_ent.num));
+    lv_obj_t *b = ui_back_button(l->sumrow, back, NULL);
+    lv_obj_set_pos(b, 2, (UI_L2_SUM_H - 60) / 2);
+    lv_obj_t *col = ui_box(l->sumrow);
+    lv_obj_set_size(col, UI_W - 60 - 16, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_align(col, LV_ALIGN_LEFT_MID, 60, 0);
+    lv_obj_set_clickable(col, false);
+    lv_obj_t *t = ui_label(col, &ui_font_sg_600_22, UI_C_TEXT, 26, title);
+    lv_obj_set_width(t, lv_pct(100));
+    ui_label_one_line(t);
+    t = ui_label(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 17, sub);
+    lv_obj_set_width(t, lv_pct(100));
+    ui_label_one_line(t);
+}
+
+void ui_l2_note(ui_l2_t *l, const char *text)
+{
+    lv_obj_clean(l->acts);
+    memset(l->act, 0, sizeof(l->act));
+    lv_obj_center(ui_label_center(l->acts, UI_F_SMALL, UI_C_TEXT_SECONDARY, 18, UI_W - 32, text));
+}
+
+lv_obj_t *ui_l2_body(ui_l2_t *l)
+{
+    if (l->body) return l->body;
+    lv_obj_set_hidden(l->grid, true);
+    lv_obj_set_hidden(l->acts, true);
+    lv_obj_t *b = ui_box(l->box);
+    lv_obj_set_pos(b, 0, UI_L2_SUM_H);
+    lv_obj_set_size(b, UI_W, GRID_H + UI_L2_ACT_H);
+    lv_obj_set_style_pad_top(b, 14, 0);
+    lv_obj_set_style_pad_hor(b, 20, 0);
+    lv_obj_set_style_pad_bottom(b, 18, 0);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
+    ui_scroll_ver(b);
+    l->body = b;
+    return b;
+}
+
+lv_obj_t *ui_l2_middle(ui_l2_t *l)
+{
+    lv_obj_t *b = ui_box(l->stash);
+    lv_obj_set_size(b, UI_W - 2 * 44, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(b, 10, 0);
+    ui_overflow(b, 24);
+    l->empty = b;
+    return b;
 }
 
 /* ---- the frame ---- */
@@ -275,6 +340,7 @@ int ui_l2_build(int sec, lv_obj_t *box, lv_obj_t **els, uint8_t *kinds, uint16_t
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     /* the parts, in the order of the page */
     lv_obj_t *sum = ui_box(box);
+    l.sumrow = sum;
     lv_obj_set_size(sum, UI_W, UI_L2_SUM_H);
     for (int i = 0; i < 3; i++) {
         l.sum[i] = third(sum, i, UI_L2_SUM_H);
@@ -284,9 +350,11 @@ int ui_l2_build(int sec, lv_obj_t *box, lv_obj_t **els, uint8_t *kinds, uint16_t
     lv_obj_t *sep = ui_hline(box, UI_W);
     lv_obj_set_pos(sep, 0, UI_L2_SUM_H - 1);
     lv_obj_t *grid = ui_box(box);
+    l.grid = grid;
     lv_obj_set_pos(grid, 0, UI_L2_SUM_H);
     lv_obj_set_size(grid, UI_W, GRID_H);
     lv_obj_t *acts = ui_box(box);
+    l.acts = acts;
     lv_obj_set_pos(acts, 0, UI_L2_SUM_H + GRID_H);
     lv_obj_set_size(acts, UI_W, UI_L2_ACT_H);
     for (int i = 0; i < 3; i++) l.act[i] = third(acts, i, UI_L2_ACT_H);
@@ -297,13 +365,20 @@ int ui_l2_build(int sec, lv_obj_t *box, lv_obj_t **els, uint8_t *kinds, uint16_t
 
     if (sec >= 0 && sec < UI_SEC_COUNT && s_build[sec]) s_build[sec](&l);
 
+    if (l.body) lv_obj_set_hidden(sep2, true);
     int ne = 0;
     if (ne < n_els) {
         els[ne] = sum;
         kinds[ne] = UI_RISE_DROP10;
         delays[ne++] = 200;
     }
-    if (l.n == 0 && l.empty) {
+    if (l.body) {
+        if (ne < n_els) {
+            els[ne] = l.body;
+            kinds[ne] = UI_RISE_UP14;
+            delays[ne++] = 260;
+        }
+    } else if (l.n == 0 && l.empty) {
         lv_obj_set_parent(l.empty, grid);
         lv_obj_center(l.empty);
     } else if (l.n <= UI_L2_PER_PAGE) {
@@ -381,7 +456,7 @@ int ui_l2_build(int sec, lv_obj_t *box, lv_obj_t **els, uint8_t *kinds, uint16_t
             dots_paint(pg);
         }
     }
-    if (ne < n_els) {
+    if (ne < n_els && !l.body) {
         els[ne] = acts;
         kinds[ne] = UI_RISE_UP10;
         delays[ne++] = (uint16_t)(320 + 60 * UI_L2_ROWS);

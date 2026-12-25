@@ -21,6 +21,7 @@
 #include "p4_apps.h"
 #include "ui_main.h"
 #include "ui_dock.h"
+#include "ui_apps.h"
 #include "screens/ui_screens.h"
 #include "sg_profile.h"
 
@@ -31,7 +32,7 @@ static const char *TAG = "APP_INCOGNITO";
 static void inc_settings(void *ctx)
 {
     (void)ctx;
-    ui_nav_push(&ui_pg_set_lock, 0, UI_TR_PUSH);
+    ui_apps_show(UI_APP_INCOGNITO);
 }
 
 static sg_app_err_t inc_wipe(void *ctx)

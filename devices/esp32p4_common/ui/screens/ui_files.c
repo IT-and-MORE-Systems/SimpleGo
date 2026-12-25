@@ -24,6 +24,7 @@
 #include "ui_menu.h"
 #include "ui_msg_menu.h"
 #include "ui_spaces.h"
+#include "ui_apps.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
 #include "ui_preview.h"
@@ -386,8 +387,9 @@ static void info_lines(fb_t *f, lv_obj_t *col, int32_t avail)
         snprintf(line, sizeof(line), "%s", ui_str(S_FI_NOT_VAULT));
     }
     fit_middle(line, &ui_font_sg_500_11, avail, fit, sizeof(fit));
-    f->vl = info_label(col, fit, in_vault ? 0xB4A57A : C_DETAIL);
-    if (in_vault) {
+    /* Phone 37: nothing about the Vault while it is not active */
+    if (ui_app_active(UI_APP_VAULT)) f->vl = info_label(col, fit, in_vault ? 0xB4A57A : C_DETAIL);
+    if (in_vault && f->vl) {
         lv_obj_add_flag(f->vl, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_pad_ver(f->vl, 4, 0);          /* a finger's height */
         lv_obj_add_event_cb(f->vl, vault_open, LV_EVENT_CLICKED, f);
@@ -637,7 +639,9 @@ static void fb_held(lv_event_t *e)
     }
     bool stored = st.state == P4_FILE_STORED;
     char sub[96];
-    if (st.item) {
+    /* Phone 37: without the Vault nothing leads into it */
+    bool vault = ui_app_active(UI_APP_VAULT);
+    if (st.item && vault) {
         sg_files_node_t n;
         char path[80] = "";
         int where = s_fs.area;          /* Phone 24c: the area it really lies in (the type's, not the kind's) */
@@ -649,17 +653,17 @@ static void fb_held(lv_event_t *e)
         else snprintf(sub, sizeof(sub), "%s", ui_vault_area_name(where));
         ui_menu_item(s, &ui_img_lr_vault_44, ui_str(S_FS_SHOW), sub, UI_MENU_CHEVRON, fs_show, NULL);
     }
-    if (stored) {
+    if (stored && vault) {
         ui_menu_item(s, &ui_img_lr_folder_44, ui_str(S_FS_SAVE), ui_str(S_FS_SAVE_SUB), UI_MENU_CHEVRON, fs_save, NULL);
     }
-    if (st.item)
+    if (st.item && vault)
         ui_menu_item(s, &ui_img_lr_space_44, ui_str(S_FS_SPACE), ui_str(S_FS_SPACE_SUB), UI_MENU_CHEVRON, fs_space, NULL);
     ui_menu_item(s, &ui_img_lr_info_44, ui_str(S_FS_DETAILS), ui_str(S_FS_DETAILS_SUB), UI_MENU_CHEVRON, fs_details,
                  NULL);
     if (st.state != P4_FILE_LOADING) {
         ui_menu_group(s);
         ui_menu_item(s, &ui_img_lr_trash_danger_44, ui_str(S_FS_DELETE),
-                     ui_str(st.item ? S_FS_DELETE_SUB : S_FS_DELETE_SUB_GONE), UI_MENU_DANGER_ROW, fs_delete, NULL);
+                     ui_str(st.item ? S_FS_DELETE_SUB : vault ? S_FS_DELETE_SUB_GONE : S_FS_DELETE_SUB_NOV), UI_MENU_DANGER_ROW, fs_delete, NULL);
     }
 }
 

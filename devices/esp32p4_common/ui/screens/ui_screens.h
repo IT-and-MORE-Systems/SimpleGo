@@ -174,6 +174,11 @@ typedef enum {
     UI_SEC_INFO_LEVEL,
     UI_SEC_INFO_DEVICE,
 } ui_sec_info_t;
+/** Phone 37: Tor's state in a word; *good: it carries connections */
+const char *ui_tor_state_text(bool *good);
+/** Phone 37: the search for lost files: its line, and start or stop it */
+void ui_recover_text(char *out, size_t cap);
+void ui_recover_toggle(void);
 /** The lock: a new identity's status watcher goes */
 void ui_security_wipe(void);
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -183,7 +188,7 @@ void ui_security_measure(void);
 
 /* The calculator, the App Incognito's (ui_calc_pages.c): the code entry
  * (arg: ui_code_mode_t), the change flow (intro, then the calculator),
- * SettingsLock (the App's settings), EmergencyIntro, EmergencyMode (arg 1: change
+ * SettingsLock (Settings > Lock), EmergencyIntro, EmergencyMode (arg 1: change
  * the mode of the set calculation) */
 extern const ui_page_def_t ui_pg_code;
 extern const ui_page_def_t ui_pg_cc_intro;

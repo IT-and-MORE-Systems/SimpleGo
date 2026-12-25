@@ -141,10 +141,9 @@ extern lv_image_dsc_t ui_img_lr_scan_54;   /* 82x82, Menu: scan tile (accent) */
 extern lv_image_dsc_t ui_img_lr_chats_54;   /* 82x82, Menu: chats tile (Phone 17b) (accent) */
 extern lv_image_dsc_t ui_img_lr_camera_64;   /* 92x92, Scan: camera not connected (accent) */
 extern lv_image_dsc_t ui_img_lr_warning_72;   /* 100x100, Safe state: entropy source failed (built from the tokens) */
-extern lv_image_dsc_t ui_img_lr_calc_72;   /* 100x100, Setup4Lock: header icon (accent) */
-extern lv_image_dsc_t ui_img_lr_calc_46;   /* 74x74, Setup4Lock: "As a calculator" (accent) */
-extern lv_image_dsc_t ui_img_lr_lock_open_46;   /* 74x74, Setup4Lock: "Without protection" (accent) */
-extern lv_image_dsc_t ui_img_lr_calc_44;   /* 72x72, SettingsLock: the switch row (accent) */
+extern lv_image_dsc_t ui_img_lr_lock_open_46;   /* 74x74, The sheet that switches a lock off (accent) */
+extern lv_image_dsc_t ui_img_lr_lock_84;   /* 112x112, PIN entry: the lock (accent) */
+extern lv_image_dsc_t ui_img_lr_apps_44;   /* 72x72, Settings: Apps (accent) */
 extern lv_image_dsc_t ui_img_lr_lock_44;   /* 72x72, Settings: Privacy row; EmergencyIntro (accent) */
 extern lv_image_dsc_t ui_img_lr_key_44;   /* 72x72, SettingsLock: change calculation; EmergencyIntro (accent) */
 extern lv_image_dsc_t ui_img_lr_shield_44;   /* 72x72, SettingsLock: emergency calculation (accent) */
@@ -408,6 +407,13 @@ extern lv_image_dsc_t ui_img_a18_order;   /* 30x30, Level-2 action: order (accen
 extern lv_image_dsc_t ui_img_a18_check;   /* 30x30, Level-2 action: check (accent) */
 extern lv_image_dsc_t ui_img_a18_folder;   /* 30x30, Level-2 action: folder (accent) */
 extern lv_image_dsc_t ui_img_a18_sparkle;   /* 30x30, Level-2 action: sparkle (accent) */
+extern lv_image_dsc_t ui_img_app76_vault;   /* 100x100, App page: vault (accent) */
+extern lv_image_dsc_t ui_img_app76_vault_off;   /* 104x104, App page: vault, off (accent) */
+extern lv_image_dsc_t ui_img_app76_sec_tor;   /* 100x100, App page: sec_tor (accent) */
+extern lv_image_dsc_t ui_img_app76_sec_tor_off;   /* 104x104, App page: sec_tor, off (accent) */
+extern lv_image_dsc_t ui_img_app76_calculator;   /* 100x100, App page: calculator (accent) */
+extern lv_image_dsc_t ui_img_app76_calculator_off;   /* 104x104, App page: calculator, off (accent) */
+extern lv_image_dsc_t ui_img_lr_bag_84;   /* 108x108, Apps page: no App yet (accent) */
 extern lv_image_dsc_t ui_img_link_14;   /* 26x26, Vault: a file linked into a Space (accent) */
 extern lv_image_dsc_t ui_img_m20_space;   /* 32x32, Long-press menu: space (accent) */
 extern lv_image_dsc_t ui_img_m20_read;   /* 32x32, Long-press menu: read (accent) */
@@ -441,7 +447,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 354
+#define UI_IMG_PACKED_N 360
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -450,7 +456,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 245
+#define UI_IMG_ACCENT_N 251
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

@@ -349,6 +349,7 @@ void ui_home_shown(void)
     l2_close_now();
     ui_home_row_open(true, false);
     lv_obj_set_hidden(h->l2, false);
+    ui_apps_page_opens();
     lv_obj_t *els[UI_SLIDE_EL_MAX];
     uint8_t k[UI_SLIDE_EL_MAX];
     uint16_t d[UI_SLIDE_EL_MAX];
@@ -468,6 +469,7 @@ void ui_home_section(int sec)
     int was = h->active;
     s_next = sec == was ? -1 : sec;
     s_n_els = 0;
+    if (s_next >= 0) ui_apps_page_opens();
     ESP_LOGI(TAG, "section %d: %s", sec, s_next < 0 ? "close" : was < 0 ? "open" : "switch");  // log-ok: numbers
     ui_band_t b[4];
     memset(b, 0, sizeof(b));
@@ -509,6 +511,26 @@ void ui_home_section(int sec)
         lv_timer_reset(h->ent);
         lv_timer_resume(h->ent);
     }
+}
+
+void ui_home_section_turn(int dir)
+{
+    home_t *h = &s_h;
+    if (h->active < 0 || !h->l2 || lv_obj_is_hidden(h->l2)) return;
+    s_next = h->active;
+    s_n_els = 0;
+    if (dir == 0 || ui_nav_top() != h->page) {
+        l2_change(h->page);
+        return;
+    }
+    const int16_t y0 = L2_Y0, y1 = L2_Y1, d = dir > 0 ? -UI_W : UI_W;
+    ui_band_t b[3];
+    memset(b, 0, sizeof(b));
+    b[0] = (ui_band_t){ .y0 = y0, .y1 = y1, .dx0 = 0, .dx1 = d, .clip0 = y0, .clip1 = y1, .curve = UI_BAND_PAGE };
+    b[1] = (ui_band_t){ .y0 = y0, .y1 = y1, .dx0 = (int16_t)-d, .dx1 = 0, .clip0 = y0, .clip1 = y1, .from_new = true,
+                        .curve = UI_BAND_PAGE };
+    b[2] = (ui_band_t){ .y0 = 0, .y1 = y0, .clip0 = 0, .clip1 = y0, .from_new = true, .curve = UI_BAND_PAGE };
+    ui_nav_slide(h->page, l2_change, b, 3, NULL, NULL, NULL, 0, ui_ms(L2_OPEN_MS));
 }
 
 /* the bar: a tap opens or closes the row, a pull down opens it */

@@ -11,6 +11,7 @@
 #include "ui_dock.h"
 #include "simplego_core.h"
 #include "sg_profile.h"
+#include "sg_files.h"
 #include "sg_app_payload.h"     /* Phone 27: the payload hook's routes */
 #include "sg_transport.h"
 
@@ -47,7 +48,10 @@ typedef struct {
     uint8_t mark;               /* 1: Incognito's installed bit is meant (Phone 37); 0: an older record */
 } apps_t;
 
-#define APPS_DEFAULT { APPS_VERSION, 0x03, 0x03, 0x00, { A_VAULT, A_TOR, A_INCOGNITO }, 1 }
+/* a fresh profile: no App; an older firmware wrote no record while nothing
+ * was changed, and there the Vault was installed and active */
+#define APPS_DEFAULT { APPS_VERSION, 0x00, 0x00, 0x00, { A_VAULT, A_TOR, A_INCOGNITO }, 1 }
+#define APPS_BEFORE_37 ((1u << A_VAULT) | (1u << A_TOR))
 
 static apps_t s_apps = APPS_DEFAULT;
 static bool s_tor_required;     /* tests: Tor marked required (a Pro device's tor_required) */
@@ -86,7 +90,18 @@ static void apps_load(void)
             s_apps.mark = 1;
             apps_save();
         }
+        return;
     }
+    /* the first opening: the profile has a name and was not made just now
+     * (the emergency calculation's), so it was in use before Phone 37 */
+    if (storage_has_display_name() && !sg_profile_is_new()) s_apps.installed = s_apps.active = APPS_BEFORE_37;
+    /* a device without a name in its first profile is fresh: no Tor App
+     * (Tor's record is the device's; before the first name nothing has
+     * chosen it) */
+    if (!storage_has_display_name() && !simplego_core_stored_tor_strict() && !p4_tor_app_removed()) {
+        p4_tor_app_set_removed(true);
+    }
+    if (apps_save()) sg_profile_new_done();
 }
 
 const uint8_t *p4_apps_order(void)
@@ -457,7 +472,7 @@ static void port_dock_changed(void)
 
 static void port_app_changed(const sg_app_desc_t *d)
 {
-    (void)d;
+    if (d == &p4_app_vault) sg_files_set_vault(sg_apphost_active(d->id));
     atomic_fetch_or(&s_dirty, 1u << SG_HOOK_SECTION_ENTRY);
     refresh_request();
 }
@@ -602,6 +617,7 @@ void p4_apps_open(void)
     memset(s_lab_rec_set, 0, sizeof(s_lab_rec_set));
 #endif
     sg_apphost_open();
+    sg_files_set_vault(sg_apphost_active(P4_APP_VAULT_ID));
     ui_dock_keys_load();
     p4_apps_dirty_take();
     size_t li, lp;

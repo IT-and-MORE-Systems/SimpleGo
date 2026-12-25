@@ -17,7 +17,6 @@
 #include "p4_tor.h"
 #include "ui_dock.h"
 #include "ui_apps.h"
-#include "ui_home.h"
 #include "widgets/ui_statusbar.h"
 #include "sg_files.h"
 #include "sg_send.h"
@@ -103,6 +102,13 @@ static const char *tor_state(const p4_tor_view_t *v, bool *good)
     default:
         return ui_str(S_SEC_STARTING);
     }
+}
+
+const char *ui_tor_state_text(bool *good)
+{
+    p4_tor_view_t v;
+    *good = false;
+    return p4_tor_view(&v) ? tor_state(&v, good) : ui_str(S_SEC_OFF);
 }
 
 /* ======================================================================
@@ -425,12 +431,11 @@ static void open_tile(lv_event_t *e)
         ui_nav_push(&ui_pg_security_relays, 0, tr);
         break;
     case T_LOCK:
-        ui_nav_push(&ui_pg_set_go, 0, tr);          /* Standby or Deactivated */
+        ui_nav_push(sg_profile_calc_enabled() ? &ui_pg_set_lock : &ui_pg_set_go, 0, tr);
         break;
     case T_EMG:
         /* the emergency calculation belongs to the App Incognito */
-        if (ui_app_active(UI_APP_INCOGNITO)) ui_nav_push(&ui_pg_set_lock, 0, tr);
-        else ui_home_open_section(UI_SEC_APPS);
+        ui_apps_show(UI_APP_INCOGNITO);
         break;
     case T_CONTACTS:
         ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_CONTACTS, tr);

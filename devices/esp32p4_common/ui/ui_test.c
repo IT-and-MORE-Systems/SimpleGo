@@ -1176,7 +1176,8 @@ static void do_app(const char *arg)
     int n = sscanf(arg, "%15s %39s %47s", a, b, c3);
     if (n < 1 || strcmp(a, "report") == 0) {
         p4_apps_test_report();
-    } else if ((strcmp(a, "act") == 0 || strcmp(a, "deact") == 0 || strcmp(a, "remove") == 0) && n >= 2) {
+    } else if ((strcmp(a, "act") == 0 || strcmp(a, "deact") == 0 || strcmp(a, "remove") == 0 ||
+                strcmp(a, "install") == 0) && n >= 2) {
         if (!ui_apps_test_op(a, b, n >= 3 && strcmp(c3, "confirmed") == 0)) ESP_LOGW(TAG, "app %s: unknown App or busy", a);
     } else if (strcmp(a, "ui") == 0 && n >= 3) {
         lvgl_port_lock(0);
@@ -1225,7 +1226,7 @@ static void do_app(const char *arg)
         }
         ESP_LOGI(TAG, "app dockset %s: %s", b, ok ? "stored" : "refused");  // log-ok: a Dock key
     } else {
-        ESP_LOGW(TAG, "app report|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
+        ESP_LOGW(TAG, "app report|install|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
                  "torstoplimit MS|wipeslow ID MS|failstart 0|1|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
     }
 }

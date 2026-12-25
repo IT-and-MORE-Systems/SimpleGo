@@ -52,6 +52,13 @@ uint64_t ui_apps_vault_bytes(void);
  *  Incognito follows; remove: it was switched off to remove the App */
 void ui_apps_calculator_changed(bool remove);
 
+/** Phone 37, LVGL task: an App's settings, or its own page while it is not
+ *  active, from any page; the list of all settings (Settings > Apps) */
+void ui_apps_show(ui_app_t a);
+void ui_apps_show_settings(void);
+/** ui_home.c: a section opens (the Apps section with its first page) */
+void ui_apps_page_opens(void);
+
 /** Once: the App host and the Apps page (registers its level-2 builder) */
 void ui_apps_init(void);
 
@@ -67,7 +74,7 @@ const char *ui_apps_text(const char *key);
 /** Tests: an App installed again, or marked required */
 void ui_app_test_install(ui_app_t a);
 void ui_app_test_required(ui_app_t a, bool on);
-/** Tests: a lifecycle step on the worker ("act", "deact", "remove"; ID or
+/** Tests: a lifecycle step on the worker ("act", "deact", "remove", "install"; ID or
  *  0..2), without sheets; the result in the log (APPOP) */
 bool ui_apps_test_op(const char *op, const char *id, bool confirmed);
 /** Tests: the Apps page's own flow (sheets included) for an App: its switch

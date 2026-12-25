@@ -24,6 +24,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_screens.h"
+#include "ui_apps.h"
 #include "ui_menu.h"
 #include "widgets/ui_keyboard.h"
 #include "fonts/ui_fonts.h"
@@ -2026,7 +2027,9 @@ static void fd_build(ui_page_t *p)
         snprintf(v, sizeof(v), "%s, %s", d, tm);
         fd_row(card, S_FD_RECEIVED, v);
     }
-    if (item) {
+    if (!ui_app_active(UI_APP_VAULT)) {
+        /* Phone 37: nothing about the Vault while it is not active */
+    } else if (item) {
         char path[96] = "";
         sg_files_folder_path(n.id, path, sizeof(path));
         if (path[0]) snprintf(v, sizeof(v), "%s / %s", ui_vault_area_name(n.area), path);

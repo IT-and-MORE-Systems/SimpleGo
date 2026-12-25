@@ -328,12 +328,17 @@ extern const uint8_t ui_img_a18_order_z[118];
 extern const uint8_t ui_img_a18_check_z[93];
 extern const uint8_t ui_img_a18_folder_z[140];
 extern const uint8_t ui_img_a18_sparkle_z[156];
-extern const uint8_t ui_img_app76_vault_z[6368];
-extern const uint8_t ui_img_app76_vault_off_z[2006];
-extern const uint8_t ui_img_app76_sec_tor_z[6650];
-extern const uint8_t ui_img_app76_sec_tor_off_z[2209];
-extern const uint8_t ui_img_app76_calculator_z[6377];
-extern const uint8_t ui_img_app76_calculator_off_z[2010];
+extern const uint8_t ui_img_app84_vault_z[7231];
+extern const uint8_t ui_img_app84_vault_off_z[2208];
+extern const uint8_t ui_img_app84_sec_tor_z[7500];
+extern const uint8_t ui_img_app84_sec_tor_off_z[2461];
+extern const uint8_t ui_img_app84_calculator_z[7164];
+extern const uint8_t ui_img_app84_calculator_off_z[2234];
+extern const uint8_t ui_img_a20_card_z[144];
+extern const uint8_t ui_img_a20_net_z[263];
+extern const uint8_t ui_img_a20_lock_z[178];
+extern const uint8_t ui_img_a20_chats_z[168];
+extern const uint8_t ui_img_a20_dock_z[143];
 extern const uint8_t ui_img_lr_bag_84_z[6954];
 extern const uint8_t ui_img_link_14_z[179];
 extern const uint8_t ui_img_m20_space_z[302];
@@ -690,12 +695,17 @@ const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N] = {
     { &ui_img_a18_check, ui_img_a18_check_z, 93 },
     { &ui_img_a18_folder, ui_img_a18_folder_z, 140 },
     { &ui_img_a18_sparkle, ui_img_a18_sparkle_z, 156 },
-    { &ui_img_app76_vault, ui_img_app76_vault_z, 6368 },
-    { &ui_img_app76_vault_off, ui_img_app76_vault_off_z, 2006 },
-    { &ui_img_app76_sec_tor, ui_img_app76_sec_tor_z, 6650 },
-    { &ui_img_app76_sec_tor_off, ui_img_app76_sec_tor_off_z, 2209 },
-    { &ui_img_app76_calculator, ui_img_app76_calculator_z, 6377 },
-    { &ui_img_app76_calculator_off, ui_img_app76_calculator_off_z, 2010 },
+    { &ui_img_app84_vault, ui_img_app84_vault_z, 7231 },
+    { &ui_img_app84_vault_off, ui_img_app84_vault_off_z, 2208 },
+    { &ui_img_app84_sec_tor, ui_img_app84_sec_tor_z, 7500 },
+    { &ui_img_app84_sec_tor_off, ui_img_app84_sec_tor_off_z, 2461 },
+    { &ui_img_app84_calculator, ui_img_app84_calculator_z, 7164 },
+    { &ui_img_app84_calculator_off, ui_img_app84_calculator_off_z, 2234 },
+    { &ui_img_a20_card, ui_img_a20_card_z, 144 },
+    { &ui_img_a20_net, ui_img_a20_net_z, 263 },
+    { &ui_img_a20_lock, ui_img_a20_lock_z, 178 },
+    { &ui_img_a20_chats, ui_img_a20_chats_z, 168 },
+    { &ui_img_a20_dock, ui_img_a20_dock_z, 143 },
     { &ui_img_lr_bag_84, ui_img_lr_bag_84_z, 6954 },
     { &ui_img_link_14, ui_img_link_14_z, 179 },
     { &ui_img_m20_space, ui_img_m20_space_z, 302 },

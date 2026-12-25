@@ -140,6 +140,27 @@ static const sg_hook_t HOOKS[] = {
     { SG_HOOK_LOCK_STATE, NULL, &LOCK, NULL },
 };
 
+/* what the Store says about it (each sentence true for this firmware) */
+static const sg_app_info_t INFO = {
+    .line_key = "S_AT_LINE",
+    .about_key = "S_AT_ABOUT",
+    .does = { "S_AT_D1", "S_AT_D2", "S_AT_D3", "S_AT_D4", "S_AT_D5" },
+    .news = { "S_AT_N1", "S_AT_N2" },
+    .date = 20261225,
+    .category_key = "S_AP_C_CONN",
+    .scope_key = "S_AP_DEVICE",
+    .scope_sub_key = "S_AP_ALL_PROF",
+    .stored_key = "S_AT_STORED",
+    .leaves_key = "S_AT_LEAVES",
+    .sees_key = "S_AT_SEES",
+    .use = { { SG_APP_USE_NETWORK, "S_AT_U1" },
+             { SG_APP_USE_CARD, "S_AT_U2" } },
+    .know = { "S_AT_K1", "S_AT_K2", "S_AT_K3", "S_AT_K4" },
+    .needs_key = "S_AT_NEEDS",
+    .offline_key = "S_AT_OFF",
+    .settings_key = "S_AT_SET",
+};
+
 const sg_app_desc_t p4_app_tor = {
     .sdk_version = SG_APP_SDK_VERSION,
     .id = P4_APP_TOR_ID,
@@ -152,4 +173,5 @@ const sg_app_desc_t p4_app_tor = {
     .hooks = HOOKS,
     .n_hooks = SG_APP_COUNT_OF(HOOKS),
     .remove_warning_key = "S_APP_LOST_TOR",
+    .info = &INFO,
 };

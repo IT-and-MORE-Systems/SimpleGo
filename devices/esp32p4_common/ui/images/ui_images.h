@@ -407,12 +407,17 @@ extern lv_image_dsc_t ui_img_a18_order;   /* 30x30, Level-2 action: order (accen
 extern lv_image_dsc_t ui_img_a18_check;   /* 30x30, Level-2 action: check (accent) */
 extern lv_image_dsc_t ui_img_a18_folder;   /* 30x30, Level-2 action: folder (accent) */
 extern lv_image_dsc_t ui_img_a18_sparkle;   /* 30x30, Level-2 action: sparkle (accent) */
-extern lv_image_dsc_t ui_img_app76_vault;   /* 100x100, App page: vault (accent) */
-extern lv_image_dsc_t ui_img_app76_vault_off;   /* 104x104, App page: vault, off (accent) */
-extern lv_image_dsc_t ui_img_app76_sec_tor;   /* 100x100, App page: sec_tor (accent) */
-extern lv_image_dsc_t ui_img_app76_sec_tor_off;   /* 104x104, App page: sec_tor, off (accent) */
-extern lv_image_dsc_t ui_img_app76_calculator;   /* 100x100, App page: calculator (accent) */
-extern lv_image_dsc_t ui_img_app76_calculator_off;   /* 104x104, App page: calculator, off (accent) */
+extern lv_image_dsc_t ui_img_app84_vault;   /* 108x108, App page: vault (accent) */
+extern lv_image_dsc_t ui_img_app84_vault_off;   /* 112x112, App page: vault, off (accent) */
+extern lv_image_dsc_t ui_img_app84_sec_tor;   /* 108x108, App page: sec_tor (accent) */
+extern lv_image_dsc_t ui_img_app84_sec_tor_off;   /* 112x112, App page: sec_tor, off (accent) */
+extern lv_image_dsc_t ui_img_app84_calculator;   /* 108x108, App page: calculator (accent) */
+extern lv_image_dsc_t ui_img_app84_calculator_off;   /* 112x112, App page: calculator, off (accent) */
+extern lv_image_dsc_t ui_img_a20_card;   /* 32x32, App page, what it may use: card (accent) */
+extern lv_image_dsc_t ui_img_a20_net;   /* 32x32, App page, what it may use: net (accent) */
+extern lv_image_dsc_t ui_img_a20_lock;   /* 32x32, App page, what it may use: lock (accent) */
+extern lv_image_dsc_t ui_img_a20_chats;   /* 32x32, App page, what it may use: chats (accent) */
+extern lv_image_dsc_t ui_img_a20_dock;   /* 32x32, App page, what it may use: dock (accent) */
 extern lv_image_dsc_t ui_img_lr_bag_84;   /* 108x108, Apps page: no App yet (accent) */
 extern lv_image_dsc_t ui_img_link_14;   /* 26x26, Vault: a file linked into a Space (accent) */
 extern lv_image_dsc_t ui_img_m20_space;   /* 32x32, Long-press menu: space (accent) */
@@ -447,7 +452,7 @@ typedef struct {
     const uint8_t *z;
     uint32_t z_size;
 } ui_img_packed_t;
-#define UI_IMG_PACKED_N 360
+#define UI_IMG_PACKED_N 365
 extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 
 /** Make every packed image and every accent image one that is unpacked
@@ -456,7 +461,7 @@ extern const ui_img_packed_t ui_img_packed[UI_IMG_PACKED_N];
 void ui_images_unpack(void);
 
 /* the images drawn in gold, recoloured for the accent (ui_accent.c) */
-#define UI_IMG_ACCENT_N 251
+#define UI_IMG_ACCENT_N 256
 extern lv_image_dsc_t *const ui_img_accent[UI_IMG_ACCENT_N];
 
 #endif /* UI_IMAGES_H */

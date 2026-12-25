@@ -241,6 +241,51 @@ typedef struct {
 } sg_pkg_proposal_t;
 
 /* ======================================================================
+ * what the Store says about an App (Phone 37, addendum 1)
+ *
+ * i18n keys only, EN and DE. Every sentence has to be true for the
+ * firmware it is in; what cannot be said for certain is left out. An App's
+ * size and its pictures are the host's.
+ * ====================================================================*/
+
+#define SG_APP_INFO_LINES 6
+
+/** What an App may use: the kind (its icon and name are the host's) and one
+ *  line that says what for */
+typedef enum {
+    SG_APP_USE_CARD = 0,
+    SG_APP_USE_NETWORK,
+    SG_APP_USE_LOCK,
+    SG_APP_USE_CHATS,
+    SG_APP_USE_DOCK,
+    SG_APP_USE_COUNT
+} sg_app_use_kind_t;
+
+typedef struct {
+    uint8_t kind;                       /* sg_app_use_kind_t */
+    const char *text_key;
+} sg_app_use_t;
+
+/* the lists end with the first NULL (or are full) */
+typedef struct {
+    const char *line_key;               /* one short line below the name */
+    const char *about_key;
+    const char *does[SG_APP_INFO_LINES];
+    const char *news[SG_APP_INFO_LINES];    /* new in this version */
+    uint32_t date;                      /* of this version: 20261225 */
+    const char *category_key;
+    const char *scope_key, *scope_sub_key;  /* counts for: this profile or the device */
+    const char *stored_key;             /* its data: where */
+    const char *leaves_key;             /* what leaves the device */
+    const char *sees_key;               /* what SimpleGo sees */
+    sg_app_use_t use[SG_APP_USE_COUNT];     /* ends with a NULL text_key */
+    const char *know[SG_APP_INFO_LINES];    /* the honest limits */
+    const char *needs_key;
+    const char *offline_key;            /* without a network */
+    const char *settings_key;           /* what its settings hold, NULL: none */
+} sg_app_info_t;
+
+/* ======================================================================
  * the descriptor
  * ====================================================================*/
 
@@ -258,6 +303,7 @@ typedef struct sg_app_desc {
     const char * const *conflicts;  /* App IDs it cannot run beside, NULL-terminated, or NULL */
     const char *conflict_reason_key;    /* the plain explanation */
     const char *remove_warning_key;     /* what Remove deletes */
+    const sg_app_info_t *info;          /* what the Store says about it, or NULL */
 } sg_app_desc_t;
 
 #define SG_APP_COUNT_OF(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))

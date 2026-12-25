@@ -1152,6 +1152,9 @@ def dock_images(font_dir):
 # ---------------------------------------------------------------------------
 
 TPL_ICONS = {
+    # Phone 37: an App's page, what it may use
+    'sd_card': '<path d="M6 3h8l4 4v14H6zM9.5 7v3.5M12.8 7.5v3"/>',
+    'dock_go': '<rect x="3" y="7" width="18" height="10" rx="5"/><path d="M9.5 12h5"/>',
     # Phone 24: the quick row's reaction, the shield's arrow, the delivery ticks (14 u)
     'smile': '<circle cx="12" cy="12" r="9"/><path d="M8.4 14.2s1.3 2.1 3.6 2.1 3.6-2.1 3.6-2.1"/><path d="M9 9.6h.01M15 9.6h.01"/>',
     'north_east': '<path d="M7 17L17 7"/><path d="M8.5 7H17v8.5"/>',
@@ -1246,11 +1249,14 @@ def tpl_images():
     # the actions row: 18 u #EACB6B, no glow
     for icon in ('sec_refresh', 'bag', 'settings', 'edit', 'plus', 'order', 'check', 'folder', 'sparkle'):
         out.append((f'ui_img_a18_{icon}', tpl_icon(icon, 18, GOLD_TOP, glow=False), f'Level-2 action: {icon}'))
-    # Phone 37: an App's own page (76 u, icon 34 u; off: the dim ring, the icon at 55 %)
+    # Phone 37: an App's own page (84 u, icon 38 u; off: the dim ring, the icon at 55 %)
     for icon in ('vault', 'sec_tor', 'calculator'):
-        out.append((f'ui_img_app76_{icon}', leuchtring(76, 2, icon, 34, stroke=2.4, glow_blur=12, glow_opa=0.28),
+        out.append((f'ui_img_app84_{icon}', leuchtring(84, 2, icon, 38, stroke=2.4, glow_blur=12, glow_opa=0.28),
                     f'App page: {icon}'))
-        out.append((f'ui_img_app76_{icon}_off', app_off_ring(76, icon, 34), f'App page: {icon}, off'))
+        out.append((f'ui_img_app84_{icon}_off', app_off_ring(84, icon, 38), f'App page: {icon}, off'))
+    # what an App may use: 20 u #EACB6B, no glow
+    for name, icon in (('card', 'sd_card'), ('net', 'sec_tor'), ('lock', 'lock'), ('chats', 'chats'), ('dock', 'dock_go')):
+        out.append((f'ui_img_a20_{name}', tpl_icon(icon, 20, GOLD_TOP, glow=False), f'App page, what it may use: {name}'))
     ICONS.setdefault('bag', TPL_ICONS['bag'])
     out.append(('ui_img_lr_bag_84', leuchtring(84, 2, 'bag', 36, stroke=2.4, glow_blur=12, glow_opa=0.28),
                 'Apps page: no App yet'))

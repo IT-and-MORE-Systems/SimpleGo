@@ -18,6 +18,14 @@ set(DEVICE_SRC_DIRS
     "${P4_COMMON}/ui/widgets"
     "${P4_COMMON}/ui/screens"
 )
+# Phone 37: the pictures on an App's page (ui/ui_app_preview.c,
+# tools/gen_app_previews.py)
+set(DEVICE_EMBED_FILES)
+foreach(_n vault_1 vault_2 vault_3 incognito_1 incognito_2 tor_1 tor_2)
+    foreach(_l en de en_s de_s)
+        list(APPEND DEVICE_EMBED_FILES "${P4_COMMON}/ui/previews/pv_${_n}_${_l}.jpg")
+    endforeach()
+endforeach()
 set(DEVICE_INCLUDE_DIRS
     "${P4_COMMON}/app"
     "${P4_COMMON}/apps"

@@ -66,6 +66,15 @@ add_custom_target(sg_app_fill ALL
     DEPENDS gen_project_binary partition_table_bin
     VERBATIM)
 
+# Phone 37: a warning when the sizes the Store shows are no longer the image's
+if(IDF_TARGET STREQUAL "esp32p4")
+    add_custom_target(sg_app_sizes ALL
+        COMMAND ${sg_python} "${CMAKE_CURRENT_LIST_DIR}/tools/app_sizes.py"
+                --map "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map" --check
+        DEPENDS gen_project_binary
+        VERBATIM)
+endif()
+
 # The P4 (Phone 17b): libsodium's Argon2id takes its 9 MB from the shared
 # block of sg_mem (components/sg_mem/argon2/sg_argon2_mman.h) through its
 # mmap path, built for argon2-core.c alone.

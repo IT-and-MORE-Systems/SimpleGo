@@ -3,12 +3,14 @@
  * Template release 1, section 7: the App system and the Apps page (see
  * ui_apps.h); Phone 26: on the App host. Phone 37: the Store, an App's own
  * page, its settings and the list of them, as pages of the Apps section.
- * Addendum 1: "Get" installs and activates in one step.
+ * Addendum 1: "Get" installs and activates in one step; an App's page says
+ * what a store says, from its descriptor's sg_app_info_t.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_apps.h"
+#include "ui_app_preview.h"
 #include "ui_main.h"
 #include "ui_dock.h"
 #include "ui_strings.h"
@@ -23,6 +25,7 @@
 #include "p4_tor.h"
 #include "p4_files.h"
 #include "p4_apps.h"
+#include "p4_app_sizes.h"
 #include "sg_profile.h"
 
 #include <stdio.h>
@@ -47,53 +50,51 @@ static const char *TAG = "UI_APPS";
 #define C_SW_LOCK       0x6B5418
 #define C_KNOB_OFF      0x9C9CA3
 #define C_STATE         0xB4B4BB
-#define C_ABOUT         0xE4E4E8
 #define C_DOES          0xD4D4D9
 #define C_REMOVE        0xF2645A
 #define C_GET           0x2A2416
 #define C_PILL_OFF      0x232327
 
 /* ======================================================================
- * what each App is (its look is the host's: the descriptors carry no
- * pictures)
+ * what each App is (its look and its size are the host's: the descriptors
+ * carry no pictures)
  * ====================================================================*/
 
 static const struct {
     const sg_app_desc_t *d;
     const lv_image_dsc_t *icon, *icon_off;
     const lv_image_dsc_t *big, *big_off;        /* its own page */
-    ui_str_t line, about, does[3], set_sub;     /* the Store, its own page; what its settings hold */
+    uint32_t size;                              /* its share of the image (tools/app_sizes.py) */
 } APP[UI_APP_COUNT] = {
-    [UI_APP_VAULT] = { &p4_app_vault, &ui_img_c18_vault, &ui_img_c18_vault_off, &ui_img_app76_vault,
-                       &ui_img_app76_vault_off, S_AV_LINE, S_AV_ABOUT, { S_AV_D1, S_AV_D2, S_AV_D3 }, S_AV_SET },
-    [UI_APP_TOR] = { &p4_app_tor, &ui_img_c18_sec_tor, &ui_img_c18_sec_tor_off, &ui_img_app76_sec_tor,
-                     &ui_img_app76_sec_tor_off, S_AT_LINE, S_AT_ABOUT, { S_AT_D1, S_AT_D2, S_AT_D3 }, S_AT_SET },
+    [UI_APP_VAULT] = { &p4_app_vault, &ui_img_c18_vault, &ui_img_c18_vault_off, &ui_img_app84_vault,
+                       &ui_img_app84_vault_off, P4_APP_SIZE_VAULT },
+    [UI_APP_TOR] = { &p4_app_tor, &ui_img_c18_sec_tor, &ui_img_c18_sec_tor_off, &ui_img_app84_sec_tor,
+                     &ui_img_app84_sec_tor_off, P4_APP_SIZE_TOR },
     [UI_APP_INCOGNITO] = { &p4_app_incognito, &ui_img_c18_calculator, &ui_img_c18_calculator_off,
-                           &ui_img_app76_calculator, &ui_img_app76_calculator_off, S_AI_LINE, S_AI_ABOUT,
-                           { S_AI_D1, S_AI_D2, S_AI_D3 }, S_AI_SET },
+                           &ui_img_app84_calculator, &ui_img_app84_calculator_off, P4_APP_SIZE_INCOGNITO },
 };
 
 /* the descriptors' i18n keys */
+#define K(k) { #k, k }
 static const struct {
     const char *key;
     ui_str_t s;
 } KEYS[] = {
-    { "S_SEC_VAULT", S_SEC_VAULT },
-    { "S_APP_TOR", S_APP_TOR },
-    { "S_APP_INCOGNITO", S_APP_INCOGNITO },
-    { "S_APP_LOST_VAULT", S_APP_LOST_VAULT },
-    { "S_APP_LOST_TOR", S_APP_LOST_TOR },
-    { "S_APP_LOST_INCOGNITO", S_APP_LOST_INCOGNITO },
-    { "S_HEAD_TOR", S_HEAD_TOR },
-    { "S_HEAD_TOR_WAIT", S_HEAD_TOR_WAIT },
-    { "S_DK_STANDBY", S_DK_STANDBY },
-    { "S_DK_DEACT", S_DK_DEACT },
-    { "S_DK_MEMORY", S_DK_MEMORY },
-    { "S_DK_COUNT", S_DK_COUNT },
-    { "S_DK_MUTE", S_DK_MUTE },
-    { "S_APP_LAB_CONFLICT", S_APP_LAB_CONFLICT },
-    { "S_APP_LAB_LOST", S_APP_LAB_LOST },
+    K(S_SEC_VAULT), K(S_APP_TOR), K(S_APP_INCOGNITO), K(S_APP_LOST_VAULT), K(S_APP_LOST_TOR), K(S_APP_LOST_INCOGNITO),
+    K(S_HEAD_TOR), K(S_HEAD_TOR_WAIT), K(S_DK_STANDBY), K(S_DK_DEACT), K(S_DK_MEMORY), K(S_DK_COUNT), K(S_DK_MUTE),
+    K(S_APP_LAB_CONFLICT), K(S_APP_LAB_LOST),
+    /* what the Store says (sg_app_info_t) */
+    K(S_AI_ABOUT), K(S_AI_D1), K(S_AI_D3), K(S_AI_D4), K(S_AI_D5), K(S_AI_D6), K(S_AI_K1), K(S_AI_K2), K(S_AI_K3),
+    K(S_AI_K4), K(S_AI_LINE), K(S_AI_N1), K(S_AI_N2), K(S_AI_SET), K(S_AI_STORED), K(S_AI_U1), K(S_AI_U2),
+    K(S_AP_ALL_PROF), K(S_AP_C_CONN), K(S_AP_C_FILES), K(S_AP_C_PROT), K(S_AP_DEVICE), K(S_AP_NOTHING),
+    K(S_AP_N_CARD), K(S_AP_PROFILE), K(S_AP_THIS_PROF), K(S_AP_WORKS), K(S_AT_ABOUT), K(S_AT_D1), K(S_AT_D2),
+    K(S_AT_D3), K(S_AT_D4), K(S_AT_D5), K(S_AT_K1), K(S_AT_K2), K(S_AT_K3), K(S_AT_K4), K(S_AT_LEAVES),
+    K(S_AT_LINE), K(S_AT_N1), K(S_AT_N2), K(S_AT_NEEDS), K(S_AT_OFF), K(S_AT_SEES), K(S_AT_SET), K(S_AT_STORED),
+    K(S_AT_U1), K(S_AT_U2), K(S_AV_ABOUT), K(S_AV_D1), K(S_AV_D2), K(S_AV_D3), K(S_AV_D4), K(S_AV_D5), K(S_AV_K1),
+    K(S_AV_K2), K(S_AV_K3), K(S_AV_LEAVES), K(S_AV_LINE), K(S_AV_N1), K(S_AV_N2), K(S_AV_SET), K(S_AV_STORED),
+    K(S_AV_U1), K(S_AV_U2),
 };
+#undef K
 
 const char *ui_apps_text(const char *key)
 {
@@ -107,6 +108,14 @@ static const char *app_name(const sg_app_desc_t *d)
 {
     const char *t = ui_apps_text(d->name_key);
     return t ? t : d->id;       /* the lab Apps: their ID */
+}
+
+/* a text of the Store's description; "" for a key nobody translates */
+static const char *info_text(const char *key)
+{
+    const char *t = ui_apps_text(key);
+    if (key && !t) ESP_LOGE(TAG, "no text for %s", key);  // log-ok: an i18n key
+    return t ? t : "";
 }
 
 static int app_index(const sg_app_desc_t *d)
@@ -653,6 +662,7 @@ static struct {
     } back[BACK_MAX];
     int n;
     bool keep;                          /* the next opening shows this page, not the Apps */
+    int32_t scroll;                     /* V_APP: where its page stands (a step rebuilds it) */
 } s_pg;
 
 static void page_to(view_t v, const sg_app_desc_t *d)
@@ -665,6 +675,7 @@ static void page_to(view_t v, const sg_app_desc_t *d)
     s_pg.back[s_pg.n++].d = s_pg.d;
     s_pg.v = v;
     s_pg.d = d;
+    s_pg.scroll = 0;
     ESP_LOGI(TAG, "Apps: page %d %s", (int)v, d ? d->id : "");  // log-ok: a number, an App ID
     ui_home_section_turn(1);
 }
@@ -675,6 +686,7 @@ static void page_back(lv_event_t *e)
     if (ui_nav_busy()) return;
     s_pg.v = V_APPS;
     s_pg.d = NULL;
+    s_pg.scroll = 0;
     if (s_pg.n > 0) {
         s_pg.n--;
         s_pg.v = s_pg.back[s_pg.n].v;
@@ -982,7 +994,6 @@ static const char *state_text(const sg_app_desc_t *d, uint32_t *color)
     case CS_NOSTOP: return ui_str(S_APP_ST_NOSTOP_1);
     default: break;
     }
-    if (!sg_apphost_installed(d->id)) return ui_str(S_APP_ST_NOT_INST);
     return ui_str(!on ? S_APP_ST_INST_OFF : sg_apphost_required(d->id) ? S_APP_ST_REQUIRED : S_APP_ST_ACTIVE);
 }
 
@@ -1042,7 +1053,7 @@ static void store_build(ui_l2_t *l)
             .ring = &ui_img_ring40_on,
             .icon = k >= 0 ? APP[k].icon : &ui_img_a18_settings,
             .name = app_name(d),
-            .text = k >= 0 ? ui_str(APP[k].line) : ui_str(S_APP_LAB_LOST),
+            .text = d->info ? info_text(d->info->line_key) : ui_str(S_APP_LAB_LOST),
             .clicked = to_app,
             .user = (void *)d,
         };
@@ -1056,12 +1067,9 @@ static void store_build(ui_l2_t *l)
     ui_l2_note(l, ui_str(S_STORE_NOTE));
 }
 
-/* ---- one App ---- */
+/* ---- one App: its page as in a store (addendum 1) ---- */
 
-static void get_clicked(lv_event_t *e)
-{
-    if (!ui_nav_busy()) app_get(lv_event_get_user_data(e));
-}
+#define PG_W    (UI_W - 40)             /* the page's column */
 
 static void toggle_clicked(lv_event_t *e)
 {
@@ -1073,14 +1081,7 @@ static void toggle_clicked(lv_event_t *e)
 static void settings_clicked(lv_event_t *e)
 {
     const sg_app_desc_t *d = lv_event_get_user_data(e);
-    if (ui_nav_busy() || cell_state(d) != CS_NONE) return;
-    if (sg_apphost_active(d->id)) {
-        page_to(V_SET, d);
-        return;
-    }
-    char t[64];
-    snprintf(t, sizeof(t), ui_str(S_APP_FIRST), app_name(d));
-    ui_toast(t);
+    if (!ui_nav_busy() && cell_state(d) == CS_NONE) page_to(V_SET, d);
 }
 
 static void remove_clicked(lv_event_t *e)
@@ -1091,82 +1092,319 @@ static void remove_clicked(lv_event_t *e)
     else if (cell_state(d) == CS_NONE) ask_remove(d);
 }
 
-static void app_build(ui_l2_t *l, const sg_app_desc_t *d)
+/* the head's button: Get, Open, Turn on */
+static void head_clicked(lv_event_t *e)
 {
-    int k = app_index(d);
-    bool inst = sg_apphost_installed(d->id), on = sg_apphost_active(d->id), req = sg_apphost_required(d->id);
-    cell_state_t cs = cell_state(d);
-    char t[64];
-    snprintf(t, sizeof(t), ui_str(S_APP_PART), version());
-    ui_l2_head(l, app_name(d), t, page_back);
-    lv_obj_t *b = ui_l2_body(l);
-    /* the ring, the state, what it is */
+    const sg_app_desc_t *d = lv_event_get_user_data(e);
+    if (ui_nav_busy()) return;
+    switch (button_of(d)) {
+    case B_GET: app_get(d); break;
+    case B_OPEN: app_open(d); break;
+    case B_OFF:
+        if (cell_state(d) == CS_NOSTOP) ask_nostop(d);
+        else set_active(d, true);
+        break;
+    default: break;
+    }
+}
+
+static lv_obj_t *wrap(lv_obj_t *l)
+{
+    lv_obj_set_width(l, lv_pct(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    return l;
+}
+
+/* a column of the page's width under a 1 u line, with its title */
+static lv_obj_t *section(lv_obj_t *b, ui_str_t title, bool line)
+{
+    lv_obj_t *s = ui_box(b);
+    lv_obj_set_size(s, PG_W, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_top(s, 16, 0);
+    lv_obj_set_style_pad_bottom(s, 14, 0);
+    lv_obj_set_flex_flow(s, LV_FLEX_FLOW_COLUMN);
+    if (line) {
+        lv_obj_set_style_border_side(s, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_border_width(s, 1, 0);
+        lv_obj_set_style_border_color(s, UI_COL(UI_C_LINE), 0);
+    }
+    lv_obj_t *t = wrap(ui_label(s, &ui_font_sg_600_19, UI_C_TEXT, 24, ui_str(title)));
+    lv_obj_set_style_margin_bottom(t, 8, 0);
+    return s;
+}
+
+static void bullets(lv_obj_t *s, const char *const *key, uint32_t dot_color)
+{
+    for (int i = 0; i < SG_APP_INFO_LINES && key[i]; i++) {
+        lv_obj_t *li = ui_box(s);
+        lv_obj_set_size(li, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_left(li, 18, 0);
+        lv_obj_set_style_pad_bottom(li, 3, 0);
+        lv_obj_t *dot = ui_box(li);
+        lv_obj_set_size(dot, 5, 5);
+        lv_obj_set_pos(dot, -13, 8);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, UI_COL(dot_color), 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        wrap(ui_label(li, UI_F_SUB, C_DOES, 20, info_text(key[i])));
+    }
+}
+
+/* a name on the left, its value on the right */
+static void fact_row(lv_obj_t *s, ui_str_t name, const char *value)
+{
+    bool first = lv_obj_get_child_count(s) == 1;        /* under the section's title */
+    lv_obj_t *r = ui_box(s);
+    lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_ver(r, 9, 0);
+    lv_obj_set_style_pad_column(r, 18, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    if (!first) {
+        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_border_width(r, 1, 0);
+        lv_obj_set_style_border_color(r, UI_COL(0x1A1A1D), 0);
+    }
+    ui_label(r, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ui_str(name));
+    lv_obj_t *v = ui_label(r, UI_F_META, UI_C_TEXT, 19, value);
+    lv_obj_set_flex_grow(v, 1);
+    lv_label_set_long_mode(v, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+}
+
+/* a strip over the screen's whole width that moves sideways */
+static lv_obj_t *strip(lv_obj_t *parent)
+{
+    lv_obj_t *r = ui_box(parent);
+    lv_obj_set_size(r, UI_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_scrollable(r, true);
+    lv_obj_set_scroll_dir(r, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(r, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_elastic(r, true);
+    lv_obj_set_scroll_momentum(r, true);
+    lv_obj_set_clickable(r, true);
+    ui_nav_pace_scroll(r);
+    return r;
+}
+
+static void fact_cell(lv_obj_t *r, ui_str_t name, const char *value, const char *sub)
+{
+    if (lv_obj_get_child_count(r) > 0) {
+        lv_obj_t *d = ui_box(r);
+        lv_obj_set_size(d, 1, 40);
+        lv_obj_set_style_margin_top(d, 16, 0);
+        lv_obj_set_style_bg_color(d, UI_COL(0x26262A), 0);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+    }
+    lv_obj_t *c = ui_box(r);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_width(c, 108, 0);
+    lv_obj_set_style_pad_ver(c, 11, 0);
+    lv_obj_set_style_pad_hor(c, 12, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_clickable(c, false);
+    ui_label(c, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, ui_str(name));
+    ui_label(c, &ui_font_sg_600_19, UI_C_TEXT, 25, value);
+    ui_label(c, UI_F_CAPTION, UI_C_TEXT_SECONDARY, 16, sub);
+}
+
+static void app_scrolled(lv_event_t *e)
+{
+    s_pg.scroll = lv_obj_get_scroll_y(lv_event_get_current_target(e));
+}
+
+/* 1. the ring, the name, what it is in a line, whose it is, the button */
+static void app_head(lv_obj_t *b, const sg_app_desc_t *d, int k)
+{
+    btn_t bt = button_of(d);
     lv_obj_t *top = ui_box(b);
-    lv_obj_set_size(top, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_size(top, PG_W, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(top, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(top, 16, 0);
+    lv_obj_set_style_pad_column(top, 14, 0);
+    lv_obj_set_style_margin_bottom(top, 16, 0);
     ui_overflow(top, 20);
-    ui_icon(top, k < 0 ? &ui_img_lr_settings_44 : on ? APP[k].big : APP[k].big_off, 76);
+    ui_icon(top, k < 0 ? &ui_img_lr_settings_44 : bt == B_OFF ? APP[k].big_off : APP[k].big, 84);
     lv_obj_t *tx = ui_box(top);
     lv_obj_set_flex_grow(tx, 1);
     lv_obj_set_height(tx, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(tx, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(tx, 3, 0);
-    uint32_t col;
-    const char *st = state_text(d, &col);
-    ui_label(tx, UI_F_LABEL, col, 20, st);
-    lv_obj_t *a = ui_label(tx, UI_F_SUB, C_ABOUT, 20, ui_str(k >= 0 ? APP[k].about : S_APP_LAB_LOST));
-    lv_obj_set_width(a, lv_pct(100));
-    lv_label_set_long_mode(a, LV_LABEL_LONG_MODE_WRAP);
-    if (k >= 0) {
-        lv_obj_t *h = ui_label(b, UI_F_CAP, UI_C_TEXT_SECONDARY, 18, ui_str(S_APP_DOES));
-        lv_obj_set_style_margin_top(h, 14, 0);
-        lv_obj_set_style_margin_bottom(h, 4, 0);
-        for (int i = 0; i < 3; i++) {
-            lv_obj_t *li = ui_box(b);
-            lv_obj_set_size(li, lv_pct(100), LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_left(li, 18, 0);
-            lv_obj_t *dot = ui_box(li);
-            lv_obj_set_size(dot, 5, 5);
-            lv_obj_set_pos(dot, -13, 9);
-            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(dot, UI_COL(UI_C_ACC), 0);
-            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-            lv_obj_t *x = ui_label(li, UI_F_SUB, C_DOES, 22, ui_str(APP[k].does[i]));
-            lv_obj_set_width(x, lv_pct(100));
-            lv_label_set_long_mode(x, LV_LABEL_LONG_MODE_WRAP);
-        }
+    wrap(ui_label(tx, &ui_font_sg_600_24, UI_C_TEXT, 28, app_name(d)));
+    wrap(ui_label(tx, UI_F_SMALL, C_STATE, 18, d->info ? info_text(d->info->line_key) : ui_str(S_APP_LAB_LOST)));
+    lv_obj_t *by = ui_box(tx);
+    lv_obj_set_size(by, LV_SIZE_CONTENT, 17);
+    lv_obj_set_style_margin_top(by, 3, 0);
+    lv_obj_set_flex_flow(by, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(by, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(by, 5, 0);
+    ui_label(by, &ui_font_inter_500_13, UI_C_ACC_TOP, 17, ui_str(S_AP_BY));
+    lv_image_set_src(lv_image_create(by), &ui_img_check_gold_14);
+    if (bt == B_SPIN) {
+        lv_obj_t *w = ui_box(top);
+        lv_obj_set_size(w, 84, 40);
+        lv_obj_center(app_spinner(w, d));
+    } else if (bt == B_OPEN) {
+        pill(top, 40, 18, 84, UI_F_ROW, C_GET, C_REQUIRED, ui_str(S_APP_OPEN), head_clicked, d);
+    } else {
+        lv_obj_t *g = pill(top, 40, 18, 84, UI_F_ROW, UI_C_ACC_TOP, UI_C_ON_GOLD,
+                           ui_str(bt == B_GET ? S_STORE_GET : S_AP_TURN_ON), head_clicked, d);
+        lv_obj_set_style_bg_grad_color(g, UI_COL(UI_C_ACC_BOTTOM), 0);
+        lv_obj_set_style_bg_grad_dir(g, LV_GRAD_DIR_VER, 0);
     }
-    if (!inst) {
-        lv_obj_t *pl = ui_plate(b, ui_str(cs == CS_INSTALLING ? S_APP_ST_INSTALLING : S_STORE_GET), get_clicked,
-                                (void *)d);
-        lv_obj_set_ignore_layout(pl, false);
-        lv_obj_set_width(pl, lv_pct(100));
-        lv_obj_set_style_margin_top(pl, 20, 0);
-        return;
-    }
+}
+
+/* 3. while it is installed: the switch and its settings */
+static void app_switch_rows(lv_obj_t *b, const sg_app_desc_t *d)
+{
+    bool on = sg_apphost_active(d->id);
+    cell_state_t cs = cell_state(d);
+    lv_obj_t *box = ui_box(b);
+    lv_obj_set_size(box, PG_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     /* a PIN and the calculator exclude each other: said before */
     bool ends_pin = !on && d == &p4_app_incognito && sg_profile_lock_kind() == SG_LOCK_KIND_PIN;
-    lv_obj_t *r = row(b, ui_str(on ? S_APP_ST_ACTIVE : S_APP_ACTIVATE),
-                      ui_str(on ? S_APP_ON_SUB : ends_pin ? S_AI_ENDS_PIN : S_APP_OFF_SUB),
-                      ends_pin ? UI_C_WARNING : UI_C_TEXT_SECONDARY, NULL, false, req ? NULL : toggle_clicked, (void *)d, NULL);
-    lv_obj_set_style_margin_top(r, 14, 0);
+    uint32_t col;
+    const char *st = state_text(d, &col);
+    lv_obj_t *r = row(box, st, ui_str(on ? S_APP_ON_SUB : ends_pin ? S_AI_ENDS_PIN : S_APP_OFF_SUB),
+                      ends_pin ? UI_C_WARNING : UI_C_TEXT_SECONDARY, NULL, false,
+                      sg_apphost_required(d->id) ? NULL : toggle_clicked, (void *)d, NULL);
     if (cs == CS_NONE) app_switch(r, d);
     else if (cs != CS_NOSTOP) app_spinner(r, d);
-    row(b, ui_str(S_APP_SETTINGS), ui_str(on && k >= 0 ? APP[k].set_sub : S_APP_SET_OFF), UI_C_TEXT_SECONDARY, NULL, true,
-        settings_clicked, (void *)d, NULL);
-    if (req) return;
-    r = ui_box(b);
-    lv_obj_set_size(r, lv_pct(100), 50);
-    lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_border_width(r, 1, 0);
-    lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
-    lv_obj_set_clickable(r, true);
-    ui_style_pressable(r, 0x141416);
-    lv_obj_add_event_cb(r, remove_clicked, LV_EVENT_CLICKED, (void *)d);
-    lv_obj_center(ui_label(r, UI_F_ROW, C_REMOVE, 0, ui_str(cs == CS_REMOVING ? S_APP_ST_REMOVING
-                                                            : cs == CS_NOSTOP ? S_APP_RETRY : S_APP_REMOVE)));
+    if (on && cs == CS_NONE && d->info && d->info->settings_key)
+        row(box, ui_str(S_APP_SETTINGS), info_text(d->info->settings_key), UI_C_TEXT_SECONDARY, NULL, true,
+            settings_clicked, (void *)d, NULL);
+}
+
+static const struct {
+    const lv_image_dsc_t *icon;
+    ui_str_t name;
+} USE[SG_APP_USE_COUNT] = {
+    [SG_APP_USE_CARD] = { &ui_img_a20_card, S_AP_U_CARD },
+    [SG_APP_USE_NETWORK] = { &ui_img_a20_net, S_AP_U_NET },
+    [SG_APP_USE_LOCK] = { &ui_img_a20_lock, S_AP_U_LOCK },
+    [SG_APP_USE_CHATS] = { &ui_img_a20_chats, S_AP_U_CHATS },
+    [SG_APP_USE_DOCK] = { &ui_img_a20_dock, S_AP_U_DOCK },
+};
+
+static void app_uses(lv_obj_t *s, const sg_app_info_t *in)
+{
+    for (int i = 0; i < SG_APP_USE_COUNT && in->use[i].text_key; i++) {
+        if (in->use[i].kind >= SG_APP_USE_COUNT) continue;
+        lv_obj_t *r = ui_box(s);
+        lv_obj_set_size(r, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_ver(r, 7, 0);
+        lv_obj_set_style_pad_column(r, 14, 0);
+        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        ui_icon(r, USE[in->use[i].kind].icon, 20);
+        lv_obj_t *tx = ui_box(r);
+        lv_obj_set_flex_grow(tx, 1);
+        lv_obj_set_height(tx, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(tx, LV_FLEX_FLOW_COLUMN);
+        wrap(ui_label(tx, UI_F_LABEL, UI_C_TEXT, 19, ui_str(USE[in->use[i].kind].name)));
+        wrap(ui_label(tx, UI_F_SMALL, UI_C_TEXT_SECONDARY, 17, info_text(in->use[i].text_key)));
+    }
+}
+
+/* 2. and 4. to 11. */
+static void app_story(lv_obj_t *b, const sg_app_desc_t *d, int k)
+{
+    const sg_app_info_t *in = d->info;
+    char size[24] = "", date[32], ver[96], t[96];
+    if (k >= 0 && APP[k].size) ui_size_text(APP[k].size, size, sizeof(size));
+    unsigned day = in->date % 100, mon = in->date / 100 % 100, year = in->date / 10000;
+    snprintf(date, sizeof(date), ui_lang() == UI_LANG_DE ? "%u. %s %u" : "%u %s %u", day,
+             ui_month_short((int)mon - 1), year);
+
+    lv_obj_t *f = strip(b);
+    lv_obj_set_style_pad_hor(f, 6, 0);
+    lv_obj_set_style_border_side(f, LV_BORDER_SIDE_TOP | LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(f, 1, 0);
+    lv_obj_set_style_border_color(f, UI_COL(UI_C_LINE), 0);
+    if (size[0]) fact_cell(f, S_AP_SIZE, size, ui_str(S_AP_SIZE_SUB));
+    fact_cell(f, S_AP_VERSION, version(), date);
+    fact_cell(f, S_AP_CATEGORY, info_text(in->category_key), ui_str(S_AP_CATEGORY_SUB));
+    fact_cell(f, S_AP_SCOPE, info_text(in->scope_key), info_text(in->scope_sub_key));
+    fact_cell(f, S_AP_LANG, ui_str(S_AP_LANG_V), ui_str(S_AP_LANG_SUB));
+
+    if (sg_apphost_installed(d->id)) app_switch_rows(b, d);
+
+    lv_obj_t *s;
+    int n = k >= 0 ? ui_app_preview_count((ui_app_t)k) : 0;
+    if (n > 0) {
+        s = section(b, S_AP_PREVIEW, sg_apphost_installed(d->id));
+        lv_obj_set_style_pad_bottom(s, 0, 0);
+        lv_obj_t *pv = strip(b);
+        lv_obj_set_style_pad_hor(pv, 20, 0);
+        lv_obj_set_style_pad_column(pv, 12, 0);
+        lv_obj_set_style_margin_bottom(pv, 14, 0);
+        for (int i = 0; i < n; i++) {
+            snprintf(t, sizeof(t), "%s, %s %d", app_name(d), ui_str(S_AP_PREVIEW), i + 1);
+            ui_app_preview(pv, (ui_app_t)k, i, t);
+        }
+    }
+    s = section(b, S_AP_ABOUT, n > 0 || sg_apphost_installed(d->id));
+    wrap(ui_label(s, UI_F_SUB, C_DOES, 21, info_text(in->about_key)));
+    bullets(section(b, S_APP_DOES, true), in->does, UI_C_ACC);
+    s = section(b, S_AP_NEWS, true);
+    snprintf(ver, sizeof(ver), "%s %s, %s", ui_str(S_AP_VERSION), version(), date);
+    lv_obj_set_style_margin_bottom(wrap(ui_label(s, UI_F_SUB, UI_C_TEXT_SECONDARY, 19, ver)), 6, 0);
+    bullets(s, in->news, UI_C_ACC);
+    s = section(b, S_AP_DATA, true);
+    fact_row(s, S_AP_STORED, info_text(in->stored_key));
+    fact_row(s, S_AP_LEAVES, info_text(in->leaves_key));
+    fact_row(s, S_AP_SEES, info_text(in->sees_key));
+    app_uses(section(b, S_AP_USE, true), in);
+    bullets(section(b, S_AP_KNOW, true), in->know, UI_C_WARNING);
+    s = section(b, S_AP_INFO, true);
+    fact_row(s, S_AP_PUBLISHER, "IT & MORE Systems");
+    fact_row(s, S_AP_CHECKED, ui_str(S_AP_BY));
+    fact_row(s, S_AP_CATEGORY, info_text(in->category_key));
+    snprintf(ver, sizeof(ver), "%s, %s", version(), date);
+    fact_row(s, S_AP_VERSION, ver);
+    if (size[0]) {
+        snprintf(t, sizeof(t), ui_str(S_AP_SIZE_L), size);
+        fact_row(s, S_AP_SIZE, t);
+    }
+    fact_row(s, S_AP_LANGS, ui_str(S_AP_LANGS_V));
+    fact_row(s, S_AP_NEEDS, info_text(in->needs_key));
+    fact_row(s, S_AP_OFFLINE, info_text(in->offline_key));
+    fact_row(s, S_AP_LICENCE, "AGPL-3.0");
+    fact_row(s, S_AP_PRICE, ui_str(S_AP_FREE));
+}
+
+static void app_build(ui_l2_t *l, const sg_app_desc_t *d)
+{
+    int64_t t0 = esp_timer_get_time();
+    int k = app_index(d);
+    cell_state_t cs = cell_state(d);
+    int32_t at = s_pg.scroll;           /* a rebuild keeps the place */
+    ui_l2_head(l, ui_str(S_APPS_STORE), ui_str(S_APP_ABOUT), page_back);
+    lv_obj_t *b = ui_l2_body(l);
+    lv_obj_set_style_pad_hor(b, 0, 0);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    app_head(b, d, k);
+    if (d->info) app_story(b, d, k);
+    else if (sg_apphost_installed(d->id)) app_switch_rows(b, d);
+    if (sg_apphost_installed(d->id) && !sg_apphost_required(d->id)) {
+        lv_obj_t *r = ui_box(b);
+        lv_obj_set_size(r, PG_W, 50);
+        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_border_width(r, 1, 0);
+        lv_obj_set_style_border_color(r, UI_COL(UI_C_LINE), 0);
+        lv_obj_set_clickable(r, true);
+        ui_style_pressable(r, 0x141416);
+        lv_obj_add_event_cb(r, remove_clicked, LV_EVENT_CLICKED, (void *)d);
+        lv_obj_center(ui_label(r, UI_F_ROW, C_REMOVE, 0, ui_str(cs == CS_REMOVING ? S_APP_ST_REMOVING
+                                                                : cs == CS_NOSTOP ? S_APP_RETRY : S_APP_REMOVE)));
+    }
+    if (at > 0) {
+        lv_obj_update_layout(b);
+        lv_obj_scroll_to_y(b, at, LV_ANIM_OFF);
+    }
+    lv_obj_add_event_cb(b, app_scrolled, LV_EVENT_SCROLL, NULL);
+    ESP_LOGI(TAG, "%s: its page built in %lld ms", d->id, (long long)((esp_timer_get_time() - t0) / 1000));  // log-ok: an App ID
 }
 
 /* ---- an App's settings ---- */

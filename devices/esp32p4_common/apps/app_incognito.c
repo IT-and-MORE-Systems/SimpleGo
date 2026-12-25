@@ -73,6 +73,27 @@ static const sg_hook_t HOOKS[] = {
     { SG_HOOK_WIPE, "S_APP_LOST_INCOGNITO", &WIPE, NULL },
 };
 
+/* what the Store says about it (each sentence true for this firmware) */
+static const sg_app_info_t INFO = {
+    .line_key = "S_AI_LINE",
+    .about_key = "S_AI_ABOUT",
+    .does = { "S_AI_D1", "S_AI_D4", "S_AI_D5", "S_AI_D6", "S_AI_D3" },
+    .news = { "S_AI_N1", "S_AI_N2" },
+    .date = 20261225,
+    .category_key = "S_AP_C_PROT",
+    .scope_key = "S_AP_DEVICE",
+    .scope_sub_key = "S_AP_ALL_PROF",
+    .stored_key = "S_AI_STORED",
+    .leaves_key = "S_AP_NOTHING",
+    .sees_key = "S_AP_NOTHING",
+    .use = { { SG_APP_USE_LOCK, "S_AI_U1" },
+             { SG_APP_USE_DOCK, "S_AI_U2" } },
+    .know = { "S_AI_K1", "S_AI_K2", "S_AI_K3", "S_AI_K4" },
+    .needs_key = "S_AP_NOTHING",
+    .offline_key = "S_AP_WORKS",
+    .settings_key = "S_AI_SET",
+};
+
 const sg_app_desc_t p4_app_incognito = {
     .sdk_version = SG_APP_SDK_VERSION,
     .id = P4_APP_INCOGNITO_ID,
@@ -85,4 +106,5 @@ const sg_app_desc_t p4_app_incognito = {
     .quick = QUICK,
     .n_quick = SG_APP_COUNT_OF(QUICK),
     .remove_warning_key = "S_APP_LOST_INCOGNITO",
+    .info = &INFO,
 };

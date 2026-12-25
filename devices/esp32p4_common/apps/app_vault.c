@@ -106,6 +106,27 @@ static const sg_hook_t HOOKS[] = {
     { SG_HOOK_WIPE, "S_APP_LOST_VAULT", &WIPE, NULL },
 };
 
+/* what the Store says about it (each sentence true for this firmware) */
+static const sg_app_info_t INFO = {
+    .line_key = "S_AV_LINE",
+    .about_key = "S_AV_ABOUT",
+    .does = { "S_AV_D1", "S_AV_D2", "S_AV_D4", "S_AV_D5", "S_AV_D3" },
+    .news = { "S_AV_N1", "S_AV_N2" },
+    .date = 20261225,
+    .category_key = "S_AP_C_FILES",
+    .scope_key = "S_AP_PROFILE",
+    .scope_sub_key = "S_AP_THIS_PROF",
+    .stored_key = "S_AV_STORED",
+    .leaves_key = "S_AV_LEAVES",
+    .sees_key = "S_AP_NOTHING",
+    .use = { { SG_APP_USE_CARD, "S_AV_U1" },
+             { SG_APP_USE_CHATS, "S_AV_U2" } },
+    .know = { "S_AV_K1", "S_AV_K2", "S_AV_K3" },
+    .needs_key = "S_AP_N_CARD",
+    .offline_key = "S_AP_WORKS",
+    .settings_key = "S_AV_SET",
+};
+
 const sg_app_desc_t p4_app_vault = {
     .sdk_version = SG_APP_SDK_VERSION,
     .id = P4_APP_VAULT_ID,
@@ -116,4 +137,5 @@ const sg_app_desc_t p4_app_vault = {
     .hooks = HOOKS,
     .n_hooks = SG_APP_COUNT_OF(HOOKS),
     .remove_warning_key = "S_APP_LOST_VAULT",
+    .info = &INFO,
 };

@@ -21,6 +21,7 @@
 #include "fonts/ui_fonts.h"
 #include "ui_dock.h"
 #include "ui_nav.h"
+#include "ui_main.h"
 
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -182,11 +183,13 @@ static void row_paint(int i, const step_t *st)
     lv_label_set_text(s->text[i], st->text);
 }
 
-/* the bar may show: switched on, a page with the dock, not on standby */
+/* the bar may show: switched on, a page with the dock, not on standby, and
+ * not while a lock's surface is in front or gives way */
 static bool placeable(void)
 {
     ui_go_mode_t m = ui_go_mode();
-    return ui_dock_status_bar() && (m == UI_GO_HOME || m == UI_GO_CHAT) && !ui_nav_held();
+    return ui_dock_status_bar() && (m == UI_GO_HOME || m == UI_GO_CHAT) && !ui_nav_held() &&
+           !ui_lock_covers();
 }
 
 static void show(const step_t *st, bool cross)

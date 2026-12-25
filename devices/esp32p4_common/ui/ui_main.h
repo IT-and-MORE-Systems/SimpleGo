@@ -112,6 +112,8 @@ void ui_lock_now(void);
 void ui_lock_deactivate(void);
 void ui_lock_standby(void);
 bool ui_lock_standby_on(void);
+/** A lock's surface is in front, comes or gives way (Phone 37) */
+bool ui_lock_covers(void);
 /** Phone 24e: the profile is open and shown (not the calculator, not
  *  standby): only then may a notice of the profile appear */
 bool ui_lock_is_open(void);

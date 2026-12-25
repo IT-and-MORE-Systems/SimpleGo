@@ -1,0 +1,33 @@
+# SimpleGo - Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (in development), ESP-IDF 6.1.1
+# SPDX-License-Identifier: AGPL-3.0
+#
+#   idf.py -B build-ws43 -DSDKCONFIG_DEFAULTS="devices/esp32p4_ws43/sdkconfig.defaults" build
+#
+# Only what is this board's own; the rest is in
+# devices/esp32p4_common/sdkconfig.defaults (added by the root CMakeLists.txt).
+# With the Tor transport (development): name
+# devices/esp32p4_common/sdkconfig.defaults.devtor after this file.
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_SIMPLEGO_DEVICE_ESP32P4_WS43=y
+
+# 32 MB flash (GigaDevice GD25Q256, quad). The second app slot and the emoji
+# partition lie above 16 MB; running and memory mapping code there is
+# experimental in ESP-IDF on quad flash (proven on this board, Phone 36).
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH=y
+
+# Console on UART0 (GPIO 37 and 38) behind the board's USB-to-UART bridge.
+# No USB Serial/JTAG console: its pins are on the 40-pin header.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# The LED driver's enable pin, low through a reset (the bootloader hook)
+CONFIG_SG_BOOT_SCREEN_OFF_GPIO=33
+
+# Partition table above the 6.1.1 bootloader, with room for a bootloader with
+# Secure Boot (see partitions.csv)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_ws43/partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_ws43/partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x20000

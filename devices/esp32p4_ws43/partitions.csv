@@ -1,0 +1,20 @@
+# SimpleGo - Waveshare 4.3 partition table (32 MB flash)
+#
+# Table at 0x20000: room for a bootloader with Secure Boot; the offset cannot
+# move by OTA later. Two app slots of 12 MB (Phone with Tor was 9.2 MB in
+# Phone 35). ota_1 and emoji lie above 16 MB (see sdkconfig.defaults).
+# c6_fw: the ESP32-C6's esp_hosted image (c6/README.md). sg_keys: the profile
+# key store (sg_profile.c uses its first two sectors). tor_state: Tor's guard
+# state, never on the SD card.
+#
+# Name,    Type, SubType,  Offset,    Size,     Flags
+nvs,       data, nvs,      0x21000,   0x180000,
+otadata,   data, ota,      0x1a1000,  0x2000,
+phy_init,  data, phy,      0x1a3000,  0x1000,
+nvs_keys,  data, nvs_keys, 0x1a4000,  0x1000,
+sg_keys,   data, 0x41,     0x1a5000,  0x10000,
+tor_state, data, 0x43,     0x1b5000,  0x40000,
+ota_0,     app,  ota_0,    0x200000,  0xc00000,
+c6_fw,     data, 0x40,     0xe00000,  0x200000,
+ota_1,     app,  ota_1,    0x1000000, 0xc00000,
+emoji,     data, 0x42,     0x1c00000, 0x300000,

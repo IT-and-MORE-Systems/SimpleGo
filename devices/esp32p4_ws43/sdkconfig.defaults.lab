@@ -1,0 +1,7 @@
+# Lab images of the Waveshare 4.3: a fast console (screenshots over the UART).
+# Name it after sdkconfig.defaults; the tools then take --baud 2000000.
+# SPDX-License-Identifier: AGPL-3.0
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+CONFIG_ESP_CONSOLE_UART_TX_GPIO=37
+CONFIG_ESP_CONSOLE_UART_RX_GPIO=38
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=2000000

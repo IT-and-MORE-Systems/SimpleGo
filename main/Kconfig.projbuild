@@ -22,6 +22,11 @@ choice SIMPLEGO_DEVICE
         depends on IDF_TARGET_ESP32P4
         select SIMPLEGO_P4_COMMON
 
+    config SIMPLEGO_DEVICE_ESP32P4_WS43
+        bool "Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (in development)"
+        depends on IDF_TARGET_ESP32P4
+        select SIMPLEGO_P4_COMMON
+
 endchoice
 
 # set by every device that builds devices/esp32p4_common
@@ -31,6 +36,7 @@ config SIMPLEGO_P4_COMMON
 config SIMPLEGO_DEVICE_DIR
     string
     default "esp32p4_jc4880" if SIMPLEGO_DEVICE_ESP32P4_JC4880
+    default "esp32p4_ws43" if SIMPLEGO_DEVICE_ESP32P4_WS43
 
 menu "Network Configuration"
 

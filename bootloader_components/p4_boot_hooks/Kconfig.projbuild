@@ -1,0 +1,13 @@
+menu "SimpleGo bootloader"
+
+    config SG_BOOT_SCREEN_OFF_GPIO
+        int "Pin the bootloader drives low to keep the screen dark"
+        depends on IDF_TARGET_ESP32P4
+        range 0 54
+        default 23
+        help
+            The backlight pin, or the backlight's enable pin where the board
+            has one. Set by the board's sdkconfig.defaults; the same pin as in
+            its board/p4_board_cfg.h.
+
+endmenu

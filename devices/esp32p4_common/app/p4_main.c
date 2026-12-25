@@ -1,6 +1,6 @@
 /**
  * SimpleGo - p4_main.c
- * SimpleGo on the ESP32-P4 JC4880 board (SimpleGo Phone): the board with
+ * SimpleGo on an ESP32-P4 board (the SimpleGo Phone): the board with
  * its boot screen (or, with the calculator lock on, the calculator that
  * opens the profile: ui_lock.c), plain NVS, the core's stored state, the SD card for
  * the chat history, the user interface (ui/), Wi-Fi through the ESP32-C6,

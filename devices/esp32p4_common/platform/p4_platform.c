@@ -1,7 +1,7 @@
 /**
  * SimpleGo - p4_platform.c
  * The platform interface of the core (sg_platform.h) on the ESP32-P4
- * JC4880 board: the SD card on SDMMC slot 0 and the network state of the
+ * The P4 boards: the SD card on SDMMC slot 0 and the network state of the
  * Wi-Fi link through the ESP32-C6 (p4_wifi.c).
  *
  * The SD card shares the SDMMC controller with the ESP32-C6 link

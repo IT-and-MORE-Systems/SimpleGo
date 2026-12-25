@@ -1,6 +1,6 @@
 /**
  * SimpleGo - p4_platform.h
- * The core's platform table on the ESP32-P4 JC4880 board
+ * The core's platform table on the ESP32-P4 boards
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

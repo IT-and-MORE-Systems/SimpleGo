@@ -1,6 +1,6 @@
 /**
  * SimpleGo - p4_wifi.h
- * Wi-Fi of the ESP32-P4 JC4880 board through the ESP32-C6 (esp_hosted)
+ * Wi-Fi of the ESP32-P4 boards through the ESP32-C6 (esp_hosted)
  *
  * The network to use is stored in NVS (namespace "p4wifi", plain NVS like
  * the rest of the board until the Vault step). The first start chooses it

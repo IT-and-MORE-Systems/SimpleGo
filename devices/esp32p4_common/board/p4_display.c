@@ -1,8 +1,9 @@
 /**
  * SimpleGo - p4_display.c
- * Panel of the JC4880 board: internal LDO channel 3 for the DSI PHY,
- * 2-lane MIPI DSI, ST7701 with the board vendor's init table, LEDC
- * backlight. Two frame buffers in PSRAM for the LVGL port (direct mode).
+ * Panel of the P4 boards: the internal LDO for the DSI PHY, 2-lane MIPI
+ * DSI, an ST7701 with the board's init table (board/p4_panel_init.h) and
+ * timing (board/p4_board_cfg.h), LEDC backlight. Frame buffers in PSRAM for
+ * the LVGL port (direct mode).
  *
  * The backlight stays off until the first complete frame of the first
  * screen is on the panel (p4_backlight_reveal, from the flush). A software
@@ -16,10 +17,10 @@
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
- * (except the init table, see below)
  */
 #include "p4_display.h"
 #include "p4_board.h"
+#include "p4_panel_init.h"
 
 #include "driver/ledc.h"
 #include "driver/gpio.h"
@@ -35,72 +36,25 @@
 
 static const char *TAG = "P4_LCD";
 
-/* ST7701 init table of this board. Copied from
- * ZyoungInc/JC4880P443C_BSP @ 3a3d431,
- * common_components/espressif__esp_lcd_st7701/esp_lcd_st7701_mipi.c
- * (vendor_specific_init_default). It matches the table inside the
- * factory firmware byte for byte (Phone 09, section 4). The last entry
- * (0x29, display on) is needed: without it the panel stays black.
- *
- * SPDX-FileCopyrightText: 2023-2024 Espressif Systems (Shanghai) CO LTD
- * SPDX-License-Identifier: Apache-2.0 */
-static const st7701_lcd_init_cmd_t s_init_cmds[] = {
-    {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x13}, 5, 0},
-    {0xEF, (uint8_t []){0x08}, 1, 0},
-    {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x10}, 5, 0},
-    {0xC0, (uint8_t []){0x63, 0x00}, 2, 0},
-    {0xC1, (uint8_t []){0x0D, 0x02}, 2, 0},
-    {0xC2, (uint8_t []){0x10, 0x08}, 2, 0},
-    {0xCC, (uint8_t []){0x10}, 1, 0},
-    {0xB0, (uint8_t []){0x80, 0x09, 0x53, 0x0C, 0xD0, 0x07, 0x0C, 0x09, 0x09, 0x28, 0x06, 0xD4, 0x13, 0x69, 0x2B, 0x71}, 16, 0},
-    {0xB1, (uint8_t []){0x80, 0x94, 0x5A, 0x10, 0xD3, 0x06, 0x0A, 0x08, 0x08, 0x25, 0x03, 0xD3, 0x12, 0x66, 0x6A, 0x0D}, 16, 0},
-    {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x11}, 5, 0},
-    {0xB0, (uint8_t []){0x5D}, 1, 0},
-    {0xB1, (uint8_t []){0x58}, 1, 0},
-    {0xB2, (uint8_t []){0x87}, 1, 0},
-    {0xB3, (uint8_t []){0x80}, 1, 0},
-    {0xB5, (uint8_t []){0x4E}, 1, 0},
-    {0xB7, (uint8_t []){0x85}, 1, 0},
-    {0xB8, (uint8_t []){0x21}, 1, 0},
-    {0xB9, (uint8_t []){0x10, 0x1F}, 2, 0},
-    {0xBB, (uint8_t []){0x03}, 1, 0},
-    {0xBC, (uint8_t []){0x00}, 1, 0},
-    {0xC1, (uint8_t []){0x78}, 1, 0},
-    {0xC2, (uint8_t []){0x78}, 1, 0},
-    {0xD0, (uint8_t []){0x88}, 1, 0},
-    {0xE0, (uint8_t []){0x00, 0x3A, 0x02}, 3, 0},
-    {0xE1, (uint8_t []){0x04, 0xA0, 0x00, 0xA0, 0x05, 0xA0, 0x00, 0xA0, 0x00, 0x40, 0x40}, 11, 0},
-    {0xE2, (uint8_t []){0x30, 0x00, 0x40, 0x40, 0x32, 0xA0, 0x00, 0xA0, 0x00, 0xA0, 0x00, 0xA0, 0x00}, 13, 0},
-    {0xE3, (uint8_t []){0x00, 0x00, 0x33, 0x33}, 4, 0},
-    {0xE4, (uint8_t []){0x44, 0x44}, 2, 0},
-    {0xE5, (uint8_t []){0x09, 0x2E, 0xA0, 0xA0, 0x0B, 0x30, 0xA0, 0xA0, 0x05, 0x2A, 0xA0, 0xA0, 0x07, 0x2C, 0xA0, 0xA0}, 16, 0},
-    {0xE6, (uint8_t []){0x00, 0x00, 0x33, 0x33}, 4, 0},
-    {0xE7, (uint8_t []){0x44, 0x44}, 2, 0},
-    {0xE8, (uint8_t []){0x08, 0x2D, 0xA0, 0xA0, 0x0A, 0x2F, 0xA0, 0xA0, 0x04, 0x29, 0xA0, 0xA0, 0x06, 0x2B, 0xA0, 0xA0}, 16, 0},
-    {0xEB, (uint8_t []){0x00, 0x00, 0x4E, 0x4E, 0x00, 0x00, 0x00}, 7, 0},
-    {0xEC, (uint8_t []){0x08, 0x01}, 2, 0},
-    {0xED, (uint8_t []){0xB0, 0x2B, 0x98, 0xA4, 0x56, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xF7, 0x65, 0x4A, 0x89, 0xB2, 0x0B}, 16, 0},
-    {0xEF, (uint8_t []){0x08, 0x08, 0x08, 0x45, 0x3F, 0x54}, 6, 0},
-    {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x00}, 5, 0},
-    {0x11, (uint8_t []){0x00}, 1, 120},
-    {0x29, (uint8_t []){0x00}, 1, 20},
-};
-
-/* DPI timing (Phone 09, section 4): 34 MHz pixel clock, about 60 Hz */
-#define HSYNC_PULSE  12
-#define HSYNC_BACK   42
-#define HSYNC_FRONT  42
-#define VSYNC_PULSE  2
-#define VSYNC_BACK   8
-#define VSYNC_FRONT  166
-
 static int s_level = 100;               /* the brightness asked for */
 static volatile bool s_lit;             /* the first frame is on the panel */
+
+/* The enable pin, where the board has one, is on only while there is
+ * something to show: it also keeps the screen dark through a reset. */
+static void backlight_enable(bool on)
+{
+#if P4_PIN_LCD_BL_EN >= 0
+    gpio_set_level(P4_PIN_LCD_BL_EN, on);
+#else
+    (void)on;
+#endif
+}
 
 static void backlight_apply(int percent)
 {
     ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (1023 * percent) / 100);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+    backlight_enable(percent > 0);
 }
 
 void p4_backlight_set(int percent)
@@ -129,13 +83,23 @@ static void backlight_shutdown(void)
 {
     s_lit = false;
     backlight_apply(0);
+#if P4_PIN_LCD_BL_EN >= 0
+    gpio_hold_en(P4_PIN_LCD_BL_EN);     /* low: set by backlight_apply above */
+#else
     gpio_set_direction(P4_PIN_LCD_BL, GPIO_MODE_OUTPUT);
     gpio_set_level(P4_PIN_LCD_BL, 0);
     gpio_hold_en(P4_PIN_LCD_BL);
+#endif
 }
 
 static esp_err_t backlight_init(void)
 {
+#if P4_PIN_LCD_BL_EN >= 0
+    /* off before anything else: the board pulls this pin up */
+    gpio_set_level(P4_PIN_LCD_BL_EN, 0);
+    gpio_set_direction(P4_PIN_LCD_BL_EN, GPIO_MODE_OUTPUT);
+    gpio_hold_dis(P4_PIN_LCD_BL_EN);
+#endif
     const ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
         .duty_resolution = LEDC_TIMER_10_BIT,
@@ -150,9 +114,10 @@ static esp_err_t backlight_init(void)
         .channel = LEDC_CHANNEL_0,
         .timer_sel = LEDC_TIMER_0,
         .duty = 0,                       /* dark until the first frame */
+        .flags.output_invert = P4_LCD_BL_INVERT,
     };
     esp_err_t err = ledc_channel_config(&ch);
-    /* driven low by the LEDC now: release the hold of the last restart */
+    /* driven dark by the LEDC now: release the hold of the last restart */
     gpio_hold_dis(P4_PIN_LCD_BL);
     if (err == ESP_OK) esp_register_shutdown_handler(backlight_shutdown);
     return err;
@@ -194,12 +159,12 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
         .video_timing = {
             .h_size = P4_LCD_H_RES,
             .v_size = P4_LCD_V_RES,
-            .hsync_pulse_width = HSYNC_PULSE,
-            .hsync_back_porch = HSYNC_BACK,
-            .hsync_front_porch = HSYNC_FRONT,
-            .vsync_pulse_width = VSYNC_PULSE,
-            .vsync_back_porch = VSYNC_BACK,
-            .vsync_front_porch = VSYNC_FRONT,
+            .hsync_pulse_width = P4_LCD_HSYNC_PULSE,
+            .hsync_back_porch = P4_LCD_HSYNC_BACK,
+            .hsync_front_porch = P4_LCD_HSYNC_FRONT,
+            .vsync_pulse_width = P4_LCD_VSYNC_PULSE,
+            .vsync_back_porch = P4_LCD_VSYNC_BACK,
+            .vsync_front_porch = P4_LCD_VSYNC_FRONT,
         },
     };
     st7701_vendor_config_t vendor = {
@@ -225,8 +190,8 @@ esp_err_t p4_display_init(esp_lcd_panel_io_handle_t *io, esp_lcd_panel_handle_t 
     MIPI_DSI_BRIDGE.dpi_config_update.dpi_config_update = 1;
 
     int refresh_x10 = (int)((int64_t)P4_DPI_CLK_MHZ * 10000000 /
-        ((P4_LCD_H_RES + HSYNC_PULSE + HSYNC_BACK + HSYNC_FRONT) *
-         (P4_LCD_V_RES + VSYNC_PULSE + VSYNC_BACK + VSYNC_FRONT)));
+        ((P4_LCD_H_RES + P4_LCD_HSYNC_PULSE + P4_LCD_HSYNC_BACK + P4_LCD_HSYNC_FRONT) *
+         (P4_LCD_V_RES + P4_LCD_VSYNC_PULSE + P4_LCD_VSYNC_BACK + P4_LCD_VSYNC_FRONT)));
     ESP_LOGI(TAG, "ST7701 %dx%d, DSI %d lanes at %d Mbps, DPI %d MHz, %d.%d Hz, 3 frame buffers RGB888",
              P4_LCD_H_RES, P4_LCD_V_RES, P4_DSI_LANES, P4_DSI_LANE_MBPS, P4_DPI_CLK_MHZ,
              refresh_x10 / 10, refresh_x10 % 10);

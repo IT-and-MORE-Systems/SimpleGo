@@ -5,3 +5,6 @@
 
 get_filename_component(_p4_common "${DEVICE_DIR}/../esp32p4_common" ABSOLUTE)
 include("${_p4_common}/p4.cmake")
+
+# board/: this board's pins and panel values (headers)
+list(APPEND DEVICE_INCLUDE_DIRS "${DEVICE_DIR}/board")

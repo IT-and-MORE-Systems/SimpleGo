@@ -1,6 +1,6 @@
 /**
  * SimpleGo - p4_board.c
- * Start-up of the JC4880 board: the shared I2C bus, the panel with LVGL 9
+ * Start-up of a P4 board: the shared I2C bus, the panel with LVGL 9
  * (esp_lvgl_port: two DSI frame buffers in PSRAM, direct mode, tear
  * avoidance), the boot screen, GT911 touch as an LVGL input device whose
  * presses are logged (no UI yet), and ES8311 detection.

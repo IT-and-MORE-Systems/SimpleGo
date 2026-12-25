@@ -1,50 +1,16 @@
-# SimpleGo - ESP32-P4 JC4880 board (SimpleGo Phone bring-up, ESP-IDF 6.1.1)
+# SimpleGo - ESP32-P4 JC4880 board (SimpleGo Phone), ESP-IDF 6.1.1
 # SPDX-License-Identifier: AGPL-3.0
 #
 #   idf.py -B build-p4 -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults" build
 #
-# Chip, flash, PSRAM, cache and console as tested in Phone 09 (section 12).
-# Bring-up build (self-tests at boot, touch positions in the log): add
-#   CONFIG_SIMPLEGO_P4_BRINGUP=y
-# in an overlay, never in a build that is given to anyone.
+# Only what is this board's own; the rest is in
+# devices/esp32p4_common/sdkconfig.defaults (added by the root CMakeLists.txt).
 CONFIG_IDF_TARGET="esp32p4"
 CONFIG_SIMPLEGO_DEVICE_ESP32P4_JC4880=y
 
-CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
-CONFIG_ESP32P4_REV_MIN_301=y
-CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
-CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
-CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_SPEED_250M=y
-# Phone 19i: code and constants run from flash through the cache (XIP from
-# PSRAM off, the default since 19i): 4.3 MB more PSRAM for Tor and the
-# chats (Phone 19g/19h measurements). For a comparison build with code in
-# PSRAM add sdkconfig.defaults.xip.
-CONFIG_SPIRAM_XIP_FROM_PSRAM=n
-# Phone 15b: no PSRAM memory test at boot (350 ms to the first frame)
-CONFIG_SPIRAM_MEMTEST=n
-# lwIP buffers in PSRAM first: internal RAM is short
-CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-# Phone 18, file downloads: the TCP receive window from 5.7 to 64 KB, the
-# mailboxes to hold a window of segments; esp_hosted's SDIO buffers in
-# DMA-capable PSRAM; lwIP copies each frame it receives into its own
-# buffer (PSRAM) and gives esp_hosted's (internal DMA RAM) back at once,
-# so a window of data waiting in lwIP does not take internal RAM
-CONFIG_LWIP_L2_TO_L3_COPY=y
-CONFIG_LWIP_TCP_WND_DEFAULT=65535
-# Phone 18f: the send buffer of 4 segments (5760) let an XFTP upload move
-# about 25 KB/s at a 230 ms round trip; 32 KB lets it fill the path as the
-# window does for downloads. lwIP's buffers are in PSRAM
-# (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP), taken only while data waits.
-CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
-CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
-CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
-CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y
-CONFIG_CACHE_L2_CACHE_256KB=y
-CONFIG_CACHE_L2_CACHE_LINE_128B=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # Partition table above the 6.1.1 bootloader (see partitions.csv)
@@ -52,74 +18,3 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions.csv"
 CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x10000
-
-# -O2 as in the Phone 09 benchmark (the ESP-IDF default is -Og)
-CONFIG_COMPILER_OPTIMIZATION_PERF=y
-
-# The core's app logic runs on the main task (simplego_core_run), with an
-# internal RAM stack. Phone 19y: 14.5 KB (24 KB before). Measured in 19y:
-# 7.0 KB at most, a full contact handshake in both directions included.
-# Phone 19c measured about 11.5 KB on older code; that was not reproduced,
-# the size still covers it plus 25 %.
-# The core's other stacks (PSRAM) as measured there, with at least twice
-# the use: the network task 16 KB (2.7 KB used), the sntrup761 task 32 KB
-# (15 KB used).
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=14848
-CONFIG_SIMPLEGO_CORE_NET_TASK_STACK=16384
-CONFIG_SIMPLEGO_CORE_PQ_TASK_STACK=32768
-# Phone 33: the SMP PING on the home relay after 300 s without traffic, in
-# DIRECT and over Tor (over Tor one PING costs 39 KB). The core's own default
-# stays 30 s (an App that pins the core sets its own). TCP keep-alive stays
-# 30/15/4; over Tor, without it, a dead relay is noticed after up to 6 min.
-CONFIG_SIMPLEGO_PING_IDLE_SEC=300
-CONFIG_FREERTOS_HZ=1000
-
-# libsodium's SHA-2 from mbedTLS
-CONFIG_LIBSODIUM_USE_MBEDTLS_SHA=y
-
-# LVGL 9: RGB888 (24-bit colour), FreeRTOS, two software draw units. Its
-# heap is in PSRAM (ui/ui_lv_mem.c). The design system's fonts are bitmap
-# fonts in ui/fonts; LVGL's default font stays for its own fallback.
-# Snapshots carry the page transitions and screenshots; the QR code
-# generator draws the invitation.
-CONFIG_LV_COLOR_DEPTH_24=y
-CONFIG_LV_USE_CUSTOM_MALLOC=y
-CONFIG_LV_USE_SNAPSHOT=y
-CONFIG_LV_USE_QRCODE=y
-CONFIG_LV_USE_CLIB_STRING=y
-CONFIG_LV_USE_CLIB_SPRINTF=y
-CONFIG_LV_DEF_REFR_PERIOD=15
-CONFIG_LV_OS_FREERTOS=y
-CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
-# Phone 19d: the two draw threads used 1.6 KB of 8 KB each (Phone 19c)
-CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
-# The P4's pixel processing accelerator draws opaque fills and unscaled
-# RGB565 images (the page snapshots of every transition)
-CONFIG_LV_USE_PPA=y
-CONFIG_LV_USE_PPA_IMG=y
-# the PPA works on whole L2 cache lines of the draw buffers
-CONFIG_LV_DRAW_BUF_ALIGN=128
-# own messages are a three-stop gradient (Phone 17: top 0, base 55 %,
-# bottom 100 %)
-CONFIG_LV_GRADIENT_MAX_STOPS=3
-# Phone 22a: the last box shadow's blurred corner is kept (40 x 40 bytes):
-# the Dock's handle (shadow 14, radius 22) moving out while GO opens drew
-# its blur again in every frame; the kept corner is the same bytes
-CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=40
-
-# Wi-Fi through the ESP32-C6 (esp_hosted 3.1, SDIO on SDMMC slot 1). The
-# host defaults match the board: 4-bit, 40 MHz, CLK 18, CMD 19, D0-D3
-# 14-17, C6 reset on GPIO 54. The network name and password come from the
-# git-ignored overlay that tools/wifi_local_config.py writes.
-CONFIG_ESP_HOSTED=y
-CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
-CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
-# Phone 19y: esp_hosted's host task stacks, 4 KB each by default. Measured
-# peaks: the four sdio_* tasks at most 1.2 KB (the one-shot eh_auto_init,
-# same option, 1.1 KB), eh_rpc_rx 2.2 KB, eh_rpc_tx 1.0 KB. Each option at
-# its largest peak plus at least 1 KB and 25 %.
-CONFIG_ESP_HOSTED_HOST_DEFLT_TASK_STACK_BYTES=2560
-CONFIG_ESP_HOSTED_DFLT_TASK_STACK=3584
-# Phone 15b: a lock without a restart: every heap block of the core is
-# tracked and zeroed (components/sg_mem)
-CONFIG_SG_MEM_TRACK=y

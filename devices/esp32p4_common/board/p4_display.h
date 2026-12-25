@@ -1,6 +1,6 @@
 /**
  * SimpleGo - p4_display.h
- * Panel of the JC4880 board (board code only, see p4_board.h)
+ * The panel of a P4 board (board code only, see p4_board.h)
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

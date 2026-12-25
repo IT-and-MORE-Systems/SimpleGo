@@ -1,7 +1,8 @@
 /**
  * SimpleGo - p4_boot_hooks.c
- * Second-stage bootloader hook of the ESP32-P4 JC4880 board: the backlight
- * pin (GPIO 23) is driven low before anything else runs.
+ * Second-stage bootloader hook of the ESP32-P4 boards: the pin that keeps
+ * the backlight off (CONFIG_SG_BOOT_SCREEN_OFF_GPIO) is driven low before
+ * anything else runs.
  *
  * A software reset (a panic, a watchdog, esp_restart) leaves the backlight
  * pin high and the panel out of reset while the MIPI DSI link goes down
@@ -28,14 +29,24 @@ void bootloader_hooks_include(void)
 #include "soc/gpio_sig_map.h"
 #include "esp_rom_gpio.h"
 
-#define P4_BOOT_PIN_BACKLIGHT 23        /* P4_PIN_LCD_BL in p4_board.h */
+#define PIN CONFIG_SG_BOOT_SCREEN_OFF_GPIO
+/* GPIO 32 and up are in the second register pair */
+#if PIN < 32
+#define OUT_CLEAR_REG   GPIO_OUT_W1TC_REG
+#define ENABLE_SET_REG  GPIO_ENABLE_W1TS_REG
+#define PIN_BIT         (1u << PIN)
+#else
+#define OUT_CLEAR_REG   GPIO_OUT1_W1TC_REG
+#define ENABLE_SET_REG  GPIO_ENABLE1_W1TS_REG
+#define PIN_BIT         (1u << (PIN - 32))
+#endif
 
 void bootloader_before_init(void)
 {
-    REG_WRITE(GPIO_OUT_W1TC_REG, 1u << P4_BOOT_PIN_BACKLIGHT);
-    esp_rom_gpio_pad_select_gpio(P4_BOOT_PIN_BACKLIGHT);
-    esp_rom_gpio_connect_out_signal(P4_BOOT_PIN_BACKLIGHT, SIG_GPIO_OUT_IDX, false, false);
-    REG_WRITE(GPIO_ENABLE_W1TS_REG, 1u << P4_BOOT_PIN_BACKLIGHT);
+    REG_WRITE(OUT_CLEAR_REG, PIN_BIT);
+    esp_rom_gpio_pad_select_gpio(PIN);
+    esp_rom_gpio_connect_out_signal(PIN, SIG_GPIO_OUT_IDX, false, false);
+    REG_WRITE(ENABLE_SET_REG, PIN_BIT);
 }
 
 #endif

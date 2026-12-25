@@ -1,6 +1,6 @@
 /**
  * SimpleGo - p4_wifi.c
- * Wi-Fi of the ESP32-P4 JC4880 board: the radio is the ESP32-C6 on SDMMC
+ * Wi-Fi of the ESP32-P4 boards: the radio is the ESP32-C6 on SDMMC
  * slot 1 (SDIO, 4-bit, 40 MHz, reset on GPIO 54), driven by esp_hosted.
  * ESP-IDF 6.1 routes the esp_wifi_* calls to it.
  *

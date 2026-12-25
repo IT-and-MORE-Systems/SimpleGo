@@ -4,54 +4,6 @@
 #   idf.py -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;devices/esp32p4_jc4880/sdkconfig.defaults.devtor" build
 # Flashing it over the normal table keeps nvs, nvs_keys, sg_keys, c6_fw
 # and emoji (same offsets and sizes); take a full flash backup first.
+# The Tor settings are in ../esp32p4_common/sdkconfig.defaults.devtor.
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
 CONFIG_PARTITION_TABLE_FILENAME="devices/esp32p4_jc4880/partitions_dev_tor.csv"
-
-# Phone 19t: the Tor component (components/simplego_tor, archive 0.161.0 since Phone 30;
-# the root CMakeLists.txt adds it when this file is in the defaults). Its
-# profile (profiles/phone.defaults) merged with the Phone's own settings as
-# Sascha decided on 2026-12-14; the Phone's values stay where they differ:
-#   TCP send buffer 32 KB (Phone 18f; the profile has 11520)
-#   SPIRAM_USE_MALLOC (the profile has CAPS_ALLOC; Tor's platform layer and
-#   the archive's C libraries allocate in PSRAM by caps either way)
-# The Guard state as NVS on "tor_state", never on the card; the directory
-# in /sdcard/tor; the start's heap bounded at 11,648 KiB (Phone 19v: with
-# the 7 MiB region the ceiling counts only Tor's heap outside it).
-CONFIG_SIMPLEGO_TOR_PLATFORM=y
-CONFIG_SIMPLEGO_TOR_STATE_PARTITION="tor_state"
-CONFIG_SIMPLEGO_TOR_DIR_STORE_SDCARD=y
-CONFIG_SIMPLEGO_TOR_START_CEILING_KB=11648
-# Phone 19z2 (Sascha, 2026-12-17): Tor's threads pinned to core 0 at priority 2.
-# Measured: cold start 194 to 196 s at 55 fps, no phase below 50 fps (priority 3,
-# unpinned: 120 to 178 s at 40 to 49 fps). Warm start 50 s instead of 67 s.
-CONFIG_SIMPLEGO_TOR_TASK_PRIORITY=2
-CONFIG_SIMPLEGO_TOR_TASK_CORE=0
-# Phone 19v (archive 0.115.0, #115): the runtime's workers and the consensus
-# decoder at the same priority as the task (2 since 19z2) (they ran at idle priority before: the 12 KB/s)
-CONFIG_SIMPLEGO_TOR_RUNTIME_PRIORITY=2
-CONFIG_SIMPLEGO_TOR_DECODE_PRIORITY=2
-# Phone 19y: torstat (6 KB stack) polls Tor's phase and never touches
-# flash; the Phone sets no status callback. Its stack in PSRAM.
-CONFIG_SIMPLEGO_TOR_STATUS_STACK_PSRAM=y
-# Phone 30: the estimate to READY starts from the Phone's own times (cold about
-# 200 s, warm about 58 s); after a start, from that start's times (RAM)
-CONFIG_SIMPLEGO_TOR_ETA_PROFILE_PHONE_B=y
-# Phone 19t: Tor's leak counters from lwIP (sg_netleaks.h)
-CONFIG_SIMPLEGO_NET_LEAK_COUNT=y
-
-CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
-CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y
-CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=4096
-CONFIG_FREERTOS_USE_TRACE_FACILITY=y
-
-# TCP as Tor was measured with (#088, #099): no IPv6 (the Phone uses none),
-# the largest window without window scaling (sdkconfig.defaults: 65535,
-# mailboxes of 64), 1440-byte segments, out-of-order queueing, lingering
-# sockets, no DHCP client or vendor class id
-CONFIG_LWIP_IPV6=n
-CONFIG_LWIP_SO_LINGER=y
-CONFIG_LWIP_DHCP_DISABLE_CLIENT_ID=y
-CONFIG_LWIP_DHCP_DISABLE_VENDOR_CLASS_ID=y
-CONFIG_LWIP_TCP_MSS=1440
-CONFIG_LWIP_TCP_QUEUE_OOSEQ=y

@@ -12,6 +12,26 @@ if(NOT SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
     set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/sdkconfig.defaults")
 endif()
 
+# The ESP32-P4 boards share settings: before a board's
+# devices/esp32p4_<board>/sdkconfig.defaults (and .devtor) goes the file of
+# the same name in devices/esp32p4_common, so the board's own values win.
+set(_sg_given "${SDKCONFIG_DEFAULTS}")
+if(NOT _sg_given)
+    set(_sg_given "$ENV{SDKCONFIG_DEFAULTS}")
+endif()
+set(_sg_list "")
+foreach(_f IN LISTS _sg_given)
+    string(REPLACE "\\" "/" _p "${_f}")
+    if(_p MATCHES "devices/esp32p4_([a-z0-9]+)/(sdkconfig\\.defaults(\\.[a-z]+)?)$" AND NOT CMAKE_MATCH_1 STREQUAL "common")
+        set(_c "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_common/${CMAKE_MATCH_2}")
+        if(EXISTS "${_c}" AND NOT _c IN_LIST _sg_list)
+            list(APPEND _sg_list "${_c}")
+        endif()
+    endif()
+    list(APPEND _sg_list "${_p}")
+endforeach()
+set(SDKCONFIG_DEFAULTS "${_sg_list}")
+
 # Include ESP-IDF CMake functions
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 

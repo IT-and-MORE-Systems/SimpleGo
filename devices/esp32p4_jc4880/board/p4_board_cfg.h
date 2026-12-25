@@ -29,4 +29,7 @@
 #define P4_LCD_VSYNC_BACK       8
 #define P4_LCD_VSYNC_FRONT      166
 
+/* SD card clock: SDMMC high speed */
+#define P4_SD_MAX_KHZ           40000
+
 #endif /* P4_BOARD_CFG_H */

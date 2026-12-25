@@ -52,7 +52,7 @@ static int p4_sd_mount(void)
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();   /* deinit_p: this slot only */
     host.slot = SDMMC_HOST_SLOT_0;
-    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    host.max_freq_khz = P4_SD_MAX_KHZ;
     host.pwr_ctrl_handle = s_pwr;
 
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();

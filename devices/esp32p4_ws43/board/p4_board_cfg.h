@@ -33,4 +33,7 @@
 #define P4_LCD_VSYNC_BACK       2
 #define P4_LCD_VSYNC_FRONT      60
 
+/* SD card clock: default speed */
+#define P4_SD_MAX_KHZ           20000
+
 #endif /* P4_BOARD_CFG_H */

@@ -883,6 +883,11 @@ void ui_torstart_restart(void)
     if (ui_torstart_begin()) ui_nav_reset(&ui_pg_torstart, 0, UI_TR_PUSH);
 }
 
+void ui_torstart_open(void)
+{
+    if (!s_t.on && ui_torstart_begin()) ui_nav_reset(&ui_pg_torstart, 0, UI_TR_PUSH);
+}
+
 /* ======================================================================
  * the page
  * ====================================================================*/

@@ -341,7 +341,9 @@ static void code_saved(ui_page_t *p)
 {
     code_ctx_t *c = p->ctx;
     bool remove = c->mode == UI_CODE_REMOVE;
-    if (!remove) ui_toast(ui_str(c->mode == UI_CODE_ON ? S_CALC_ON_DONE : S_CALC_OFF_DONE));
+    /* chosen from the Store's "Get": the Store says it, once it is installed */
+    bool get = c->mode == UI_CODE_ON && !ui_app_installed(UI_APP_INCOGNITO);
+    if (!remove && !get) ui_toast(ui_str(c->mode == UI_CODE_ON ? S_CALC_ON_DONE : S_CALC_OFF_DONE));
     ui_apps_calculator_changed(remove);
     ui_nav_pop_to(&ui_pg_chats);        /* also over the page of the PIN that ended */
 }

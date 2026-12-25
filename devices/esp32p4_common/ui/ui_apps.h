@@ -8,6 +8,10 @@
  * of its disguise models). Each has a descriptor and a record: installed,
  * active, required. The Apps page reads them from the App manager and runs
  * Activate, Deactivate and Remove through it (on the UI worker):
+ *  - Get (Phone 37, addendum 1): installed and activated in one step;
+ *    Incognito asks for its calculation first and is not installed without
+ *    one. If only the activation fails, the App is installed and off, and a
+ *    sheet or a toast says why.
  *  - Activate: a conflict is explained first and needs the user's yes (a
  *    required App blocks it); a start that does not fit the broker's
  *    grants is refused with a clear sheet, nothing changes.

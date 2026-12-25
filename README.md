@@ -67,7 +67,7 @@ The Phone has its own touch interface in English and German, with an on-screen k
 **Spaces, Dock and Apps**
 - Spaces group chats and files (up to 12, each with a name, colour and icon)
 - A Dock with a central GO button; accent colours and backgrounds (starry sky, aurora, gold dust; off until switched on)
-- An **App host**: optional parts of the firmware are Apps that can be activated, deactivated and removed. Apps are compiled into the firmware; nothing is downloaded at run time. **A fresh device has none installed.** The Store on the Phone lists the Apps of this version (Vault, the calculator "Incognito", and Tor in builds that contain it; see below); each has a page with what it does, its switch, its settings and Remove. New Apps come with a firmware update.
+- An **App host**: optional parts of the firmware are Apps that can be activated, deactivated and removed. Apps are compiled into the firmware; nothing is downloaded at run time. **A fresh device has none installed.** The Store on the Phone lists the Apps of this version (Vault, the calculator "Incognito", and Tor in builds that contain it; see below); "Get" installs an App and switches it on in one step; the calculator asks for your own calculation first. Each App has a page with what it does, its switch, its settings and Remove. New Apps come with a firmware update.
 - Apps can exchange their own data with a contact through App payloads (no built-in App uses this yet)
 
 **Lock and profiles**

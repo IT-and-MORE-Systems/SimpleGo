@@ -205,6 +205,11 @@ static void pin_build(ui_page_t *p)
     ui_topbar(p->root, ui_str(S_PIN), back, NULL);
     c->title = ui_label_center(p->root, UI_F_SCREEN, UI_C_TEXT, 30, UI_W - 48, "");
     lv_obj_set_pos(c->title, 24, UI_TOPBAR_H + 40);
+    if (p->arg == UI_PIN_INCOGNITO) {
+        /* said before: the calculator takes the PIN's place */
+        lv_obj_t *w = ui_label_center(p->root, UI_F_SUB, UI_C_WARNING, 20, UI_W - 48, ui_str(S_AI_ENDS_PIN));
+        lv_obj_set_pos(w, 24, UI_TOPBAR_H + 82);
+    }
     texts(p);
 }
 

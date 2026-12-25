@@ -269,6 +269,9 @@ extern const ui_page_def_t ui_pg_torstart;
 /** At the UI's start: Tor's start is running and not ready, so the start
  *  screen is the first page and everything else is locked. False: none. */
 bool ui_torstart_begin(void);
+/** Phone 37: Tor was switched on while the messenger is open: the start
+ *  screen, if Tor is not ready (LVGL task) */
+void ui_torstart_open(void);
 /** The start screen locks the UI (no other page opens) */
 bool ui_torstart_locked(void);
 /** The start screen is the UI now */

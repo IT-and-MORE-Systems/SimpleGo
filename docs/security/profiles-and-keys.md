@@ -20,7 +20,7 @@ A fresh device has no lock: it opens by itself, and the setup does not ask about
 |---|---|---|
 | none | | The profile opens at boot. Lock now, the double tap on GO and the Dock's lock functions make the screen dark; a touch opens it again without a question. |
 | PIN | the host (Settings > Privacy > Lock) | An ordinary PIN entry, 4 to 12 digits. It has nothing to do with the calculator. |
-| calculator | the App Incognito, installed from the Store and activated by the user | A working calculator; the user's own calculation opens the messenger. |
+| calculator | the App Incognito, which the user gets from the Store; it is installed only once a calculation is chosen | A working calculator; the user's own calculation opens the messenger. |
 
 Which one it is stands in the key store's header and is asked for through one function, `sg_profile_lock_kind()`, so that it can later belong to one chat profile. Activating Incognito ends the PIN; while the calculator is on, no PIN can be set. The App is active exactly while the header says "calculator".
 

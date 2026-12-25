@@ -15,9 +15,9 @@ endif()
 # Include ESP-IDF CMake functions
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# Component versions of the Phone are locked in the board's own lock file.
+# Component versions of the ESP32-P4 boards are locked in one shared lock file.
 if(IDF_TARGET STREQUAL "esp32p4")
-    idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/dependencies.lock")
+    idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_common/dependencies.lock")
 endif()
 
 # Phone 19t: the Tor transport (components/simplego_tor of the Native Tor
@@ -26,7 +26,7 @@ endif()
 # Phone plus Tor).
 set(_sg_defaults "${SDKCONFIG_DEFAULTS};$ENV{SDKCONFIG_DEFAULTS}")
 if(IDF_TARGET STREQUAL "esp32p4" AND _sg_defaults MATCHES "sdkconfig\\.defaults\\.devtor")
-    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_jc4880/components/simplego_tor")
+    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/devices/esp32p4_common/components/simplego_tor")
     idf_build_set_property(SIMPLEGO_TOR 1)
 endif()
 

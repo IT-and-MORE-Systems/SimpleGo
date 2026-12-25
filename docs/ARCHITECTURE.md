@@ -127,7 +127,7 @@ components/simplego_core/
 | network up, clock set | the device (Wi-Fi, SNTP) |
 | `simplego_core_run()` | PQ task, relays, session restore, connect, subscribe, network task, app loop: blocks |
 
-**Events (core to UI).** One handler, called on the core's tasks: `sg_event_t` with a type (`SG_EVT_MESSAGE`, `SG_EVT_DELIVERY_STATUS`, `SG_EVT_SHOW_QR`, `SG_EVT_CONNECT_*`, `SG_EVT_LINK_*`, `SG_EVT_HISTORY_BATCH`, `SG_EVT_BOOT_STATUS` and others), a contact index, a sequence number and up to 255 bytes of text. The handler must not block and must not call the UI toolkit unless that call is safe from any task: the Phone hands the event over to its UI task (`devices/esp32p4_jc4880/app/`). Boot progress (`SG_EVT_BOOT_STATUS`) goes to the splash screen's thread-safe setters directly.
+**Events (core to UI).** One handler, called on the core's tasks: `sg_event_t` with a type (`SG_EVT_MESSAGE`, `SG_EVT_DELIVERY_STATUS`, `SG_EVT_SHOW_QR`, `SG_EVT_CONNECT_*`, `SG_EVT_LINK_*`, `SG_EVT_HISTORY_BATCH`, `SG_EVT_BOOT_STATUS` and others), a contact index, a sequence number and up to 255 bytes of text. The handler must not block and must not call the UI toolkit unless that call is safe from any task: the Phone hands the event over to its UI task (`devices/esp32p4_common/app/`). Boot progress (`SG_EVT_BOOT_STATUS`) goes to the splash screen's thread-safe setters directly.
 
 **Commands and queries (UI to core).** All callable from the UI task:
 
@@ -392,12 +392,14 @@ The UI adapts to device capabilities:
 
 ```
 devices/
-+-- esp32p4_jc4880/             # SimpleGo Phone (ESP32-P4), ESP-IDF 6.1.1
-|   +-- sdkconfig.defaults, partitions.csv, device.cmake, dependencies.lock
++-- esp32p4_common/             # what the ESP32-P4 boards share, ESP-IDF 6.1.1
+|   +-- p4.cmake, dependencies.lock
 |   +-- app/                    # app_main, events, files and sending, memory broker
 |   +-- apps/                   # the built-in Apps of the App host
 |   +-- board/, platform/       # drivers, sg_platform_t, Wi-Fi through the C6
 |   +-- ui/                     # LVGL screens, theme, fonts, strings
++-- esp32p4_jc4880/             # SimpleGo Phone (ESP32-P4)
+|   +-- sdkconfig.defaults, partitions.csv, device.cmake
 |   +-- c6/                     # notes on the C6 co-processor firmware
 +-- template/                   # starting point for a new device
 ```

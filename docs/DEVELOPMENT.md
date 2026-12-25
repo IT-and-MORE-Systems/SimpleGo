@@ -50,7 +50,8 @@ Run: git clone --recursive --shallow-submodules https://github.com/IT-and-MORE-S
 | components/sg_apphost/, sg_app_sdk/ | The Phone's App host and App headers |
 | components/wolfssl/ | TLS 1.3 and X448 |
 | components/sntrup761/ | Post-quantum key exchange |
-| devices/esp32p4_jc4880/ | SimpleGo Phone: app, board, platform, UI |
+| devices/esp32p4_common/ | ESP32-P4 boards: shared app, board, platform, UI |
+| devices/esp32p4_jc4880/ | SimpleGo Phone: settings, partition table |
 | tests/host/ | Host tests |
 | tools/ | Generators and source checks |
 | docs/ | Documentation |

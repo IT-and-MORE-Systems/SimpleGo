@@ -10,7 +10,7 @@
 # FONT_DIR: the font folder of tools/gen_ui_fonts.py (the GO label is
 # rendered with SpaceGrotesk-Bold.ttf). Needs Pillow.
 #
-# Output: devices/esp32p4_jc4880/ui/images/ui_img_*.c and ui_images.h.
+# Output: devices/esp32p4_common/ui/images/ui_img_*.c and ui_images.h.
 #
 # What is rendered here (as CSS draws it, 8x supersampled, area-averaged):
 #  - Leuchtring icons: 2 or 2.5 px gold ring, radial disc from #2A2416 at
@@ -51,7 +51,7 @@ import sys
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'images')
+OUT = os.path.join(ROOT, 'devices', 'esp32p4_common', 'ui', 'images')
 SS = 8                       # supersampling factor
 
 GOLD = (0xD4, 0xAF, 0x37)

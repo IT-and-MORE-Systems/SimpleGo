@@ -244,7 +244,8 @@ The protocol core is a component of its own that a device uses through one heade
 simplego-phone/
 +-- main/               # device app component (build list from devices/<board>)
 +-- devices/
-|   +-- esp32p4_jc4880/ # SimpleGo Phone: app, apps, board, platform, UI
+|   +-- esp32p4_common/ # ESP32-P4 boards: shared app, apps, board, platform, UI
+|   +-- esp32p4_jc4880/ # SimpleGo Phone: settings, partition table
 |   +-- template/       # starting point for a new device
 +-- components/
 |   +-- simplego_core/  # protocol core (own component, pinnable)

@@ -129,11 +129,11 @@ gcc -O1 -Wall -Wextra -I "$R/components/sg_markdown/include" \
     "$R/components/sg_markdown/sg_markdown.c" "$HERE/test_sg_markdown.c" -o "$OUT/test_sg_markdown"
 # Phone 19j: the P4's one-line plain text of a formatted message
 gcc -O1 -Wall -Wextra -I "$HERE/stub" -I "$R/components/sg_markdown/include" -I "$R/components/simplego_core/include" \
-    -I "$R/devices/esp32p4_jc4880/ui" "$R/components/sg_markdown/sg_markdown.c" \
-    "$R/devices/esp32p4_jc4880/ui/ui_preview.c" "$HERE/test_ui_preview.c" -o "$OUT/test_ui_preview"
+    -I "$R/devices/esp32p4_common/ui" "$R/components/sg_markdown/sg_markdown.c" \
+    "$R/devices/esp32p4_common/ui/ui_preview.c" "$HERE/test_ui_preview.c" -o "$OUT/test_ui_preview"
 
 # the Phone's stored settings (Phone 33: the automatic lock, the appearance record)
-gcc -O1 -Wall -Wextra -I "$R/devices/esp32p4_jc4880/ui" "$HERE/test_ui_prefs.c" -o "$OUT/test_ui_prefs"
+gcc -O1 -Wall -Wextra -I "$R/devices/esp32p4_common/ui" "$HERE/test_ui_prefs.c" -o "$OUT/test_ui_prefs"
 # Phone 26: the App host core (components/sg_apphost) with a stand-in host
 gcc -O1 -Wall -Wextra -I "$R/components/sg_app_sdk/include" -I "$R/components/sg_apphost/include" \
     "$R/components/sg_apphost/sg_apphost.c" "$HERE/test_app_host.c" -o "$OUT/test_app_host"
@@ -281,7 +281,7 @@ gcc -O1 -Wall -Wextra -pthread -I "$R/components/simplego_core/include" -I "$R/c
 # The P4 calculator against its reference (calc_ref.py writes the cases;
 # run: test_calc "$OUT/calc_cases.txt"). MinGW's own printf: correctly
 # rounded as newlib and Python are.
-P4W="$R/devices/esp32p4_jc4880/ui/widgets"
+P4W="$R/devices/esp32p4_common/ui/widgets"
 gcc -O1 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -I "$P4W" "$P4W/ui_calc_engine.c" "$HERE/test_calc.c" -o "$OUT/test_calc" -lm
 python "$HERE/calc_ref.py" "$OUT/calc_cases.txt"
 

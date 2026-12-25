@@ -9,7 +9,7 @@
 # Ed25519 implementations - they produce incompatible signatures!
 #
 # The exact resolved versions of the Phone are pinned in
-# devices/esp32p4_jc4880/dependencies.lock, which is committed. Update it on purpose with
+# devices/esp32p4_common/dependencies.lock, which is committed. Update it on purpose with
 # `idf.py update-dependencies` and review the diff.
 
 dependencies:

@@ -80,7 +80,7 @@ Leave a member NULL for the default: no SD card (no history), no lock, network a
 
 ### 5. Start-up and UI
 
-`app/app_main.c` in the template has the order the core needs. Register the event handler before `simplego_core_mount_storage()`; the handler runs on the core's tasks, so copy each event to the UI's own task (the Phone: `devices/esp32p4_jc4880/app/`).
+`app/app_main.c` in the template has the order the core needs. Register the event handler before `simplego_core_mount_storage()`; the handler runs on the core's tasks, so copy each event to the UI's own task (the Phone: `devices/esp32p4_common/app/`).
 
 ### 6. Build
 

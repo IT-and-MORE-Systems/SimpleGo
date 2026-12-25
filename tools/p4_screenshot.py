@@ -4,7 +4,7 @@
 #
 # Screenshots and UI test commands for the ESP32-P4 board over its USB
 # port, for test builds with CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE (see
-# devices/esp32p4_jc4880/ui/ui_test.c for the commands).
+# devices/esp32p4_common/ui/ui_test.c for the commands).
 #
 #   python tools/p4_screenshot.py shot COM14 out.png [--redact X,Y,W,H ...]
 #       one screenshot

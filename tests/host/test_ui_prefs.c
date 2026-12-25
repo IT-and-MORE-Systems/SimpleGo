@@ -1,7 +1,7 @@
 /**
  * SimpleGo - test_ui_prefs.c
  * Phone 33: the meaning of the Phone's stored settings
- * (devices/esp32p4_jc4880/ui/ui_prefs_rules.h).
+ * (devices/esp32p4_common/ui/ui_prefs_rules.h).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0

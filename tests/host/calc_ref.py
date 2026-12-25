@@ -2,7 +2,7 @@
 # SimpleGo - calc_ref.py
 # SPDX-License-Identifier: AGPL-3.0
 #
-# The reference for the P4 calculator (devices/esp32p4_jc4880/ui/widgets/
+# The reference for the P4 calculator (devices/esp32p4_common/ui/widgets/
 # ui_calc_engine.c), written apart from it: evaluates expressions with
 # Python floats and formats them as the calculator should show them.
 #

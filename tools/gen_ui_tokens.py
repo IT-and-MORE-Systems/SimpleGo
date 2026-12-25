@@ -6,9 +6,9 @@
 #
 #   python tools/gen_ui_tokens.py
 #
-# Input:  devices/esp32p4_jc4880/ui/theme/tokens.json (the design system,
+# Input:  devices/esp32p4_common/ui/theme/tokens.json (the design system,
 #         copied unchanged from the approved design package)
-# Output: devices/esp32p4_jc4880/ui/theme/ui_tokens.h
+# Output: devices/esp32p4_common/ui/theme/ui_tokens.h
 #
 # Colours (dark theme), spacing, radii and the type scale come from the
 # JSON. A few values are used by the approved artboards but are not named
@@ -22,8 +22,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'theme', 'tokens.json')
-OUT = os.path.join(ROOT, 'devices', 'esp32p4_jc4880', 'ui', 'theme', 'ui_tokens.h')
+SRC = os.path.join(ROOT, 'devices', 'esp32p4_common', 'ui', 'theme', 'tokens.json')
+OUT = os.path.join(ROOT, 'devices', 'esp32p4_common', 'ui', 'theme', 'ui_tokens.h')
 
 # Values of the artboards (.dc.html) that tokens.json does not name
 DESIGN_EXTRA = [

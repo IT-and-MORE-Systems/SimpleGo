@@ -535,13 +535,21 @@ bool p4_wifi_rssi(int8_t *rssi)
 
 /* ---- start ---- */
 
+/* how long the C6 is asked for its version before it counts as one that
+ * reports none */
+#define CP_VERSION_WAIT_MS  8000
+
 /* esp_hosted brings the SDIO link up in a constructor before app_main;
- * connect (idempotent) and ask the C6 for its version. */
-static void read_cp_version(void)
+ * connect (idempotent) and ask the C6 for its version. True if the link is
+ * up: a C6 with firmware older than 2.6 (the Waveshare 4.3 ships one) does
+ * not answer the version request at all, each try then costs the request's
+ * timeout of 5 s. */
+static bool read_cp_version(void)
 {
     int rc = esp_hosted_connect_to_slave();
     if (rc != 0) ESP_LOGW(TAG, "esp_hosted_connect_to_slave: %d", rc);
-    for (int i = 0; i < 50 && !s_cp_ver_ok; i++) {
+    int64_t end = esp_timer_get_time() + CP_VERSION_WAIT_MS * 1000LL;
+    while (rc == 0 && !s_cp_ver_ok && esp_timer_get_time() < end) {
         s_cp_ver_ok = esp_hosted_get_coprocessor_fwversion(&s_cp_ver) == ESP_OK;
         if (!s_cp_ver_ok) vTaskDelay(pdMS_TO_TICKS(200));
     }
@@ -553,6 +561,7 @@ static void read_cp_version(void)
         ESP_LOGE(TAG, "esp_hosted: host %d.%d.%d, ESP32-C6 version not readable",
                  ESP_HOSTED_VERSION_MAJOR_1, ESP_HOSTED_VERSION_MINOR_1, ESP_HOSTED_VERSION_PATCH_1);
     }
+    return rc == 0;
 }
 
 bool p4_wifi_cp_version(uint32_t *major, uint32_t *minor, uint32_t *patch)
@@ -574,8 +583,7 @@ esp_err_t p4_wifi_link_init(void)
     /* esp_hosted logs the network name with every set_config and
      * disconnect at info level, and every Wi-Fi event: warnings only */
     esp_log_level_set("eh_wifi", ESP_LOG_WARN);
-    read_cp_version();
-    return s_cp_ver_ok ? ESP_OK : ESP_FAIL;
+    return read_cp_version() ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t p4_wifi_start(void)

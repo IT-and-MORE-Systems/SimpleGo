@@ -21,7 +21,8 @@
 #include "esp_err.h"
 
 /** netif, default event loop, the esp_hosted link and the C6 version.
- *  ESP_FAIL if the C6 does not answer. */
+ *  ESP_FAIL if the link does not come up; a C6 that reports no version
+ *  (older than 2.6) is not a failure. */
 esp_err_t p4_wifi_link_init(void);
 
 /** The C6's esp_hosted version, if p4_wifi_link_init read it. */

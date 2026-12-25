@@ -156,8 +156,9 @@ static bool take_attempt(nvs_handle_t nv)
 
 void p4_c6_update_check(void)
 {
-    uint32_t ma, mi, pa;
-    if (!p4_wifi_cp_version(&ma, &mi, &pa)) return;
+    /* a C6 that reports no version runs firmware older than 2.6 */
+    uint32_t ma = 0, mi = 0, pa = 0;
+    (void)p4_wifi_cp_version(&ma, &mi, &pa);
     uint32_t cp_ver = ma << 16 | mi << 8 | pa;
 
     nvs_handle_t nv;

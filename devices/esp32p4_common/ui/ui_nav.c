@@ -15,6 +15,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 #include "ui_nav.h"
+#include "ui_opening.h"
 #include "ui_main.h"
 #include "ui_spring.h"
 #include "ui_big.h"
@@ -2991,14 +2992,24 @@ static void tr_compose(int32_t v)
     case UI_TR_COVER:
         cover_apply(v);
         break;
+    case UI_TR_OPEN:
+        /* only the screen itself, not a screenshot's part of it */
+        if (s_dst.w == UI_W && s_dst.h == UI_H) {
+            /* its own time: the tests' slow motion stretches the transition */
+            ui_opening_frame(s_dst.buf, s_dst.stride, (int32_t)((int64_t)v * ui_opening_ms() / LV_MAX(s_tr.total, 1u)));
+        }
+        break;
     default:
         break;
     }
 }
 
+static void open_release(void);
+
 static void tr_free(void)
 {
     if (s_tr.tr == UI_TR_SLIDE) slide_release();
+    if (s_tr.tr == UI_TR_OPEN) open_release();
     if (s_tr.layer) lv_obj_delete(s_tr.layer);
     s_tr.layer = NULL;
     if (s_tr.wipe) {
@@ -3045,7 +3056,7 @@ static void tr_done(lv_anim_t *a)
     uint32_t ms = (uint32_t)((esp_timer_get_time() - s_tr.t0) / 1000);
     s_last_frames = ui_fps_frames() - s_tr.frames0;
     s_last_ms = ms;
-    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide", "cover", "board" };
+    static const char *const name[] = { "none", "push", "stage", "reveal", "rows", "fade", "slide", "cover", "board", "open" };
     ESP_LOGI(TAG, "transition %s%s: %lu frames in %lu ms (%lu fps)", name[s_tr.tr], s_tr.reverse ? " back" : "",  // log-ok: fixed transition name, no user data
              (unsigned long)s_last_frames, (unsigned long)ms,
              (unsigned long)(ms ? s_last_frames * 1000 / ms : 0));
@@ -3233,6 +3244,59 @@ static bool fade_setup(void)
 {
     s_tr.total = ui_ms(FADE_MS);
     lv_obj_add_event_cb(s_tr.layer, fade_press, LV_EVENT_PRESSED, NULL);
+    return canvas_setup();
+}
+
+/* ======================================================================
+ * OPEN (Phone 37): the grand opening of the calculator (ui_opening.h).
+ * The page is live under it, transparent: a press ends it at once and
+ * reaches what it hit.
+ * ====================================================================*/
+
+static const ui_open_part_t *s_open_parts;      /* ui_nav_unlock_open */
+static int s_open_n;
+static bool s_open_hooked, s_open_clickable;
+
+/* at once, not later: what the press does comes after it */
+static void open_press(lv_event_t *e)
+{
+    (void)e;
+    if (!s_tr.on || s_tr.tr != UI_TR_OPEN) return;
+    lv_anim_delete(&s_tr, NULL);
+    tr_done(NULL);
+}
+
+static void open_hook(bool on)
+{
+    if (on == s_open_hooked) return;
+    s_open_hooked = on;
+    for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) {
+        if (on) lv_indev_add_event_cb(i, open_press, LV_EVENT_PRESSED, NULL);
+        else lv_indev_remove_event_cb_with_user_data(i, open_press, NULL);
+    }
+}
+
+static void open_release(void)
+{
+    open_hook(false);
+    ui_opening_end();
+    if (s_tr.show) {
+        lv_obj_remove_local_style_prop(s_tr.show->root, LV_STYLE_OPA, 0);
+        lv_obj_set_clickable(s_tr.show->root, s_open_clickable);
+    }
+}
+
+static bool open_setup(void)
+{
+    if (!s_open_parts || !ui_opening_begin(s_tr.buf_under, s_tr.buf_over, s_open_parts, s_open_n)) return false;
+    s_tr.total = ui_ms(ui_opening_ms());
+    lv_obj_set_clickable(s_tr.layer, false);
+    lv_obj_set_style_opa(s_tr.show->root, LV_OPA_TRANSP, 0);
+    lv_obj_set_hidden(s_tr.show->root, false);
+    /* a press beside everything counts too */
+    s_open_clickable = lv_obj_is_clickable(s_tr.show->root);
+    lv_obj_set_clickable(s_tr.show->root, true);
+    open_hook(true);
     return canvas_setup();
 }
 
@@ -4434,6 +4498,8 @@ static bool tr_go(ui_page_t *under, ui_page_t *over, ui_page_t *show, int32_t ox
         ok = stage_setup();
     } else if (tr == UI_TR_FADE) {
         ok = fade_setup();
+    } else if (tr == UI_TR_OPEN) {
+        ok = open_setup();
     } else {
         s_tr.cx = ox;
         s_tr.cy = oy;
@@ -4911,22 +4977,44 @@ void ui_nav_snap_free(lv_draw_buf_t **b)
     drop_buf(b);
 }
 
-/* Unlock: the push between the calculator's image, which is not a
- * page, and the chats with their rows */
+/* Unlock: the push between the lock's image, which is not a page, and the
+ * chats with their rows; with parts (the calculator's keys) the grand
+ * opening (ui_opening.h) instead */
+static bool unlock_go(lv_draw_buf_t *calc, void (*done)(void));
+
 bool ui_nav_unlock_push(lv_draw_buf_t *calc, void (*done)(void))
+{
+    s_open_parts = NULL;
+    return unlock_go(calc, done);
+}
+
+bool ui_nav_unlock_open(lv_draw_buf_t *calc, const ui_open_part_t *parts, int n, void (*done)(void))
+{
+    s_open_parts = parts;
+    s_open_n = n;
+    bool ok = unlock_go(calc, done);
+    s_open_parts = NULL;
+    return ok;
+}
+
+static bool unlock_go(lv_draw_buf_t *calc, void (*done)(void))
 {
     ui_page_t *top = s_wait.page ? s_wait.old : ui_nav_top();
     bool ok = false;
     if (!s_tr.on && top && calc) {
         int64_t t = esp_timer_get_time();
         wait_cancel();
-        if (top->rows_box) rows_snap(top, top->rows_box);
+        /* behind the opening circle everything is there already */
+        const bool open = s_open_parts != NULL;
+        if (top->rows_box && !open) rows_snap(top, top->rows_box);
         lv_draw_buf_t *over = snap(top, has_dock(top), false, false);
-        rows_bare_snap(top, has_dock(top));
-        rows_unbare();
+        if (!open) {
+            rows_bare_snap(top, has_dock(top));
+            rows_unbare();
+        }
         memset(&s_tr, 0, sizeof(s_tr));
         s_tr.trig = t;
-        s_tr.tr = UI_TR_PUSH;
+        s_tr.tr = open ? UI_TR_OPEN : UI_TR_PUSH;
         s_tr.show = top;
         s_tr.wipe = true;
         s_tr.buf_under = calc;

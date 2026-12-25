@@ -35,6 +35,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "lvgl.h"
+#include "ui_opening.h"
 #include "simplego_core.h"
 #include "widgets/ui_go.h"
 
@@ -55,6 +56,7 @@ typedef enum {
                                  * it: the content above the dock moves up and the new page comes
                                  * up directly below it, with the stage spring; the dock stays.
                                  * Back is the same way down. */
+    UI_TR_OPEN,             /* internal, Phone 37: the calculator's grand opening */
     UI_TR_PUSH_LEFT,            /* UI_TR_PUSH mirrored: the new page comes in from the left
                                  * (a tile of the left column), back leaves to the left */
 } ui_tr_t;
@@ -446,6 +448,10 @@ void ui_nav_drop_from(bool (*match)(const ui_page_def_t *def));
  *  calc (taken: zeroed and freed when done); done() after its last frame.
  *  If it cannot start, calc goes at once and the page shows as it is. */
 bool ui_nav_unlock_push(lv_draw_buf_t *calc, void (*done)(void));
+
+/** The same with the grand opening in place of the push: parts are what
+ *  flies apart, the "=" key last (read before it returns). */
+bool ui_nav_unlock_open(lv_draw_buf_t *calc, const ui_open_part_t *parts, int n, void (*done)(void));
 
 /** After a lock: every page destroyed and freed, a running transition
  *  ended, the dock off, the buffers kept between transitions zeroed. */

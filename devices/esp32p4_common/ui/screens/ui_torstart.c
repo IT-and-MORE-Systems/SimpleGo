@@ -93,14 +93,17 @@ static const char *TAG = "UI_TOR";
 
 /* addendum 1: Cancel below the line, above "elapsed" (a text button, 48
  * px high); after STUCK_US without a new step two plates above it (58 px,
- * 10 apart), Cancel below them and "elapsed" hidden meanwhile */
+ * 8 apart), Cancel below them and "elapsed" hidden meanwhile. All of it ends
+ * where the status line begins (it lies over the 36 px above the Dock), so
+ * the step's two lines move up by STUCK_UP */
 #define CANCEL_W    220
 #define CANCEL_H    48
 #define CANCEL_Y    548
-#define PLATE_Y     524
+#define PLATE_Y     500
 #define PLATE_H     58
-#define PLATE_GAP   10
-#define CANCEL_Y_STUCK (PLATE_Y + 2 * PLATE_H + 2 * PLATE_GAP - 6)
+#define PLATE_GAP   8
+#define STUCK_UP    20
+#define CANCEL_Y_STUCK (PLATE_Y + 2 * PLATE_H + PLATE_GAP)
 #define STUCK_US    (180LL * 1000 * 1000)
 /* Phone 19z2: Tor's estimate falls by one every second until it reaches the
  * phase's floor; unchanged for this long, it is used up */
@@ -850,6 +853,15 @@ static void netset_cb(lv_event_t *e)
     ui_nav_push(&ui_pg_wifi, 1, UI_TR_PUSH);
 }
 
+static void stuck_lay(tor_ctx_t *c, bool stuck)
+{
+    lv_obj_set_hidden(c->keep, !stuck);
+    lv_obj_set_hidden(c->netset, !stuck);
+    lv_obj_set_y(c->cancel, stuck ? CANCEL_Y_STUCK : CANCEL_Y);
+    lv_obj_set_style_translate_y(c->head, stuck ? -STUCK_UP : 0, 0);
+    lv_obj_set_style_translate_y(c->expl, stuck ? -STUCK_UP : 0, 0);
+}
+
 /* the two plates after 3 minutes without a new step, Cancel below them */
 static void stuck_check(tor_ctx_t *c, int64_t now)
 {
@@ -858,9 +870,7 @@ static void stuck_check(tor_ctx_t *c, int64_t now)
     if (want && !s_t.stuck) ESP_LOGI(TAG, "3 minutes without a new step: Keep trying, Network settings");
     s_t.stuck = want;
     if (lv_obj_is_hidden(c->keep) == !want) return;
-    lv_obj_set_hidden(c->keep, !want);
-    lv_obj_set_hidden(c->netset, !want);
-    lv_obj_set_y(c->cancel, want ? CANCEL_Y_STUCK : CANCEL_Y);
+    stuck_lay(c, want);
 }
 
 void ui_torstart_restart(void)
@@ -937,7 +947,7 @@ static void tor_build(ui_page_t *p)
     /* addendum 1: Cancel, a text button without a surface */
     c->cancel = ui_box(root);
     lv_obj_set_size(c->cancel, CANCEL_W, CANCEL_H);
-    lv_obj_set_pos(c->cancel, (UI_W - CANCEL_W) / 2, s_t.stuck ? CANCEL_Y_STUCK : CANCEL_Y);
+    lv_obj_set_pos(c->cancel, (UI_W - CANCEL_W) / 2, CANCEL_Y);
     lv_obj_add_flag(c->cancel, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(c->cancel, 0, 0);
     lv_obj_t *cl = ui_label(c->cancel, &ui_font_inter_500_16, C_DIM, 0, ui_str(S_TOR_CANCEL));
@@ -950,8 +960,7 @@ static void tor_build(ui_page_t *p)
     c->netset = ui_plate_outline(root, ui_str(S_TOR_NETSET), netset_cb, NULL);
     lv_obj_set_width(c->netset, UI_W - 48);
     lv_obj_align(c->netset, LV_ALIGN_TOP_MID, 0, PLATE_Y + PLATE_H + PLATE_GAP);
-    lv_obj_set_hidden(c->keep, !s_t.stuck);
-    lv_obj_set_hidden(c->netset, !s_t.stuck);
+    stuck_lay(c, s_t.stuck);
 
     /* the countdown: one cell per figure (tabular), 3.5 px closer */
     const lv_font_t *f = &ui_font_sg_400_100;

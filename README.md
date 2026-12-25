@@ -19,11 +19,12 @@
 
 ## What SimpleGo Phone is
 
-SimpleGo Phone is a native C client for the SimpleX Messaging Protocol on a microcontroller. It is beta software. The firmware runs on one device:
+SimpleGo Phone is a native C client for the SimpleX Messaging Protocol on a microcontroller. It is beta software. The firmware is made for one device; support for a second board is in development:
 
 | Device | Chip | Firmware |
 |:-------|:-----|:---------|
 | **SimpleGo Phone** (board Guition JC4880P443C_I_W, 480x800 touch screen) | ESP32-P4, Wi-Fi through an ESP32-C6 | [`devices/esp32p4_jc4880`](devices/esp32p4_jc4880) |
+| Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (in development, not usable yet) | ESP32-P4, Wi-Fi through an ESP32-C6, 32 MB flash | [`devices/esp32p4_ws43`](devices/esp32p4_ws43) |
 
 Messages are encrypted end to end, including the post-quantum key exchange. The normal builds have **no Tor**: the relay sees the device's IP address. Secure boot, flash encryption and signed updates are designed but **not active**.
 
@@ -246,6 +247,7 @@ simplego-phone/
 +-- devices/
 |   +-- esp32p4_common/ # ESP32-P4 boards: shared app, apps, board, platform, UI
 |   +-- esp32p4_jc4880/ # SimpleGo Phone: settings, partition table
+|   +-- esp32p4_ws43/   # Waveshare 4.3 (in development)
 |   +-- template/       # starting point for a new device
 +-- components/
 |   +-- simplego_core/  # protocol core (own component, pinnable)

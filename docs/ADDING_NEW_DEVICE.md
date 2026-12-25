@@ -2,7 +2,7 @@
 
 SimpleGo is one firmware repository for several devices. The SimpleX protocol (relays, agent protocol, double ratchet, contacts, history) is the protocol core, `components/simplego_core`, and is the same on every device. A device adds its start-up code, its UI and a few platform functions. This guide shows how, using `devices/template` as the starting point.
 
-> **Status:** one device is in the repository: `devices/esp32p4_jc4880`, the SimpleGo Phone (ESP32-P4, ESP-IDF 6.1.1) with its own interface and network through a C6. It is the example to read next to `devices/template` (which targets the ESP32-S3). See [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
+> **Status:** one device is in use: `devices/esp32p4_jc4880`, the SimpleGo Phone (ESP32-P4, ESP-IDF 6.1.1) with network through a C6. A second board, the Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (`devices/esp32p4_ws43`), is in development. Both build the code they share in `devices/esp32p4_common`; a board folder holds only what differs (pins and panel values in `board/`, settings, partition table), which is the example to follow for another ESP32-P4 board with a 480x800 screen. For another chip or screen read `devices/template` (which targets the ESP32-S3). See [ARCHITECTURE.md](ARCHITECTURE.md) for the core's API.
 
 ---
 

@@ -25,6 +25,7 @@ components/
 devices/
     esp32p4_common/             # the ESP32-P4 boards' shared app, apps, board, platform, UI, dependencies.lock
     esp32p4_jc4880/             # SimpleGo Phone: settings, partition table, C6 notes
+    esp32p4_ws43/               # Waveshare 4.3, in development: the same for this board
     template/                   # starting point for a new device
 ```
 
@@ -56,6 +57,16 @@ idf.py -p <port> flash monitor
 # with an overlay, in its own build directory
 idf.py -B build-xip -DSDKCONFIG_DEFAULTS="devices/esp32p4_jc4880/sdkconfig.defaults;devices/esp32p4_jc4880/sdkconfig.defaults.xip" build
 ```
+
+Before a board's `sdkconfig.defaults` the root `CMakeLists.txt` puts `devices/esp32p4_common/sdkconfig.defaults` (and the same for `.devtor`), so a board's file holds only what differs.
+
+**Waveshare 4.3 (in development).** `devices/esp32p4_ws43` builds with ESP-IDF 6.1.1 for the Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (32 MB flash):
+
+```bash
+idf.py -B build-ws43 -DSDKCONFIG_DEFAULTS="devices/esp32p4_ws43/sdkconfig.defaults" build
+```
+
+Its console is UART0 behind the board's USB bridge; `devices/esp32p4_ws43/sdkconfig.defaults.lab` sets it to 2000000 baud for test builds (then `tools/p4_screenshot.py` takes `--baud 2000000`). Its second application slot and its emoji partition lie above 16 MB, where running code is an experimental ESP-IDF option for quad flash. The C6 ships with an older firmware: [`devices/esp32p4_ws43/c6/README.md`](../devices/esp32p4_ws43/c6/README.md). Its partition table is at 0x20000, so its addresses differ from the Phone's: `c6_fw` at `0xe00000`, `emoji` at `0x1c00000`. Do not flash an image of one board onto the other.
 
 Optional overlays, appended with `;` after the board's defaults:
 

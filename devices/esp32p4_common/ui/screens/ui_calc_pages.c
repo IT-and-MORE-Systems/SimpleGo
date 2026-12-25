@@ -2,15 +2,15 @@
  * SimpleGo - ui_calc_pages.c
  * The pages of the calculator lock and the emergency calculation:
  *
- *  Setup4Lock           setup step 4: as a calculator or without protection
- *  code entry           Setup4bConfirm (step 5), EmergencyCode, and the same
- *                       page from the tokens for switching the calculator on
- *                       (choose, confirm) and off (the current code first)
+ *  code entry           EmergencyCode, and the same page for activating
+ *                       Incognito (choose, confirm), for switching it off
+ *                       and for removing it (the current code first)
  *  change calculation   ChangeCalculationReference: intro, then the black
  *                       calculator in three steps (current code, new one,
  *                       confirm) and the done pane
- *  SettingsLock         the switch; with the calculator on also change,
- *                       emergency calculation, auto-lock and Lock now
+ *  SettingsLock         Incognito's settings: the switch; with the calculator
+ *                       on also change, emergency calculation, auto-lock and
+ *                       Lock now
  *  EmergencyIntro, EmergencyMode
  *
  * Every calculation is typed on the calculator keypad (ui_calc_pad) and
@@ -26,18 +26,15 @@
 #include "ui_screens.h"
 #include "widgets/ui_calc_pad.h"
 #include "sg_profile.h"
+#include "ui_apps.h"
 
 #include <string.h>
 #include <stdio.h>
 #include "esp_log.h"
-#include "nvs.h"
 #include "sodium.h"
 
 static const char *TAG = "UI_CALC";
 
-#define NVS_NS          "p4ui"
-#define NVS_LOCKSET     "lockset"       /* setup step 4 was answered */
-#define SETUP_STEPS     6       /* Phone 17: the colour after the name */
 #define STRONG_DIGITS   6               /* below: the short-code warning */
 #define FLASH_MS        900
 
@@ -186,7 +183,7 @@ static void shake(lv_obj_t *o)
     lv_anim_start(&a);
 }
 
-/* A choice card (Setup4Lock, EmergencyMode): Leuchtring 46, title, a sub
+/* A choice card (EmergencyMode): Leuchtring 46, title, a sub
  * text that wraps; selected: 2 px gold border and a 4 px gold ring */
 static lv_obj_t *choice_card(lv_obj_t *parent, const lv_image_dsc_t *icon, const char *title, const char *sub,
                              uint32_t sub_color, lv_event_cb_t cb, void *user)
@@ -230,113 +227,10 @@ static void choice_paint(lv_obj_t *card, bool on)
 }
 
 /* ======================================================================
- * setup step 4: Setup4Lock
+ * code entry: EmergencyCode, switching on and off, removing
  * ====================================================================*/
 
-bool ui_setup_lock_pending(void)
-{
-    if (sg_profile_calc_enabled()) return false;
-    nvs_handle_t h;
-    uint8_t v = 0;
-    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, NVS_LOCKSET, &v);
-        nvs_close(h);
-    }
-    return v == 0;
-}
-
-static void setup_lock_finish(void)
-{
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, NVS_LOCKSET, 1);
-        nvs_commit(h);
-        nvs_close(h);
-    }
-    ESP_LOGI(TAG, "setup: lock chosen");
-    ui_setup_done();
-}
-
-typedef struct {
-    uint32_t serial;
-    int sel;                    /* 0 calculator, 1 without protection */
-    lv_obj_t *card[2];
-} choice_ctx_t;
-
-static void lockchoice_pick(lv_event_t *e)
-{
-    lv_obj_t *card = lv_event_get_current_target(e);
-    ui_page_t *p = lv_event_get_user_data(e);
-    choice_ctx_t *c = p->ctx;
-    c->sel = card == c->card[1] ? 1 : 0;
-    choice_paint(c->card[0], c->sel == 0);
-    choice_paint(c->card[1], c->sel == 1);
-}
-
-static void lockchoice_next(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    choice_ctx_t *c = p->ctx;
-    if (c->sel == 1) {
-        setup_lock_finish();
-    } else {
-        ui_nav_push(&ui_pg_code, UI_CODE_SETUP, UI_TR_PUSH);
-    }
-}
-
-static void lockchoice_build(ui_page_t *p)
-{
-    choice_ctx_t *c = p->ctx;
-    c->serial = ++s_serial;
-    ui_setup_glow(p->root, false);
-    lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_size(col, UI_W, UI_H);
-    /* padding 0 24px 170px, centred, gap 20 */
-    lv_obj_set_style_pad_hor(col, 24, 0);
-    lv_obj_set_style_pad_bottom(col, 170, 0);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(col, 20, 0);
-    ui_overflow(col, 16);
-    ui_icon(col, &ui_img_lr_calc_72, 72);
-    ui_label_center(col, UI_F_DISPLAY, UI_C_TEXT, 36, UI_W - 48, ui_str(S_LOCK_TITLE));
-    ui_label_center(col, UI_F_BODY, UI_C_TEXT_SECONDARY, 23, UI_W - 48, ui_str(S_LOCK_TEXT));
-    lv_obj_t *grp = ui_box(col);
-    lv_obj_set_size(grp, lv_pct(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(grp, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(grp, 12, 0);
-    lv_obj_set_style_pad_top(grp, 4, 0);
-    ui_overflow(grp, 16);
-    c->card[0] = choice_card(grp, &ui_img_lr_calc_46, ui_str(S_LOCK_CALC), ui_str(S_LOCK_CALC_SUB),
-                             UI_C_TEXT_SECONDARY, lockchoice_pick, p);
-    c->card[1] = choice_card(grp, &ui_img_lr_lock_open_46, ui_str(S_LOCK_NONE), ui_str(S_LOCK_NONE_SUB),
-                             UI_C_WARNING, lockchoice_pick, p);
-    choice_paint(c->card[0], c->sel == 0);
-    choice_paint(c->card[1], c->sel == 1);
-    ui_step_dots(p->root, SETUP_STEPS, 4);
-    lv_obj_t *plate = ui_plate(p->root, ui_str(S_CONTINUE), lockchoice_next, p);
-    ui_plate_arrow(plate);
-    ui_nav_plate(p, plate);
-}
-
-static bool lockchoice_back(ui_page_t *p)
-{
-    (void)p;
-    return true;            /* the network is joined: no way back */
-}
-
-const ui_page_def_t ui_pg_lockchoice = {
-    .name = "lockchoice",
-    .build = lockchoice_build,
-    .back = lockchoice_back,
-    .ctx_size = sizeof(choice_ctx_t),
-};
-
-/* ======================================================================
- * code entry: Setup4bConfirm, EmergencyCode, switching on and off
- * ====================================================================*/
-
-typedef enum { PH_CURRENT = 0, PH_CHOOSE, PH_CONFIRM, PH_CONFIRMED } phase_t;
+typedef enum { PH_CURRENT = 0, PH_CHOOSE, PH_CONFIRM } phase_t;
 
 typedef struct {
     uint32_t serial;
@@ -345,7 +239,7 @@ typedef struct {
     int mode;
     phase_t phase;
     bool busy, msg;
-    lv_obj_t *title, *text, *disp, *plate, *sheet;
+    lv_obj_t *title, *text, *disp, *sheet;
 } code_ctx_t;
 
 static void code_paint(ui_page_t *p)
@@ -375,12 +269,12 @@ static void code_texts(ui_page_t *p)
         break;
     default:
         t = S_CALC_CONFIRM;
-        x = c->phase == PH_CONFIRMED ? S_CC_OK : S_CALC_CONFIRM_TEXT;
+        x = S_CALC_CONFIRM_TEXT;
         break;
     }
     lv_label_set_text(c->title, ui_str(t));
     lv_label_set_text(c->text, ui_str(x));
-    lv_obj_set_style_text_color(c->text, UI_COL(c->phase == PH_CONFIRMED ? UI_C_ACC : UI_C_TEXT_SECONDARY), 0);
+    lv_obj_set_style_text_color(c->text, UI_COL(UI_C_TEXT_SECONDARY), 0);
     c->msg = false;
 }
 
@@ -435,27 +329,19 @@ static lv_obj_t *weak_sheet(ui_page_t *p, ui_sheet_cb_t longer, ui_sheet_cb_t an
     return s;
 }
 
+/* the calculator is on or off now: the App follows (its record, its hooks,
+ * the Dock), then back to where this page was opened from */
 static void code_saved(ui_page_t *p)
 {
     code_ctx_t *c = p->ctx;
+    bool remove = c->mode == UI_CODE_REMOVE;
     ui_page_t *sl = ui_nav_find(&ui_pg_set_lock);
     if (sl) sl->dirty = true;
     ui_page_t *st = ui_nav_find(&ui_pg_settings);
     if (st) st->dirty = true;
-    switch (c->mode) {
-    case UI_CODE_SETUP:
-        setup_lock_finish();
-        ui_toast(ui_str(S_CALC_ON_DONE));
-        break;
-    case UI_CODE_ON:
-        ui_toast(ui_str(S_CALC_ON_DONE));
-        ui_nav_pop_to(&ui_pg_set_lock);
-        break;
-    default:
-        ui_toast(ui_str(S_CALC_OFF_DONE));
-        ui_nav_pop_to(&ui_pg_set_lock);
-        break;
-    }
+    if (!remove) ui_toast(ui_str(c->mode == UI_CODE_ON ? S_CALC_ON_DONE : S_CALC_OFF_DONE));
+    ui_apps_calculator_changed(remove);
+    ui_nav_pop();
 }
 
 static void code_off_sheet(ui_page_t *p);
@@ -468,10 +354,6 @@ static void code_job(ui_page_t *p, op_t op, int rc)
     if (rc < 0) {
         ESP_LOGE(TAG, "key store call %d failed", (int)op);
         code_msg(p, S_CC_FAILED);
-        if (c->phase == PH_CONFIRMED) {
-            c->phase = PH_CONFIRM;
-            if (c->plate) ui_plate_set_enabled(c->plate, false);
-        }
         code_clear(p);
         return;
     }
@@ -541,11 +423,6 @@ static void code_equals(ui_page_t *p)
             c->phase = PH_CHOOSE;
             code_texts(p);
             ui_nav_push(&ui_pg_emg_mode, 0, UI_TR_PUSH);
-        } else if (c->mode == UI_CODE_SETUP) {
-            c->phase = PH_CONFIRMED;
-            code_texts(p);
-            code_clear(p);              /* the code does not stay on screen */
-            ui_plate_set_enabled(c->plate, true);
         } else {
             c->busy = job_start(p, OP_SET, c->chosen, false, code_job);
             if (c->busy) lv_label_set_text(c->text, ui_str(S_ONE_MOMENT));
@@ -561,7 +438,7 @@ static void code_key(calc_key_t k, void *user)
 {
     ui_page_t *p = user;
     code_ctx_t *c = p->ctx;
-    if (c->busy || c->sheet || c->phase == PH_CONFIRMED) return;
+    if (c->busy || c->sheet) return;
     if (k == CALC_EQ) {
         code_equals(p);
         return;
@@ -571,47 +448,22 @@ static void code_key(calc_key_t k, void *user)
     code_paint(p);
 }
 
-static void code_plate(lv_event_t *e)
-{
-    ui_page_t *p = lv_event_get_user_data(e);
-    code_ctx_t *c = p->ctx;
-    if (c->busy || c->phase != PH_CONFIRMED) return;
-    c->busy = job_start(p, OP_SET, c->chosen, false, code_job);
-    if (c->busy) ui_plate_set_enabled(c->plate, false);
-}
-
 static void code_build(ui_page_t *p)
 {
     code_ctx_t *c = p->ctx;
     c->serial = ++s_serial;
     c->mode = (int)p->arg;
-    c->phase = c->mode == UI_CODE_OFF ? PH_CURRENT : PH_CHOOSE;
+    c->phase = c->mode == UI_CODE_OFF || c->mode == UI_CODE_REMOVE ? PH_CURRENT : PH_CHOOSE;
     calc_reset(&c->c);
-    bool setup = c->mode == UI_CODE_SETUP;
-    int y, pad_y;
-    const lv_font_t *tf;
-    int tlh;
-    if (setup) {
-        /* Setup4bConfirm: padding 40 24 120, title 26/32, keys 58, gap 10 */
-        ui_setup_glow(p->root, false);
-        y = 40;
-        tf = UI_F_DISPLAY_S;
-        tlh = 32;
-        pad_y = UI_H - 120 - ui_calc_pad_h(58, 10);
-    } else {
-        /* EmergencyCode: top bar, padding 24 24 28, title 24/30 */
-        ui_topbar(p->root, ui_str(c->mode == UI_CODE_EMG ? S_EMERGENCY : S_CALCULATOR), back, NULL);
-        y = UI_TOPBAR_H + 24;
-        tf = UI_F_SCREEN;
-        tlh = 30;
-        pad_y = UI_H - 28 - ui_calc_pad_h(58, 10);
-    }
+    /* EmergencyCode: top bar, padding 24 24 28, title 24/30 */
+    ui_topbar(p->root, ui_str(c->mode == UI_CODE_EMG ? S_EMERGENCY : S_CALCULATOR), back, NULL);
+    int pad_y = UI_H - 28 - ui_calc_pad_h(58, 10);
     lv_obj_t *head = ui_box(p->root);
     lv_obj_set_size(head, UI_W - 48, LV_SIZE_CONTENT);
-    lv_obj_set_pos(head, 24, y);
+    lv_obj_set_pos(head, 24, UI_TOPBAR_H + 24);
     lv_obj_set_flex_flow(head, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(head, 14, 0);
-    c->title = ui_label_center(head, tf, UI_C_TEXT, tlh, UI_W - 48, "");
+    c->title = ui_label_center(head, UI_F_SCREEN, UI_C_TEXT, 30, UI_W - 48, "");
     c->text = ui_label_center(head, UI_F_BODY_S, UI_C_TEXT_SECONDARY, 21, UI_W - 48, "");
     c->disp = ui_label(p->root, &ui_font_sg_400_44, UI_C_TEXT, 52, "0");
     lv_obj_set_width(c->disp, UI_W - 64);
@@ -620,14 +472,6 @@ static void code_build(ui_page_t *p)
     lv_obj_set_pos(c->disp, 32, pad_y - 14 - 52);
     lv_obj_t *pad = ui_calc_pad(p->root, UI_W - 48, 58, 10, code_key, p);
     lv_obj_set_pos(pad, 24, pad_y);
-    if (setup) {
-        lv_obj_t *dots = ui_step_dots(p->root, SETUP_STEPS, 5);
-        lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -100);
-        c->plate = ui_plate(p->root, ui_str(S_CONTINUE), code_plate, p);
-        ui_plate_arrow(c->plate);
-        ui_plate_set_enabled(c->plate, false);
-        ui_nav_plate(p, c->plate);
-    }
     code_texts(p);
     code_paint(p);
 }
@@ -643,10 +487,9 @@ static bool code_back(ui_page_t *p)
 {
     code_ctx_t *c = p->ctx;
     if (c->busy) return true;
-    if (c->phase == PH_CONFIRM || c->phase == PH_CONFIRMED) {
+    if (c->phase == PH_CONFIRM) {
         /* back to choosing */
         sodium_memzero(c->chosen, sizeof(c->chosen));
-        if (c->plate) ui_plate_set_enabled(c->plate, false);
         c->phase = PH_CHOOSE;
         code_texts(p);
         code_clear(p);
@@ -678,9 +521,14 @@ static void off_erase(void *user)
     c->busy = job_start(p, OP_OFF, NULL, true, code_job);
 }
 
-/* a Cancel leaves the page as it is: the code is typed again */
+/* a Cancel leaves the page as it is: the code is typed again. Removing was
+ * confirmed before the code: only the emergency profile is still a question */
 static void code_off_sheet(ui_page_t *p)
 {
+    if (((code_ctx_t *)p->ctx)->mode == UI_CODE_REMOVE && !sg_profile_emergency_is_set()) {
+        off_keep(p);
+        return;
+    }
     lv_obj_t *s;
     if (sg_profile_emergency_is_set()) {
         s = ui_sheet(p->root, &ui_img_lr_lock_open_46, ui_str(S_OFF_TITLE), ui_str(S_OFF_TEXT_EMG),
@@ -1146,7 +994,7 @@ const ui_page_def_t ui_pg_cc = {
 };
 
 /* ======================================================================
- * Settings > Calculator: SettingsLock
+ * Incognito's settings: SettingsLock
  * ====================================================================*/
 
 typedef struct {
@@ -1257,13 +1105,6 @@ const ui_page_def_t ui_pg_set_lock = {
     .shown = setlock_shown,
     .ctx_size = sizeof(setlock_ctx_t),
 };
-
-/** The Settings row's subtitle */
-void ui_calc_privacy_sub(char *out, size_t cap)
-{
-    if (!sg_profile_calc_enabled()) snprintf(out, cap, "%s", ui_str(S_PRIV_OFF));
-    else snprintf(out, cap, ui_str(S_PRIV_ON), ui_autolock_text(ui_autolock()));
-}
 
 /* ======================================================================
  * EmergencyIntro, EmergencyMode

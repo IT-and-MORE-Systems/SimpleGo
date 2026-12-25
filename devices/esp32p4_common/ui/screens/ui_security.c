@@ -16,6 +16,8 @@
 #include "ui_screens.h"
 #include "p4_tor.h"
 #include "ui_dock.h"
+#include "ui_apps.h"
+#include "ui_home.h"
 #include "widgets/ui_statusbar.h"
 #include "sg_files.h"
 #include "sg_send.h"
@@ -423,11 +425,12 @@ static void open_tile(lv_event_t *e)
         ui_nav_push(&ui_pg_security_relays, 0, tr);
         break;
     case T_LOCK:
-        /* the calculator off: switch it on there; on: Standby or Deactivated */
-        ui_nav_push(sg_profile_calc_enabled() ? &ui_pg_set_go : &ui_pg_set_lock, 0, tr);
+        ui_nav_push(&ui_pg_set_go, 0, tr);          /* Standby or Deactivated */
         break;
     case T_EMG:
-        ui_nav_push(&ui_pg_set_lock, 0, tr);
+        /* the emergency calculation belongs to the App Incognito */
+        if (ui_app_active(UI_APP_INCOGNITO)) ui_nav_push(&ui_pg_set_lock, 0, tr);
+        else ui_home_open_section(UI_SEC_APPS);
         break;
     case T_CONTACTS:
         ui_nav_push(&ui_pg_security_info, UI_SEC_INFO_CONTACTS, tr);

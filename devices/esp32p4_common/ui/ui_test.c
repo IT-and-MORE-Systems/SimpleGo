@@ -1155,7 +1155,7 @@ static void app_cycle_task(void *arg)
                  i, c.id, h_on, r_on, h_off, (unsigned)li, (unsigned)lp, g, items0, items1,
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));  // log-ok: an App ID and numbers
     }
-    /* back as it was: installed, and on for the Vault and Incognito */
+    /* back as it was: installed, and on for the Vault */
     sg_apphost_install(c.id);
     if (!stop) sg_apphost_activate(c.id, false);
     p4_broker_ledger(&li, &lp, &g);
@@ -1184,8 +1184,8 @@ static void do_app(const char *arg)
         lvgl_port_unlock();
         if (!ok) ESP_LOGW(TAG, "app ui: toggle|remove ID");
     } else if (strcmp(a, "cycle") == 0 && n >= 2) {
-        if (s_cyc_busy || !sg_apphost_find(b)) {
-            ESP_LOGW(TAG, "app cycle: busy or unknown App");
+        if (s_cyc_busy || !sg_apphost_find(b) || strcmp(b, P4_APP_INCOGNITO_ID) == 0) {
+            ESP_LOGW(TAG, "app cycle: busy, unknown App, or Incognito (it needs its calculation)");
             return;
         }
         snprintf(s_cyc.id, sizeof(s_cyc.id), "%s", b);
@@ -1200,8 +1200,6 @@ static void do_app(const char *arg)
         p4_apps_test_wipe_delay(b, n >= 3 ? atoi(c3) : 0);
     } else if (strcmp(a, "failstart") == 0 && n >= 2) {
         p4_apps_test_fail_start(atoi(b) != 0);
-    } else if (strcmp(a, "incwipe") == 0 && n >= 2) {
-        app_incognito_test_wipe_real(strcmp(b, "real") == 0);
     } else if (strcmp(a, "lab") == 0 && n >= 2) {
         lvgl_port_lock(0);
         p4_apps_test_lab_show(strcmp(b, "show") == 0);
@@ -1228,7 +1226,7 @@ static void do_app(const char *arg)
         ESP_LOGI(TAG, "app dockset %s: %s", b, ok ? "stored" : "refused");  // log-ok: a Dock key
     } else {
         ESP_LOGW(TAG, "app report|act|deact|remove ID [confirmed]|ui toggle|remove ID|cycle ID [N]|wipefail ID [N]|"
-                 "torstoplimit MS|wipeslow ID MS|failstart 0|1|incwipe real|dry|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
+                 "torstoplimit MS|wipeslow ID MS|failstart 0|1|lab show|hide|lockstate N|ledger|hog KB|dockset KEY TOKEN");
     }
 }
 

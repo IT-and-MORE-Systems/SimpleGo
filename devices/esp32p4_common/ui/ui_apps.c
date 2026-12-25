@@ -19,6 +19,7 @@
 #include "sg_files.h"
 #include "p4_tor.h"
 #include "p4_apps.h"
+#include "sg_profile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -289,6 +290,12 @@ static void job_run(void *arg)
 {
     job_t *j = arg;
     int64_t t0 = esp_timer_get_time();
+    /* Incognito goes off after its calculation only (the code page switches
+     * the calculator off first); a step that skips it is refused */
+    if (j->op != OP_ACT && j->d == &p4_app_incognito && sg_profile_calc_enabled()) {
+        j->rc = SG_APP_E_ARG;
+        return;
+    }
     switch (j->op) {
     case OP_ACT: j->rc = sg_apphost_activate(j->d->id, j->confirmed); break;
     case OP_DEACT: j->rc = sg_apphost_deactivate(j->d->id); break;
@@ -373,6 +380,30 @@ static void nostop_poll(lv_timer_t *t)
     refresh();
 }
 
+/* Phone 37: the calculator was switched on or off on the code page:
+ * Incognito's record, hooks and Dock keys follow, once no other step runs.
+ * Lost with a lock in between: the record is read from the key store again
+ * when the profile opens (p4_apps.c). */
+static bool s_calc_changed, s_calc_remove;
+
+static void calc_follow(void *u)
+{
+    (void)u;
+    if (!s_calc_changed || s_job_busy || !sg_apphost_is_open()) return;
+    const sg_app_desc_t *d = &p4_app_incognito;
+    bool on = sg_profile_calc_enabled(), remove = s_calc_remove && !on;
+    s_calc_changed = s_calc_remove = false;
+    if (on == sg_apphost_active(d->id) && !remove) return;
+    job_start(on ? OP_ACT : remove ? OP_REMOVE : OP_DEACT, d, false, false);
+}
+
+void ui_apps_calculator_changed(bool remove)
+{
+    s_calc_changed = true;
+    s_calc_remove = remove;
+    calc_follow(NULL);
+}
+
 static void job_done(void *arg)
 {
     job_t *j = arg;
@@ -386,6 +417,7 @@ static void job_done(void *arg)
         return;
     }
     cell_state_set(j->d, j->rc == SG_APP_E_STOP ? CS_NOSTOP : CS_NONE, j->op);
+    if (s_calc_changed) lv_async_call(calc_follow, NULL);   /* it waited for this step */
     if (j->rc == SG_APP_E_STOP && j->d == &p4_app_tor && !s_nostop_watch)
         s_nostop_watch = lv_timer_create(nostop_poll, 500, NULL);
     refresh();
@@ -499,6 +531,12 @@ static void own_confirm(const sg_app_desc_t *d, bool on, bool conflicts_confirme
                  tor_switch_yes, (void *)(intptr_t)on);
         return;
     }
+    if (d == &p4_app_incognito && sg_profile_calc_enabled() != on) {
+        /* on: a calculation is chosen first; off: the present one is asked.
+         * The page does the switching, the App follows */
+        ui_nav_push(&ui_pg_code, on ? UI_CODE_ON : UI_CODE_OFF, UI_TR_PUSH);
+        return;
+    }
     job_start(on ? OP_ACT : OP_DEACT, d, conflicts_confirmed, false);
 }
 
@@ -534,6 +572,10 @@ static void remove_yes(void *user)
     const sg_app_desc_t *d = user;
     if (sg_apphost_required(d->id) || !sg_apphost_installed(d->id)) return;
     ESP_LOGI(TAG, "%s: remove", d->id);  // log-ok: an App ID
+    if (d == &p4_app_incognito && sg_profile_calc_enabled()) {
+        ui_nav_push(&ui_pg_code, UI_CODE_REMOVE, UI_TR_PUSH);
+        return;
+    }
     job_start(OP_REMOVE, d, false, false);
 }
 
@@ -554,7 +596,7 @@ static void ask_remove(const sg_app_desc_t *d)
 static void app_open(const sg_app_desc_t *d)
 {
     /* its section entry, else its settings (Tor: the security centre,
-     * Incognito: Settings > Lock) */
+     * Incognito: its own page) */
     const sg_hook_t *h = sg_app_hook(d, SG_HOOK_SECTION_ENTRY);
     const sg_hook_section_ops_t *so = h ? h->ops : NULL;
     if (so && so->open && app_index(d) >= 0) {
@@ -855,6 +897,7 @@ void ui_apps_wipe(void)
     memset(s_cells, 0, sizeof(s_cells));
     nostop_unwatch();
     s_ctx = NULL;
+    s_calc_changed = s_calc_remove = false;
 }
 
 void ui_apps_init(void)
@@ -873,7 +916,7 @@ void ui_app_test_install(ui_app_t a)
 {
     if (a >= UI_APP_COUNT) return;
     sg_apphost_install(APP[a].d->id);
-    if (a != UI_APP_TOR) job_start(OP_ACT, APP[a].d, false, true);     /* Phone 22: installed and on */
+    if (a == UI_APP_VAULT) job_start(OP_ACT, APP[a].d, false, true);   /* Phone 22: installed and on */
     else refresh();
 }
 

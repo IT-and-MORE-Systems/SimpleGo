@@ -3,16 +3,17 @@
  * Phone 26: the Incognito App's descriptor (simplego.incognito). The
  * calculator is one of its disguise models.
  *
- * Deactivate hides it (HIDE_KEEP_RUNNING), as in Phone 22: the calculator
- * keeps locking. Its hooks: settings_page (Settings > Lock), quick_fn
- * (Standby, Deactivated, the Memory and the Count hint: the Dock's tokens
- * simplego.incognito/standby and so on), wipe (the calculator off, the
- * emergency profile kept). The lock surface, its unlock path, the hints on
- * it and the boot entry stay the host's code until build step 4.
- *
- * A test build never switches the calculator off by itself: the wipe is a
- * dry run there unless the test console armed it ("app incwipe real"):
- * the calculator is the device's boot entry for every profile.
+ * Phone 37: an App like any other. A fresh device does not have it; the user
+ * installs it, activates it and chooses his calculation. It is active exactly
+ * while the key store says that a calculation opens the device
+ * (sg_profile_calc_enabled): its hook lock_surface, the calculator in front,
+ * is refused by the host without one, so Activate without a calculation
+ * changes nothing (p4_apps.c). Deactivate and Remove ask for the present
+ * calculation and switch the calculator off (ui_apps.c, ui_calc_pages.c).
+ * Its hooks: settings_page (its own page), quick_fn (Standby, Deactivated,
+ * the Memory and the Count hint: the Dock's tokens simplego.incognito/standby
+ * and so on), lock_surface, wipe (the calculator off if it is still on, the
+ * emergency profile kept).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
@@ -33,27 +34,11 @@ static void inc_settings(void *ctx)
     ui_nav_push(&ui_pg_set_lock, 0, UI_TR_PUSH);
 }
 
-#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
-static bool s_wipe_real;
-
-void app_incognito_test_wipe_real(bool on)
-{
-    s_wipe_real = on;
-    ESP_LOGW(TAG, "test: Incognito's wipe is %s", on ? "REAL (the calculator goes off)" : "a dry run");
-}
-#endif
-
 static sg_app_err_t inc_wipe(void *ctx)
 {
     (void)ctx;
     if (p4_apps_wipe_should_fail(P4_APP_INCOGNITO_ID)) return SG_APP_E_FAIL;
-#if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
-    if (!s_wipe_real) {
-        ESP_LOGW(TAG, "Incognito wiped (test build, dry run): the calculator stays on (%d)", sg_profile_calc_enabled());
-        return SG_APP_OK;
-    }
-#endif
-    /* the calculator off (the emergency profile kept, as Settings does) */
+    /* off already after a Remove from the UI (the calculation was asked) */
     int rc = sg_profile_calc_enabled() ? sg_profile_calc_off(false) : 0;
     ESP_LOGI(TAG, "Incognito wiped: calculator off rc %d", rc);  // log-ok: a code
     return rc == 0 ? SG_APP_OK : SG_APP_E_FAIL;
@@ -99,6 +84,7 @@ static const sg_hook_wipe_ops_t WIPE = { inc_wipe };
 static const sg_hook_t HOOKS[] = {
     { SG_HOOK_SETTINGS_PAGE, "S_APP_INCOGNITO", &SETTINGS, NULL },
     { SG_HOOK_QUICK_FN, NULL, NULL, NULL },
+    { SG_HOOK_LOCK_SURFACE, NULL, NULL, NULL },
     { SG_HOOK_WIPE, "S_APP_LOST_INCOGNITO", &WIPE, NULL },
 };
 
@@ -107,8 +93,8 @@ const sg_app_desc_t p4_app_incognito = {
     .id = P4_APP_INCOGNITO_ID,
     .name_key = "S_APP_INCOGNITO",
     .version = 1,
-    .default_state = SG_APP_ACTIVE,
-    .deactivate_policy = SG_APP_HIDE_KEEP_RUNNING,
+    .default_state = SG_APP_ABSENT,
+    .deactivate_policy = SG_APP_STOP_KEEP_DATA,
     .hooks = HOOKS,
     .n_hooks = SG_APP_COUNT_OF(HOOKS),
     .quick = QUICK,

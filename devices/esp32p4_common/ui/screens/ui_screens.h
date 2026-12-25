@@ -181,11 +181,10 @@ void ui_security_wipe(void);
 void ui_security_measure(void);
 #endif
 
-/* The calculator lock (ui_calc_pages.c): Setup4Lock (setup step 4), the
- * code entry (arg: ui_code_mode_t), the change flow (intro, then the
- * calculator), SettingsLock, EmergencyIntro, EmergencyMode (arg 1: change
+/* The calculator, the App Incognito's (ui_calc_pages.c): the code entry
+ * (arg: ui_code_mode_t), the change flow (intro, then the calculator),
+ * SettingsLock (the App's settings), EmergencyIntro, EmergencyMode (arg 1: change
  * the mode of the set calculation) */
-extern const ui_page_def_t ui_pg_lockchoice;
 extern const ui_page_def_t ui_pg_code;
 extern const ui_page_def_t ui_pg_cc_intro;
 extern const ui_page_def_t ui_pg_cc;
@@ -194,17 +193,11 @@ extern const ui_page_def_t ui_pg_emg_intro;
 extern const ui_page_def_t ui_pg_emg_mode;
 
 typedef enum {
-    UI_CODE_SETUP = 0,      /* Setup4bConfirm: choose, confirm, Continue */
-    UI_CODE_ON,             /* switch the calculator on: choose, confirm */
+    UI_CODE_ON = 0,         /* activate Incognito: choose, confirm */
     UI_CODE_OFF,            /* switch it off: the current code, then a sheet */
+    UI_CODE_REMOVE,         /* remove it (confirmed before): the current code */
     UI_CODE_EMG,            /* EmergencyCode: choose, confirm, then the mode */
 } ui_code_mode_t;
-
-/** Setup step 4 is still to be answered */
-bool ui_setup_lock_pending(void);
-
-/** The Settings row "Calculator": its subtitle */
-void ui_calc_privacy_sub(char *out, size_t cap);
 
 /* The vault (ui_vault.c): the notes (Vault.dc.html), a note
  * (NoteView.dc.html, arg: note id), editing (NoteEdit.dc.html, arg: note

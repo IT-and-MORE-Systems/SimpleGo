@@ -48,6 +48,10 @@ bool ui_app_required(ui_app_t a);
 /** The Vault's files in bytes (its index, in RAM) */
 uint64_t ui_apps_vault_bytes(void);
 
+/** Phone 37: the calculator was switched on or off (the code page): the App
+ *  Incognito follows; remove: it was switched off to remove the App */
+void ui_apps_calculator_changed(bool remove);
+
 /** Once: the App host and the Apps page (registers its level-2 builder) */
 void ui_apps_init(void);
 

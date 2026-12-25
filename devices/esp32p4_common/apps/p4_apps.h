@@ -9,9 +9,10 @@
  *    transport mode TOR_STRICT, its stop DIRECT; budgets 56 KB internal and
  *    the 8,000,000 B region); hooks settings_page, status_line, wipe,
  *    lock_state;
- *  - Incognito (app_incognito.c): hidden while deactivated; hooks
- *    settings_page, quick_fn (Standby, Deactivated, the Memory and Count
- *    hints), wipe.
+ *  - Incognito (app_incognito.c): not installed on a fresh device; active
+ *    exactly while a calculation opens the device; hooks settings_page,
+ *    quick_fn (Standby, Deactivated, the Memory and Count hints),
+ *    lock_surface (the calculator), wipe.
  * The records stay where Phone 22 put them: the Vault's and Incognito's in
  * the open profile's sealed record "ui_apps" (with the Apps page's order),
  * Tor's the device's (active while the stored mode is TOR_STRICT, its
@@ -81,11 +82,6 @@ void p4_apps_test_lab_show(bool on);
 bool p4_apps_test_lab_shown(void);
 /** Tests: one line per App (state, hooks, services) and the ledger */
 void p4_apps_test_report(void);
-
-/** Tests: Incognito's wipe switches the calculator off (on) or is a dry
- *  run (off, the default of a test build: the calculator is the device's
- *  boot entry for every profile) */
-void app_incognito_test_wipe_real(bool on);
 
 /* used by the descriptors' files */
 bool p4_apps_wipe_should_fail(const char *id);

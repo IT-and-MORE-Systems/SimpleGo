@@ -262,11 +262,6 @@ void ui_core_event(const sg_event_t *e)
 
 void ui_setup_done(void)
 {
-    if (ui_setup_lock_pending()) {
-        /* step 4: how the device opens */
-        ui_nav_reset(&ui_pg_lockchoice, 0, UI_TR_PUSH);
-        return;
-    }
     ESP_LOGI(TAG, "setup done");
     ui_nav_reset(&ui_pg_chats, 0, UI_TR_PUSH);
 }

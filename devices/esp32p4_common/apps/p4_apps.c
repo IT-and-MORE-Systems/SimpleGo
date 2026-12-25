@@ -10,6 +10,7 @@
 #include "p4_tor.h"
 #include "ui_dock.h"
 #include "simplego_core.h"
+#include "sg_profile.h"
 #include "sg_app_payload.h"     /* Phone 27: the payload hook's routes */
 #include "sg_transport.h"
 
@@ -29,7 +30,8 @@ static const char *TAG = "P4_APPS";
 static atomic_uint s_dirty;
 
 /* ======================================================================
- * the profile's record (Phone 22, unchanged: no migration)
+ * the profile's record (Phone 22; Phone 37: the mark in what was padding,
+ * so a firmware before it still reads the record)
  * ====================================================================*/
 
 #define APPS_KEY        "ui_apps"
@@ -42,10 +44,10 @@ typedef struct {
     uint8_t active;
     uint8_t required;
     uint8_t order[A_COUNT];
-    uint8_t pad[1];
+    uint8_t mark;               /* 1: Incognito's installed bit is meant (Phone 37); 0: an older record */
 } apps_t;
 
-#define APPS_DEFAULT { APPS_VERSION, 0x07, 0x07, 0x00, { A_VAULT, A_TOR, A_INCOGNITO }, { 0 } }
+#define APPS_DEFAULT { APPS_VERSION, 0x03, 0x03, 0x00, { A_VAULT, A_TOR, A_INCOGNITO }, 1 }
 
 static apps_t s_apps = APPS_DEFAULT;
 static bool s_tor_required;     /* tests: Tor marked required (a Pro device's tor_required) */
@@ -77,6 +79,13 @@ static void apps_load(void)
     if (smp_storage_load_blob(APPS_KEY, &a, sizeof(a), &n) == ESP_OK && n == sizeof(a) && a.version == APPS_VERSION &&
         order_valid(a.order)) {
         s_apps = a;
+        if (!s_apps.mark) {
+            /* every older record says "installed", also where the calculator
+             * was never switched on: installed only where it is on */
+            if (!sg_profile_calc_enabled()) s_apps.installed &= (uint8_t)~(1u << A_INCOGNITO);
+            s_apps.mark = 1;
+            apps_save();
+        }
     }
 }
 
@@ -329,6 +338,12 @@ static bool port_rec_load(const sg_app_desc_t *d, sg_app_rec_t *out)
         out->installed = (s_apps.installed >> b) & 1;
         out->active = (s_apps.active >> b) & 1;
         out->required = (s_apps.required >> b) & 1;
+        if (b == A_INCOGNITO) {
+            /* the key store is the truth: active exactly while a calculation
+             * opens the device (whatever ended between it and the record) */
+            out->active = sg_profile_calc_enabled();
+            if (out->active) out->installed = 1;
+        }
         return true;
     }
 #if CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE
@@ -506,6 +521,9 @@ static sg_app_err_t pay_route_add(const sg_app_desc_t *d, const sg_hook_t *h)
 
 static sg_app_err_t hook_add(const sg_app_desc_t *d, const sg_hook_t *h)
 {
+    /* Phone 37: a surface in front of the device needs a calculation that
+     * opens it; without one the App does not become active */
+    if (h->type == SG_HOOK_LOCK_SURFACE && !sg_profile_calc_enabled()) return SG_APP_E_FAIL;
     if (h->type == SG_HOOK_PAYLOAD) {
         sg_app_err_t e = pay_route_add(d, h);
         if (e != SG_APP_OK) return e;

@@ -14,6 +14,7 @@
 #include "misc/cache/instance/lv_image_header_cache.h"
 
 #include <string.h>
+#include "sdkconfig.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -26,7 +27,8 @@ typedef struct {
     const uint8_t *start, *end;
 } jpg_t;
 
-/* the files of ui/previews, embedded by p4.cmake */
+/* the files of ui/previews, embedded by p4.cmake: only of the Apps that are
+ * in the image */
 #define FILE_OF(n)      extern const uint8_t _binary_pv_##n##_jpg_start[], _binary_pv_##n##_jpg_end[];
 #define FILES(n)        FILE_OF(n##_en) FILE_OF(n##_de) FILE_OF(n##_en_s) FILE_OF(n##_de_s)
 #define JPG(n)          { _binary_pv_##n##_jpg_start, _binary_pv_##n##_jpg_end }
@@ -34,7 +36,9 @@ typedef struct {
 
 FILES(vault_1) FILES(vault_2) FILES(vault_3)
 FILES(incognito_1) FILES(incognito_2)
+#if CONFIG_SIMPLEGO_TOR_PLATFORM
 FILES(tor_1) FILES(tor_2)
+#endif
 
 #define PER_APP 3
 static const struct {
@@ -43,7 +47,9 @@ static const struct {
 } SET[UI_APP_COUNT] = {
     [UI_APP_VAULT] = { 3, { BOTH(vault_1), BOTH(vault_2), BOTH(vault_3) } },
     [UI_APP_INCOGNITO] = { 2, { BOTH(incognito_1), BOTH(incognito_2) } },
+#if CONFIG_SIMPLEGO_TOR_PLATFORM
     [UI_APP_TOR] = { 2, { BOTH(tor_1), BOTH(tor_2) } },
+#endif
 };
 
 int ui_app_preview_count(ui_app_t a)

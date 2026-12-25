@@ -19,13 +19,16 @@ set(DEVICE_SRC_DIRS
     "${P4_COMMON}/ui/screens"
 )
 # Phone 37: the pictures on an App's page (ui/ui_app_preview.c,
-# tools/gen_app_previews.py)
+# tools/gen_app_previews.py), only of the Apps that are in the image
 set(DEVICE_EMBED_FILES)
-foreach(_n vault_1 vault_2 vault_3 incognito_1 incognito_2 tor_1 tor_2)
-    foreach(_l en de en_s de_s)
-        list(APPEND DEVICE_EMBED_FILES "${P4_COMMON}/ui/previews/pv_${_n}_${_l}.jpg")
+macro(p4_app_pictures)
+    foreach(_n ${ARGN})
+        foreach(_l en de en_s de_s)
+            list(APPEND DEVICE_EMBED_FILES "${P4_COMMON}/ui/previews/pv_${_n}_${_l}.jpg")
+        endforeach()
     endforeach()
-endforeach()
+endmacro()
+p4_app_pictures(vault_1 vault_2 vault_3 incognito_1 incognito_2)
 set(DEVICE_INCLUDE_DIRS
     "${P4_COMMON}/app"
     "${P4_COMMON}/apps"
@@ -74,6 +77,7 @@ set(DEVICE_REQUIRES
 idf_build_get_property(_sg_tor SIMPLEGO_TOR)
 if(_sg_tor)
     list(APPEND DEVICE_REQUIRES simplego_tor)
+    p4_app_pictures(tor_1 tor_2)
     # Phone 19w: an allocation of Tor's that finds no room asks the memory
     # broker before it fails (app/p4_tor.c, __wrap_lab_alloc)
     if(NOT CMAKE_BUILD_EARLY_EXPANSION)

@@ -20,7 +20,8 @@
 #define UI_PREVIEW_W    168
 #define UI_PREVIEW_H    280
 
-/** How many pictures App a has (0: no Preview section) */
+/** How many pictures App a has (0: no Preview section; so for an App that is
+ *  not in the image) */
 int ui_app_preview_count(ui_app_t a);
 
 /** Picture i of App a, UI_PREVIEW_W x UI_PREVIEW_H, in parent; a tap shows

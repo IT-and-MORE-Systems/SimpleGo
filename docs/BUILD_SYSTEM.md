@@ -47,6 +47,8 @@ After each build, `tools/check_app_fill.py` prints a warning when the applicatio
 
 `tools/app_sizes.py` then measures in the linker's map file what each App takes of the image and prints a warning when the sizes the Store shows (`devices/esp32p4_common/apps/p4_app_sizes.h`) no longer match. `python tools/app_sizes.py --map build/simplex_client.map --write` updates them, from a build that contains Tor. The pictures on an App's page are screenshots of the device, prepared by `tools/gen_app_previews.py`.
 
+Pictures are embedded only for an App that is in the image: those of Tor only in a build with the Tor overlay (`devices/esp32p4_common/p4.cmake`).
+
 ## ESP32-P4 and ESP-IDF 6
 
 `devices/esp32p4_jc4880` is the firmware of the SimpleGo Phone on the Guition JC4880P443C_I_W board (ESP32-P4, chip revision 3.01 or newer, 16 MB flash, ESP32-C6 for Wi-Fi), built with ESP-IDF 6.1.1: the protocol core, the screen and touch interface, the App host, Vault files and profiles. Flash and console settings started from those tested in Phone 09.

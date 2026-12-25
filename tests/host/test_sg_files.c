@@ -704,6 +704,33 @@ static void test_files(void)
           "files: stored for the chat only");
     sg_files_set_auto_copy(true);
 
+    /* Phone 37: no vault on the device: the same, whatever the switch says; the
+     * chat keeps it, a vault that comes later can still take it */
+    sg_files_set_vault(false);
+    int bare = dir_files(NULL, NULL);
+    offer(6, "msgV", SG_XFTP_KIND_IMAGE, "v.jpg", 100);
+    download(6, "msgV", "Vera", pic, 100, false);
+    CHECK(sg_files_auto_copy() && sg_files_chat_get(6, "msgV", &ci) == 0 && ci.state == SG_FILES_CHAT_STORED &&
+              ci.item == 0 && !find_named(SG_AREA_PHOTOS, 0, "Vera", NULL),
+          "files: without a vault a received file stays in its chat");
+    sg_files_set_vault(true);
+    offer(6, "msgW", SG_XFTP_KIND_IMAGE, "w.jpg", 100);
+    download(6, "msgW", "Vera", pic, 100, false);
+    uint32_t late = 0;
+    CHECK(sg_files_chat_get(6, "msgW", &ci) == 0 && ci.item != 0 &&
+              sg_files_chat_save(6, "msgV", mine, &late) == 0 && late != 0,
+          "files: with the vault again the next one is filed and the earlier one can be saved");
+    CHECK(sg_files_delete(late) == 0 && sg_files_chat_get(6, "msgV", &ci) == 0 && ci.state == SG_FILES_CHAT_STORED,
+          "files: the vault copy gone, the chat still has it");
+    /* the history cleared */
+    sg_files_chat_cleared(6);
+    sg_files_node_t vf;
+    CHECK(sg_files_chat_get(6, "msgV", &ci) == SG_FILES_ERR_NOT_FOUND &&
+              sg_files_chat_get(6, "msgW", &ci) == SG_FILES_ERR_NOT_FOUND &&
+              find_named(SG_AREA_PHOTOS, 0, "Vera", &vf) && vf.contact == 6 && sg_files_count_in(vf.id) == 1,
+          "files: a cleared history takes the files of its chat, what is in the vault stays");
+    CHECK(sg_files_delete(vf.id) == 0 && dir_files(NULL, NULL) == bare, "files: nothing of that chat is left");
+
     /* aborted download */
     nf = dir_files(NULL, NULL);
     offer(5, "msgF", SG_XFTP_KIND_FILE, "big.bin", 60000);

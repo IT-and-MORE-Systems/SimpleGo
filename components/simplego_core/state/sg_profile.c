@@ -95,6 +95,7 @@ _Static_assert(sizeof(ks_t) == 384, "key store size");
 #define DEV_SECRET_KEY  "dev_s"
 #define EMG_REC         "emg"       /* the profile's emergency calculation */
 #define CLEANUP_REC     "cln"       /* an erase whose cleanup has not ended */
+#define NEW_REC         "new"       /* a profile made by an emergency calculation, not used yet */
 
 typedef struct __attribute__((packed)) {
     uint8_t version;
@@ -969,6 +970,8 @@ int sg_profile_emergency_set(const char *calc, bool erase)
             char name[32];
             storage_get_display_name(name, sizeof(name));
             if (storage_has_display_name()) rec_write_for(pmk_b, "user_name", name, strlen(name));
+            uint8_t one = 1;
+            rec_write_for(pmk_b, NEW_REC, &one, 1);
             sodium_memzero(name, sizeof(name));
         }
         sodium_memzero(pmk_b, sizeof(pmk_b));
@@ -978,6 +981,16 @@ int sg_profile_emergency_set(const char *calc, bool erase)
     sodium_memzero(&r, sizeof(r));
     if (rc == 0) ESP_LOGI(TAG, "emergency calculation set");
     return rc;
+}
+
+bool sg_profile_is_new(void)
+{
+    return s_open && smp_storage_exists(NEW_REC);
+}
+
+void sg_profile_new_done(void)
+{
+    if (sg_profile_is_new()) smp_storage_delete(NEW_REC);
 }
 
 int sg_profile_emergency_set_mode(bool erase)

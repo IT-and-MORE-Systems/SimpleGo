@@ -203,6 +203,10 @@ bool sg_files_ready(void);
 /** Settings > Storage: copy attachments to the vault (default on). */
 bool sg_files_auto_copy(void);
 int sg_files_set_auto_copy(bool on);
+/** Phone 37: the device shows a vault. While it does not, a received file
+ *  stays in its chat only, whatever auto_copy says (true until told
+ *  otherwise; not stored) */
+void sg_files_set_vault(bool shown);
 
 /*----------------------------------------------------------------------------
  * The vault
@@ -351,6 +355,9 @@ int sg_files_chat_expire(int slot, const char *msg_id);
 /** "Save to another folder": a new vault item for it in folder (of the
  *  file's area). */
 int sg_files_chat_save(int slot, const char *msg_id, uint32_t folder, uint32_t *item);
+/** Phone 37, the history of slot is cleared: its chat references go. A file
+ *  with a vault item stays there, any other one is deleted. */
+void sg_files_chat_cleared(int slot);
 /** The contact of slot is deleted: its chat references go, its folders
  *  keep last_name and are no longer bound. */
 void sg_files_contact_gone(int slot, const char *last_name);

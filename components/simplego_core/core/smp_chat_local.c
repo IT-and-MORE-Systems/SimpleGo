@@ -28,6 +28,7 @@
 
 #include "simplego_core.h"
 #include "sg_seccode.h"
+#include "sg_files.h"
 #include "smp_history.h"
 #include "smp_outbox.h"
 #include "smp_ratchet.h"
@@ -275,10 +276,14 @@ bool chat_local_process(void)
         case OP_CLEAR:
             /* the messages, their sealed file and key, what waits to be
              * sent and the timers of disappearing ones; the contact, its
-             * ratchet, its Space links and the files in the Vault stay */
+             * ratchet, its Space links and the files in the Vault stay; a
+             * file that is only in this chat goes (Phone 37) */
             timed_slot_gone(slot);
             outbox_delete(slot);
             smp_history_delete((uint8_t)slot);
+#if CONFIG_SIMPLEGO_FILES
+            sg_files_chat_cleared(slot);
+#endif
             ESP_LOGI(TAG, "contact [%d]: history cleared", slot);
             changed = true;
             break;

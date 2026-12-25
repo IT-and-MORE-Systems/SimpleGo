@@ -1462,6 +1462,13 @@ static bool enter(void)
     return false;
 }
 
+static volatile bool s_no_vault;
+
+void sg_files_set_vault(bool shown)
+{
+    s_no_vault = !shown;
+}
+
 bool sg_files_auto_copy(void)
 {
     if (!enter()) return true;
@@ -3093,6 +3100,28 @@ int sg_files_chat_link_sent(int slot, const char *msg_id, uint32_t item, const c
     return rc;
 }
 
+void sg_files_chat_cleared(int slot)
+{
+    if (!enter()) return;
+    for (uint32_t i = 0; i < s_x->nrefs;) {
+        cref_t *c = &s_x->refs[i];
+        if (c->slot != (uint8_t)slot) {
+            i++;
+        } else if (c->item && c->kind == SG_XFTP_KIND_VIDEO && node_find(c->item)) {
+            /* its preview is the vault item's (sg_files_chat_remove) */
+            blob_unref(c->blob);
+            blob_unref(c->descr);
+            c->blob = c->descr = 0;
+            c->state = SG_FILES_CHAT_REMOVED;
+            i++;
+        } else {
+            cref_drop(c);
+        }
+    }
+    idx_commit();
+    mx_give();
+}
+
 void sg_files_contact_gone(int slot, const char *last_name)
 {
     if (!enter()) return;
@@ -3239,7 +3268,7 @@ static int dl_commit(void *ctx)
         c->blob = dl->blob;
         c->state = SG_FILES_CHAT_STORED;
         c->size = dl->size;
-        if (!(s_x->flags & IDX_NO_COPY)) {
+        if (!(s_x->flags & IDX_NO_COPY) && !s_no_vault) {
             uint8_t area = (uint8_t)cref_area(c);
             uint32_t folder = contact_folder(area, dl->slot, dl->contact);
             node_t *n = folder ? item_add(c, folder) : NULL;

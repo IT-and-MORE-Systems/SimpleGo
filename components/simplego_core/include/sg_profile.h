@@ -115,6 +115,11 @@ int sg_profile_emergency_set(const char *calc, bool erase);
 /** Change the mode of the emergency calculation. 0 or -1. */
 int sg_profile_emergency_set_mode(bool erase);
 
+/** The open profile was made by an emergency calculation and has not been
+ *  used yet (it only looks like this one: same name). _done forgets it. */
+bool sg_profile_is_new(void);
+void sg_profile_new_done(void);
+
 /** Before a lock: wipe the master key and the keys derived from it.
  *  Every later record operation fails. */
 void sg_profile_wipe(void);

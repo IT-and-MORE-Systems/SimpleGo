@@ -10,8 +10,12 @@
  *    the same size; an unused entry is random bytes;
  *  - a calculation (number, sign, number) opens an entry: one Argon2id
  *    derivation, then all four entries are tried, always all four;
- *  - without the calculator the open profile's entry is sealed by the
- *    device secret alone and opens at boot.
+ *  - Phone 37: the host's own lock, a PIN (4 to 12 digits), opens the same
+ *    key store under a key name of its own: a PIN never opens anything in the
+ *    calculator, a calculation nothing in the PIN entry. One of the two at a
+ *    time; the header says which (sg_profile_lock_kind);
+ *  - without either the open profile's entry is sealed by the device secret
+ *    alone and opens at boot.
  *
  * Calculations are passed normalised: digits, one of + - * /, digits, no
  * spaces (sg_profile_candidate). The functions that derive a key take
@@ -43,11 +47,26 @@ extern "C" {
  *  not checked (never "no match") */
 #define SG_PROFILE_NOMEM (-2)
 
+/** Returned when a PIN was not checked because wrong entries have to wait
+ *  (sg_profile_pin_wait_ms) */
+#define SG_PROFILE_WAIT (-3)
+
+#define SG_PIN_MIN   4
+#define SG_PIN_MAX   12
+
+/** What opens the device. Asked for here and nowhere else, so that it can
+ *  later belong to one chat profile. */
+typedef enum {
+    SG_LOCK_KIND_NONE = 0,      /* it opens by itself */
+    SG_LOCK_KIND_PIN,           /* the host's PIN */
+    SG_LOCK_KIND_CALC,          /* the calculator (the App Incognito) */
+} sg_lock_kind_t;
+
 /** Result of sg_profile_boot() */
 typedef enum {
     SG_PROFILE_FAILED = -1,     /* no key store and none could be made */
-    SG_PROFILE_OPEN = 0,        /* a profile is open (no calculator) */
-    SG_PROFILE_LOCKED = 1,      /* the calculator is on: sg_profile_unlock */
+    SG_PROFILE_OPEN = 0,        /* a profile is open (no lock) */
+    SG_PROFILE_LOCKED = 1,      /* a calculation or a PIN opens it: sg_profile_unlock */
 } sg_profile_boot_t;
 
 /** After NVS (and, where it exists, the SD card): read the key store. On a
@@ -56,9 +75,27 @@ typedef enum {
  *  calculator the profile opens here. */
 sg_profile_boot_t sg_profile_boot(void);
 
-/** The key store says the calculator is on. Reads only the header; works
- *  before sg_profile_boot() (the device decides on its boot screen). */
+/** What opens the device, from the key store's header; works before
+ *  sg_profile_boot() (the device decides on its first screen). */
+sg_lock_kind_t sg_profile_lock_kind(void);
+
+/** The kind is the calculator */
 bool sg_profile_calc_enabled(void);
+
+/** True if s is a PIN: SG_PIN_MIN to SG_PIN_MAX digits */
+bool sg_profile_pin_candidate(const char *s);
+
+/** Set the PIN, or change it (the caller has checked the present one). Not
+ *  while the calculator is on (-1). 0, -1 or SG_PROFILE_NOMEM. Blocking. */
+int sg_profile_pin_set(const char *pin);
+
+/** The PIN off: the open profile then opens at boot. 0 or -1. Blocking. */
+int sg_profile_pin_off(void);
+
+/** How long the next PIN check has to wait, in ms (0: not at all). After
+ *  five wrong entries 30 s, then longer up to 5 minutes; the count is kept
+ *  over a restart, and the wait then starts again. Nothing is erased. */
+uint32_t sg_profile_pin_wait_ms(void);
 
 /** A profile is open (its records can be read and written) */
 bool sg_profile_is_open(void);
@@ -71,14 +108,15 @@ bool sg_profile_candidate(const char *s);
  *  below 6. */
 int sg_profile_calc_digits(const char *s);
 
-/** Try to open a profile with calc (locked state). 1: opened (an erase the
+/** Try to open a profile with calc, which is a PIN while the PIN is the lock
+ *  (locked state; then also SG_PROFILE_WAIT). 1: opened (an erase the
  *  entry asks for has happened), 0: no match, -1: error, SG_PROFILE_NOMEM:
  *  not checked (no memory; check it again). Blocking. Like it, the other
  *  calls that derive a calculation return SG_PROFILE_NOMEM for that. */
 int sg_profile_unlock(const char *calc);
 
-/** Is calc a calculation of the open profile (either of its entries)?
- *  1 yes, 0 no, -1 error. Blocking. */
+/** Is calc a calculation (or, while the PIN is the lock, the PIN) of the
+ *  open profile? 1 yes, 0 no, -1 error, SG_PROFILE_WAIT. Blocking. */
 int sg_profile_check(const char *calc);
 
 /** Does calc open any entry of the key store? 1 yes, 0 no, -1 error.
@@ -89,7 +127,7 @@ int sg_profile_calc_taken(const char *calc);
  *  2 another entry (a new calculation must be 0), -1 error. Blocking. */
 int sg_profile_calc_classify(const char *calc);
 
-/** Switch the calculator on with calc, or change the open profile's
+/** Switch the calculator on with calc (a PIN ends), or change the open profile's
  *  calculation to calc (the other slot is untouched). 0 or -1. Blocking. */
 int sg_profile_calc_set(const char *calc);
 

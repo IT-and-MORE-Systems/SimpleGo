@@ -53,7 +53,7 @@ static struct {
  * record of the open profile (docs/security/profiles-and-keys.md, 7). */
 bool smp_storage_is_device_key(const char *key)
 {
-    static const char *const dev[] = { "tr_mode", "tz_offset", "dev_s", "ks", "test_rt", "test_wbs" };
+    static const char *const dev[] = { "tr_mode", "tz_offset", "dev_s", "ks", "pin_n", "test_rt", "test_wbs" };
     for (size_t i = 0; i < sizeof(dev) / sizeof(dev[0]); i++) {
         if (strcmp(key, dev[i]) == 0) return true;
     }

@@ -314,6 +314,25 @@ gcc -O1 -Wall -Wextra $XFTP_INC $XFTP_SRC "$HERE/test_xftp.c" $XFTP_TLS "$OUT/zs
 # The file store and the vault's index (state/sg_store.c, state/sg_files.c)
 # on a host directory; the profile's keys are stubbed in the test
 mkdir -p "$OUT/store"
+# Phone 37: the key store with a calculation, a PIN or neither (sg_profile.c is
+# included by the test), on a flash whose power can be cut; the parts of
+# libsodium it needs beyond the list above: Argon2id and XChaCha20-Poly1305
+PW=""
+for f in crypto_pwhash/crypto_pwhash crypto_pwhash/argon2/argon2 crypto_pwhash/argon2/argon2-core \
+         crypto_pwhash/argon2/argon2-encoding crypto_pwhash/argon2/argon2-fill-block-ref \
+         crypto_pwhash/argon2/blake2b-long crypto_pwhash/argon2/pwhash_argon2i crypto_pwhash/argon2/pwhash_argon2id \
+         crypto_generichash/blake2b/ref/blake2b-ref crypto_generichash/blake2b/ref/blake2b-compress-ref \
+         crypto_generichash/blake2b/ref/generichash_blake2b crypto_core/hchacha20/core_hchacha20 \
+         crypto_aead/chacha20poly1305/aead_chacha20poly1305 crypto_aead/xchacha20poly1305/aead_xchacha20poly1305; do
+    o="$OUT/sodium/$(echo "$f" | tr '/' '_').o"
+    # shellcheck disable=SC2086
+    [ -f "$SS/$f.c" ] && gcc -c -O2 -w -DSODIUM_STATIC -DCONFIGURED -DNATIVE_LITTLE_ENDIAN -DHAVE_INLINE_ASM=0 \
+        $SI -I "$SS/$(dirname "$f")" "$SS/$f.c" -o "$o" && PW="$PW $o"
+done
+# shellcheck disable=SC2086
+gcc -O1 -Wall -Wextra -DHOST_ARGON2 -DSODIUM_STATIC $SI -I "$SC/include" -I "$SC/private_include" -I "$R/components/sg_mem/include" \
+    -idirafter "$HERE/stub_profile" -idirafter "$HERE/stub" "$HERE/test_profile.c" "$HERE/sodium_host_stub.c" \
+    $PW "$OUT/libsodium_host.a" -o "$OUT/test_profile" -ladvapi32
 # shellcheck disable=SC2086
 # Phone 18s: also the send path (util/sg_send.c, the stream in sg_files.c)
 # against the samples of vectors/send (gen_send_vectors.py); every heap call

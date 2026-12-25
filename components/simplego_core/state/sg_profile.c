@@ -9,6 +9,8 @@
 #include "sg_profile.h"
 #include "sg_files.h"
 #include "sg_profile_keys.h"
+#include "sg_pin_wait.h"
+#include "nvs.h"
 #include "smp_storage.h"
 #include "sg_crypto.h"
 #include "sg_entropy.h"
@@ -41,6 +43,8 @@ static const char *TAG = "SG_PROFILE";
 #define KS_VERSION      1
 #define KS_ENTRIES      4
 #define KS_FLAG_CALC    0x01
+#define KS_FLAG_PIN     0x02            /* Phone 37: the host's PIN (never with CALC) */
+#define KS_FLAGS_LOCK   (KS_FLAG_CALC | KS_FLAG_PIN)
 
 /* Argon2id cost (docs, section 12): one pass over 9 MiB, about 0.51 s on
  * the P4 (the time grows with passes x memory; memory is what makes a
@@ -93,6 +97,7 @@ _Static_assert(sizeof(ks_t) == 384, "key store size");
 #define KS_SECTOR       4096
 #define KS_NVS_KEY      "ks"
 #define DEV_SECRET_KEY  "dev_s"
+#define PIN_WRONG_KEY   "pin_n"     /* wrong PINs in a row (device key, u8) */
 #define EMG_REC         "emg"       /* the profile's emergency calculation */
 #define CLEANUP_REC     "cln"       /* an erase whose cleanup has not ended */
 #define NEW_REC         "new"       /* a profile made by an emergency calculation, not used yet */
@@ -125,6 +130,10 @@ static uint8_t s_dsec[32];
 static bool s_dsec_ok;
 
 static int64_t s_last_check_us;
+
+/* wrong PINs in a row, and since when the next one waits */
+static int s_pin_wrong = -1;            /* -1: not read yet */
+static int64_t s_pin_wait_from;
 static volatile bool s_cleanup_pending;
 /* Phone 15b: a lock without a restart stops the cleanup between two
  * files or records; the next unlock starts it again (CLEANUP_REC) */
@@ -277,7 +286,7 @@ static int ks_write(const ks_t *ks)
     return 0;
 }
 
-bool sg_profile_calc_enabled(void)
+sg_lock_kind_t sg_profile_lock_kind(void)
 {
     if (!s_ks_valid) {
         /* the partition needs no NVS: this works before nvs_flash_init */
@@ -286,7 +295,13 @@ bool sg_profile_calc_enabled(void)
         }
         ks_read();
     }
-    return s_ks_valid && (s_ks.flags & KS_FLAG_CALC);
+    if (!s_ks_valid) return SG_LOCK_KIND_NONE;
+    return s_ks.flags & KS_FLAG_CALC ? SG_LOCK_KIND_CALC : s_ks.flags & KS_FLAG_PIN ? SG_LOCK_KIND_PIN : SG_LOCK_KIND_NONE;
+}
+
+bool sg_profile_calc_enabled(void)
+{
+    return sg_profile_lock_kind() == SG_LOCK_KIND_CALC;
 }
 
 /* ============================================================
@@ -329,13 +344,16 @@ static int derive_x(const char *calc, uint8_t x[32])
     }
 }
 
-static int kek_calc(const uint8_t x[32], const uint8_t salt[ENT_SALT], uint8_t kek[32])
+/* The key of an entry from what was typed. The PIN has a name of its own:
+ * the same digits give another key there than in the calculator. */
+static int kek_typed(sg_lock_kind_t kind, const uint8_t x[32], const uint8_t salt[ENT_SALT], uint8_t kek[32])
 {
-    static const char label[] = "simplego-kek-v1";
-    uint8_t in[sizeof(label) - 1 + 32 + ENT_SALT];
-    memcpy(in, label, sizeof(label) - 1);
-    memcpy(in + sizeof(label) - 1, x, 32);
-    memcpy(in + sizeof(label) - 1 + 32, salt, ENT_SALT);
+    static const char calc[] = "simplego-kek-v1", pin[] = "simplego-pin-v1";
+    _Static_assert(sizeof(calc) == sizeof(pin), "key names of one length");
+    uint8_t in[sizeof(calc) - 1 + 32 + ENT_SALT];
+    memcpy(in, kind == SG_LOCK_KIND_PIN ? pin : calc, sizeof(calc) - 1);
+    memcpy(in + sizeof(calc) - 1, x, 32);
+    memcpy(in + sizeof(calc) - 1 + 32, salt, ENT_SALT);
     int rc = sg_device_secret(in, sizeof(in), kek);
     sodium_memzero(in, sizeof(in));
     return rc;
@@ -380,11 +398,11 @@ static int entry_open(const ks_entry_t *e, int idx, const uint8_t kek[32], uint8
     return rc;
 }
 
-/* All four entries under calc, always all four in the same order. Fills
+/* All four entries under calc (a calculation or a PIN), always all four in the same order. Fills
  * the index, PMK, flags and KEK of the first entry that opens (-1 if
  * none). Returns 0, or the derivation's error (SG_PROFILE_NOMEM: no
  * memory). */
-static int try_all(const char *calc, int *hit, uint8_t pmk[32], uint8_t *flags, uint8_t kek_out[32])
+static int try_all(sg_lock_kind_t kind, const char *calc, int *hit, uint8_t pmk[32], uint8_t *flags, uint8_t kek_out[32])
 {
     uint8_t x[32], kek[32], p[32], f = 0;
     *hit = -1;
@@ -392,7 +410,7 @@ static int try_all(const char *calc, int *hit, uint8_t pmk[32], uint8_t *flags, 
     int rc = derive_x(calc, x);
     if (rc != 0) return rc;
     for (int i = 0; i < KS_ENTRIES; i++) {
-        int ok = kek_calc(x, s_ks.e[i].salt, kek) == 0 && entry_open(&s_ks.e[i], i, kek, p, &f) == 0;
+        int ok = kek_typed(kind, x, s_ks.e[i].salt, kek) == 0 && entry_open(&s_ks.e[i], i, kek, p, &f) == 0;
         if (ok && *hit < 0) {
             *hit = i;
             memcpy(pmk, p, 32);
@@ -407,18 +425,19 @@ static int try_all(const char *calc, int *hit, uint8_t pmk[32], uint8_t *flags, 
     return 0;
 }
 
-/* A new salt for entry idx, its KEK from calc (NULL: device only), sealed */
-static int entry_new(ks_t *ks, int idx, const char *calc, const uint8_t pmk[32], uint8_t flags,
+/* A new salt for entry idx, its KEK from calc (a calculation or a PIN;
+ * kind NONE: device only), sealed */
+static int entry_new(ks_t *ks, int idx, sg_lock_kind_t kind, const char *calc, const uint8_t pmk[32], uint8_t flags,
                      uint8_t kek_out[32])
 {
     ks_entry_t *e = &ks->e[idx];
     uint8_t kek[32];
     int rc = rnd(e->salt, sizeof(e->salt));
     if (rc == 0) {
-        if (calc) {
+        if (kind != SG_LOCK_KIND_NONE) {
             uint8_t x[32];
             rc = derive_x(calc, x);
-            if (rc == 0) rc = kek_calc(x, e->salt, kek);
+            if (rc == 0) rc = kek_typed(kind, x, e->salt, kek);
             sodium_memzero(x, sizeof(x));
         } else {
             rc = kek_nocalc(e->salt, kek);
@@ -694,12 +713,12 @@ static int ks_create(void)
      * nothing about which profile it holds */
     int entry = primary_of_slot(coin & 1);
     s_ks = ks;      /* derive_x reads the common salt (not used without calc) */
-    if (rc == 0) rc = entry_new(&ks, entry, NULL, pmk, 0, NULL);
+    if (rc == 0) rc = entry_new(&ks, entry, SG_LOCK_KIND_NONE, NULL, pmk, 0, NULL);
     if (rc == 0) rc = ks_write(&ks);
     if (rc == 0) rc = profile_open(pmk, entry, 0);
     sodium_memzero(pmk, sizeof(pmk));
     sodium_memzero(&ks, sizeof(ks));
-    if (rc == 0) ESP_LOGW(TAG, "key store created (no calculator)");
+    if (rc == 0) ESP_LOGW(TAG, "key store created (no lock)");
     return rc;
 }
 
@@ -718,8 +737,8 @@ sg_profile_boot_t sg_profile_boot(void)
         migrate_plain();
         return SG_PROFILE_OPEN;
     }
-    if (s_ks.flags & KS_FLAG_CALC) {
-        ESP_LOGI(TAG, "calculator on: locked");
+    if (s_ks.flags & KS_FLAGS_LOCK) {
+        ESP_LOGI(TAG, "%s on: locked", s_ks.flags & KS_FLAG_CALC ? "calculator" : "PIN");
         return SG_PROFILE_LOCKED;
     }
     /* both primary entries, always both */
@@ -736,7 +755,7 @@ sg_profile_boot_t sg_profile_boot(void)
     sodium_memzero(kek, sizeof(kek));
     sodium_memzero(p, sizeof(p));
     if (hit < 0) {
-        ESP_LOGE(TAG, "key store: no entry opens without the calculator");
+        ESP_LOGE(TAG, "key store: no entry opens without a lock");
         return SG_PROFILE_FAILED;
     }
     int rc = profile_open(pmk, hit, hf);
@@ -771,14 +790,74 @@ int sg_profile_calc_digits(const char *s)
     return (int)(a < b ? a : b);
 }
 
+bool sg_profile_pin_candidate(const char *s)
+{
+    size_t n = s ? strspn(s, "0123456789") : 0;
+    return n >= SG_PIN_MIN && n <= SG_PIN_MAX && s[n] == '\0';
+}
+
+/* ---- wrong PINs: counted before the check, so a reset in the middle of
+ * one does not give it back; the right one sets the count to 0 ---- */
+
+static int pin_wrong(void)
+{
+    if (s_pin_wrong < 0) {
+        uint8_t n = 0;
+        size_t len = 0;
+        esp_err_t e = smp_storage_load_blob(PIN_WRONG_KEY, &n, 1, &len);
+        s_pin_wait_from = esp_timer_get_time();     /* no clock says how long the device was off */
+        if (e == ESP_OK && len == 1) s_pin_wrong = n;
+        else if (e == ESP_ERR_NVS_NOT_FOUND) s_pin_wrong = 0;
+        else return SG_PIN_FREE;                    /* not readable now: wait, and read it again */
+    }
+    return s_pin_wrong;
+}
+
+static bool pin_wrong_store(int n)
+{
+    uint8_t v = (uint8_t)(n > 250 ? 250 : n);
+    if (smp_storage_save_blob_sync(PIN_WRONG_KEY, &v, 1) != ESP_OK) return false;
+    s_pin_wrong = v;
+    return true;
+}
+
+uint32_t sg_profile_pin_wait_ms(void)
+{
+    int64_t left = (int64_t)sg_pin_wait_s(pin_wrong()) * 1000 - (esp_timer_get_time() - s_pin_wait_from) / 1000;
+    return left > 0 ? (uint32_t)left : 0;
+}
+
+/* One check of what was typed against the present lock */
+static int check_typed(const char *typed, int *hit, uint8_t pmk[32], uint8_t *f, uint8_t kek[32])
+{
+    sg_lock_kind_t kind = sg_profile_lock_kind();
+    *hit = -1;
+    if (kind != SG_LOCK_KIND_PIN) {
+        if (!sg_profile_candidate(typed)) return 0;
+        int rt = try_all(SG_LOCK_KIND_CALC, typed, hit, pmk, f, kek);
+        return rt == 0 || rt == SG_PROFILE_NOMEM ? rt : -1;
+    }
+    if (!sg_profile_pin_candidate(typed)) return 0;
+    if (sg_profile_pin_wait_ms() > 0) return SG_PROFILE_WAIT;
+    int before = pin_wrong();
+    if (!pin_wrong_store(before + 1)) return -1;        /* not counted: not checked */
+    int rt = try_all(kind, typed, hit, pmk, f, kek);
+    if (rt != 0) {
+        pin_wrong_store(before);                        /* it was not checked */
+        return rt == SG_PROFILE_NOMEM ? rt : -1;
+    }
+    s_pin_wait_from = esp_timer_get_time();
+    if (*hit >= 0) pin_wrong_store(0);
+    return 0;
+}
+
 int sg_profile_unlock(const char *calc)
 {
     if (!s_ks_valid || s_open) return -1;
-    if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f = 0, kek[32];
-    int rt = try_all(calc, &hit, pmk, &f, kek);
-    if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
+    int rt = check_typed(calc, &hit, pmk, &f, kek);
+    if (rt != 0) return rt;
     ESP_LOGI(TAG, "unlock check: %lld ms", (long long)(s_last_check_us / 1000));
     if (hit < 0) {
         sodium_memzero(kek, sizeof(kek));
@@ -818,11 +897,10 @@ int sg_profile_unlock(const char *calc)
 int sg_profile_check(const char *calc)
 {
     if (!s_open) return -1;
-    if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f;
-    int rt = try_all(calc, &hit, pmk, &f, NULL);
-    if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
+    int rt = check_typed(calc, &hit, pmk, &f, NULL);
+    if (rt != 0) return rt;
     int mine = hit >= 0 && slot_of(hit) == slot_of(s_entry) && sodium_memcmp(pmk, s_pmk, 32) == 0;
     sodium_memzero(pmk, sizeof(pmk));
     return mine;
@@ -834,7 +912,7 @@ int sg_profile_calc_taken(const char *calc)
     if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f;
-    int rt = try_all(calc, &hit, pmk, &f, NULL);
+    int rt = try_all(SG_LOCK_KIND_CALC, calc, &hit, pmk, &f, NULL);
     if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
     sodium_memzero(pmk, sizeof(pmk));
     return hit >= 0;
@@ -846,7 +924,7 @@ int sg_profile_calc_classify(const char *calc)
     if (!sg_profile_candidate(calc)) return 0;
     int hit;
     uint8_t pmk[32], f;
-    int rt = try_all(calc, &hit, pmk, &f, NULL);
+    int rt = try_all(SG_LOCK_KIND_CALC, calc, &hit, pmk, &f, NULL);
     if (rt != 0) return rt == SG_PROFILE_NOMEM ? rt : -1;
     int r = 0;
     if (hit >= 0) {
@@ -869,8 +947,8 @@ int sg_profile_calc_set(const char *calc)
     ks_t ks = s_ks;
     int prim = primary_of_slot(slot_of(s_entry));
     uint8_t flags = s_entry_flags & EF_SECONDARY;
-    int rc = entry_new(&ks, prim, calc, s_pmk, flags, NULL);
-    ks.flags |= KS_FLAG_CALC;
+    int rc = entry_new(&ks, prim, SG_LOCK_KIND_CALC, calc, s_pmk, flags, NULL);
+    ks.flags = (uint8_t)((ks.flags & ~KS_FLAGS_LOCK) | KS_FLAG_CALC);       /* a PIN ends here */
     if (rc == 0) rc = ks_write(&ks);
     sodium_memzero(&ks, sizeof(ks));
     if (rc == 0) {
@@ -878,6 +956,40 @@ int sg_profile_calc_set(const char *calc)
         s_entry_flags = flags;
         ESP_LOGI(TAG, "calculation set");
     }
+    return rc;
+}
+
+/* the open profile's primary entry under a new lock; the other entries stay */
+static int lock_change(sg_lock_kind_t kind, const char *typed)
+{
+    ks_t ks = s_ks;
+    int prim = primary_of_slot(slot_of(s_entry));
+    uint8_t flags = s_entry_flags & EF_SECONDARY;
+    int rc = entry_new(&ks, prim, kind, typed, s_pmk, flags, NULL);
+    ks.flags = (uint8_t)((ks.flags & ~KS_FLAGS_LOCK) | (kind == SG_LOCK_KIND_PIN ? KS_FLAG_PIN : 0));
+    if (rc == 0) rc = ks_write(&ks);
+    sodium_memzero(&ks, sizeof(ks));
+    if (rc == 0) {
+        s_entry = prim;
+        s_entry_flags = flags;
+        pin_wrong_store(0);
+    }
+    return rc;
+}
+
+int sg_profile_pin_set(const char *pin)
+{
+    if (!s_open || sg_profile_calc_enabled() || !sg_profile_pin_candidate(pin)) return -1;
+    int rc = lock_change(SG_LOCK_KIND_PIN, pin);
+    if (rc == 0) ESP_LOGI(TAG, "PIN set");
+    return rc;
+}
+
+int sg_profile_pin_off(void)
+{
+    if (!s_open || sg_profile_lock_kind() != SG_LOCK_KIND_PIN) return -1;
+    int rc = lock_change(SG_LOCK_KIND_NONE, NULL);
+    if (rc == 0) ESP_LOGI(TAG, "PIN off");
     return rc;
 }
 
@@ -902,7 +1014,7 @@ int sg_profile_calc_off(bool erase_emergency)
     emg_rec_t emg;
     bool has_emg = emg_load(&emg);
     bool other_slot = has_emg && slot_of(emg.entry) != slot_of(prim);
-    int rc = entry_new(&ks, prim, NULL, s_pmk, flags, NULL);
+    int rc = entry_new(&ks, prim, SG_LOCK_KIND_NONE, NULL, s_pmk, flags, NULL);
     if (rc == 0 && has_emg && erase_emergency) {
         rc = entry_random(&ks.e[emg.entry]);
         if (rc == 0 && other_slot) rc = entry_random(&ks.e[emg.entry + 1]);
@@ -954,14 +1066,14 @@ int sg_profile_emergency_set(const char *calc, bool erase)
         /* an emergency profile: a second calculation for itself; the other
          * slot may hold the real profile and is never touched */
         r.entry = (uint8_t)(primary_of_slot(slot_of(s_entry)) + 1);
-        rc = entry_new(&ks, r.entry, calc, s_pmk, EF_SECONDARY, r.kek);
+        rc = entry_new(&ks, r.entry, SG_LOCK_KIND_CALC, calc, s_pmk, EF_SECONDARY, r.kek);
         if (rc == 0) rc = ks_write(&ks);
     } else {
         int other = slot_of(s_entry) ^ 1;
         uint8_t pmk_b[32];
         r.entry = (uint8_t)primary_of_slot(other);
         rc = rnd(pmk_b, sizeof(pmk_b));
-        if (rc == 0) rc = entry_new(&ks, r.entry, calc, pmk_b,
+        if (rc == 0) rc = entry_new(&ks, r.entry, SG_LOCK_KIND_CALC, calc, pmk_b,
                                     EF_SECONDARY | (erase ? EF_ERASE_OTHER : 0), r.kek);
         if (rc == 0) rc = entry_random(&ks.e[r.entry + 1]);
         if (rc == 0) rc = ks_write(&ks);
@@ -1239,8 +1351,8 @@ static void test_ls(void)
         sg_platform_storage_unlock();
         ESP_LOGI(TAG, "TEST ls sd %s: %d files%s", dirs[k], n, d ? "" : " (no directory)");
     }
-    ESP_LOGI(TAG, "TEST ls key store: %s, %u bytes, calculator %s", s_part ? "partition" : "NVS",
-             (unsigned)sizeof(ks_frame_t), (s_ks.flags & KS_FLAG_CALC) ? "on" : "off");
+    ESP_LOGI(TAG, "TEST ls key store: %s, %u bytes, lock %s", s_part ? "partition" : "NVS",
+             (unsigned)sizeof(ks_frame_t), (s_ks.flags & KS_FLAG_CALC) ? "calculator" : (s_ks.flags & KS_FLAG_PIN) ? "PIN" : "none");
 }
 
 /* "ks sdclear": every file in the profiles' data directory removed (a
@@ -1277,7 +1389,7 @@ static void test_time(int runs, const char *calc)
     for (int i = 0; i < runs; i++) {
         int hit;
         uint8_t pmk[32], f;
-        if (try_all(calc, &hit, pmk, &f, NULL) != 0) break;
+        if (try_all(sg_profile_lock_kind(), calc, &hit, pmk, &f, NULL) != 0) break;
         sodium_memzero(pmk, sizeof(pmk));
         us[i] = s_last_check_us;
         if (hit >= 0) opened++;

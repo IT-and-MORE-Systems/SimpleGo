@@ -95,7 +95,7 @@ menu "SimpleGo core"
 
     config SIMPLEGO_FILES
         bool "Keep received files (encrypted store on the SD card, vault areas)"
-        default y if SIMPLEGO_DEVICE_ESP32P4_JC4880
+        default y if IDF_TARGET_ESP32P4
         default n
         help
             Received pictures, files and voice messages are stored on the

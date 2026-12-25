@@ -23,8 +23,8 @@
  * to stop, and app_main takes the rest down in place:
  * the UI here (ui_lock_teardown), the core with its keys (simplego_core_reset),
  * all free RAM zeroed; then the core starts again, locked (ui_lock_rearm).
- * Unlock: the calculator flies apart in light (Phone 37, ui_opening.h), the
- * PIN entry only gives way (the chats come in from the right over it).
+ * Unlock: the calculator or the PIN entry moves up and out and the
+ * messenger comes up directly below it (ui_nav_unlock).
  *
  * Phone 19: two locks. Deactivated is the lock above (network off, keys
  * wiped). Standby shows the same calculator over the open profile: the
@@ -56,7 +56,6 @@
 #include "simplego_core.h"
 #include "p4_board.h"
 #include "ui_nav.h"
-#include "ui_opening.h"
 #include "ui_prefs_rules.h"
 #include "ui_dock.h"
 #include "ui_apps.h"
@@ -103,6 +102,7 @@ static const char *TAG = "UI_LOCK";
 #define C_EXPR          0x9C9CA3
 #define C_IND           0xC9C9CE
 #define C_MODE          0x8A8A92
+#define RESULT_MS       250     /* the result stands this long before the lock gives way */
 
 /* where the lock is */
 typedef enum {
@@ -117,7 +117,6 @@ typedef enum {
 
 static calc_t s_calc;
 static lv_obj_t *s_root;                /* the calculator, on the top layer */
-static lv_obj_t *s_padbox;              /* its keypad */
 static lv_obj_t *s_pin, *s_dark;        /* Phone 37: the PIN entry, the dark screen */
 static lv_timer_t *s_pin_t;             /* the PIN entry's wait */
 static bool s_woken;                    /* the dark screen was touched */
@@ -130,6 +129,7 @@ static int64_t s_t0;                    /* the unlock's or the lock's start */
 /* Phone 26: the profile closes for another one (the emergency calculation
  * on standby), not a plain Deactivated lock */
 static volatile bool s_close_switch;
+static int64_t s_t_result;              /* the last calculation that may open was finished */
 static int64_t s_lock_tap;              /* the last Deactivated lock's start */
 
 static SemaphoreHandle_t s_unlocked, s_closed;
@@ -318,6 +318,7 @@ static void task_start(void)
 static void key_cb(calc_key_t k, void *user)
 {
     (void)user;
+    if (s_state == LK_OPENING) return;  /* it opens: the result stands */
     if (!calc_key(&s_calc, k)) {
         paint();
         return;
@@ -333,6 +334,7 @@ static void key_cb(calc_key_t k, void *user)
         memcpy(s_cand, c, sizeof(s_cand));
         TaskHandle_t t = s_task;
         portEXIT_CRITICAL(&s_mux);
+        s_t_result = esp_timer_get_time();
         if (t) xTaskNotifyGive(t);
     }
     sodium_memzero(c, sizeof(c));
@@ -476,7 +478,6 @@ static void calc_build(void)
 
     lv_obj_t *pad = ui_calc_pad(s_root, UI_W - 2 * PAD_X, KEY_H, KEY_GAP, key_cb, NULL);
     lv_obj_set_pos(pad, PAD_X, PAD_Y);
-    s_padbox = pad;
     s_sci = ui_calc_sci(s_root, UI_W - 2 * PAD_X, key_cb, NULL);
     lv_obj_set_pos(s_sci, PAD_X, SCI_Y);
 
@@ -536,48 +537,28 @@ static lv_obj_t *surface(void)
     return s_kind == SG_LOCK_KIND_CALC ? s_root : s_kind == SG_LOCK_KIND_PIN ? s_pin : NULL;
 }
 
-/* what flies apart: the keys, the display's lines, the "=" key last */
-static int calc_parts(ui_open_part_t *q, int max)
-{
-    int n = 0;
-    lv_obj_t *const text[] = { s_ind, s_mode, s_expr, s_result };
-    lv_obj_t *eq = NULL;
-    lv_obj_update_layout(s_root);
-    for (size_t i = 0; i < sizeof(text) / sizeof(text[0]) && n < max; i++) {
-        if (!lv_label_get_text(text[i])[0]) continue;
-        lv_obj_get_coords(text[i], &q[n].a);
-        q[n++].text = true;
-    }
-    lv_obj_t *const box[] = { s_sci, s_padbox };
-    for (int b = 0; b < 2; b++) {
-        uint32_t k = lv_obj_get_child_count(box[b]);
-        for (uint32_t i = 0; i < k && n < max - 1; i++) {
-            lv_obj_t *o = lv_obj_get_child(box[b], (int32_t)i);
-            if (b == 1 && i == k - 1) {
-                eq = o;                 /* the pad's last key */
-                continue;
-            }
-            lv_obj_get_coords(o, &q[n].a);
-            q[n++].text = false;
-        }
-    }
-    if (!eq) return 0;
-    lv_obj_get_coords(eq, &q[n].a);
-    q[n++].text = false;
-    return n;
-}
-
-/* the lock gives way: the calculator with the grand opening, the PIN entry
- * quickly; what lies in img is taken. False: nothing to move. */
-static bool give_way(void (*done)(void))
+/* the lock gives way: its picture moves up and out, the messenger comes up
+ * below it; done when the messenger stands */
+static void give_way_now(void (*done)(void))
 {
     lv_obj_t *o = surface();
     lv_draw_buf_t *img = o ? ui_nav_snap_obj(o) : NULL;
-    static ui_open_part_t q[UI_OPEN_PARTS_MAX];
-    int n = img && s_kind == SG_LOCK_KIND_CALC ? calc_parts(q, UI_OPEN_PARTS_MAX) : 0;
     surface_drop();
-    if (!img) return false;
-    return n ? ui_nav_unlock_open(img, q, n, done) : ui_nav_unlock_push(img, done);
+    if (!img || !ui_nav_unlock(img, done)) done();
+}
+
+static void way_cb(lv_timer_t *t)
+{
+    give_way_now((void (*)(void))lv_timer_get_user_data(t));
+}
+
+/* the same, once the calculation's result has stood for RESULT_MS */
+static void give_way(void (*done)(void))
+{
+    int64_t left = s_kind == SG_LOCK_KIND_CALC ? s_t_result + RESULT_MS * 1000 - esp_timer_get_time() : 0;
+    lv_timer_t *t = left >= 1000 ? lv_timer_create(way_cb, (uint32_t)(left / 1000), (void *)done) : NULL;
+    if (t) lv_timer_set_repeat_count(t, 1);
+    else give_way_now(done);
 }
 
 static void sems(void)
@@ -628,11 +609,12 @@ void ui_lock_opened(void)
     sems();
     lvgl_port_lock(0);
     /* usable from here on, also while the lock still gives way */
-    if (s_state != LK_OPENING || !give_way(opened_done)) {
+    if (s_state == LK_OPENING) {
+        ESP_LOGI(TAG, "unlock: the messenger is ready after %lld ms", (long long)((esp_timer_get_time() - s_t0) / 1000));
+        give_way(opened_done);
+    } else {
         surface_drop();
         opened_done();
-    } else {
-        ESP_LOGI(TAG, "unlock: the lock gives way after %lld ms", (long long)((esp_timer_get_time() - s_t0) / 1000));
     }
     lvgl_port_unlock();
 }
@@ -799,8 +781,8 @@ static void standby_opened(void)
     s_t0 = 0;
 }
 
-/* the open profile's calculation: the messenger at once, over the
- * calculator as after an unlock */
+/* the open profile's calculation, its PIN or a touch: the messenger comes
+ * as after an unlock */
 static void standby_open_async(void *arg)
 {
     (void)arg;
@@ -808,7 +790,7 @@ static void standby_open_async(void *arg)
     ui_nav_hold(false);
     ui_bcache_pause(false);
     s_unread = 0;
-    if (!give_way(standby_opened)) standby_opened();
+    give_way(standby_opened);
 }
 
 /* another entry's calculation on standby: the Deactivated lock */

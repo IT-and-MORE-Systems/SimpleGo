@@ -35,7 +35,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "lvgl.h"
-#include "ui_opening.h"
 #include "simplego_core.h"
 #include "widgets/ui_go.h"
 
@@ -56,7 +55,8 @@ typedef enum {
                                  * it: the content above the dock moves up and the new page comes
                                  * up directly below it, with the stage spring; the dock stays.
                                  * Back is the same way down. */
-    UI_TR_OPEN,             /* internal, Phone 37: the calculator's grand opening */
+    UI_TR_UNLOCK,               /* internal, Phone 37: the lock's picture moves up and out, the
+                                 * page comes up edge to edge below it (ui_nav_unlock) */
     UI_TR_PUSH_LEFT,            /* UI_TR_PUSH mirrored: the new page comes in from the left
                                  * (a tile of the left column), back leaves to the left */
 } ui_tr_t;
@@ -444,14 +444,12 @@ bool ui_nav_held(void);
  *  (never the first page of the stack) */
 void ui_nav_drop_from(bool (*match)(const ui_page_def_t *def));
 
-/** Unlock: the push forwards. The top page comes in from the right over
- *  calc (taken: zeroed and freed when done); done() after its last frame.
- *  If it cannot start, calc goes at once and the page shows as it is. */
-bool ui_nav_unlock_push(lv_draw_buf_t *calc, void (*done)(void));
-
-/** The same with the grand opening in place of the push: parts are what
- *  flies apart, the "=" key last (read before it returns). */
-bool ui_nav_unlock_open(lv_draw_buf_t *calc, const ui_open_part_t *parts, int n, void (*done)(void));
+/** Unlock: lock is the lock's whole picture (ui_nav_snap_obj), which this
+ *  call takes: it moves up and out, the top page comes up directly below it,
+ *  the Dock with it (760 ms); a press ends it at once.
+ *  done runs when the page stands. False, and done never runs: it could not
+ *  start, the picture is gone and the page shows as it is. */
+bool ui_nav_unlock(lv_draw_buf_t *lock, void (*done)(void));
 
 /** After a lock: every page destroyed and freed, a running transition
  *  ended, the dock off, the buffers kept between transitions zeroed. */

@@ -2,9 +2,10 @@
 # SimpleGo - p4_screenshot.py
 # SPDX-License-Identifier: AGPL-3.0
 #
-# Screenshots and UI test commands for the ESP32-P4 board over its USB
-# port, for test builds with CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE (see
-# devices/esp32p4_common/ui/ui_test.c for the commands).
+# Screenshots and UI test commands for the ESP32-P4 boards over their
+# console port, for test builds with CONFIG_SIMPLEGO_TEST_SERIAL_BY_DEVICE (see
+# devices/esp32p4_common/ui/ui_test.c for the commands). A board whose console
+# is a UART behind a USB bridge needs its baud rate: --baud 2000000.
 #
 #   python tools/p4_screenshot.py shot COM14 out.png [--redact X,Y,W,H ...]
 #       one screenshot
@@ -32,10 +33,10 @@ import serial
 from PIL import Image, ImageDraw
 
 
-def open_port(port: str) -> serial.Serial:
+def open_port(port: str, baud: int = 115200) -> serial.Serial:
     s = serial.Serial()
     s.port = port
-    s.baudrate = 115200
+    s.baudrate = baud
     s.timeout = 0.05
     s.dtr = False
     s.rts = False
@@ -115,7 +116,7 @@ class Shot:
 
 
 def cmd_shot(args) -> int:
-    s = open_port(args.port)
+    s = open_port(args.port, args.baud)
     s.reset_input_buffer()
     s.write(b'shot\n')
     shot = Shot()
@@ -135,7 +136,7 @@ def cmd_shot(args) -> int:
 
 
 def cmd_serve(args) -> int:
-    s = open_port(args.port)
+    s = open_port(args.port, args.baud)
     os.makedirs(args.shotdir, exist_ok=True)
     log = open(args.log, 'a', encoding='utf-8', buffering=1)
     # a fresh command file: lines left from an earlier run are not sent,
@@ -230,6 +231,8 @@ def main() -> int:
     b.add_argument('log')
     b.add_argument('cmds')
     b.add_argument('shotdir')
+    for sp in (a, b):
+        sp.add_argument('--baud', type=int, default=115200, help='of a UART console (the USB port ignores it)')
     args = ap.parse_args()
     return cmd_shot(args) if args.cmd == 'shot' else cmd_serve(args)
 

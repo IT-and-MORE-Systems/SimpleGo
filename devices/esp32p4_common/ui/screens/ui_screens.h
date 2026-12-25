@@ -188,14 +188,26 @@ void ui_security_measure(void);
 
 /* The calculator, the App Incognito's (ui_calc_pages.c): the code entry
  * (arg: ui_code_mode_t), the change flow (intro, then the calculator),
- * SettingsLock (Settings > Lock), EmergencyIntro, EmergencyMode (arg 1: change
+  EmergencyIntro, EmergencyMode (arg 1: change
  * the mode of the set calculation) */
 extern const ui_page_def_t ui_pg_code;
 extern const ui_page_def_t ui_pg_cc_intro;
 extern const ui_page_def_t ui_pg_cc;
-extern const ui_page_def_t ui_pg_set_lock;
 extern const ui_page_def_t ui_pg_emg_intro;
 extern const ui_page_def_t ui_pg_emg_mode;
+
+/* Phone 37 (ui_pin_pages.c): Settings > Lock, and the PIN's page (arg:
+ * ui_pin_mode_t) */
+extern const ui_page_def_t ui_pg_set_lock;
+extern const ui_page_def_t ui_pg_pin;
+typedef enum {
+    UI_PIN_SET = 0,         /* a new one, twice */
+    UI_PIN_CHANGE,          /* the present one, then a new one twice */
+    UI_PIN_OFF,             /* the present one, then it is off */
+    UI_PIN_INCOGNITO,       /* the present one, then the calculation */
+} ui_pin_mode_t;
+/** The Settings row "Lock": its subtitle */
+void ui_lock_summary(char *out, size_t cap);
 
 typedef enum {
     UI_CODE_ON = 0,         /* activate Incognito: choose, confirm */

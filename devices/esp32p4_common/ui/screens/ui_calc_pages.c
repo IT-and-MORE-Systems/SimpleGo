@@ -8,7 +8,6 @@
  *  change calculation   ChangeCalculationReference: intro, then the black
  *                       calculator in three steps (current code, new one,
  *                       confirm) and the done pane
- *  SettingsLock         Settings > Lock: auto-lock and Lock now
  *  EmergencyIntro, EmergencyMode
  *
  * Every calculation is typed on the calculator keypad (ui_calc_pad) and
@@ -344,7 +343,7 @@ static void code_saved(ui_page_t *p)
     bool remove = c->mode == UI_CODE_REMOVE;
     if (!remove) ui_toast(ui_str(c->mode == UI_CODE_ON ? S_CALC_ON_DONE : S_CALC_OFF_DONE));
     ui_apps_calculator_changed(remove);
-    ui_nav_pop();
+    ui_nav_pop_to(&ui_pg_chats);        /* also over the page of the PIN that ended */
 }
 
 static void code_off_sheet(ui_page_t *p);
@@ -992,56 +991,6 @@ const ui_page_def_t ui_pg_cc = {
     .destroy = cc_destroy,
     .back = cc_back,
     .ctx_size = sizeof(cc_ctx_t),
-};
-
-/* ======================================================================
- * Settings > Lock: SettingsLock
- * ====================================================================*/
-
-static void setlock_autolock(lv_event_t *e)
-{
-    ui_autolock_set(ui_segment_get(lv_event_get_current_target(e)));
-    ui_page_t *st = ui_nav_find(&ui_pg_settings);
-    if (st) st->dirty = true;
-}
-
-static void setlock_now(lv_event_t *e)
-{
-    (void)e;
-    ui_lock_now();
-}
-
-static void setlock_build(ui_page_t *p)
-{
-    ui_topbar(p->root, ui_str(S_SEC_T_LOCK), back, NULL);
-    lv_obj_t *col = ui_box(p->root);
-    lv_obj_set_pos(col, 0, UI_TOPBAR_H);
-    lv_obj_set_size(col, UI_W, UI_H - UI_TOPBAR_H);
-    /* padding 16 24 24, gap 10 */
-    lv_obj_set_style_pad_top(col, 16, 0);
-    lv_obj_set_style_pad_hor(col, 24, 0);
-    lv_obj_set_style_pad_bottom(col, 24, 0);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(col, 10, 0);
-    lv_obj_move_background(col);
-    ui_nav_rows(p, col);
-
-    ui_cap(col, ui_str(S_CAP_AUTOLOCK));
-    const char *labels[UI_AUTOLOCK_COUNT] = { ui_str(S_MIN_1), ui_str(S_MIN_5), ui_str(S_MIN_15) };
-    lv_obj_t *seg = ui_segment(col, labels, UI_AUTOLOCK_COUNT, ui_autolock(), setlock_autolock, NULL);
-    lv_obj_set_width(seg, lv_pct(100));
-
-    lv_obj_t *plate = ui_plate_outline(p->root, ui_str(S_LOCK_NOW), setlock_now, NULL);
-    lv_obj_align(plate, LV_ALIGN_BOTTOM_MID, 0, -24);
-    lv_obj_t *row = lv_obj_get_child(plate, 0);
-    lv_obj_t *ic = lv_image_create(row);
-    lv_image_set_src(ic, &ui_img_lock_gold);
-    lv_obj_move_to_index(ic, 0);
-}
-
-const ui_page_def_t ui_pg_set_lock = {
-    .name = "set_lock",
-    .build = setlock_build,
 };
 
 /* ======================================================================

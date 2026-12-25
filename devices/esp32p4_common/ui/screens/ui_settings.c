@@ -26,7 +26,6 @@
 #include "widgets/ui_go.h"
 #include "ui_dock.h"
 #include "ui_apps.h"
-#include "sg_profile.h"
 #include "sg_files.h"
 #include "sg_send.h"
 #include "sg_xftp.h"
@@ -288,7 +287,7 @@ static void bg_summary(char *out, size_t cap);
 static lv_obj_t *switch_row(lv_obj_t *card, ui_str_t title, ui_str_t sub_s, bool on, lv_obj_t **sw);
 
 typedef struct {
-    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *appear_sub, *bg_sub, *go_sub;
+    lv_obj_t *wifi_sub, *relays_sub, *display_sub, *storage_sub, *lock_sub, *appear_sub, *bg_sub, *go_sub;
     lv_obj_t *files_sub;        /* Phone 18f: Files */
 } settings_ctx_t;
 
@@ -362,6 +361,8 @@ static void settings_paint(ui_page_t *p)
     lv_label_set_text(c->relays_sub, t);
     snprintf(t, sizeof(t), ui_str(S_DISPLAY_SUB), ui_brightness(), ui_tz_city(ui_tz_current()));
     lv_label_set_text(c->display_sub, t);
+    ui_lock_summary(t, sizeof(t));
+    lv_label_set_text(c->lock_sub, t);
     lv_label_set_text(c->go_sub, ui_str(ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? S_SET_GO_SUB_DEACT
                                                                                   : S_SET_GO_SUB_STANDBY));
     if (c->files_sub) lv_label_set_text(c->files_sub, ui_str(sg_send_strip_global() ? S_SET_FILES_ON : S_SET_FILES_OFF));
@@ -394,8 +395,7 @@ static void settings_build(ui_page_t *p)
     if (p4_tor_offline()) nav_row(card, &ui_img_lr_shield_44, S_TOR_START, ui_str(S_TOR_START_SUB), start_tor, NULL, NULL);
     cap_gap(col, ui_str(S_CAP_PRIVACY), false);
     card = ui_card(col);
-    if (sg_profile_calc_enabled())
-        nav_row(card, &ui_img_lr_lock_44, S_SEC_T_LOCK, ui_autolock_text(ui_autolock()), open_page, (void *)&ui_pg_set_lock, NULL);
+    nav_row(card, &ui_img_lr_lock_44, S_SEC_T_LOCK, "", open_page, (void *)&ui_pg_set_lock, &c->lock_sub);
     /* Phone 18f: Files (the vault must be open: its switches live in the profile's index) */
     if (sg_files_ready())
         nav_row(card, &ui_img_lr_shield_44, S_SET_FILES, "", open_page, (void *)&ui_pg_set_files, &c->files_sub);

@@ -265,8 +265,12 @@ static bool lock_in_place(void)
     p4_platform_register();
     if (simplego_core_init() != 0) return false;
     p4_tor_register();
-    if (sg_profile_boot() != SG_PROFILE_LOCKED) return false;
-    simplego_core_mount_storage();
+    /* Phone 37: with nothing to type the profile stays closed until the dark
+     * screen is touched (app_main opens it then) */
+    if (sg_profile_lock_kind() != SG_LOCK_KIND_NONE) {
+        if (sg_profile_boot() != SG_PROFILE_LOCKED) return false;
+        simplego_core_mount_storage();
+    }
     ui_lock_rearm();
     int64_t t3 = esp_timer_get_time();
     ESP_LOGI(TAG, "locked in place in %lld ms: taken down %lld ms, the core again %lld ms (the free RAM "
@@ -309,9 +313,9 @@ void app_main(void)
      * PSRAM when drawn (ui_img_cache.h) */
     ui_images_unpack();
 
-    /* with the calculator on, nothing shows SimpleGo: black until the
-     * calculator is drawn */
-    bool locked = sg_profile_calc_enabled();
+    /* with the calculator on, nothing shows SimpleGo: black until it (or
+     * the PIN entry) is drawn */
+    bool locked = sg_profile_lock_kind() != SG_LOCK_KIND_NONE;
     bool board = p4_board_init(!locked) == ESP_OK;
     /* Phone 19u: the texts' first emoji block right after the frame
      * buffers, not later in the middle of the free PSRAM */
@@ -354,7 +358,7 @@ void app_main(void)
     }
     if (pb == SG_PROFILE_LOCKED) {
         ui_lock_show();
-        ESP_LOGI(TAG, "calculator after %lld ms", (long long)(esp_timer_get_time() / 1000));
+        ESP_LOGI(TAG, "lock shown after %lld ms", (long long)(esp_timer_get_time() / 1000));
     }
 
 #if CONFIG_SIMPLEGO_P4_BRINGUP
@@ -389,6 +393,14 @@ void app_main(void)
              * unlock's check ends: then this does not wait) */
             int64_t w = p4_scrub_wait();
             if (w > 0) ESP_LOGI(TAG, "unlock: waited %lld ms for the zeroing of the free RAM", (long long)(w / 1000));
+            if (!sg_profile_is_open()) {
+                /* no PIN and no calculator: the touch opened it */
+                if (sg_profile_boot() != SG_PROFILE_OPEN) {
+                    ESP_LOGE(TAG, "the profile did not open again: restarting");
+                    esp_restart();
+                }
+                simplego_core_mount_storage();
+            }
             mem_report("unlocked");
         }
         /* Phone 19d: Argon2id has handed the shared block back: Tor's

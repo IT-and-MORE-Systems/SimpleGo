@@ -242,9 +242,9 @@ void ui_start(void)
              ui_lang() == UI_LANG_DE ? "de" : "en", ui_brightness());
     ui_nav_reset(first ? first : &ui_pg_chats, 0, UI_TR_NONE);
     p4_board_reveal();                  /* lit already, unless no boot screen came first */
-    /* the first page's rows come in (with the calculator they come with
-     * the unlock's push) */
-    if (!sg_profile_calc_enabled()) ui_nav_rows_play(ui_nav_top(), NULL);
+    /* the first page's rows come in (after a PIN or a calculation they come
+     * with the unlock's push) */
+    if (sg_profile_lock_kind() == SG_LOCK_KIND_NONE) ui_nav_rows_play(ui_nav_top(), NULL);
     ESP_LOGI(TAG, "LVGL heap (PSRAM): %u KB in use", (unsigned)(ui_lv_mem_used() / 1024));
     ui_autolock_start();
     lvgl_port_unlock();

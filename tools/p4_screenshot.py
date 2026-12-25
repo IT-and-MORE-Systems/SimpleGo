@@ -213,7 +213,7 @@ def cmd_serve(args) -> int:
                 s.write((c + '\n').encode('utf-8'))
                 # typed text and calculator keys can be a code: never logged
                 shown = c
-                for p in ('type ', 'calc ', 'owns ', 'ks time ', 'kbtext '):
+                for p in ('type ', 'calc ', 'pin ', 'owns ', 'ks time ', 'kbtext '):
                     if c.startswith(p):
                         shown = f'{p.strip()} ({len(c) - len(p)} bytes)'
                 log.write(f'[p4_screenshot] > {shown}\n')

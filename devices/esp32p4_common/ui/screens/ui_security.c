@@ -374,13 +374,15 @@ static void centre_paint(ui_page_t *p)
     relays_line(t, sizeof(t), &relays_colour);
     tile_line_set(c->tile_line[T_RELAYS], t, relays_colour);
 
-    if (!sg_profile_calc_enabled()) {
+    const sg_lock_kind_t lock = sg_profile_lock_kind();
+    if (lock == SG_LOCK_KIND_NONE) {
         snprintf(t, sizeof(t), "%s", ui_str(S_SEC_OFF));
     } else {
         static const ui_str_t after[UI_AUTOLOCK_COUNT] = { S_MIN_1, S_MIN_5, S_MIN_15 };
         int i = ui_autolock();
         snprintf(t, sizeof(t), "%s · %s",
-                 ui_str(ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? S_SEC_DEACT : S_SEC_STANDBY),
+                 ui_str(lock == SG_LOCK_KIND_PIN ? S_PIN
+                        : ui_dock_lock_kind() == UI_LOCK_DEACTIVATED ? S_SEC_DEACT : S_SEC_STANDBY),
                  ui_str(after[i >= 0 && i < UI_AUTOLOCK_COUNT ? i : 0]));
     }
     tile_line_set(c->tile_line[T_LOCK], t, UI_C_META);
@@ -431,7 +433,7 @@ static void open_tile(lv_event_t *e)
         ui_nav_push(&ui_pg_security_relays, 0, tr);
         break;
     case T_LOCK:
-        ui_nav_push(sg_profile_calc_enabled() ? &ui_pg_set_lock : &ui_pg_set_go, 0, tr);
+        ui_nav_push(&ui_pg_set_lock, 0, tr);
         break;
     case T_EMG:
         /* the emergency calculation belongs to the App Incognito */
@@ -1051,8 +1053,10 @@ static void info_build(ui_page_t *p)
     lv_obj_t *card = ui_card(col);
     set_text(kv_row(card, ui_str(S_SEC_STORAGE), UI_C_TEXT), ui_str(S_SEC_ENCRYPTED));
     set_text(kv_row(card, ui_str(S_SEC_KEYS), UI_C_TEXT), ui_str(S_SEC_KEYS_STORE));
+    const sg_lock_kind_t lock = sg_profile_lock_kind();
     set_text(kv_row(card, ui_str(S_SEC_OPENS), UI_C_TEXT),
-             ui_str(sg_profile_calc_enabled() ? S_SEC_OPENS_CALC : S_SEC_OPENS_BOOT));
+             ui_str(lock == SG_LOCK_KIND_CALC ? S_SEC_OPENS_CALC : lock == SG_LOCK_KIND_PIN ? S_SEC_OPENS_PIN
+                    : S_SEC_OPENS_BOOT));
     set_text(kv_row(card, ui_str(S_SEC_FIRMWARE), UI_C_TEXT), simplego_core_version());
 }
 

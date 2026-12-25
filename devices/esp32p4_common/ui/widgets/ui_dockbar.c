@@ -22,6 +22,7 @@
 #include "ui_nav.h"
 #include "ui_main.h"
 #include "ui_dock.h"
+#include "ui_apps.h"
 #include "ui_spring.h"
 
 #include <math.h>
@@ -172,6 +173,20 @@ void ui_go_handles_sync(void)
         int chosen = sd == R ? (int)ui_dock_right() : lf;
         for (int i = 0; i < 4; i++) {
             if (s->fn[i] < 0) continue;
+            /* Phone 37: the hints are the calculator's; without the App
+             * Incognito their places are free */
+            bool free = sd == L && s->fn[i] != UI_DOCK_L_MUTE && !ui_app_active(UI_APP_INCOGNITO);
+            static const ui_str_t NAME_L[3] = { S_DK_MUTE, S_DK_MEMORY, S_DK_COUNT };
+            if (sd == L) {
+                lv_label_set_text(s->label[i], ui_str(free ? S_DK_FREE : NAME_L[s->fn[i]]));
+                lv_obj_set_style_text_color(s->label[i], UI_COL(free ? C_FREE_TEXT : C_TILE_TEXT), 0);
+                lv_obj_set_hidden(s->icon[i], free);
+                lv_obj_set_clickable(s->tile[i], !free);
+            }
+            if (free) {
+                ring_set(s->ring[i], &ui_img_dk_free_50);
+                continue;
+            }
             bool sel = s->fn[i] == chosen;
             ring_set(s->ring[i], sel ? &ui_img_dk_ring_sel : &ui_img_dk_ring);
             lv_image_set_src(s->icon[i], sd == R ? right_icon(s->fn[i], sel) : left_icon(s->fn[i], sel, true));

@@ -1,6 +1,15 @@
 /**
  * SimpleGo - ui_lock.c
- * The calculator lock (Lock.dc.html): the locked device boots straight
+ * The lock. It belongs to the host (Phone 37); what stands in front of the
+ * device is one of three (sg_profile_lock_kind):
+ *  - the PIN entry (widgets/ui_pin_pad.h), the host's own optional lock;
+ *  - the calculator, while the App Incognito is active;
+ *  - neither: Lock now, the double tap and the Dock's functions make the
+ *    screen dark, and a touch opens it again without a question.
+ * Standby and Deactivated (below) mean the same for all three. A boot
+ * without a PIN and without the calculator opens the profile at once.
+ *
+ * The calculator (Lock.dc.html): the locked device boots straight
  * into a working calculator. Nothing on it hints at SimpleGo: a wrong
  * calculation just shows its result, nothing is counted, there is no
  * message. Every "=" with a calculation that could open something
@@ -37,6 +46,7 @@
  */
 #include "ui_screens.h"
 #include "widgets/ui_calc_pad.h"
+#include "widgets/ui_pin_pad.h"
 #include "widgets/ui_go.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_bcache.h"
@@ -94,17 +104,21 @@ static const char *TAG = "UI_LOCK";
 
 /* where the lock is */
 typedef enum {
-    LK_OFF,         /* no calculator: nothing locks */
-    LK_LOCKED,      /* the calculator, the unlock task checks */
-    LK_OPENING,     /* a calculation opened the profile, the chats come */
+    LK_OFF,         /* the boot, no profile open yet */
+    LK_LOCKED,      /* the lock shows, the unlock task checks */
+    LK_OPENING,     /* the profile opens, the chats come */
     LK_OPEN,
-    LK_CLOSING,     /* the calculator is being drawn */
-    LK_CLOSED,      /* the calculator; app_main takes the profile down */
-    LK_STANDBY,     /* Phone 19: the calculator over the open profile */
+    LK_CLOSING,     /* the lock is being drawn */
+    LK_CLOSED,      /* the lock shows; app_main takes the profile down */
+    LK_STANDBY,     /* Phone 19: the lock over the open profile */
 } lk_t;
 
 static calc_t s_calc;
 static lv_obj_t *s_root;                /* the calculator, on the top layer */
+static lv_obj_t *s_pin, *s_dark;        /* Phone 37: the PIN entry, the dark screen */
+static lv_timer_t *s_pin_t;             /* the PIN entry's wait */
+static bool s_woken;                    /* the dark screen was touched */
+static sg_lock_kind_t s_kind;           /* what the present lock shows */
 static lv_obj_t *s_expr, *s_result;
 static lv_obj_t *s_ind, *s_mode, *s_sci;   /* Phone 19 */
 static int s_unread;                    /* messages waiting (standby) */
@@ -211,6 +225,7 @@ static void paint(void)
 
 static void standby_open_async(void *arg);
 static void standby_close_async(void *arg);
+static void pin_result_async(void *arg);
 
 static void unlock_task(void *arg)
 {
@@ -229,7 +244,14 @@ static void unlock_task(void *arg)
         int64_t t = esp_timer_get_time();
         /* Phone 19: on standby the profile is open: which entry is it? */
         bool standby = s_state == LK_STANDBY;
-        int rc = standby ? sg_profile_calc_classify(c) : sg_profile_unlock(c);
+        bool pin = sg_profile_lock_kind() == SG_LOCK_KIND_PIN;
+        int rc = standby ? (pin ? sg_profile_check(c) : sg_profile_calc_classify(c)) : sg_profile_unlock(c);
+        if (pin && rc != 1 && rc != SG_PROFILE_NOMEM) {
+            /* wrong, or it has to wait: the entry says so */
+            lvgl_port_lock(0);
+            lv_async_call(pin_result_async, (void *)(intptr_t)rc);
+            lvgl_port_unlock();
+        }
         if (rc == SG_PROFILE_NOMEM) {
             /* not checked (no memory for Argon2id, which cleared the
              * shared block): never a wrong calculation, so the same one
@@ -300,6 +322,7 @@ static void key_cb(calc_key_t k, void *user)
     paint();
     char c[SG_CALC_MAX + 1];
     bool locked = s_state == LK_LOCKED || s_state == LK_CLOSED || s_state == LK_STANDBY;
+    locked = locked && s_kind == SG_LOCK_KIND_CALC;
     if (locked && calc_candidate(&s_calc, c, sizeof(c)) && sg_profile_candidate(c)) {
         /* only the latest calculation is checked: a newer one replaces
          * one that waits (or one typed before the task started again) */
@@ -310,6 +333,114 @@ static void key_cb(calc_key_t k, void *user)
         if (t) xTaskNotifyGive(t);
     }
     sodium_memzero(c, sizeof(c));
+}
+
+/* ---- the PIN entry ---- */
+
+static lv_obj_t *pin_pad(void)
+{
+    return s_pin ? lv_obj_get_child(s_pin, 0) : NULL;
+}
+
+/* the line above the dots: what to do, or how long the next try waits */
+static void pin_tick(lv_timer_t *t)
+{
+    (void)t;
+    /* while the core starts again after a lock its count is not to be read */
+    if (!s_pin || (s_state != LK_LOCKED && s_state != LK_STANDBY)) return;
+    uint32_t ms = sg_profile_pin_wait_ms();
+    if (ms > 0) {
+        char x[64];
+        unsigned secs = (unsigned)((ms + 999) / 1000);
+        snprintf(x, sizeof(x), ui_str(S_PIN_WAIT), secs / 60, secs % 60);
+        ui_pin_pad_text(pin_pad(), x, true);
+        ui_pin_pad_enable(pin_pad(), false);
+        lv_timer_set_user_data(s_pin_t, (void *)1);
+    } else if (lv_timer_get_user_data(s_pin_t)) {
+        lv_timer_set_user_data(s_pin_t, NULL);
+        ui_pin_pad_text(pin_pad(), ui_str(S_PIN_ENTER), false);
+        ui_pin_pad_enable(pin_pad(), true);
+    }
+}
+
+static void pin_result_async(void *arg)
+{
+    int rc = (int)(intptr_t)arg;
+    if (!s_pin) return;
+    if (rc == 0) {
+        ESP_LOGI(TAG, "PIN: wrong");
+        ui_pin_pad_text(pin_pad(), ui_str(S_PIN_WRONG), true);
+        ui_pin_pad_wrong(pin_pad());
+    } else {
+        ui_pin_pad_clear(pin_pad());
+        if (rc != SG_PROFILE_WAIT) ui_pin_pad_text(pin_pad(), ui_str(S_CC_FAILED), true);
+    }
+    ui_pin_pad_enable(pin_pad(), true);
+    pin_tick(NULL);
+}
+
+static void pin_ok(const char *pin, void *user)
+{
+    (void)user;
+    if (s_state != LK_LOCKED && s_state != LK_CLOSED && s_state != LK_STANDBY) return;
+    ui_pin_pad_enable(pin_pad(), false);        /* until the check says something */
+    portENTER_CRITICAL(&s_mux);
+    memcpy(s_cand, pin, strlen(pin) + 1);
+    TaskHandle_t t = s_task;
+    portEXIT_CRITICAL(&s_mux);
+    if (t) xTaskNotifyGive(t);
+}
+
+static void pin_drop(void)
+{
+    if (s_pin_t) lv_timer_delete(s_pin_t);
+    if (s_pin) lv_obj_delete(s_pin);
+    s_pin_t = NULL;
+    s_pin = NULL;
+}
+
+static void pin_build(void)
+{
+    pin_drop();
+    s_pin = ui_box(lv_layer_top());
+    lv_obj_set_size(s_pin, UI_W, UI_H);
+    lv_obj_set_style_bg_color(s_pin, UI_COL(UI_C_BACKGROUND), 0);
+    lv_obj_set_style_bg_opa(s_pin, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(s_pin, true);      /* no touch goes through */
+    ui_pin_pad(s_pin, true, pin_ok, NULL);
+    ui_pin_pad_text(pin_pad(), ui_str(S_PIN_ENTER), false);
+    s_pin_t = lv_timer_create(pin_tick, 250, NULL);
+}
+
+/* ---- the dark screen ---- */
+
+static void dark_touched(lv_event_t *e)
+{
+    (void)e;
+    if (s_woken) return;
+    s_woken = true;
+    s_t0 = esp_timer_get_time();
+    ESP_LOGI(TAG, "dark screen: touched");
+    if (s_state == LK_STANDBY) {
+        s_state = LK_OPENING;
+        lv_async_call(standby_open_async, NULL);
+    } else if (s_state == LK_LOCKED) {
+        s_state = LK_OPENING;
+        xSemaphoreGive(s_unlocked);
+    }
+    /* still closing: ui_lock_rearm sees it */
+}
+
+static void dark_build(void)
+{
+    if (s_dark) lv_obj_delete(s_dark);
+    s_woken = false;
+    s_dark = ui_box(lv_layer_top());
+    lv_obj_set_size(s_dark, UI_W, UI_H);
+    lv_obj_set_style_bg_color(s_dark, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_dark, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(s_dark, true);
+    lv_obj_add_event_cb(s_dark, dark_touched, LV_EVENT_CLICKED, NULL);
 }
 
 static void screen_delete_cb(lv_event_t *e)
@@ -366,6 +497,41 @@ static void calc_build(void)
     paint();
 }
 
+/* what the lock shows, on top of everything */
+static void surface_build(void)
+{
+    if (s_kind == SG_LOCK_KIND_CALC) {
+        if (!s_root) calc_build();      /* the calculator was switched on while the profile was open */
+        calc_rest();
+        lv_obj_set_hidden(s_root, false);
+        lv_obj_move_foreground(s_root);
+    } else if (s_kind == SG_LOCK_KIND_PIN) {
+        pin_build();
+    } else {
+        dark_build();
+    }
+}
+
+/* it goes (the calculator stays built, at rest) */
+static void surface_drop(void)
+{
+    if (s_root) {
+        lv_obj_set_hidden(s_root, true);
+        calc_rest();
+    }
+    pin_drop();
+    if (s_dark) {
+        lv_obj_delete(s_dark);
+        s_dark = NULL;
+        p4_backlight_set(ui_brightness());
+    }
+}
+
+static lv_obj_t *surface(void)
+{
+    return s_kind == SG_LOCK_KIND_CALC ? s_root : s_kind == SG_LOCK_KIND_PIN ? s_pin : NULL;
+}
+
 static void sems(void)
 {
     if (!s_unlocked) s_unlocked = xSemaphoreCreateBinary();
@@ -382,13 +548,14 @@ void ui_lock_show(void)
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(scr, false);
-    calc_build();
-    /* the calculator is the first thing the panel shows */
+    s_kind = sg_profile_lock_kind();
+    surface_build();
+    /* the lock is the first thing the panel shows */
     p4_board_reveal();
     lvgl_port_unlock();
     s_state = LK_LOCKED;
     task_start();
-    ESP_LOGI(TAG, "calculator shown");
+    ESP_LOGI(TAG, "%s shown", s_kind == SG_LOCK_KIND_CALC ? "calculator" : "PIN entry");
 }
 
 void ui_lock_wait(void)
@@ -401,7 +568,7 @@ static void opened_done(void)
     s_state = LK_OPEN;
     lv_display_trigger_activity(NULL);  /* the auto-lock wait starts now */
     if (s_t0) {
-        ESP_LOGI(TAG, "unlock: the chats are in, %lld ms after the calculation was typed",
+        ESP_LOGI(TAG, "unlock: the chats are in, %lld ms after the lock was answered",
                  (long long)((esp_timer_get_time() - s_t0) / 1000));
         p4_board_stream_log("during the unlock", s_t0);
     }
@@ -412,18 +579,13 @@ void ui_lock_opened(void)
 {
     sems();
     lvgl_port_lock(0);
-    if (s_root) {
-        /* the calculator as it is, below the incoming chats; then at
-         * rest and hidden */
-        lv_draw_buf_t *img = ui_nav_snap_obj(s_root);
-        lv_obj_set_hidden(s_root, true);
-        calc_rest();
-        if (img) {
-            ESP_LOGI(TAG, "unlock push after %lld ms", (long long)((esp_timer_get_time() - s_t0) / 1000));
-            ui_nav_unlock_push(img, opened_done);
-        } else {
-            opened_done();
-        }
+    lv_obj_t *o = surface();
+    /* the lock as it is, below the incoming chats */
+    lv_draw_buf_t *img = o && s_state == LK_OPENING ? ui_nav_snap_obj(o) : NULL;
+    surface_drop();
+    if (img) {
+        ESP_LOGI(TAG, "unlock push after %lld ms", (long long)((esp_timer_get_time() - s_t0) / 1000));
+        ui_nav_unlock_push(img, opened_done);
     } else {
         opened_done();
     }
@@ -432,6 +594,14 @@ void ui_lock_opened(void)
 
 void ui_lock_rearm(void)
 {
+    if (s_kind == SG_LOCK_KIND_NONE) {
+        lvgl_port_lock(0);
+        bool woken = s_woken;           /* touched while the profile was taken down */
+        s_state = woken ? LK_OPENING : LK_LOCKED;
+        lvgl_port_unlock();
+        if (woken) xSemaphoreGive(s_unlocked);
+        return;
+    }
     s_state = LK_LOCKED;
     task_start();
 }
@@ -458,17 +628,17 @@ void ui_lock_wait_closed(void)
 
 /* Phone 15c: the calculator at once, without any motion. Whatever runs
  * (a page push, the menu's stage, rows) ends where it is, the pages hide,
- * and the calculator is drawn now instead of at the next refresh. */
-static void calc_show_now(void)
+ * and the calculator (or the PIN entry, or the dark screen) is drawn now
+ * instead of at the next refresh. */
+static void show_now(void)
 {
-    if (!s_root) calc_build();      /* the calculator was switched on while the profile was open */
+    s_kind = sg_profile_lock_kind();
     ui_go_rest();                   /* a GO tap waiting for a second one is dropped */
     ui_nav_lock_cut();
-    calc_rest();
-    lv_obj_set_hidden(s_root, false);
-    lv_obj_move_foreground(s_root);
+    surface_build();
     p4_board_frame_mark(s_t0);
     lv_refr_now(NULL);
+    if (s_kind == SG_LOCK_KIND_NONE) p4_backlight_set(0);
 }
 
 /* the Deactivated lock from the calculator on the screen: the core is told
@@ -487,7 +657,7 @@ static void close_now(void)
 
 void ui_lock_deactivate(void)
 {
-    if (s_state != LK_OPEN || !sg_profile_calc_enabled()) return;
+    if (s_state != LK_OPEN) return;
     s_close_switch = false;
     s_t0 = esp_timer_get_time();
     ESP_LOGI(TAG, "lock now: deactivated");
@@ -495,8 +665,8 @@ void ui_lock_deactivate(void)
     s_state = LK_CLOSING;
     ui_accent_gold();
     ui_go_accent();
-    calc_show_now();
-    ESP_LOGI(TAG, "lock: the calculator handed to the panel %lld us after the lock",
+    show_now();
+    ESP_LOGI(TAG, "lock: handed to the panel %lld us after the lock",
              (long long)(esp_timer_get_time() - s_t0));
     close_now();
 }
@@ -521,7 +691,7 @@ static int unread_total(void)
 
 void ui_lock_standby(void)
 {
-    if (s_state != LK_OPEN || !sg_profile_calc_enabled()) return;
+    if (s_state != LK_OPEN) return;
     s_t0 = esp_timer_get_time();
     ESP_LOGI(TAG, "lock now: standby");
     s_state = LK_CLOSING;
@@ -529,7 +699,7 @@ void ui_lock_standby(void)
     /* the pages stay, held: they take the messages but show nothing */
     ui_nav_hold(true);
     ui_bcache_pause(true);          /* Phone 24a: the bubble pictures (plaintext) zeroed, none made meanwhile */
-    calc_show_now();
+    show_now();
     /* after every lock the vault opens at its home (Sascha 2026-12-11) */
     ui_nav_drop_from(vault_page);
     s_unread = unread_total();
@@ -537,10 +707,10 @@ void ui_lock_standby(void)
     s_close_switch = false;
     /* Phone 26: the running services hear it (reverse order of activation) */
     p4_apps_lock_state(SG_LOCK_STANDBY);
-    paint();
-    ESP_LOGI(TAG, "standby: the calculator handed to the panel %lld us after the lock",
+    if (s_kind == SG_LOCK_KIND_CALC) paint();
+    ESP_LOGI(TAG, "standby: handed to the panel %lld us after the lock",
              (long long)(esp_timer_get_time() - s_t0));
-    task_start();
+    if (s_kind != SG_LOCK_KIND_NONE) task_start();
 }
 
 void ui_lock_now(void)
@@ -574,7 +744,7 @@ static void standby_opened(void)
 {
     s_state = LK_OPEN;
     lv_display_trigger_activity(NULL);  /* the auto-lock wait starts now */
-    ESP_LOGI(TAG, "standby: the messenger is in, %lld ms after the calculation was checked",
+    ESP_LOGI(TAG, "standby: the messenger is in, %lld ms after the lock was answered",
              (long long)((esp_timer_get_time() - s_t0) / 1000));
     s_t0 = 0;
 }
@@ -588,9 +758,9 @@ static void standby_open_async(void *arg)
     ui_nav_hold(false);
     ui_bcache_pause(false);
     s_unread = 0;
-    lv_draw_buf_t *img = ui_nav_snap_obj(s_root);
-    lv_obj_set_hidden(s_root, true);
-    calc_rest();
+    lv_obj_t *o = surface();
+    lv_draw_buf_t *img = o ? ui_nav_snap_obj(o) : NULL;
+    surface_drop();
     if (!img || !ui_nav_unlock_push(img, standby_opened)) standby_opened();
 }
 
@@ -696,7 +866,7 @@ const char *ui_autolock_text(int i)
 static void autolock_tick(lv_timer_t *t)
 {
     (void)t;
-    if (s_state != LK_OPEN || !sg_profile_calc_enabled() || !sg_profile_is_open()) return;
+    if (s_state != LK_OPEN || sg_profile_lock_kind() == SG_LOCK_KIND_NONE || !sg_profile_is_open()) return;
     uint32_t secs = ui_autolock_secs(s_autolock);
     if (lv_display_get_inactive_time(NULL) < secs * 1000u) return;
     ESP_LOGI(TAG, "auto-lock after %u s", (unsigned)secs);

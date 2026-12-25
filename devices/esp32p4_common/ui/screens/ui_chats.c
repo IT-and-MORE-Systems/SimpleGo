@@ -25,7 +25,6 @@
 #include "ui_chat_menu.h"
 #include "ui_msg_menu.h"
 #include "sg_files.h"
-#include "sg_profile.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -858,9 +857,7 @@ static void menu_build(ui_page_t *p)
         ui_nav_rise(p, tile(grid, &ui_img_lr_vault_54, ui_str(S_VAULT), menu_vault), delay[3], UI_RISE_ITEM);
     ui_nav_rise(p, tile(grid, &ui_img_lr_chats_54, ui_str(S_TILE_CHATS), menu_chats), delay[4], UI_RISE_ITEM);
 
-    /* the double tap only with the calculator on */
-    ui_str_t hs = sg_profile_calc_enabled() ? S_GESTURE_HINT_CALC : S_GESTURE_HINT;
-    lv_obj_t *hint = ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(hs));
+    lv_obj_t *hint = ui_label_center(col, UI_F_SMALL, UI_C_TEXT_SECONDARY, 19, UI_W - 48, ui_str(S_GESTURE_HINT));
     ui_nav_rise(p, hint, 0, UI_RISE_HINT);
 }
 

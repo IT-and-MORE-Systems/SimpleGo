@@ -6,13 +6,13 @@
  * Phone 37: an App like any other. A fresh device does not have it; the user
  * installs it, activates it and chooses his calculation. It is active exactly
  * while the key store says that a calculation opens the device
- * (sg_profile_calc_enabled): its hook lock_surface, the calculator in front,
+ * (sg_profile_calc_enabled; activating it ends the host's PIN): its hook lock_surface, the calculator in front,
  * is refused by the host without one, so Activate without a calculation
  * changes nothing (p4_apps.c). Deactivate and Remove ask for the present
  * calculation and switch the calculator off (ui_apps.c, ui_calc_pages.c).
- * Its hooks: settings_page (its own page), quick_fn (Standby, Deactivated,
- * the Memory and the Count hint: the Dock's tokens simplego.incognito/standby
- * and so on), lock_surface, wipe (the calculator off if it is still on, the
+ * Its hooks: settings_page (its own page), quick_fn (the Memory and the
+ * Count hint: the Dock's tokens simplego.incognito/memory_hint and so on;
+ * Standby and Deactivated are the host's), lock_surface, wipe (the calculator off if it is still on, the
  * emergency profile kept).
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
@@ -47,20 +47,6 @@ static sg_app_err_t inc_wipe(void *ctx)
 
 /* ---- the quick functions (LVGL task) ---- */
 
-static sg_app_err_t qf_standby(void *ctx)
-{
-    (void)ctx;
-    ui_lock_standby();
-    return SG_APP_OK;
-}
-
-static sg_app_err_t qf_deactivate(void *ctx)
-{
-    (void)ctx;
-    ui_lock_deactivate();
-    return SG_APP_OK;
-}
-
 static sg_app_err_t qf_hint(void *ctx)
 {
     ui_dock_quick_hint((ui_hint_t)(intptr_t)ctx);
@@ -73,8 +59,6 @@ static bool qf_hint_on(void *ctx)
 }
 
 static const sg_quickfn_t QUICK[] = {
-    { "standby", "S_DK_STANDBY", qf_standby, NULL, NULL },
-    { "deactivate", "S_DK_DEACT", qf_deactivate, NULL, NULL },
     { "memory_hint", "S_DK_MEMORY", qf_hint, qf_hint_on, (void *)(intptr_t)UI_HINT_MEMORY },
     { "count_hint", "S_DK_COUNT", qf_hint, qf_hint_on, (void *)(intptr_t)UI_HINT_COUNT },
 };

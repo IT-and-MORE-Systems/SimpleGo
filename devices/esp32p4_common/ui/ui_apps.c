@@ -555,7 +555,8 @@ static void own_confirm(const sg_app_desc_t *d, bool on, bool conflicts_confirme
     if (d == &p4_app_incognito && sg_profile_calc_enabled() != on) {
         /* on: a calculation is chosen first; off: the present one is asked.
          * The page does the switching, the App follows */
-        ui_nav_push(&ui_pg_code, on ? UI_CODE_ON : UI_CODE_OFF, UI_TR_PUSH);
+        if (on && sg_profile_lock_kind() == SG_LOCK_KIND_PIN) ui_nav_push(&ui_pg_pin, UI_PIN_INCOGNITO, UI_TR_PUSH);
+        else ui_nav_push(&ui_pg_code, on ? UI_CODE_ON : UI_CODE_OFF, UI_TR_PUSH);
         return;
     }
     job_start(on ? OP_ACT : OP_DEACT, d, conflicts_confirmed, false);
@@ -1106,8 +1107,11 @@ static void app_build(ui_l2_t *l, const sg_app_desc_t *d)
         lv_obj_set_style_margin_top(pl, 20, 0);
         return;
     }
-    lv_obj_t *r = row(b, ui_str(on ? S_APP_ST_ACTIVE : S_APP_ACTIVATE), ui_str(on ? S_APP_ON_SUB : S_APP_OFF_SUB),
-                      UI_C_TEXT_SECONDARY, NULL, false, req ? NULL : toggle_clicked, (void *)d, NULL);
+    /* a PIN and the calculator exclude each other: said before */
+    bool ends_pin = !on && d == &p4_app_incognito && sg_profile_lock_kind() == SG_LOCK_KIND_PIN;
+    lv_obj_t *r = row(b, ui_str(on ? S_APP_ST_ACTIVE : S_APP_ACTIVATE),
+                      ui_str(on ? S_APP_ON_SUB : ends_pin ? S_AI_ENDS_PIN : S_APP_OFF_SUB),
+                      ends_pin ? UI_C_WARNING : UI_C_TEXT_SECONDARY, NULL, false, req ? NULL : toggle_clicked, (void *)d, NULL);
     lv_obj_set_style_margin_top(r, 14, 0);
     if (cs == CS_NONE) app_switch(r, d);
     else if (cs != CS_NOSTOP) app_spinner(r, d);

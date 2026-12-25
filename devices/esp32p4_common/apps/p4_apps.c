@@ -9,6 +9,7 @@
 #include "p4_broker.h"
 #include "p4_tor.h"
 #include "ui_dock.h"
+#include "ui_main.h"
 #include "simplego_core.h"
 #include "sg_profile.h"
 #include "sg_files.h"
@@ -425,9 +426,29 @@ static void port_release(int h)
 
 #define DOCK_KEYS_KEY   "dock_keys"
 
+/* Standby and Deactivated were Incognito's until Phone 37: a stored key
+ * keeps its function under the host's name (which is shorter) */
+static void dock_to_host(char *buf, size_t *len)
+{
+    static const char *const fn[] = { "standby", "deactivate" };
+    for (size_t f = 0; f < SG_APP_COUNT_OF(fn); f++) {
+        char was[SG_TOKEN_MAX], now[SG_TOKEN_MAX];
+        size_t a = (size_t)snprintf(was, sizeof(was), "=" P4_APP_INCOGNITO_ID "/%s", fn[f]);
+        size_t b = (size_t)snprintf(now, sizeof(now), "=host/%s", fn[f]);
+        for (size_t i = 0; i + a <= *len; i++) {
+            if (memcmp(buf + i, was, a) != 0) continue;
+            memcpy(buf + i, now, b);
+            memmove(buf + i + b, buf + i + a, *len - i - a);
+            *len -= a - b;
+        }
+    }
+}
+
 static bool port_dock_load(char *buf, size_t cap, size_t *len)
 {
-    return smp_storage_load_blob(DOCK_KEYS_KEY, buf, cap, len) == ESP_OK;
+    if (smp_storage_load_blob(DOCK_KEYS_KEY, buf, cap, len) != ESP_OK) return false;
+    if (*len <= cap) dock_to_host(buf, len);
+    return true;
 }
 
 static bool port_dock_save(const char *buf, size_t len)
@@ -579,8 +600,26 @@ static bool qf_mute_on(void *ctx)
     return ui_dock_muted();
 }
 
+/* Phone 37: they lock without any App (with a PIN, the calculator, or
+ * neither) */
+static sg_app_err_t qf_standby(void *ctx)
+{
+    (void)ctx;
+    ui_lock_standby();
+    return SG_APP_OK;
+}
+
+static sg_app_err_t qf_deactivate(void *ctx)
+{
+    (void)ctx;
+    ui_lock_deactivate();
+    return SG_APP_OK;
+}
+
 static const sg_quickfn_t HOST_QF[] = {
     { "lock", "S_DK_STANDBY", qf_lock, NULL, NULL },
+    { "standby", "S_DK_STANDBY", qf_standby, NULL, NULL },
+    { "deactivate", "S_DK_DEACT", qf_deactivate, NULL, NULL },
     { "mute", "S_DK_MUTE", qf_mute, qf_mute_on, NULL },
 };
 

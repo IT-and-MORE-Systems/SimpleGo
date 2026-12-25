@@ -12,7 +12,7 @@
  *    lock_state;
  *  - Incognito (app_incognito.c): not installed on a fresh device; active
  *    exactly while a calculation opens the device; hooks settings_page,
- *    quick_fn (Standby, Deactivated, the Memory and Count hints),
+ *    quick_fn (the Memory and Count hints),
  *    lock_surface (the calculator), wipe.
  * The records stay where Phone 22 put them: the Vault's and Incognito's in
  * the open profile's sealed record "ui_apps" (with the Apps page's order),

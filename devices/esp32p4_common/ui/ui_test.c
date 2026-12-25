@@ -89,6 +89,7 @@
 #include "widgets/ui_keyboard.h"
 #include "widgets/ui_emoji.h"
 #include "widgets/ui_calc_pad.h"
+#include "widgets/ui_pin_pad.h"
 #include "widgets/ui_bcache.h"
 #include "widgets/ui_rich.h"
 #include "widgets/ui_clip.h"
@@ -1540,6 +1541,13 @@ static bool do_fx(const char *s)
     return true;
 }
 
+/* Phone 37: "pin 1234=": digits on the PIN pad shown (D delete, C clear, =
+ * OK); never logged */
+static bool do_pin(const char *s)
+{
+    return ui_pin_pad_test(s);
+}
+
 static bool do_calc(const char *s)
 {
     return ui_calc_pad_test(s);
@@ -2713,6 +2721,8 @@ bool ui_test_line(const char *line)
     } else if (strncmp(line, "calc ", 5) == 0) {
         /* keys on the calculator on screen: never logged (a code) */
         ok = locked(do_calc, line + 5);
+    } else if (strncmp(line, "pin ", 4) == 0) {
+        ok = locked(do_pin, line + 4);
         ESP_LOGI(TAG, "calc%s", ok ? "" : ": no keypad");
     } else if (strcmp(line, "lock") == 0) {
         locked(do_lock, "");

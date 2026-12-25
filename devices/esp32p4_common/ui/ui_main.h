@@ -84,9 +84,11 @@ void ui_go_in_field_set(bool on);
 const ui_bg_prefs_t *ui_bg_prefs(void);
 void ui_bg_prefs_set(const ui_bg_prefs_t *b);
 
-/* ---- the calculator lock (ui_lock.c) ---- */
+/* ---- the lock (ui_lock.c): the PIN entry, the calculator, or neither
+ * (then a lock makes the screen dark and a touch opens it) ---- */
 
-/** The calculator on the screen (the key store says it is on): from
+/** The PIN entry or the calculator on the screen (the key store says
+ *  which): from
  *  app_main after NVS and sg_profile_boot; takes the LVGL lock. Starts
  *  the task that checks the calculations. */
 void ui_lock_show(void);
@@ -98,8 +100,7 @@ void ui_lock_wait(void);
  *  calculator (if there is one); then the profile counts as open. */
 void ui_lock_opened(void);
 
-/** Lock now (LVGL task; nothing without the calculator or while no
- *  profile is open): the open page leaves to the right over the
+/** Lock now (LVGL task; nothing while no profile is open): the open page leaves to the right over the
  *  calculator, which then stays; the core is told to stop. app_main takes
  *  the rest down without a restart (ui_lock_wait_closed). */
 void ui_lock_now(void);

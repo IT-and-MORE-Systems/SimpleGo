@@ -346,9 +346,7 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     v->gen = ui_vault_gen();
     v->fgen = p4_files_gen();
     bool avail = sg_vault_available() && sg_files_ready();
-    bool calc = sg_profile_calc_enabled();
-
-    (void)calc;
+    bool lock = sg_profile_lock_kind() != SG_LOCK_KIND_NONE;
     if (!avail) {
         /* without the SD card */
         lv_obj_t *box = ui_box(col);
@@ -385,8 +383,8 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     recent_rows(v, col);
     v->t = lv_timer_create(recent_tick, 60, v);
 
-    /* at the end, above the dock: Lock now (only with the calculator:
-     * without it there is no lock) and New note, side by side */
+    /* at the end, above the dock: Lock now (with a PIN or the
+     * calculator) and New note, side by side */
     lv_obj_t *pr = ui_box(col);
     lv_obj_set_size(pr, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(pr, LV_FLEX_FLOW_ROW);
@@ -395,8 +393,8 @@ ui_vault_home_t *ui_vault_home_build(lv_obj_t *col)
     lv_obj_set_style_pad_top(pr, 8, 0);
     lv_obj_set_style_pad_bottom(pr, 24, 0);
     ui_overflow(pr, 32);
-    int w = calc ? (UI_W - 48 - 12) / 2 : UI_W - 48;
-    if (calc) {
+    int w = lock ? (UI_W - 48 - 12) / 2 : UI_W - 48;
+    if (lock) {
         lv_obj_t *lk = ui_plate_outline(pr, ui_str(S_LOCK_NOW), lock_now, NULL);
         lv_obj_set_ignore_layout(lk, false);
         lv_obj_set_width(lk, w);

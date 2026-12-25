@@ -8,12 +8,12 @@
 #include "ui_dock.h"
 #include "ui_main.h"
 #include "ui_strings.h"
+#include "ui_apps.h"
 #include "screens/ui_screens.h"
 #include "widgets/ui_go.h"
 #include "widgets/ui_statusbar.h"
 #include "theme/ui_theme.h"
 #include "simplego_core.h"
-#include "sg_profile.h"
 #include "p4_wifi.h"
 #include "p4_apps.h"
 
@@ -73,6 +73,8 @@ ui_dock_right_t ui_dock_right(void)
 
 ui_dock_left_t ui_dock_left(void)
 {
+    /* the hints are the calculator's: without Incognito the handle mutes */
+    if (s_dock.left != UI_DOCK_L_MUTE && !ui_app_active(UI_APP_INCOGNITO)) return UI_DOCK_L_MUTE;
     return (ui_dock_left_t)s_dock.left;
 }
 
@@ -119,10 +121,8 @@ void ui_dock_lock_kind_set(ui_lock_kind_t k)
     s_dock.lock = (uint8_t)k;
     save();
     ESP_LOGI(TAG, "double tap: %u", k);  // log-ok: setting number
-    /* Phone 26: the double tap's key follows (Incognito's function while
-     * Incognito is active; else it stays host/lock, which does this lock) */
-    sg_dock_set(SG_DOCK_DOUBLE_TAP, k == UI_LOCK_DEACTIVATED ? P4_APP_INCOGNITO_ID "/deactivate"
-                                                             : P4_APP_INCOGNITO_ID "/standby");
+    /* Phone 26: the double tap's key follows */
+    sg_dock_set(SG_DOCK_DOUBLE_TAP, k == UI_LOCK_DEACTIVATED ? "host/deactivate" : "host/standby");
 }
 
 bool ui_dock_status_bar(void)
@@ -185,10 +185,6 @@ void ui_dock_mute_forget(void)
 
 void ui_dock_tap_right(void)
 {
-    if (!sg_profile_calc_enabled()) {
-        ui_toast(ui_str(S_DOCK_NEED_CALC));
-        return;
-    }
     if (s_dock.right == UI_DOCK_R_DEACTIVATED) ui_lock_deactivate();
     else ui_lock_standby();
 }
@@ -215,7 +211,7 @@ void ui_dock_quick_hint(ui_hint_t h)
 
 void ui_dock_tap_left(void)
 {
-    switch ((ui_dock_left_t)s_dock.left) {
+    switch (ui_dock_left()) {
     case UI_DOCK_L_MUTE:
         ui_dock_quick_mute();
         break;
@@ -232,7 +228,7 @@ void ui_dock_tap_left(void)
 
 bool ui_dock_left_on(void)
 {
-    switch ((ui_dock_left_t)s_dock.left) {
+    switch (ui_dock_left()) {
     case UI_DOCK_L_MUTE: return s_muted;
     case UI_DOCK_L_MEMORY: return s_dock.hint == UI_HINT_MEMORY;
     case UI_DOCK_L_COUNTHINT: return s_dock.hint == UI_HINT_COUNT;
@@ -248,8 +244,8 @@ void ui_dock_keys_load(void)
      * now: Profile B and Erase all come with the host's functions) */
     static const char *defaults[SG_DOCK_KEY_COUNT] = {
         [SG_DOCK_PACKAGE] = "security",
-        [SG_DOCK_RIGHT_1] = P4_APP_INCOGNITO_ID "/standby",
-        [SG_DOCK_RIGHT_2] = P4_APP_INCOGNITO_ID "/deactivate",
+        [SG_DOCK_RIGHT_1] = "host/standby",
+        [SG_DOCK_RIGHT_2] = "host/deactivate",
         [SG_DOCK_RIGHT_3] = SG_DOCK_FREE,
         [SG_DOCK_RIGHT_4] = SG_DOCK_FREE,
         [SG_DOCK_LEFT_1] = "host/mute",
@@ -258,20 +254,17 @@ void ui_dock_keys_load(void)
         [SG_DOCK_LEFT_4] = SG_DOCK_FREE,
         [SG_DOCK_DOUBLE_TAP] = NULL,
     };
-    defaults[SG_DOCK_DOUBLE_TAP] = s_dock.lock == UI_LOCK_DEACTIVATED ? P4_APP_INCOGNITO_ID "/deactivate"
-                                                                      : P4_APP_INCOGNITO_ID "/standby";
+    defaults[SG_DOCK_DOUBLE_TAP] = s_dock.lock == UI_LOCK_DEACTIVATED ? "host/deactivate" : "host/standby";
     sg_dock_load(defaults);
 }
 
 void ui_dock_quick_lock(void)
 {
-    if (sg_profile_calc_enabled()) ui_lock_now();
+    ui_lock_now();
 }
 
 void ui_dock_double_tap(void)
 {
-    /* the calculator lock: nothing without it (as before) */
-    if (!sg_profile_calc_enabled()) return;
     const char *t = sg_dock_get(SG_DOCK_DOUBLE_TAP);
     const sg_quickfn_t *q = sg_apphost_quickfn(t);
     ESP_LOGI(TAG, "double tap: %s", t);  // log-ok: a token (an App ID and a function name)

@@ -589,9 +589,12 @@ static bool prov_get(void)
     nvs_handle_t h;
     uint8_t v = 0;
     if (s_prov >= 0) return s_prov == 1;
-    if (nvs_open(PROV_NS, NVS_READONLY, &h) != ESP_OK) return false;
-    esp_err_t e = nvs_get_u8(h, PROV_KEY, &v);
+    esp_err_t e = nvs_open(PROV_NS, NVS_READONLY, &h);
+    if (e == ESP_ERR_NVS_NOT_FOUND) s_prov = 0;     /* never written on this device */
+    if (e != ESP_OK) return false;
+    e = nvs_get_u8(h, PROV_KEY, &v);
     nvs_close(h);
+    if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) return false;
     s_prov = (e == ESP_OK && v == 1) ? 1 : 0;
     return s_prov == 1;
 }
@@ -605,6 +608,29 @@ static void prov_set(bool on)
     nvs_commit(h);
     nvs_close(h);
     s_prov = on ? 1 : 0;
+}
+
+/* Phone 37: a first start that ended before its note (a reset, a power cut or
+ * a lock in its first seconds) leaves a begun Guard state behind, and Tor
+ * then refuses to provision over it, on every later start. Nothing used it
+ * yet: the partition is emptied before the next first start. Only when the
+ * note is known to be missing, never when it could not be read. */
+static void prov_clean(void)
+{
+    if (s_prov != 0) return;
+    const esp_partition_t *part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "tor_state");
+    if (!part) return;
+    uint32_t buf[64];
+    for (size_t o = 0; o < part->size; o += sizeof(buf)) {
+        if (esp_partition_read(part, o, buf, sizeof(buf)) != ESP_OK) return;
+        for (size_t i = 0; i < sizeof(buf) / sizeof(buf[0]); i++) {
+            if (buf[i] == 0xFFFFFFFFu) continue;
+            esp_err_t e = esp_partition_erase_range(part, 0, part->size);
+            ESP_LOGW(TAG, "first start: a begun Guard state without its note, emptied: %s", esp_err_to_name(e));
+            return;
+        }
+    }
 }
 
 /* The cold start provisions on Tor's thread, after simplego_tor_start_cold()
@@ -1039,6 +1065,7 @@ static void ctl_task(void *arg)
         mem_retry_arm(false);
         memset((void *)s_big_req, 0, sizeof(s_big_req));
         s_big_req_max = 0;
+        if (cold) prov_clean();
         int rc = cold ? simplego_tor_start_cold() : simplego_tor_start();
         s_tor_started = rc == 0;
         if (cold && rc == 0) s_prov_check = true;

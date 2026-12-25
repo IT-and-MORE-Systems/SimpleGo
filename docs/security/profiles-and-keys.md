@@ -1,16 +1,28 @@
 ---
-title: "Profiles, keys and the calculator lock"
+title: "Profiles, keys and the lock"
 sidebar_position: 20
 ---
 
-# Profiles, keys and the calculator lock
+# Profiles, keys and the lock
 
-**Document version:** Phone 15 | December 2026
+**Document version:** Phone 37 | December 2026
 **Applies to:** SimpleGo core (`components/simplego_core`), SimpleGo Phone (ESP32-P4)
 **Copyright:** (C) 2026 Sascha Dämgen, IT & MORE Systems
 **License:** AGPL-3.0
 
-This document describes how SimpleGo keeps the state of a profile at rest, how the calculator opens it, and what the emergency calculation does. It was written before the code (Phone 15, section 3) and updated where the code changed a detail; such changes are marked "As built".
+This document describes how SimpleGo keeps the state of a profile at rest, what opens it (nothing, a PIN or the calculator), and what the emergency calculation does. It was written before the code (Phone 15, section 3) and updated where the code changed a detail; such changes are marked "As built".
+
+## What opens the device (Phone 37)
+
+A fresh device has no lock: it opens by itself, and the setup does not ask about one. The user can choose one of two, never both:
+
+| Kind | Whose it is | What it is |
+|---|---|---|
+| none | | The profile opens at boot. Lock now, the double tap on GO and the Dock's lock functions make the screen dark; a touch opens it again without a question. |
+| PIN | the host (Settings > Privacy > Lock) | An ordinary PIN entry, 4 to 12 digits. It has nothing to do with the calculator. |
+| calculator | the App Incognito, installed from the Store and activated by the user | A working calculator; the user's own calculation opens the messenger. |
+
+Which one it is stands in the key store's header and is asked for through one function, `sg_profile_lock_kind()`, so that it can later belong to one chat profile. Activating Incognito ends the PIN; while the calculator is on, no PIN can be set. The App is active exactly while the header says "calculator".
 
 ## 1. Goals and non-goals
 
@@ -24,6 +36,7 @@ Goals:
 Non-goals (this step):
 
 - Protection against an attacker who can read the flash and the SD card **and** has the device secret. Today the device secret is a random value in NVS (section 4), so a flash dump allows an offline search over calculations. A 6 + 6 digit calculation has about 2 × 10^12 candidates per sign and costs one Argon2id derivation each (section 5), which makes the search long, but not impossible. The P4's HMAC peripheral with an eFuse key (a later step) removes the device secret from flash and turns every guess into an operation on this device.
+- **A short PIN does not protect against somebody who reads the memory chip.** The wait after wrong entries (section 5.1) counts only on the device itself. Who has the flash contents, and with them today's device secret, tries PINs on a computer without any wait: every PIN of 4 digits is found in minutes, one of 6 digits in hours, at one Argon2id derivation each. A PIN protects against someone who holds the device and types. Against reading the chip only a long PIN or a long calculation helps, until the device secret is in an eFuse.
 - Hiding the second profile from someone who holds its calculation and analyses a flash dump while the real profile is only "kept closed" (section 8.3). With "erase" nothing of the real profile is left to find.
 
 ## 2. Profiles
@@ -61,6 +74,13 @@ As built: the hook takes an input instead of returning the secret, because the H
 - Argon2id runs **once** per candidate; the per-entry salts make the four KEKs independent.
 - Parameters are fixed in the key store header, so they can be raised later without a format change. The values and the measured time on the P4 are in the Phone 15 report and in section 12.
 
+### 5.1 PIN (Phone 37)
+
+- A PIN is 4 to 12 digits. It goes the same way as a calculation: `X = Argon2id(PIN, common_salt, opslimit, memlimit)`, once per entry, then `KEK_i = sg_device_secret("simplego-pin-v1" || X || entry_salt_i)`. The key name differs from the calculation's (`simplego-kek-v1`), so the same characters never give the same key: a PIN opens nothing in the calculator, a calculation nothing in the PIN entry.
+- Set twice; changed and switched off with the present one. Activating Incognito asks for the present PIN first, then for the new calculation.
+- Wrong entries are counted in NVS (device key `pin_n`, plain). The count is written **before** the check, so a reset in the middle of one does not give it back, and set to 0 by the right PIN. After five wrong entries the next check waits 30 s, then 1, 2, 4 and always 5 minutes (`sg_pin_wait.h`). A restart keeps the count and starts the wait again, because no clock says how long the device was off. A count that cannot be read waits too. Nothing is ever erased.
+- The calculator counts nothing and never waits, as before.
+
 ## 6. Key store
 
 One fixed-size record, the same size in every state:
@@ -72,7 +92,7 @@ entry[0..3]:  salt (16) | nonce (24) | sealed (32 + 1 + 16)
 
 - `sealed` is XChaCha20-Poly1305 over `PMK (32) || entry flags (1)`, key `KEK_i`, associated data `"SGK1" || i`.
 - Entries 0, 1 are slot 0; entries 2, 3 are slot 1. Entry 0 or 2 is the slot's primary calculation; entry 1 or 3 is a second calculation that opens the same profile (section 8.4). An unused entry holds random bytes of the same size.
-- Header flag `CALC`: the calculator is on. Without it, the primary entry of the profile that switched it off (entry 0 or 2) is sealed under `KEK_i = sg_device_secret("simplego-nocalc-v1" || salt_i)` and opens at boot without a calculation; boot tries both primary entries.
+- Header flags: `CALC` (0x01), the calculator is on; `PIN` (0x02, Phone 37), the PIN is on; never both. Size and layout are the same as before, and a store of older firmware is read as it is. An older firmware does not know `PIN`: it finds no entry that opens and stops at the start, nothing is lost. Without both flags, the primary entry of the profile that switched it off (entry 0 or 2) is sealed under `KEK_i = sg_device_secret("simplego-nocalc-v1" || salt_i)` and opens at boot without a calculation; boot tries both primary entries.
 - Entry flag `ERASE_OTHER`: opening this entry destroys the other slot (section 8.2).
 - Where it lives: on the P4 the raw partition `sg_keys` (two 4 KB sectors with a sequence number: a new copy is written to the free sector, then the old sector is erased, so an overwritten slot is physically gone and a power cut leaves one valid copy). Without that partition (T-Deck) an NVS blob `ks` in namespace `simplego`; the T-Deck never rewraps (it has no calculator), so NVS keeping old copies until garbage collection does not matter there.
 
@@ -101,18 +121,21 @@ On "=" with a candidate: derive `X` once, compute all four KEKs, try all four en
 
 ## 8. Calculator, emergency calculation, erase
 
-### 8.1 Switching the calculator on and off
+### 8.1 Switching the calculator or the PIN on and off
 
-- On (setup or settings): the new calculation is chosen and confirmed; the open profile's primary entry is resealed under its KEK (new entry salt and nonce) and the header gets `CALC`. Every other entry stays as it is. The common salt and the Argon2id parameters are set once, when the key store is created, and never change: new ones would invalidate the other slot's entries, which were derived under them, and the open profile cannot know whether the other slot holds anything (section 8.4). A key store made before a change of the parameters keeps its own.
-- Off (settings, after the current calculation): the open profile's primary entry is resealed under the device-only KEK and `CALC` is cleared. If the profile has an emergency calculation, a confirmation asks whether its slot is kept (it opens again once the calculator is on) or erased.
+- On (activating the App Incognito): the new calculation is chosen and confirmed; the open profile's primary entry is resealed under its KEK (new entry salt and nonce) and the header gets `CALC` (and loses `PIN`). Every other entry stays as it is. The common salt and the Argon2id parameters are set once, when the key store is created, and never change: new ones would invalidate the other slot's entries, which were derived under them, and the open profile cannot know whether the other slot holds anything (section 8.4). A key store made before a change of the parameters keeps its own.
+- Off (deactivating or removing Incognito, after the current calculation): the open profile's primary entry is resealed under the device-only KEK and `CALC` is cleared. If the profile has an emergency calculation, a confirmation asks whether its slot is kept (it opens again once the calculator is on) or erased.
+
+- PIN on, changed, off: the same steps with the PIN's key and the flag `PIN`. An emergency profile that was kept stays kept; a PIN cannot open it.
+- A change is one write of the whole store to the free sector, then the old sector is erased. A power cut at any point leaves the old or the new lock, never neither (host test `test_profile`).
 
 ### 8.2 Emergency calculation
 
-Set from inside a profile (Settings > Calculator > Emergency calculation):
+Set from inside a profile (the settings of the App Incognito):
 
 1. A calculation different from the profile's own is chosen and confirmed. It must not open any entry (that would be the profile's own or an existing second calculation).
 2. A new PMK is drawn for the other slot. Its primary entry is sealed under the emergency calculation with the entry flag `ERASE_OTHER` if the mode is "erase"; its second entry is random.
-3. The new profile receives one record: the profile name of the current profile, so it looks the same.
+3. The new profile receives two records: the profile name of the current profile, so it looks the same, and a mark that it has not been used yet (removed at its first opening; the device then knows that no App is installed in it).
 4. The current profile stores, in its own (encrypted) record `emg`, the slot index, the emergency entry's KEK and salt and the mode, so it can change the mode later without the calculation.
 
 When the emergency calculation is entered:
@@ -148,15 +171,16 @@ The open profile's primary entry is resealed under the new calculation (new entr
 - Test builds keep a copy of the PMK and of one record key in RTC memory so the RAM scan can look for them; release builds have no such copies.
 - While locked the core holds no profile: no Wi-Fi association, no DNS, no relay connection, no SNTP, no notification.
 - Unlock loads the profile (contacts, chats, history, vault) and then starts Wi-Fi and the relay connection; the chats are visible before the connection exists (Phone 15, section 1). The contacts and the chat summaries are read before the chat list is built (Phone 15c), so the list is complete on its first frame. The calculator pushes away to the left under the incoming chats.
-- A device without a calculator never locks.
+- Phone 37: with a PIN the same steps run behind the PIN entry. Without a PIN and without the calculator they run behind the dark screen; the profile stays closed until a touch, then its entry opens under the device-only KEK. Such a lock wipes the keys from RAM, but it asks nothing.
+- Unlocking the calculator plays the opening animation, a PIN only gives way. Nothing moves on the way into a lock.
 
 ## 10. Boot
 
 1. Overwrite all free internal RAM and PSRAM with zeros (P4).
-2. Read the key store header. With `CALC`: no boot screen; the calculator is shown as soon as the display is up.
+2. Read the key store header. With `CALC` or `PIN`: no boot screen; the calculator or the PIN entry is shown as soon as the display is up.
 3. Without a key store: first start or migration (section 11), slot A is created without protection, then setup runs.
-4. Without `CALC`: the primary entry sealed under the device-only KEK opens at once.
-5. With `CALC`: the calculator; the matching entry opens its profile; an `ERASE_OTHER` flag acts before the profile loads.
+4. Without both: the primary entry sealed under the device-only KEK opens at once.
+5. With one of them: the matching entry opens its profile; an `ERASE_OTHER` flag acts before the profile loads.
 
 A lock in place (section 9) ends in the same state as step 5, without a restart.
 
@@ -200,7 +224,7 @@ Chosen: `opslimit 1`, `memlimit 9216 KiB` (`KS_OPSLIMIT`, `KS_MEMLIMIT_KIB` in `
 
 Within one boot the cases differ by at most 0.22 ms, between boots the same case differs by up to 0.7 ms: the result does not show whether an entry matched. The spread of one series (min to max) is 0.3 to 0.6 ms. Unlocking from the calculator takes 509 to 512 ms (the check, then the profile opens).
 
-**Sizes.** Key store: 420 bytes in every state (header 28 bytes, four entries of 89 bytes, then a sequence number and a SHA-256 over both). A record: its data plus 40 bytes (nonce 24, tag 16). Setting an emergency calculation adds two records (the profile's `emg` record and the new profile's name), under keyed names like every other.
+**Sizes.** Key store: 420 bytes in every state (header 28 bytes, four entries of 89 bytes, then a sequence number and a SHA-256 over both). A record: its data plus 40 bytes (nonce 24, tag 16). Setting an emergency calculation adds three records (the profile's `emg` record, the new profile's name and its mark "not used yet", which goes at its first opening), under keyed names like every other.
 
 **Boot.** Free RAM zeroed at start: 28.6 MB in 122 ms. With the calculator on, it is on the screen 1.23 s after the reset (Phone 15: 1.84 s); the backlight comes on with that first frame. With the calculator off, the boot screen is the first frame, 1.13 to 1.15 s after the reset.
 

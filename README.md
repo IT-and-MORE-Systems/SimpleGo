@@ -54,7 +54,7 @@ The Phone has its own touch interface in English and German, with an on-screen k
 - A chat currently shows its **last 20 messages**; there is no scrolling further back
 
 **Files and the Vault**
-- The Vault holds received files and notes, encrypted, in areas and folders (needs a microSD card)
+- The Vault (an App) holds received files and notes, encrypted, in areas and folders (needs a microSD card). Without it a received file stays in its chat and opens from there
 - Sending works from the Vault, up to 10 files at once. The largest send tried on the device was about 20 MB. There is no camera, voice recording or computer import.
 - **Metadata removal when sending is on by default** (switchable for all chats and per contact). Photos, video, MP3 and DOCX files are cleaned. PDF, HEIC and unknown types cannot be cleaned; the Phone asks before it sends them as they are.
 - Cleaning of received files is **off by default**; the Vault marks them either way
@@ -67,15 +67,18 @@ The Phone has its own touch interface in English and German, with an on-screen k
 **Spaces, Dock and Apps**
 - Spaces group chats and files (up to 12, each with a name, colour and icon)
 - A Dock with a central GO button; accent colours and backgrounds (starry sky, aurora, gold dust; off until switched on)
-- An **App host**: optional parts of the firmware are Apps that can be activated, deactivated and removed. Apps are compiled into the firmware; nothing is downloaded at run time. Built in: Vault and the calculator lock (active), Tor (off; see below). A store and updates are not built. A removed App cannot be reinstalled from the screen.
+- An **App host**: optional parts of the firmware are Apps that can be activated, deactivated and removed. Apps are compiled into the firmware; nothing is downloaded at run time. **A fresh device has none installed.** The Store on the Phone lists the Apps of this version (Vault, the calculator "Incognito", and Tor in builds that contain it; see below); each has a page with what it does, its switch, its settings and Remove. New Apps come with a firmware update.
 - Apps can exchange their own data with a contact through App payloads (no built-in App uses this yet)
 
 **Lock and profiles**
-- The lock screen can be a working calculator: your own calculation opens the messenger, any other one just shows its result
+- A fresh Phone simply opens; the setup asks nothing about a lock
+- Optional PIN (4 to 12 digits) under Settings > Lock. Wrong entries wait, from 30 seconds up to 5 minutes; nothing is ever erased. A short PIN does not protect against someone who reads the memory chip
+- Or the App Incognito: the Phone then opens as a working calculator. Your own calculation opens the messenger, any other one just shows its result
+- Without either, Lock now makes the screen dark and a touch opens it again
 - Separate profiles, each opened by its own calculation
 - Automatic lock, standby and a deactivated state that stops Wi-Fi and wipes keys; the clipboard is wiped on lock
 - A lock does not wait for a deletion: it stops before the next file, and what is left stays encrypted and listed
-- Limits: the Phone build does not encrypt NVS (Vault Mode is not set up for it) and has no secure boot or flash encryption. Someone who takes the device and reads its flash can try calculations offline. Read [profiles and keys](docs/security/profiles-and-keys.md) before you rely on the lock.
+- Limits: the Phone build does not encrypt NVS (Vault Mode is not set up for it) and has no secure boot or flash encryption. Someone who takes the device and reads its flash can try PINs and calculations offline. Read [profiles and keys](docs/security/profiles-and-keys.md) before you rely on the lock.
 
 **Not on the Phone:** groups, calls, notifications and sounds, camera or QR scanning.
 

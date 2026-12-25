@@ -9,9 +9,9 @@
  *    and on the right its marks: location in red (#F2645A on 14 %),
  *    metadata in amber (#F2A23A on 14 %)
  *  - actions: Select | New folder | Clean
- * A tap on an area opens it (VaultArea). Every received file is in the
- * Vault already, in its contact's folder (sg_files.h, Settings > Storage:
- * copy attachments to the vault); a deactivated Vault App keeps storing.
+ * A tap on an area opens it (VaultArea). While the App is active, every
+ * received file is filed in its contact's folder (sg_files.h; the App's
+ * settings); without it a file stays in its chat.
  *
  * Copyright (C) 2026 Sascha Dämgen, IT & MORE Systems
  * SPDX-License-Identifier: AGPL-3.0
